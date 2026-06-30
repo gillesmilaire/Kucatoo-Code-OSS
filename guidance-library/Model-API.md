@@ -30,7 +30,7 @@ DEFAULT_MODEL = "kimi-k2.6"
 
 | model_id          | Display Label    | Provider   | Env Var (API Key)    | Temperature | Description                        |
 |-------------------|------------------|------------|----------------------|-------------|------------------------------------|
-| `kimi-k2.6`       | Kimi k2.6        | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi 128K context window  |
+| `kimi-k2.7-code`  | kimi-k2.7-code   | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi 128K context window  |
 | `GLM-5.2`         | GLM 5.2          | `glm`      | `GLM_API_KEY`        | `0.2`       | Zhipu GLM 5.2 multimodal model     |
 | `MiniMax-M3`      | MiniMax M3       | `minimax`  | `MINIMAX_API_KEY`    | `0.2`       | MiniMax M3 multimodal model        |
 | `qwen3.7-max`     | Qwen 3.7 Max     | `qwen`     | `QWEN_API_KEY`       | `0.2`       | Alibaba Qwen 3.7 Max multimodal    |
@@ -54,7 +54,7 @@ Each entry in the `MODELS` dict has this shape:
 
 ### Temperature Behavior
 
-- Kimi k2.6: `1.0` — higher creativity/variability
+- Kimi k2.7: `1.0` — higher creativity/variability
 - All other models: `0.2` — more deterministic, focused output
 - Fallback temperature (if `temperature` key is missing from config): `0.2`
 
@@ -113,7 +113,7 @@ Token counting: reads `chunk.usage.prompt_tokens/completion_tokens/total_tokens`
 
 | Env Variable        | Provider   | Models Unlocked    |
 |---------------------|------------|--------------------|
-| `MOONSHOT_API_KEY`  | kimi       | `kimi-k2.6`        |
+| `MOONSHOT_API_KEY`  | kimi       | `kimi-k2.7-code`        |
 | `GLM_API_KEY`       | glm        | `GLM-5.2`          |
 | `MINIMAX_API_KEY`   | minimax    | `MiniMax-M3`       |
 | `QWEN_API_KEY`      | qwen       | `qwen3.7-max`      |
