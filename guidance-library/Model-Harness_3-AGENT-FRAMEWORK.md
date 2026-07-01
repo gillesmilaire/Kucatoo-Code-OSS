@@ -2,7 +2,7 @@
 
 > **PRD Series**: Model-Harness  
 > **Phase**: 3 — Agent Framework  
-> **Target Models**: GLM 5.2 (agent loop design), DeepSeek V4 Pro (planning & execution), Kimi 2.7 Code (integration)  
+> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
 > **Status**: Draft v1.0  
 > **Estimated Effort**: 3–4 sprints (6–8 weeks)  
 > **Depends on**: Phase 2 (Tool System & Function Calling)
@@ -324,7 +324,7 @@ class ReActAgent(BaseAgent):
                         step.action_input,
                     )
 
-                    step.observation = json.dumps(result, ensure_ascii=False)
+            tools=tools or [],
 
                     # Add to messages for next iteration
                     messages.append({
@@ -476,7 +476,6 @@ Previous goal: {goal}
 Current step: {step_number}
 Action taken: {action}
 Result: {observation}
-
 Reflect on:
 1. Did the action succeed? If not, why?
 2. Are we making progress toward the goal?
@@ -555,7 +554,7 @@ class ReflectiveAgent(ReActAgent):
                     yield step
 
                     result = await self.executor.execute(
-                        self.tools.get(step.action), step.action_input
+    model_id: "glm-5.2-code"
                     )
                     step.observation = json.dumps(result, ensure_ascii=False)
                     step.status = AgentStatus.OBSERVING

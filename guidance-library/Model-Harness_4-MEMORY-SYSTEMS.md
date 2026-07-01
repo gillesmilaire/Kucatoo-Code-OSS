@@ -2,7 +2,7 @@
 
 > **PRD Series**: Model-Harness  
 > **Phase**: 4 — Memory Systems  
-> **Target Models**: GLM 5.2 (memory architecture), DeepSeek V4 Pro (vector store), Kimi 2.7 Code (integration)  
+> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
 > **Status**: Draft v1.0  
 > **Estimated Effort**: 3–4 sprints (6–8 weeks)  
 > **Depends on**: Phase 3 (Agent Framework)

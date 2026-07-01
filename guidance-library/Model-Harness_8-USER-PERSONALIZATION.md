@@ -2,7 +2,7 @@
 
 > **PRD Series**: Model-Harness  
 > **Phase**: 8 — User Personalization  
-> **Target Models**: GLM 5.2 (user modeling), DeepSeek V4 Pro (preference learning), Kimi 2.7 Code (integration)  
+> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
 > **Status**: Draft v1.0  
 > **Estimated Effort**: 3–4 sprints (6–8 weeks)  
 > **Depends on**: Phase 4 (Memory Systems), Phase 6 (Skills Library), Phase 7 (Domain Adaptation)
@@ -950,10 +950,9 @@ class PrivacyManager:
 |-----------|-----------|-----------|
 | Schema generation (Phase 2) | DeepSeek V4 Pro | Structured output support |
 | Agent creativity (Phase 3) | Kimi k2.7 Code | High temperature, creative tasks |
-| Agent creativity (Phase 3) | Kimi k2.7 Code | High temperature, creative tasks |
 | Memory summarization (Phase 4) | GLM 5.2 | Long context, good compression |
 | RAG retrieval (Phase 7) | GLM 5.2 | Multimodal understanding |
-| User profiling (Phase 8) | GLM 5.2 | Pattern recognition |
+| Natural conversation | Kimi k2.7 Code | Creative, engaging responses |
 | Natural conversation | Kimi k2.7 Code | Creative, engaging responses || Natural conversation | Kimi k2.7 Code | Creative, engaging responses |
 
 ### 8.3 Architectural Principles (Recap)

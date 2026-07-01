@@ -1,10 +1,12 @@
-> **PRD Series**: Model-Harness  
+# Model Harness — Phase 5: Workflow Engine & Scheduler
+
 > **PRD Series**: Model-Harness  
 > **Phase**: 5 — Workflow Engine & Scheduler  
 > **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
-> **Status**: Draft v1.0  
+> **Status**: Draft v1.1  
 > **Estimated Effort**: 3–4 sprints (6–8 weeks)  
 > **Depends on**: Phase 3 (Agent Framework), Phase 4 (Memory Systems)
+
 ---
 
 ## 1. Executive Summary
@@ -39,38 +41,37 @@ A **Workflow Engine** that enables declarative, executable pipelines combining a
 ## 2. Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
+┌────────────────────────────────────────────────────────────────┐
 │                    Workflow Engine Core                       │
 │                                                               │
-│  ┌───────────────────────────────────────────────────────┐   │
-│  │              Workflow Definition (YAML/Python DSL)     │   │
-│  │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌────────┐  │   │
-│  │  │ Step     │ │ Branch   │ │ Parallel │ │ Human  │  │   │
-│  │  │ (Agent)  │ │ (If/Else)│ │ (Fan-out)│ │ Gate   │  │   │
-│  │  └──────────┘ └──────────┘ └──────────┘ └────────┘  │   │
-│  └───────────────────────────────────────────────────────┘   │
+│  ┌──────────────────────────────────────────────────────────┐ │
+│  │              Workflow Definition (YAML/Python DSL)     │ │
+│  │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐  │ │
+│  │  │ Step     │ │ Branch   │ │ Parallel │ │ Human    │  │ │
+│  │  │ (Agent)  │ │ (If/Else)│ │ (Fan-out)│ │ Gate     │  │ │
+│  │  └──────────┘ └──────────┘ └──────────┘ └──────────┘  │ │
+│  └──────────────────────────────────────────────────────────┘ │
 │                                                               │
-│  ┌───────────────────────────────────────────────────────┐   │
-│  │              Workflow Executor                          │   │
-│  │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌────────┐  │   │
-│  │  │ DAG      │ │ State    │ │ Context  │ │ Error  │  │   │
-│  │  │ Runner   │ │ Manager  │ │ Injector │ │ Handler│  │   │
-│  │  └──────────┘ └──────────┘ └──────────┘ └────────┘  │   │
-│  └───────────────────────────────────────────────────────┘   │
+│  ┌──────────────────────────────────────────────────────────┐ │
+│  │              Workflow Executor                          │ │
+│  │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐  │ │
+│  │  │ DAG      │ │ State    │ │ Context  │ │ Error    │  │ │
+│  │  │ Runner   │ │ Manager  │ │ Injector │ │ Handler  │  │ │
+│  │  └──────────┘ └──────────┘ └──────────┘ └──────────┘  │ │
+│  └──────────────────────────────────────────────────────────┘ │
 │                                                               │
-│  ┌───────────────────────────────────────────────────────┐   │
-│  │              Scheduler                                  │   │
-│  │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌────────┐  │   │
-│  │  │ Cron     │ │ Event    │ │ Webhook  │ │ Queue  │  │   │
-│  │  │ Trigger  │ │ Trigger  │ │ Listener │ │ Manager│  │   │
-│  │  └──────────┘ └──────────┘ └──────────┘ └────────┘  │   │
-│  └───────────────────────────────────────────────────────┘   │
-        self._pending_approvals: dict = {}
+│  ┌──────────────────────────────────────────────────────────┐ │
+│  │              Scheduler                                  │ │
+│  │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐  │ │
+│  │  │ Cron     │ │ Event    │ │ Webhook  │ │ Queue    │  │ │
+│  │  │ Trigger  │ │ Trigger  │ │ Listener │ │ Manager  │  │ │
+│  │  └──────────┘ └──────────┘ └──────────┘ └──────────┘  │ │
+│  └──────────────────────────────────────────────────────────┘ │
 │                                                               │
-├─────────────────────────────────────────────────────────────┤
+├──────────────────────────────────────────────────────────────-┤
 │              Phase 3: Agents  │  Phase 2: Tools              │
 │              Phase 4: Memory  │  Phase 1: Mesh               │
-└─────────────────────────────────────────────────────────────┘
+└──────────────────────────────────────────────────────────────-┘
 ```
 
 ---
@@ -181,6 +182,7 @@ class WorkflowExecutor:
         self.executor = tool_executor
         self.memory = memory_manager
         self._running_workflows: dict[str, WorkflowContext] = {}
+        self._pending_approvals: dict = {}  # FIX: instance attribute, not class attribute
 
     async def execute(
         self,
@@ -385,12 +387,54 @@ class WorkflowExecutor:
 
     async def _execute_human_gate_step(
         self, step: WorkflowStep, ctx: WorkflowContext
-                if ctx.status == "paused":
-                    break
+    ) -> dict:
+        """Pause workflow and wait for human approval."""
         ctx.status = "paused"
         
         # Store approval request
         approval_request = {
+            "workflow_id": ctx.workflow_id,
+            "execution_id": ctx.execution_id,
+            "step_id": step.id,
+            "message": self._resolve_template(step.approval_message, ctx.variables),
+            "approvers": step.approvers,
+            "created_at": datetime.now().isoformat(),
+            "status": "pending",
+        }
+        
+        # In production, this would notify approvers via webhook/email
+        # For now, we store it and wait
+        self._pending_approvals[step.id] = approval_request
+        
+        # Poll for approval (5 second intervals, 1 hour timeout)
+        timeout = datetime.now() + timedelta(hours=1)
+        while datetime.now() < timeout:
+            if ctx.status != "paused":
+                break
+            # Check if approval was submitted via API
+            check = self._pending_approvals.get(step.id)
+            if check and check["status"] in ("approved", "rejected"):
+                ctx.status = "running"
+                result = check
+                del self._pending_approvals[step.id]
+                return result
+            await asyncio.sleep(5)
+        
+        # Timeout
+        result = {"status": "timeout", "message": "Approval timed out"}
+        ctx.status = "running"
+        return result
+
+    def _resolve_template(self, template: str, variables: dict) -> str:
+        """Resolve Jinja2-style templates with context variables."""
+        from jinja2 import Template
+        return Template(template).render(variables)
+
+    def _build_dag(self, workflow: WorkflowDefinition) -> dict[str, list[str]]:
+        """Build adjacency list from workflow dependencies.
+
+        Returns a dict mapping each step id to its list of dependency step ids.
+        """
         dag: dict[str, list[str]] = {}
         for step in workflow.steps:
             dag[step.id] = list(step.depends_on)
@@ -398,6 +442,9 @@ class WorkflowExecutor:
 
     def _topological_sort(self, dag: dict[str, list[str]]) -> list[list[str]]:
         """Kahn's algorithm producing level-grouped execution order.
+
+        Returns a list of "levels", where each level is a list of step ids
+        that can execute in parallel (all their dependencies are in earlier levels).
 
         Raises ValueError if a cycle is detected.
         """
@@ -434,44 +481,6 @@ class WorkflowExecutor:
             )
 
         return levels
-                return result
-        
-        # Timeout
-        result = {"status": "timeout", "message": "Approval timed out"}
-        ctx.status = "running"
-        return result
-
-    def _resolve_template(self, template: str, variables: dict) -> str:
-        """Resolve Jinja2-style templates with context variables."""
-        from jinja2 import Template
-        return Template(template).render(variables)
-
-    def _build_dag(self, workflow: WorkflowDefinition) -> dict[str, list[str]]:
-        """Build adjacency list from workflow dependencies."""
-        for step in workflow.steps:
-            dag[step.id] = step.depends_on
-        in_degree = {node: len(dag[node]) for node in dag}
-        # Kahn's algorithm with levels
-        in_degree = {node: 0 for node in dag}
-        for node in dag:
-            for dep in dag[node]:
-                in_degree[node] = in_degree.get(node, 0) + 1
-
-        levels = []
-        queue = [node for node, deg in in_degree.items() if deg == 0]
-
-        while queue:
-            levels.append(list(queue))
-            next_queue = []
-            for node in queue:
-                for successor, deps in dag.items():
-                    if node in deps:
-                        in_degree[successor] -= 1
-                        if in_degree[successor] == 0:
-                            next_queue.append(successor)
-            queue = next_queue
-
-        return levels
 
     async def pause_workflow(self, execution_id: str) -> bool:
         """Pause a running workflow."""
@@ -496,7 +505,6 @@ class WorkflowExecutor:
             if pending:
                 pending["status"] = "approved" if approved else "rejected"
                 pending["approved_by"] = user
-    _pending_approvals: dict = {}
 
 ### 3.3 Workflow YAML DSL
 

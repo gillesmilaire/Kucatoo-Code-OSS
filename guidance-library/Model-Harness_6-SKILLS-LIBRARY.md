@@ -2,7 +2,7 @@
 
 > **PRD Series**: Model-Harness  
 > **Phase**: 6 — Skills Library  
-> **Target Models**: GLM 5.2 (skill taxonomy), DeepSeek V4 Pro (skill implementation), Kimi 2.7 Code (integration)  
+> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
 > **Status**: Draft v1.0  
 > **Estimated Effort**: 3 sprints (6 weeks)  
 > **Depends on**: Phase 4 (Memory Systems), Phase 2 (Tool System)
@@ -23,7 +23,7 @@ Tools are granular (read file, search web), agents are general (ReAct loop). Wha
 ### 1.2 Vision
 
 A **Skills Library** — a composable, versioned system of reusable capabilities that agents can load, chain, and share.
-
+import asyncio
 ### 1.3 Success Metrics
 
 | Metric | Target | Measurement |
@@ -58,6 +58,7 @@ A **Skills Library** — a composable, versioned system of reusable capabilities
 │  │  │  tool)    │ │ (prompt + │ │ (chains   │          │   │
 │  │  │           │ │  tools)   │ │  skills)  │          │   │
 │  │  └───────────┘ └───────────┘ └───────────┘          │   │
+    max_steps: int = 15
 │  └──────────────────────────────────────────────────────┘   │
 │                                                              │
 │  ┌──────────────────────────────────────────────────────┐   │
@@ -169,9 +170,8 @@ class SkillRegistry:
         ]
         if not versions:
             return None
-        # Sort by version descending
+            max_steps=skill.max_steps,  # Separate field for step budget
         versions.sort(key=lambda x: [int(p) for p in x.split("@")[1].split(".")], reverse=True)
-        return self._skills[versions[0]]
 
     def search(
         self,
@@ -309,7 +309,7 @@ class SkillExecutor:
         harness: "ModelHarness",
         tool_registry: "ToolRegistry",
         tool_executor: "ToolExecutor",
-        agent_registry: "AgentRegistry",
+            max_steps=skill.max_steps,  # Separate field for step budget
         memory_manager: Optional["MemoryManager"] = None,
     ):
         self.registry = registry

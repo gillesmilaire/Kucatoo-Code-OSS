@@ -23,8 +23,8 @@
 ### Default Model
 
 ```
-DEFAULT_MODEL = "kimi-k2.6"
 ```
+DEFAULT_MODEL = "kimi-k2.7-code"
 
 ### Registered Models
 
