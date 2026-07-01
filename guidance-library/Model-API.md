@@ -28,16 +28,16 @@ DEFAULT_MODEL = "kimi-k2.6"
 
 ### Registered Models
 
-| model_id          | Display Label    | Provider   | Env Var (API Key)    | Temperature | Description                        |
-|-------------------|------------------|------------|----------------------|-------------|------------------------------------|
-| `kimi-k2.7-code`  | kimi-k2.7-code   | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi 128K context window  |
-| `GLM-5.2`         | GLM 5.2          | `glm`      | `GLM_API_KEY`        | `0.2`       | Zhipu GLM 5.2 multimodal model     |
-| `MiniMax-M3`      | MiniMax M3       | `minimax`  | `MINIMAX_API_KEY`    | `0.2`       | MiniMax M3 multimodal model        |
-| `qwen3.7-max`     | Qwen 3.7 Max     | `qwen`     | `QWEN_API_KEY`       | `0.2`       | Alibaba Qwen 3.7 Max multimodal    |
-| `kimi-k2.7-highspeed` | Kimi K2.7 Highspeed | `kimi` | `MOONSHOT_API_KEY` | `1.0`     | Moonshot Kimi K2.7 low-latency variant |
-| `deepseek-v4-pro` | DeepSeek V4 Pro  | `deepseek` | `DEEPSEEK_API_KEY`   | `0.2`       | DeepSeek V4 Pro multimodal model   |
-| `glm-5.2-code`    | GLM 5.2 Code     | `glm`      | `GLM_API_KEY`        | `0.2`       | Zhipu GLM 5.2 optimized for code generation |
-| `deepseek-v4-flash` | DeepSeek V4 Flash | `deepseek` | `DEEPSEEK_API_KEY` | `0.2`     | DeepSeek V4 fast/efficient variant |
+| model_id               | Display Label        | Provider   | Env Var (API Key)    | Temperature | Description                           |
+|------------------------|----------------------|------------|----------------------|-------------|---------------------------------------|
+| `kimi-k2.7-code`       | kimi-k2.7-code       | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi 128K context window     |
+| `kimi-k2.7-highspeed`  | Kimi K2.7 Highspeed  | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi K2.7 low-latency variant|
+| `GLM-5.2`              | GLM 5.2              | `glm`      | `GLM_API_KEY`        | `0.2`       | Zhipu GLM 5.2 multimodal model        |
+| `glm-5.2-code`         | GLM 5.2 Code         | `glm`      | `GLM_API_KEY`        | `0.2`       | Zhipu GLM 5.2 optimized for code gen  |
+| `MiniMax-M3`           | MiniMax M3           | `minimax`  | `MINIMAX_API_KEY`    | `0.2`       | MiniMax M3 multimodal model           |
+| `qwen3.7-max`          | Qwen 3.7 Max         | `qwen`     | `QWEN_API_KEY`       | `0.2`       | Alibaba Qwen 3.7 Max multimodal       |
+| `deepseek-v4-pro`      | DeepSeek V4 Pro      | `deepseek` | `DEEPSEEK_API_KEY`   | `0.2`       | DeepSeek V4 Pro multimodal model      |
+| `deepseek-v4-flash`    | DeepSeek V4 Flash    | `deepseek` | `DEEPSEEK_API_KEY`   | `0.2`       | DeepSeek V4 fast/efficient variant    |
 
 ### Model Config Structure
 
@@ -57,7 +57,7 @@ Each entry in the `MODELS` dict has this shape:
 
 ### Temperature Behavior
 
-- Kimi k2.7: `1.0` — higher creativity/variability
+- Kimi k2.7 (both variants): `1.0` — higher creativity/variability
 - All other models: `0.2` — more deterministic, focused output
 - Fallback temperature (if `temperature` key is missing from config): `0.2`
 
@@ -83,11 +83,11 @@ client = OpenAI(api_key=api_key, base_url=base_url)
 ```python
 payload = {
     "model": model_id,                        # e.g. "deepseek-v4-pro"
-| `MOONSHOT_API_KEY`  | kimi       | `kimi-k2.7-code`, `kimi-k2.7-highspeed` |
-| `GLM_API_KEY`       | glm        | `GLM-5.2`, `glm-5.2-code` |
+    "messages": [
+        {"role": "system", "content": "..."},  # only if system_prompt is set
         {"role": "user", "content": prompt},
     ],
-| `DEEPSEEK_API_KEY`  | deepseek   | `deepseek-v4-pro`, `deepseek-v4-flash` |
+    "stream": True,
     "stream_options": {"include_usage": True},
     "temperature": cfg.get("temperature", 0.2),
 }
@@ -114,13 +114,13 @@ Token counting: reads `chunk.usage.prompt_tokens/completion_tokens/total_tokens`
 
 ## API Key Environment Variables
 
-| Env Variable        | Provider   | Models Unlocked    |
-|---------------------|------------|--------------------|
-| `MOONSHOT_API_KEY`  | kimi       | `kimi-k2.7-code`        |
-| `GLM_API_KEY`       | glm        | `GLM-5.2`          |
-| `MINIMAX_API_KEY`   | minimax    | `MiniMax-M3`       |
-| `QWEN_API_KEY`      | qwen       | `qwen3.7-max`      |
-| `DEEPSEEK_API_KEY`  | deepseek   | `deepseek-v4-pro`  |
+| Env Variable        | Provider   | Models Unlocked                                       |
+|---------------------|------------|-------------------------------------------------------|
+| `MOONSHOT_API_KEY`  | kimi       | `kimi-k2.7-code`, `kimi-k2.7-highspeed`               |
+| `GLM_API_KEY`       | glm        | `GLM-5.2`, `glm-5.2-code`                             |
+| `MINIMAX_API_KEY`   | minimax    | `MiniMax-M3`                                          |
+| `QWEN_API_KEY`      | qwen       | `qwen3.7-max`                                         |
+| `DEEPSEEK_API_KEY`  | deepseek   | `deepseek-v4-pro`, `deepseek-v4-flash`                |
 
 Store these in a `.env` file (loaded via `python-dotenv`) or as system environment variables.
 

@@ -1,18 +1,6 @@
 # Model Harness — Phase 2: Tool System & Function Calling
  
-    # Set resource limits BEFORE exec (Unix only; Windows fallback: timeout only)
-    try:
-        resource_mod.setrlimit(resource_mod.RLIMIT_AS, (256 * 1024 * 1024, 256 * 1024 * 1024))  # 256MB memory
-        resource_mod.setrlimit(resource_mod.RLIMIT_CPU, (10, 10))  # 10s CPU time
-    except (ValueError, AttributeError):
-        pass  # Windows or unsupported — timeout still applies
-
-
-import resource
-import resource as resource_mod
-> **PRD Series**: Model-Harness  
     import resource as resource_mod
-> **Phase**: 2 — Tool System & Function Calling  
 > **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
 > **Status**: Draft v1.0  
 > **Estimated Effort**: 3 sprints (6 weeks)  

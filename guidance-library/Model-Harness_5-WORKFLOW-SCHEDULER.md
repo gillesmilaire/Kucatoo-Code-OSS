@@ -1,11 +1,10 @@
 > **PRD Series**: Model-Harness  
+> **PRD Series**: Model-Harness  
 > **Phase**: 5 — Workflow Engine & Scheduler  
 > **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
 > **Status**: Draft v1.0  
-        self._pending_approvals: dict = {}  # Instance-level, NOT class-level
 > **Estimated Effort**: 3–4 sprints (6–8 weeks)  
 > **Depends on**: Phase 3 (Agent Framework), Phase 4 (Memory Systems)
-
 ---
 
 ## 1. Executive Summary
@@ -66,6 +65,7 @@ A **Workflow Engine** that enables declarative, executable pipelines combining a
 │  │  │ Trigger  │ │ Trigger  │ │ Listener │ │ Manager│  │   │
 │  │  └──────────┘ └──────────┘ └──────────┘ └────────┘  │   │
 │  └───────────────────────────────────────────────────────┘   │
+        self._pending_approvals: dict = {}
 │                                                               │
 ├─────────────────────────────────────────────────────────────┤
 │              Phase 3: Agents  │  Phase 2: Tools              │
@@ -385,38 +385,56 @@ class WorkflowExecutor:
 
     async def _execute_human_gate_step(
         self, step: WorkflowStep, ctx: WorkflowContext
-    ) -> dict:
-        """Pause workflow for human approval."""
+                if ctx.status == "paused":
+                    break
         ctx.status = "paused"
         
         # Store approval request
         approval_request = {
-            "workflow_id": ctx.workflow_id,
-            "execution_id": ctx.execution_id,
-            "step_id": step.id,
-            "message": self._resolve_template(step.approval_message, ctx.variables),
-            "approvers": step.approvers,
-            "created_at": datetime.now().isoformat(),
-            "status": "pending",
-        }
-        
-        # In production, this would notify approvers via webhook/email
-        # For now, we store it and wait
-        self._pending_approvals[step.id] = approval_request
-        
-        # Poll for approval (5 second intervals, 1 hour timeout)
-        timeout = datetime.now() + timedelta(hours=1)
-        while datetime.now() < timeout:
-            if ctx.status != "paused":
-                break
-            # Check if approval was submitted via API
-            check = self._pending_approvals.get(step.id)
-            if check and check["status"] in ("approved", "rejected"):
-                ctx.status = "running"
-                result = check
-                del self._pending_approvals[step.id]
+        dag: dict[str, list[str]] = {}
+        for step in workflow.steps:
+            dag[step.id] = list(step.depends_on)
+        return dag
+
+    def _topological_sort(self, dag: dict[str, list[str]]) -> list[list[str]]:
+        """Kahn's algorithm producing level-grouped execution order.
+
+        Raises ValueError if a cycle is detected.
+        """
+        # Build reverse adjacency (successors) and in-degree
+        in_degree: dict[str, int] = {node: 0 for node in dag}
+        successors: dict[str, list[str]] = {node: [] for node in dag}
+        for node, deps in dag.items():
+            for dep in deps:
+                if dep in successors:
+                    successors[dep].append(node)
+            in_degree[node] = len(deps)
+
+        levels: list[list[str]] = []
+        queue = [node for node, deg in in_degree.items() if deg == 0]
+        processed = 0
+
+        while queue:
+            levels.append(list(queue))
+            next_queue: list[str] = []
+            for node in queue:
+                for succ in successors[node]:
+                    in_degree[succ] -= 1
+                    if in_degree[succ] == 0:
+                        next_queue.append(succ)
+                processed += 1
+            queue = next_queue
+
+        # Cycle detection
+        if processed != len(dag):
+            unprocessed = [n for n, d in in_degree.items() if d > 0]
+            raise ValueError(
+                f"Cycle detected in workflow DAG. "
+                f"Nodes in cycle: {' → '.join(unprocessed)}"
+            )
+
+        return levels
                 return result
-            await asyncio.sleep(5)
         
         # Timeout
         result = {"status": "timeout", "message": "Approval timed out"}
