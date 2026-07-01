@@ -141,8 +141,22 @@
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans_v1_619b80ac-570b-4991-8809-1b47d5f68082\\_fix_kimi_refs.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans_v1_619b80ac-570b-4991-8809-1b47d5f68082\\_fix_kimi_refs.py",
-    "content_hash": "643da7a55925825f77b90272090590ae87329ad003d6441437e4dc066c289927",
-    "last_modified": "2026-06-29T20:34:14.168366",
+    "content_hash": "3aab86609b59f0574d04be43d85ae9cbc76b7314821d1db31c049e301abb800c",
+    "last_modified": "2026-06-29T20:34:54.182242",
+    "write_count": 2,
+    "previous_hash": "643da7a55925825f77b90272090590ae87329ad003d6441437e4dc066c289927"
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.00_619b80ac-570b-4991-8809-1b47d5f68082\\kucatoo-findings.md": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.00_619b80ac-570b-4991-8809-1b47d5f68082\\kucatoo-findings.md",
+    "content_hash": "01a814c07d629ac5e22435d05a7ddbdc76dc5400aad402923c2878aafca71cb9",
+    "last_modified": "2026-07-01T13:18:37.046979",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\\kucatoo-findings.md": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\\kucatoo-findings.md",
+    "content_hash": "53c9e8c553a59787a5bc46be1d97a3bde3614a7c45081358bbd680e687fd9dbf",
+    "last_modified": "2026-07-01T14:25:16.255291",
     "write_count": 1,
     "previous_hash": null
   }

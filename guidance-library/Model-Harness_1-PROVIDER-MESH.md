@@ -637,4 +637,45 @@ The mesh will record which models are used for tool-calling queries, feeding int
 
 ---
 
+## 11. Acceptance Criteria
+
+### Routing Strategy Correctness
+- [ ] **AC-1.1**: `FIRST_AVAILABLE` strategy: given providers [A(healthy), B(healthy)], query routes to A; given [A(down), B(healthy)], query routes to B within 500ms of detecting A's failure
+- [ ] **AC-1.2**: `LEAST_COST` strategy: given models at $0.001, $0.005, and $0.010 per 1K tokens, query routes to $0.001 model when all are capability-compatible
+- [ ] **AC-1.3**: `LEAST_LATENCY` strategy: after 100 queries where model A averages 200ms and model B averages 800ms, next query routes to model A with p95 confidence
+- [ ] **AC-1.4**: `ROUND_ROBIN` strategy: across 1000 requests to 4 providers, each receives 250 ± 15% requests (stddev < 15%)
+- [ ] **AC-1.5**: `WEIGHTED` strategy: with weights [A:70, B:20, C:10], distribution across 1000 requests matches weights within ±5%
+- [ ] **AC-1.6**: `A_B_TEST` strategy: across 1000 requests, split is 50/50 ± 3% between two model variants
+- [ ] **AC-1.7**: `CAPABILITY_MATCH` strategy: query requiring tools routes only to models with `supports_tools=True`; query with 128K estimated tokens excludes models with max_context < 128K
+
+### Fallback & Resilience
+- [ ] **AC-1.8**: Provider returns HTTP 503 → fallback chain activates, next provider selected within configurable timeout (default 5s)
+- [ ] **AC-1.9**: All 3 providers in chain fail → error returned with code `ALL_PROVIDERS_EXHAUSTED` and per-provider failure reasons
+- [ ] **AC-1.10**: Retry with exponential backoff: provider timeout → retry at 1s, 2s, 4s, then fallback (configurable max_retries=3)
+- [ ] **AC-1.11**: Circuit breaker: after 5 consecutive failures to provider A, it is marked unhealthy for 30s;在此期间 requests skip to next healthy provider
+
+### Cost Tracking
+- [ ] **AC-1.12**: CostTracker records input/output tokens per query with ±5% accuracy vs. actual API billing
+- [ ] **AC-1.13**: Cost per query is logged at DEBUG level with model_id, token counts, and calculated cost
+- [ ] **AC-1.14**: Cumulative session cost is queryable: `mesh.get_session_cost(session_id)` returns total within 10ms
+
+### Query Profiling
+- [ ] **AC-1.15**: `QueryProfile` auto-detection: query with `"call the weather API"` → `requires_tools=True`
+- [ ] **AC-1.16**: `QueryProfile` complexity classification: "hello" → simple, "explain quantum computing" → medium, "design a distributed system for..." → complex
+- [ ] **AC-1.17**: Estimated token count is within ±30% of actual token usage (measured against tiktoken ground truth)
+
+### Backward Compatibility
+- [ ] **AC-1.18**: Phase 0 `harness.query(prompt, model_id="glm-5.2")` still works without mesh_options — direct routing preserved
+- [ ] **AC-1.19**: Existing `Model-API.md` V1.09 provider configurations load correctly into `ModelConfig` objects
+
+### Performance
+- [ ] **AC-1.20**: Routing decision overhead < 5ms (measured from `router.select()` entry to return)
+- [ ] **AC-1.21**: ProviderMesh.query() adds ≤ 10ms overhead vs. direct provider call (excluding network latency)
+
+### Integration Handoff
+- [ ] **AC-1.22**: `RoutingDecision` object contains all fields Phase 2 needs to log tool-calling model selection
+- [ ] **AC-1.23**: Provider health status is queryable via `mesh.health()` returning `{"provider_id": "healthy"|"degraded"|"down"}`
+
+---
+
 *End of Phase 1 PRD. Next: Phase 2 — Tool System & Function Calling.*

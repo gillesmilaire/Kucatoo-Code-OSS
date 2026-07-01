@@ -1013,4 +1013,43 @@ memory:
 
 ---
 
+## 8. Acceptance Criteria
+
+### STM — Short-Term Memory (Ring Buffer)
+- [ ] **AC-4.1**: Write 150 items to STM(max_items=100): oldest 50 are evicted, `len(buffer) == 100` with correct chronological ordering
+- [ ] **AC-4.2**: Write items totaling 15K estimated tokens to STM(max_tokens=10000): oldest entries evicted until `_token_count <= 10000`
+- [ ] **AC-4.3**: `get_context_window(max_tokens=2000)` returns the most recent items whose combined tokens ≤ 2000, in chronological order
+- [ ] **AC-4.4**: STM search with empty query returns most recent items (reverse chronological), limited by `top_k`
+- [ ] **AC-4.5**: STM search with text="error" returns only items containing "error" (case-insensitive), respecting `min_importance` filter
+
+### MTM — Medium-Term Memory (SQLite + Embeddings)
+- [ ] **AC-4.6**: Write 1000 MemoryItems to MTM → all retrievable via `read(id)` in under 5ms each
+- [ ] **AC-4.7**: Semantic search "database connection error" → top-5 results contain items about DB errors, with `precision@5 > 85%` on curated test set
+- [ ] **AC-4.8**: Time-range filter: `start_time=2025-01-01, end_time=2025-01-31` → only items within that range returned
+- [ ] **AC-4.9**: Agent isolation: `agent_id="A"` search does not return items for `agent_id="B"`
+- [ ] **AC-4.10**: MTM `update(item_id, {"importance": 0.9})` persists across process restarts (SQLite durability)
+
+### LTM — Long-Term Memory (Vector DB + Summarization)
+- [ ] **AC-4.11**: Write 100 items, each with 1536-dim embedding, to ChromaDB → `relevance@10 > 75%` on human-rated benchmark of 50 queries
+- [ ] **AC-4.12**: Summarization pipeline: ingest 10 related memory items → `summarize()` produces a single condensed item preserving all key facts (manual review)
+- [ ] **AC-4.13**: Importance decay: item with `importance=1.0` after 30 days of no access → importance decays to ≤ 0.7 (configurable decay rate)
+- [ ] **AC-4.14**: LTM `clear(agent_id="X")` removes all items for agent X but leaves agent Y's items intact
+- [ ] **AC-4.15**: Embedding fallback: remote embedding API fails → falls back to local `sentence-transformers` → if that fails → hash-based retrieval (graceful degradation logged)
+
+### MemoryManager Orchestrator
+- [ ] **AC-4.16**: `MemoryManager.write(item, tier="stm")` routes to STM; `tier="ltm"` routes to LTM with embedding generation
+- [ ] **AC-4.17**: `MemoryManager.read(query, tiers=["stm","mtm"])` searches STM first, then MTM, merges results deduplicated by content hash
+- [ ] **AC-4.18**: Cascade promotion: STM item with `importance > 0.7` auto-promoted to MTM; MTM item accessed 5+ times auto-promoted to LTM
+- [ ] **AC-4.19**: Write latency p99 < 50ms for STM, < 200ms for MTM, < 500ms for LTM (excluding embedding API time)
+
+### Token Savings Verification
+- [ ] **AC-4.20**: 20-turn conversation without memory → full 20-turn history sent to model (> 15K tokens). With memory → ≤ 5K tokens sent (context window from STM + MTM retrieval). Savings ≥ 60%
+- [ ] **AC-4.21**: Cross-session recall: user asks "Remember what we discussed about the database schema last week?" → LTM retrieves relevant items from prior session with relevance@3 > 75%
+
+### Integration Handoff
+- [ ] **AC-4.22**: Agent (Phase 3) calls `memory_manager.write()` after each step and `memory_manager.read()` during `_build_messages()` — interface is stable
+- [ ] **AC-4.23**: Workflow Engine (Phase 5) uses `MemoryManager` for cross-step context sharing — `session_id` scoping works correctly
+
+---
+
 *End of Phase 4 PRD. Next: Phase 5 — Workflow Engine & Scheduler.*

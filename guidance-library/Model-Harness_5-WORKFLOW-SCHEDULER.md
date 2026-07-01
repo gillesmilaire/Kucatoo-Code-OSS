@@ -1000,4 +1000,46 @@ steps:
 
 ---
 
+## 8. Acceptance Criteria
+
+### DAG Correctness
+- [ ] **AC-5.1**: Workflow with steps A→B, A→C, B→D, C→D: D correctly waits for both B and C; A executes first; topological sort produces valid ordering
+- [ ] **AC-5.2**: Circular dependency (A→B, B→C, C→A): rejected at definition-validation time with clear error "Cycle detected: A→B→C→A"
+- [ ] **AC-5.3**: Workflow with 50 steps and complex dependencies: topological sort completes in under 10ms
+
+### Step Execution
+- [ ] **AC-5.4**: AGENT step: invokes Phase 3 agent with goal_template rendered from context variables (Jinja2); agent result stored in `ctx.step_results`
+- [ ] **AC-5.5**: TOOL step: invokes Phase 2 tool with args; result stored correctly
+- [ ] **AC-5.6**: CONDITION step with `condition="{{ score > 0.8 }}"`: score=0.9 takes true_branch; score=0.5 takes false_branch
+- [ ] **AC-5.7**: PARALLEL step with 3 branches: all 3 execute concurrently (asyncio.gather); total time ≈ max(branch_times), not sum
+- [ ] **AC-5.8**: HUMAN_GATE step: workflow pauses at gate, emits notification; resumes when approval signal received within 1h timeout
+- [ ] **AC-5.9**: TRANSFORM step with `transform_fn="lambda ctx: {'total': sum(ctx['results'])}"`: executes Python expression in sandboxed context
+- [ ] **AC-5.10**: SLEEP step with `sleep_seconds=2.0`: workflow pauses exactly 2.0s (±100ms) before continuing
+
+### State Management
+- [ ] **AC-5.11**: Workflow paused → `WorkflowContext` serialized to JSON → deserialized → resume from `current_step` — all variables, step_results, step_statuses preserved
+- [ ] **AC-5.12**: Workflow killed mid-execution → on restart, reads last snapshot → resumes from last completed step (idempotent: re-executes incomplete step, skips completed)
+- [ ] **AC-5.13**: Corrupted snapshot file → workflow starts fresh with warning log; does not crash
+
+### Error Handling
+- [ ] **AC-5.14**: `error_handling="fail"`: step fails → workflow immediately stops, status=FAILED, error field populated
+- [ ] **AC-5.15**: `error_handling="continue"`: step fails → error logged to step_results, workflow continues to next dependent step
+- [ ] **AC-5.16**: `error_handling="retry"` with `max_retries=3`: step retries up to 3 times with exponential backoff (1s, 2s, 4s); fails on 4th attempt
+
+### Scheduler
+- [ ] **AC-5.17**: Cron trigger `"0 9 * * 1"` (9 AM Monday): workflow fires at correct time, ≤ 1s drift from scheduled moment
+- [ ] **AC-5.18**: Event trigger via `emit_event("deploy_complete")`: workflow listening for that event type starts within 1s of emit
+- [ ] **AC-5.19**: Webhook listener POST to `/workflows/webhook/{workflow_id}`: triggers execution, returns `execution_id`
+- [ ] **AC-5.20**: Queue manager: 5 workflows triggered simultaneously with `max_concurrency=2` → 2 execute immediately, 3 queued; next starts when one completes
+
+### Execution Tracking
+- [ ] **AC-5.21**: `WorkflowContext` records `started_at`, `completed_at`, per-step timestamps and durations — audit trail complete
+- [ ] **AC-5.22**: `get_execution(execution_id)` returns full context with all step results, regardless of status (completed/failed/paused)
+
+### Integration Handoff
+- [ ] **AC-5.23**: Workflow AGENT step uses Phase 3 AgentRegistry and Phase 2 ToolRegistry — all injected via constructor
+- [ ] **AC-5.24**: Workflow cross-step context sharing uses Phase 4 MemoryManager with `session_id` scoping
+
+---
+
 *End of Phase 5 PRD. Next: Phase 6 — Skills Library.*

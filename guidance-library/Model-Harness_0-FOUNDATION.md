@@ -1,9 +1,9 @@
 # Model Harness — Phase 0: Foundation & Architecture Vision
 
-> **Target Models**: GLM 5.2, DeepSeek V4 Pro, Kimi 2.7 Code  
+> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
 > **Status**: PRD — Conceptual / Blueprint  
 > **Dependencies**: Existing `Model-API.md` (V1.09)  
-> **Estimated Effort**: 1 sprint (purely documentation & design)
+> **Estimated Effort**: 1 sprint (purely documentation & design)  
 
 ---
 
@@ -111,24 +111,21 @@ A **Model Harness** is needed: a middleware layer that wraps raw model APIs with
 - Feeds into system prompts for personalization
 
 ---
-
-## 5. Phasing Strategy (The Remaining PRDs)
-
-| Phase | Name | Scope | Sprint Estimate |
 |-------|------|-------|-----------------|
 | 0 | **FOUNDATION** | Architecture, concepts, data model (this doc) | 1 |
-| 1 | **MODEL-ROUTER** | Multi-provider routing, fallback, load balancing | 1 |
-| 2 | **SKILL-REGISTRY** | Tool definition, registration, function-calling protocol | 1–2 |
-| 3 | **MEMORY-CORE** | STM/MTM/LTM implementations, vector store integration | 2 |
-| 4 | **AGENT-LOOP** | ReAct agent with skill calling and memory | 2 |
-| 5 | **WORKFLOW-ENGINE** | DAG execution, branching, step composition | 2–3 |
-| 6 | **SCHEDULER** | Cron triggers, event queues, delayed execution | 1 |
-| 7 | **DOMAIN-KITS** | Code, legal, medical, finance domain packs | 2 |
-| 8 | **USER-PROFILE** | User profiling, preference learning, personalization | 1–2 |
-| 9 | **OBSERVABILITY** | Logging, tracing, cost tracking, guardrails, safety | 1–2 |
-| 10 | **PRODUCTION** | Multi-tenant, scaling, CI/CD, deployment topology | 2 |
-
-**Total**: ~16–20 sprints (4–5 months for a team of 2–3 devs)
+| 1 | **PROVIDER-MESH** | Multi-provider routing, fallback, load balancing, A/B testing | 2–3 |
+| 2 | **TOOL-SYSTEM** | Tool definition, registration, function-calling protocol, sandbox | 3 |
+| 3 | **AGENT-FRAMEWORK** | ReAct agent loop, planning, state persistence, self-correction | 3–4 |
+| 4 | **MEMORY-SYSTEMS** | STM/MTM/LTM implementations, vector store integration, embeddings | 3–4 |
+| 5 | **WORKFLOW-SCHEDULER** | DAG execution, branching, cron/event/webhook triggers, human-gates | 3–4 |
+| 6 | **SKILLS-LIBRARY** | Composable, versioned skill registry; tool/agent/composite skills | 3 |
+| 7 | **DOMAIN-ADAPTATION** | RAG, domain detection, domain prompt libraries, knowledge indexing | 3–4 |
+| 8 | **USER-PERSONALIZATION** | User profiles, preference learning, personal memory, custom skills | 3–4 |
+| 9 | **OBSERVABILITY** | Logging, tracing, cost tracking, guardrails, safety | TBD |
+| 6 | **SKILLS-LIBRARY** | Composable, versioned skill registry; tool/agent/composite skills | 3 |
+| 7 | **DOMAIN-ADAPTATION** | RAG, domain detection, domain prompt libraries, knowledge indexing | 3–4 |
+| 8 | **USER-PERSONALIZATION** | User profiles, preference learning, personal memory, custom skills | 3–4 |
+| 9 | **OBSERVABILITY** | Logging, tracing, cost tracking, guardrails, safety | TBD |
 
 ---
 
@@ -199,13 +196,34 @@ A **Model Harness** is needed: a middleware layer that wraps raw model APIs with
 
 - [ ] All stakeholders have reviewed and signed off on this architecture document
 - [ ] Phase boundaries are clear and non-overlapping
-- [ ] Each subsequent PRD references this document as the source of truth
-- [ ] The technology choices are locked and documented
+### Architectural Completeness
+- [ ] **AC-0.1**: All 8 core abstractions (ModelRouter, SkillRegistry, MemoryManager, Agent, WorkflowEngine, Scheduler, DomainKit, UserProfile) have documented interface contracts with method signatures
+- [ ] **AC-0.2**: Phase dependency graph is acyclic — no phase depends on a later phase
+- [ ] **AC-0.3**: Each phase has a distinct, non-overlapping scope statement with explicit "in scope" / "out of scope" boundaries
+- [ ] **AC-0.4**: A developer new to the project can read Phase 0 and explain the system architecture in under 30 minutes
+1. **Read Phase 1** → `Model-Harness_1-PROVIDER-MESH.md` (Multi-provider routing, fallback, load balancing, A/B testing)
+2. Team assigns owners to each phase
+3. Begin Phase 1 implementation once this document is approved and AC-0 checklist is complete
+### Data Model & Contracts
+- [ ] **AC-0.8**: `ModelConfig` Pydantic model validates all providers from `Model-API.md` V1.09 (kimi, glm, minimax, qwen, deepseek)
+- [ ] **AC-0.9**: `QueryRequest` and `QueryResponse` Pydantic models pass JSON Schema generation and are OpenAPI-documented
+- [ ] **AC-0.10**: Error response format is standardized across all future phases: `{"error": {"code": "...", "message": "...", "phase": "..."}}`
 
----
+### Governance
+- [ ] **AC-0.11**: All stakeholders have reviewed and signed off (name, date, approval recorded)
+- [ ] **AC-0.12**: Architecture decision records (ADRs) exist for all 4 key design decisions (OpenAI-compatible protocol, flat skill registry, model-provided embeddings, DAG workflow)
+- [ ] **AC-0.13**: Risk register is reviewed and each risk has an owner assigned
+- [ ] **AC-0.14**: Phase 1 handoff document lists all interfaces Phase 1 must implement against
+
+### Naming Consistency
+- [ ] **AC-0.15**: Phasing table names match actual file names exactly (verified by automated check)
+- [ ] **AC-0.16**: All cross-references between PRDs use correct file names and phase numbers
 
 ## 11. Next Steps
 
 1. **Read Phase 1** → `Model-Harness_1-MODEL-ROUTER.md` (Multi-provider router with fallback)
 2. Team assigns owners to each phase
 3. Begin Phase 1 implementation once this document is approved
+1. **Read Phase 1** → `Model-Harness_1-PROVIDER-MESH.md` (Multi-provider routing, fallback, load balancing)
+2. Team assigns owners to each phase
+3. Begin Phase 1 implementation once this document is approved and AC-0 checklist is complete

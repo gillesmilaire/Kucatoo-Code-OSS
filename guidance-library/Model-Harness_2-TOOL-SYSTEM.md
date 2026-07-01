@@ -698,4 +698,45 @@ class ToolVersionManager:
 
 ---
 
+## 8. Acceptance Criteria
+
+### Tool Registration & Schema Generation
+- [ ] **AC-2.1**: `@tool_registry.register` decorator applied to a function with type hints generates a valid JSON Schema (Draft 2020-12) — validated by `jsonschema` library
+- [ ] **AC-2.2**: Function `def search(query: str, limit: int = 10) -> list[dict]` generates schema with `query` as required string, `limit` as optional integer with default 10
+- [ ] **AC-2.3**: `ToolRegistry.list_tools()` returns all registered tools; `list_tools(tags=["io"])` returns only tools tagged "io"
+- [ ] **AC-2.4**: `ToolRegistry.openai_tools()` produces output matching OpenAI function-calling format exactly: `[{"type": "function", "function": {"name": "...", "description": "...", "parameters": {...}}}]`
+- [ ] **AC-2.5**: Registering 100 tools and calling `get(name)` for each returns correct `Tool` object in under 1ms per lookup
+
+### Tool Execution
+- [ ] **AC-2.6**: Synchronous tool executes and returns result within timeout_sec (default 30s); exceeded timeout raises `ToolTimeoutError` with tool name and limit
+- [ ] **AC-2.7**: Async tool (`async def`) is detected via `inspect.iscoroutinefunction` and awaited correctly
+- [ ] **AC-2.8**: Tool execution logs input arguments and output at DEBUG level (output truncated at 1000 chars to avoid log bloat)
+- [ ] **AC-2.9**: Tool returns a Python exception → error wrapped in `ToolExecutionError` with original traceback preserved in metadata
+
+### Security Sandbox
+- [ ] **AC-2.10**: File-read tool restricted to workspace directory: `read_file("../../../etc/passwd")` raises `PathTraversalError`
+- [ ] **AC-2.11**: Code-execution tool runs in isolated subprocess with: no network, restricted builtins (`__import__` disabled), memory limit 256MB, CPU time limit 10s
+- [ ] **AC-2.12**: Malicious payload test suite (10 known Python sandbox escape vectors) — all blocked, none result in host code execution
+- [ ] **AC-2.13**: `requires_confirmation=True` tool: execution pauses, returns `ConfirmationRequired` status; resumes only after explicit approval signal
+
+### Tool Result Injection
+- [ ] **AC-2.14**: Model requests tool call → tool executes → result injected as `{"role": "tool", "tool_call_id": "...", "content": "..."}` — message array validates against OpenAI format
+- [ ] **AC-2.15**: 100 consecutive tool-call roundtrips produce correct message ordering (assistant → tool → assistant → tool → ...) with no dropped or duplicated messages
+- [ ] **AC-2.16**: Parallel tool calls: model requests 3 tools simultaneously → all 3 execute concurrently → all 3 results injected before next model turn
+
+### Tool Versioning
+- [ ] **AC-2.17**: Register `my_tool@1.0.0` and `my_tool@2.0.0` — both accessible independently via `get(name, version)`
+- [ ] **AC-2.18**: `get("my_tool")` without version returns latest semver (2.0.0)
+- [ ] **AC-2.19**: Agent configured with `my_tool@1.0.0` continues using v1 after v2 is registered — no breaking change
+
+### Rate Limiting
+- [ ] **AC-2.20**: Tool with `rate_limit_rpm=10` — 11th call within 60s window returns `RateLimitExceededError` with retry_after timestamp
+- [ ] **AC-2.21**: Rate limit counter resets correctly at 60s boundary (test with time mock)
+
+### Integration Handoff
+- [ ] **AC-2.22**: Phase 3 (Agent Framework) receives `ToolRegistry` and `ToolExecutor` as injectable dependencies with documented interfaces
+- [ ] **AC-2.23**: All tools are discoverable by tag — Phase 6 (Skills Library) can query `list_tools(tags=["code"])` to build code-review skill
+
+---
+
 *End of Phase 2 PRD. Next: Phase 3 — Agent Framework.*

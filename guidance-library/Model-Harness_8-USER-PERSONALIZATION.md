@@ -963,6 +963,51 @@ class PrivacyManager:
 3. **Pluggable providers**: Every adapter, embedder, and store can be swapped
 4. **Observability-first**: Every decision is logged, every cost is tracked
 5. **Privacy by design**: User data is isolated, portable, and deletable
+## 9. Acceptance Criteria
+
+### User Profile CRUD
+- [ ] **AC-8.1**: `UserProfileManager.create_profile(user_id)` → profile persisted to `storage_path/{user_id}.json`; `get_profile(user_id)` returns identical data
+- [ ] **AC-8.2**: `update_preferences(user_id, {"verbosity": "detailed", "language": "fr"})` → only specified fields updated; other preferences unchanged
+- [ ] **AC-8.3**: `delete_user(user_id)` → profile file deleted, all memory items for that user removed (Phase 4 `clear(user_id=user_id)`), analytics data purged
+- [ ] **AC-8.4**: `export_user_data(user_id)` → valid JSON with all profile data + interaction history; re-importable to same or different instance
+- [ ] **AC-8.5**: Two users with different `user_id` → completely isolated profiles; no cross-user data leakage in any API call
+
+### Preference Learning
+- [ ] **AC-8.6**: User rates 5 "concise" responses positively and 3 "detailed" responses negatively → after 8 interactions, `preferred_styles` includes `concise` with weight > 0.5 and `detailed` with weight ≤ 0.3
+- [ ] **AC-8.7**: User corrects "Use async/await" → "Use synchronous" 3 times → `PreferenceLearner` detects correction pattern; future code replies favor synchronous
+- [ ] **AC-8.8**: `generate_system_prompt(user_id)` produces a prompt blending all learned preferences: verbosity, language, style, technical level, code conventions
+- [ ] **AC-8.9**: Cold start (0 interactions) → `generate_system_prompt(user_id)` returns generic defaults; no errors, no empty prompt
+- [ ] **AC-8.10**: `reset_preferences(user_id)` clears all learned preferences to defaults; profile structure preserved
+
+### Personal Skills
+- [ ] **AC-8.11**: User creates `personal_skill(name="my-deploy-script", prompt_template="...")` → skill saved with `owner=user_id`; only visible to that user
+- [ ] **AC-8.12**: User forks built-in skill `code_review` → personal copy created with `forked_from="code_review@1.0.0"`; user edits independent of original
+- [ ] **AC-8.13**: `PersonalSkillManager.list(user_id)` returns user's personal skills + built-in skills; personal skills prioritized in search
+- [ ] **AC-8.14**: Personal skill marked `is_public=True` → appears in global catalog; other users can fork it
+
+### Analytics
+- [ ] **AC-8.15**: `get_user_stats(user_id)` returns: total interactions, tokens used, favorite model, most used skill, average rating, active days
+- [ ] **AC-8.16**: `get_global_stats()` returns aggregate data (total users, total tokens, top models) — no individual user data exposed
+- [ ] **AC-8.17**: Interaction record with `rating=4` → `UsageAnalytics` updates rolling average for that model and that skill
+
+### Privacy & Compliance
+- [ ] **AC-8.18**: `PrivacyManager.delete_user(user_id)` → all traces removed within 30s; confirmation returned; subsequent requests for `user_id` return 404
+- [ ] **AC-8.19**: `GET /api/user/{id}/export` → returns all user data in machine-readable JSON; includes metadata (exported_at timestamp)
+- [ ] **AC-8.20**: Interaction history older than 90 days → auto-purged by retention job; data no longer accessible
+- [ ] **AC-8.21**: `opt_in_collaborative = False` (default) → user data never included in collaborative filtering; preference learning uses only explicit feedback
+
+### Feedback Loop
+- [ ] **AC-8.22**: "Did this help?" rating submitted → `record_interaction()` called; preference weights updated within same request-response cycle
+- [ ] **AC-8.23**: `suggest_preferences(user_id)` returns 2-5 actionable suggestions ("You seem to prefer concise answers. Would you like to make this default?") based on observed behavior patterns
+- [ ] **AC-8.24**: A/B test: `PersonalizedAgent` vs generic agent → user satisfaction scores trackable per variant; analytics dashboard shows comparison
+
+### Integration Handoff
+- [ ] **AC-8.25**: Phase 3 Agent with `preferences=user_profile.preferences` → system prompt auto-includes user's style and technical level
+- [ ] **AC-8.26**: Phase 6 Skill search prioritizes user's `favorite_skills` → favorites appear first in results
+- [ ] **AC-8.27**: Phase 7 DomainAdapter reads `user_profile.preferred_domains` → boosts those domain prompts when confidence is borderline
+
+---
+
 6. **Fail gracefully**: Every component has a fallback chain
 7. **Configuration over code**: Behavior is controlled by YAML, not Python changes
 

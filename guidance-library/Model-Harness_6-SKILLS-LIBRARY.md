@@ -771,6 +771,52 @@ class SkillAwareAgent(ReflectiveAgent):
 | Skill performance varies by model | High | Medium | model_preference hint; automatic testing on multiple models |
 | Skill catalog becomes unmaintainable | Medium | Medium | Automated skill testing; deprecation policy; archive unused skills |
 
+## 8. Acceptance Criteria
+
+### Skill Definition & Registration
+- [ ] **AC-6.1**: `SkillRegistry.register(skill_def)` persists to filesystem; `SkillRegistry.get(skill_id)` returns identical definition after process restart
+- [ ] **AC-6.2**: Two skills with same id but different versions ("1.0.0", "1.1.0") → both stored; `get(id)` without version returns latest
+- [ ] **AC-6.3**: `SkillRegistry.search(query="code", tags=["review"])` returns skills matching BOTH criteria, sorted by relevance score
+- [ ] **AC-6.4**: `SkillRegistry.deregister(skill_id, version="1.0.0")` removes only that version; other versions remain
+
+### Skill Types
+- [ ] **AC-6.5**: TOOL skill wraps Phase 2 tool `code_executor` → `skill.execute()` calls tool correctly with rendered parameters
+- [ ] **AC-6.6**: AGENT skill with `system_prompt_template` and `required_tools` → creates Phase 3 agent with injected prompt and tool set
+- [ ] **AC-6.7**: COMPOSITE skill chains `summarize` → `translate` → result of summarize becomes input to translate; both skills execute in order
+- [ ] **AC-6.8**: COMPOSITE skill with `composition_logic="parallel"` executes sub-skills concurrently; total time ≈ max(sub_skill_times)
+- [ ] **AC-6.9**: MEMORY skill queries Phase 4 `MemoryManager` with rendered `memory_query_template`; returns relevant LTM items as context
+
+### Skill Composition & Depth
+- [ ] **AC-6.10**: Skill A → Skill B → Skill C (depth 3) executes correctly; all intermediate results passed through
+- [ ] **AC-6.11**: Composition depth = 6 → rejected with error "Max composition depth exceeded (max=5)"
+- [ ] **AC-6.12**: Circular dependency: Skill X depends on Skill Y which depends on Skill X → `DependencyResolver` detects cycle, rejects with clear error
+
+### Versioning
+- [ ] **AC-6.13**: Skill v1.0.0 → register v1.1.0 with modified prompt template → existing agents using v1.0.0 continue using v1.0.0 (no breaking change)
+- [ ] **AC-6.14**: Skill v1.1.0 marked `deprecated=True` → `get(skill_id)` returns latest non-deprecated version; deprecated version only returned when version explicitly requested
+- [ ] **AC-6.15**: `SkillRegistry.rollback(skill_id)` reverts to previous version; any agent loading `skill_id` after rollback uses reverted version
+
+### Security & Isolation
+- [ ] **AC-6.16**: Skill with `tool_name="exec_python"` and untrusted `tool_args_template` → sandbox enforces no network, no file writes outside workspace
+- [ ] **AC-6.17**: Skill prompt template with `{{ user_input }}` containing `{{ 7*7 }}` → rendered literally (escaping active), not evaluated as Jinja2 expression
+- [ ] **AC-6.18**: Code-signed skill (SHA256 hash in registry) → tampered file detected at load time; load rejected with verification failure
+
+### Skill Execution
+- [ ] **AC-6.19**: `skill.execute(params)` with valid params → returns `SkillResult(success=True, output=...)`; `output` matches expected schema
+- [ ] **AC-6.20**: `skill.execute(params)` with missing required param → returns `SkillResult(success=False, error="Missing required parameter: {name}")`
+- [ ] **AC-6.21**: Skill execution exceeds `timeout_sec=5` → cancelled; `SkillResult(success=False, error="Timeout after 5s")`
+
+### Skill Catalog & Discovery
+- [ ] **AC-6.22**: `SkillRegistry.list(skill_type="tool")` returns all TOOL skills; `skill_type="agent"` returns all AGENT skills
+- [ ] **AC-6.23**: Built-in catalog includes at minimum: `code_review`, `summarizer`, `translator`, `data_analysis`, `debugger`, `file_organizer`
+- [ ] **AC-6.24**: Custom skill registered → immediately searchable and usable; no restart required
+
+### Integration Handoff
+- [ ] **AC-6.25**: Agent (Phase 3) loads skill via `SkillRegistry.get("code_review")` → skill's prompt template injected into agent's system prompt; skill's tools added to agent's tool set
+- [ ] **AC-6.26**: Workflow (Phase 5) step references skill by id → workflow engine resolves via `SkillRegistry`, executes with context variables
+
+---
+
 ---
 
 *End of Phase 6 PRD. Next: Phase 7 — Domain Adaptation.*

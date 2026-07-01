@@ -1,38 +1,42 @@
-"""Fix kimi-k2.6 → kimi-k2.7-code in all harness files."""
+"""Single-pass fix: replace kimi-k2.6 → kimi-k2.7-code in ALL harness files.
+
+This script reads each file, applies replacements, and writes back only if changed.
+Designed to be idempotent — safe to re-run.
+"""
 import pathlib
 
-root = pathlib.Path("guidance-library")
+ROOT = pathlib.Path("guidance-library")
 
+# Ordered replacements: (old_text, new_text) — applied sequentially per file
 REPLACEMENTS = [
-    # (old, new) pairs
     ('default_model: "kimi-k2.6"', 'default_model: "kimi-k2.7-code"'),
     ('id: "kimi-k2.6"', 'id: "kimi-k2.7-code"'),
     ('label: "Kimi k2.6"', 'label: "Kimi k2.7 Code"'),
     ('route_to: ["kimi-k2.6"]', 'route_to: ["kimi-k2.7-code"]'),
     ('"kimi-k2.6": 5.00', '"kimi-k2.7-code": 5.00'),
-    ('| Kimi k2.6 | $0.001', '| Kimi k2.7 Code | $0.001'),
-    ('| Kimi k2.6 | High temperature', '| Kimi k2.7 Code | High temperature'),
-    ('| Kimi k2.6 | Creative, engaging', '| Kimi k2.7 Code | Creative, engaging'),
+    ("| Kimi k2.6 | $0.001", "| Kimi k2.7 Code | $0.001"),
+    ("| Kimi k2.6 | High temperature", "| Kimi k2.7 Code | High temperature"),
+    ("| Kimi k2.6 | Creative, engaging", "| Kimi k2.7 Code | Creative, engaging"),
 ]
 
-for md_file in sorted(root.glob("Model-Harness_*.md")):
-    text = md_file.read_text(encoding="utf-8")
-    original = text
+for md_file in sorted(ROOT.glob("Model-Harness_*.md")):
+    original = md_file.read_text(encoding="utf-8")
+    text = original
+    
     for old, new in REPLACEMENTS:
+        # Only replace if the OLD exists AND the NEW does NOT already exist
+        # This prevents duplication from idempotent re-runs
         if old in text and new not in text:
             text = text.replace(old, new)
     
-    # Also clean up any remaining bare "kimi-k2.6" that wasn't caught
-    # (only if kimi-k2.7-code already appears — meaning it's a model ID context)
-    if "kimi-k2.7-code" in text and "kimi-k2.6" in text:
-        text = text.replace("kimi-k2.6", "kimi-k2.7-code")
-    
-    # And any "Kimi k2.6" label that remains alongside "Kimi k2.7 Code"
-    if "Kimi k2.7 Code" in text and "Kimi k2.6" in text:
-        text = text.replace("Kimi k2.6", "Kimi k2.7 Code")
-    
     if text != original:
         md_file.write_text(text, encoding="utf-8")
-        print(f"Fixed: {md_file.name}")
+        # Report what changed
+        changes = []
+        if "kimi-k2.7-code" in text:
+            changes.append("model_id→kimi-k2.7-code")
+        if "Kimi k2.7 Code" in text:
+            changes.append("label→Kimi k2.7 Code")
+        print(f"FIXED: {md_file.name} ({', '.join(changes)})")
     else:
-        print(f"Clean: {md_file.name}")
+        print(f"  OK: {md_file.name} (no changes needed)")

@@ -820,4 +820,43 @@ async def agent_run():
 
 ---
 
+## 8. Acceptance Criteria
+
+### ReAct Loop Correctness
+- [ ] **AC-3.1**: Agent given goal "Find the weather in Paris" with a `get_weather` tool: executes THINK → ACT (call get_weather) → OBSERVE (result) → COMPLETED, total steps ≤ 3
+- [ ] **AC-3.2**: Agent given goal without available tools: responds with FINAL_ANSWER explaining it cannot complete the task, does not hallucinate tool calls
+- [ ] **AC-3.3**: Agent goal "Calculate (10 + 5) * 3" with a `calculator` tool: calls calculator with correct expression, returns correct result of 45
+- [ ] **AC-3.4**: Agent hits `max_steps=3` without completing goal → returns `AgentStatus.FAILED` with reason "Max steps exceeded" and partial results in state.steps
+
+### Planning Engine
+- [ ] **AC-3.5**: Planner+ReAct agent given "Write and test a function that returns Fibonacci numbers": first step generates plan with ≥ 3 sub-tasks (write, test, verify), all plan steps executed
+- [ ] **AC-3.6**: Plan step fails → agent replans remaining steps (original plan preserved in state.plan for audit)
+- [ ] **AC-3.7**: Plan accuracy ≥ 85%: actual execution trace steps match planned steps (measured across 20 benchmark tasks)
+
+### State Persistence
+- [ ] **AC-3.8**: `AgentState` serializes to JSON and back without data loss (all fields including datetime, steps, context, memory)
+- [ ] **AC-3.9**: Agent paused mid-execution → state saved → loaded in new process → agent resumes from last completed step
+- [ ] **AC-3.10**: Corrupted state file → agent detects, logs error, starts fresh rather than crashing
+
+### Self-Correction (Reflective Agent)
+- [ ] **AC-3.11**: Tool returns error → Reflective agent retries with different arguments (not identical call), success rate ≥ 70% across 20 induced-error scenarios
+- [ ] **AC-3.12**: Loop detection: same action+input repeats 3 times → agent recognizes loop, logs warning, tries alternative approach
+- [ ] **AC-3.13**: Agent generates invalid JSON for tool call → self-corrects by re-parsing or regenerating without external intervention
+
+### Agent Lifecycle
+- [ ] **AC-3.14**: `BaseAgent.run(goal)` yields `AsyncIterator[AgentStep]` — consumer receives each step as it completes (streaming)
+- [ ] **AC-3.15**: Agent status transitions follow valid state machine: IDLE → THINKING → ACTING → OBSERVING → (THINKING | COMPLETED | FAILED)
+- [ ] **AC-3.16**: `AgentRegistry.get("reflective")` returns ReflectiveAgent factory; `AgentRegistry.list_types()` returns all registered agent types
+
+### Safety & Budget
+- [ ] **AC-3.17**: Agent with `max_token_budget=5000` stops after cumulative token usage exceeds budget (measured via API response usage fields), returns status with budget_exceeded=True
+- [ ] **AC-3.18**: `requires_confirmation` tool call within agent → agent pauses, emits `AgentStatus.PAUSED`, resumes only after external signal
+- [ ] **AC-3.19**: Cost per agent run is tracked and logged: `agent_run_cost = sum(step.token_usage.total_tokens * model_cost_per_token)`
+
+### Integration Handoff
+- [ ] **AC-3.20**: Agent uses Phase 2 `ToolRegistry` and `ToolExecutor` via constructor injection — no hard dependency, mockable for unit tests
+- [ ] **AC-3.21**: Agent writes to Phase 4 `MemoryManager` interface (memory.write()) when memory_manager is injected; gracefully degrades when None
+
+---
+
 *End of Phase 3 PRD. Next: Phase 4 — Memory Systems (STM/MTM/LTM).*
