@@ -1,10 +1,9 @@
 # Model Harness — Phase 0: Foundation & Architecture Vision
 
-> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`
-> **Status**: PRD — Conceptual / Blueprint
-> **Dependencies**: Existing `Model-API.md` (V1.09)
+> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+> **Status**: PRD — Conceptual / Blueprint  
+> **Dependencies**: Existing `Model-API.md` (V1.09)  
 > **Estimated Effort**: 1 sprint (purely documentation & design)
-> **Phase Dependencies**: Phase 0 is root; all others depend on 0 or a descendant.
 
 ---
 
@@ -48,19 +47,19 @@ A **Model Harness** is needed: a middleware layer that wraps raw model APIs with
 ┌──────────────────────────▼─────────────────────────────────┐
 │              Model Harness Core (this PRD series)         │
 │                                                           │
-│  ┌────────────┐  ┌──────────┐  ┌──────────────────────┐   │
-│  │ Model      │  │ Skill    │  │ Memory Manager      │   │
-│  │ Router     │  │ Registry │  │ STM │ MTM │ LTM     │   │
-│  └────────────┘  └──────────┘  └──────────────────────┘   │
+│  ┌────────────┐  ┌──────────┐  ┌────────────────────────┐ │
+│  │ Model      │  │ Skill    │  │ Memory Manager         │ │
+│  │ Router     │  │ Registry │  │ STM │ MTM │ LTM        │ │
+│  └────────────┘  └──────────┘  └────────────────────────┘ │
 │                                                           │
-│  ┌────────────┐  ┌──────────┐  ┌──────────────────────┐   │
-│  │ Agent      │  │ Workflow │  │ Scheduler           │   │
-│  │ Orchestrat.│  │ Engine   │  │ (cron / event)      │   │
-│  └────────────┘  └──────────┘  └──────────────────────┘   │
+│  ┌────────────┐  ┌──────────┐  ┌────────────────────────┐ │
+│  │ Agent      │  │ Workflow │  │ Scheduler              │ │
+│  │ Orchestrat.│  │ Engine   │  │ (cron / event)         │ │
+│  └────────────┘  └──────────┘  └────────────────────────┘ │
 │                                                           │
-│  ┌────────────────┐  ┌────────────────────────────────┐      │
-│  │ Domain Kits    │  │ User Profile Engine        │      │
-│  └────────────────┘  └────────────────────────────────┘      │
+│  ┌────────────────┐  ┌──────────────────────────────────┐  │
+│  │ Domain Kits    │  │ User Profile Engine              │  │
+│  └────────────────┘  └──────────────────────────────────┘  │
 └──────────────────────────┬─────────────────────────────────┘
                            │
 ┌──────────────────────────▼─────────────────────────────────┐
@@ -195,10 +194,6 @@ A **Model Harness** is needed: a middleware layer that wraps raw model APIs with
 
 ## 10. Acceptance Criteria
 
-### Governance (Pre-Implementation)
-- [ ] All stakeholders have reviewed and signed off on this architecture document
-- [ ] Phase boundaries are clear and non-overlapping
-
 ### Architectural Completeness
 - [ ] **AC-0.1**: All 8 core abstractions (ModelRouter, SkillRegistry, MemoryManager, Agent, WorkflowEngine, Scheduler, DomainKit, UserProfile) have documented interface contracts with method signatures
 - [ ] **AC-0.2**: Phase dependency graph is acyclic — no phase depends on a later phase
@@ -211,11 +206,11 @@ A **Model Harness** is needed: a middleware layer that wraps raw model APIs with
 - [ ] **AC-0.7**: All technology choices have documented fallback/migration paths (e.g., ChromaDB → Pinecone, Flask → Quart)
 
 ### Data Model & Contracts
-- [ ] **AC-0.8**: `ModelConfig` Pydantic model validates all providers from `Model-API.md` V1.09 (kimi, glm, minimax, qwen, deepseek), including target model IDs: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`
+- [ ] **AC-0.8**: `ModelConfig` Pydantic model validates all providers from `Model-API.md` V1.09 (kimi, glm, minimax, qwen, deepseek)
 - [ ] **AC-0.9**: `QueryRequest` and `QueryResponse` Pydantic models pass JSON Schema generation and are OpenAPI-documented
 - [ ] **AC-0.10**: Error response format is standardized across all future phases: `{"error": {"code": "...", "message": "...", "phase": "..."}}`
 
-### Governance & ADRs
+### Governance
 - [ ] **AC-0.11**: All stakeholders have reviewed and signed off (name, date, approval recorded)
 - [ ] **AC-0.12**: Architecture decision records (ADRs) exist for all 4 key design decisions (OpenAI-compatible protocol, flat skill registry, model-provided embeddings, DAG workflow)
 - [ ] **AC-0.13**: Risk register is reviewed and each risk has an owner assigned

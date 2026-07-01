@@ -162,15 +162,22 @@
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\\guidance-library\\Model-Harness_0-FOUNDATION.md": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\\guidance-library\\Model-Harness_0-FOUNDATION.md",
-    "content_hash": "3ca73a56909b82ce4e2cb838a61a67d028998e6175bf715ffb4dcfa4a5908585",
-    "last_modified": "2026-07-01T14:32:47.433344",
-    "write_count": 1,
-    "previous_hash": null
+    "content_hash": "c7decf30f96ea319ac9b4c6fa6c088f78e16ee4cb871b433d54c2b28858fc82c",
+    "last_modified": "2026-07-01T14:35:09.712319",
+    "write_count": 2,
+    "previous_hash": "3ca73a56909b82ce4e2cb838a61a67d028998e6175bf715ffb4dcfa4a5908585"
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\\guidance-library\\Model-Harness_1-PROVIDER-MESH.md": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\\guidance-library\\Model-Harness_1-PROVIDER-MESH.md",
     "content_hash": "4248f82b1415dd2468c84ad0f4fd512ee5c1bfaeb9da7d8013101de2af60a7b5",
     "last_modified": "2026-07-01T14:34:27.182983",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\\kucatoo-findings-2.md": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\\kucatoo-findings-2.md",
+    "content_hash": "587b293df929b227270b154ef782c086670751e9aed041bf138e52dcb98b9ba2",
+    "last_modified": "2026-07-01T14:50:45.534847",
     "write_count": 1,
     "previous_hash": null
   }

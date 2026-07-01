@@ -1,9 +1,8 @@
-# Model Harness — Phase 5: Workflow Engine & Scheduler
-
 > **PRD Series**: Model-Harness  
 > **Phase**: 5 — Workflow Engine & Scheduler  
-> **Target Models**: GLM 5.2 (workflow DAG design), DeepSeek V4 Pro (execution engine), Kimi 2.7 Code (integration)  
+> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
 > **Status**: Draft v1.0  
+        self._pending_approvals: dict = {}  # Instance-level, NOT class-level
 > **Estimated Effort**: 3–4 sprints (6–8 weeks)  
 > **Depends on**: Phase 3 (Agent Framework), Phase 4 (Memory Systems)
 
@@ -431,13 +430,9 @@ class WorkflowExecutor:
 
     def _build_dag(self, workflow: WorkflowDefinition) -> dict[str, list[str]]:
         """Build adjacency list from workflow dependencies."""
-        dag = {}
         for step in workflow.steps:
             dag[step.id] = step.depends_on
-        return dag
-
-    def _topological_sort(self, dag: dict[str, list[str]]) -> list[list[str]]:
-        """Topological sort with levels for parallel execution."""
+        in_degree = {node: len(dag[node]) for node in dag}
         # Kahn's algorithm with levels
         in_degree = {node: 0 for node in dag}
         for node in dag:
@@ -483,9 +478,7 @@ class WorkflowExecutor:
             if pending:
                 pending["status"] = "approved" if approved else "rejected"
                 pending["approved_by"] = user
-                pending["approved_at"] = datetime.now().isoformat()
     _pending_approvals: dict = {}
-```
 
 ### 3.3 Workflow YAML DSL
 
