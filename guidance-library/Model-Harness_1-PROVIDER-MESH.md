@@ -1,23 +1,28 @@
 # Model Harness — Phase 1: Provider Mesh & Routing
 
-> **PRD Series**: Model-Harness  
-> **Phase**: 1 — Provider Mesh & Routing  
-> **Target Models**: GLM 5.2 (routing logic analysis), DeepSeek V4 Pro (routing engine), Kimi 2.7 Code (integration)  
+| Model | Input $/1K | Output $/1K | 500-token query | 2000-token query |
+|-------|-----------|------------|----------------|----------------|
+| kimi-k2.7-code | $0.001 | $0.002 | $0.00075 | $0.003 |
+| kimi-k2.7-highspeed | $0.0005 | $0.001 | $0.000375 | $0.0015 |
+| glm-5.2-code | $0.003 | $0.008 | $0.00275 | $0.011 |
 > **Status**: Draft v1.0  
 > **Estimated Effort**: 2–3 sprints (4–6 weeks)  
 > **Depends on**: Phase 0 (Foundation & Architecture)
-
+| deepseek-v4-pro | $0.004 | $0.012 | $0.004 | $0.016 |
+| deepseek-v4-flash | $0.002 | $0.006 | $0.002 | $0.008 |
 ---
 
 ## 1. Executive Summary
-
+      type: "capability_match"
 ### 1.1 Problem Statement
-
-Phase 0 provides a single-model-per-request interface. In production, we need:
 
 - **Intelligent routing**: Choose the best model for each query based on cost, capability, and latency
 - **Fallback chains**: If a provider is down, automatically route to a backup
 - **Cost management**: Route simple queries to cheaper models, complex ones to powerful models
+        - match: { complexity: "simple" }
+          route_to: ["kimi-k2.7-highspeed"]  # Fast & cheap for simple queries
+        - match: { complexity: "simple", requires_tools: false }
+          route_to: ["deepseek-v4-flash"]  # Low-cost for simple non-tool queries
 - **Load balancing**: Distribute requests across providers to respect rate limits
 - **A/B testing**: Compare model outputs for the same input
 
@@ -36,8 +41,8 @@ A **Provider Mesh** — an intelligent routing layer that sits between the harne
 
 ---
 
-## 2. Architecture
-
+      "kimi-k2.7-code": 5.00     # $5/day
+      "kimi-k2.7-highspeed": 3.00 # $3/day
 ```
 ┌───────────────────────────────────────────────┐
 │               ModelHarness (Phase 0)            │
