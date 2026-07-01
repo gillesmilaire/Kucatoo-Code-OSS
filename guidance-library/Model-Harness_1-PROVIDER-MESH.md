@@ -1,28 +1,21 @@
 # Model Harness — Phase 1: Provider Mesh & Routing
 
-| Model | Input $/1K | Output $/1K | 500-token query | 2000-token query |
-|-------|-----------|------------|----------------|----------------|
-| kimi-k2.7-code | $0.001 | $0.002 | $0.00075 | $0.003 |
-| kimi-k2.7-highspeed | $0.0005 | $0.001 | $0.000375 | $0.0015 |
-| glm-5.2-code | $0.003 | $0.008 | $0.00275 | $0.011 |
+> **PRD Series**: Model-Harness  
+> **Phase**: 1 — Provider Mesh & Routing  
+> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
 > **Status**: Draft v1.0  
 > **Estimated Effort**: 2–3 sprints (4–6 weeks)  
 > **Depends on**: Phase 0 (Foundation & Architecture)
-| deepseek-v4-pro | $0.004 | $0.012 | $0.004 | $0.016 |
-| deepseek-v4-flash | $0.002 | $0.006 | $0.002 | $0.008 |
+
 ---
 
 ## 1. Executive Summary
-      type: "capability_match"
+
 ### 1.1 Problem Statement
 
 - **Intelligent routing**: Choose the best model for each query based on cost, capability, and latency
 - **Fallback chains**: If a provider is down, automatically route to a backup
 - **Cost management**: Route simple queries to cheaper models, complex ones to powerful models
-        - match: { complexity: "simple" }
-          route_to: ["kimi-k2.7-highspeed"]  # Fast & cheap for simple queries
-        - match: { complexity: "simple", requires_tools: false }
-          route_to: ["deepseek-v4-flash"]  # Low-cost for simple non-tool queries
 - **Load balancing**: Distribute requests across providers to respect rate limits
 - **A/B testing**: Compare model outputs for the same input
 
@@ -41,28 +34,28 @@ A **Provider Mesh** — an intelligent routing layer that sits between the harne
 
 ---
 
-      "kimi-k2.7-code": 5.00     # $5/day
-      "kimi-k2.7-highspeed": 3.00 # $3/day
+## 2. Architecture
+
 ```
-┌───────────────────────────────────────────────┐
+┌────────────────────────────────────────────────────────────┐
 │               ModelHarness (Phase 0)            │
 │  query() → calls →                             │
-├───────────────────────────────────────────────┤
+├────────────────────────────────────────────────────────────┤
 │           Phase 1: Provider Mesh               │
-│  ┌─────────────────────────────────────────┐  │
+│  ┌──────────────────────────────────────────┐  │
 │  │         Router Engine                    │  │
-│  │  ┌─────────┐ ┌──────────┐ ┌──────────┐ │  │
-│  │  │ Strategy │ │ Fallback │ │ Cost     │ │  │
-│  │  │ Picker   │ │ Chain    │ │ Tracker  │ │  │
-│  │  └─────────┘ └──────────┘ └──────────┘ │  │
-│  └─────────────────────────────────────────┘  │
-│  ┌─────────┐ ┌─────────┐ ┌─────────┐        │  │
+│  │  ┌──────────┐ ┌──────────┐ ┌─────────┐ │  │
+│  │  │ Strategy │ │ Fallback │ │ Cost    │ │  │
+│  │  │ Picker   │ │ Chain    │ │ Tracker │ │  │
+│  │  └──────────┘ └──────────┘ └─────────┘ │  │
+│  └──────────────────────────────────────────┘  │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐        │  │
 │  │ Adapter  │ │ Adapter  │ │ Adapter  │  ...   │  │
-│  │ (Kimi)   │ │ (GLM)   │ │ (DS)    │        │  │
-│  └─────────┘ └─────────┘ └─────────┘        │  │
-├───────────────────────────────────────────────┤
+│  │ (Kimi)   │ │ (GLM)    │ │ (DS)     │        │  │
+│  └──────────┘ └──────────┘ └──────────┘        │  │
+├────────────────────────────────────────────────────────────┤
 │            Provider APIs (external)            │
-└───────────────────────────────────────────────┘
+└────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -367,9 +360,11 @@ class CostTracker:
     def record_usage(
         self, model_id: str, prompt_tokens: int, completion_tokens: int
     ) -> float:
-        config = MODELS_CONFIG.get(model_id, {})
-        input_cost = (prompt_tokens / 1000) * config.get("cost_per_1k_input", 0)
-        output_cost = (completion_tokens / 1000) * config.get("cost_per_1k_output", 0)
+        config = self.harness.registry.get(model_id)
+        if not config:
+            return 0.0
+        input_cost = (prompt_tokens / 1000) * config.cost_per_1k_input
+        output_cost = (completion_tokens / 1000) * config.cost_per_1k_output
         total_cost = input_cost + output_cost
 
         self._records.append(UsageRecord(
@@ -497,27 +492,29 @@ class HealthChecker:
 ```yaml
 # mesh-config.yaml
 mesh:
-  default_strategy: "least_cost"
-  
+  default_strategy: "capability_match"
+
   strategies:
     # Production traffic routing
     production:
-      type: "least_cost"
+      type: "capability_match"
       rules:
-          route_to: ["kimi-k2.7-code"]  # Fast & cheap
-          route_to: ["kimi-k2.7-code"]  # Fast & cheap
+        - match: { complexity: "simple" }
+          route_to: ["kimi-k2.7-highspeed"]  # Fast & cheap for simple queries
+        - match: { complexity: "simple", requires_tools: false }
+          route_to: ["deepseek-v4-flash"]  # Low-cost for simple non-tool queries
         - match: { complexity: "medium", requires_tools: true }
-          route_to: ["deepseek-v4-pro", "GLM-5.2"]  # Tool-capable
+          route_to: ["deepseek-v4-pro", "glm-5.2-code"]  # Tool-capable
         - match: { complexity: "complex" }
-          route_to: ["GLM-5.2", "deepseek-v4-pro"]  # Most capable
-    
+          route_to: ["glm-5.2-code", "deepseek-v4-pro"]  # Most capable
+
     # A/B testing config
     ab_test_coding:
       type: "a_b_test"
       splits:
         - model: "deepseek-v4-pro"
           weight: 0.5
-        - model: "GLM-5.2"
+        - model: "kimi-k2.7-code"
           weight: 0.5
       evaluation_metric: "code_correctness"
 
@@ -525,7 +522,7 @@ mesh:
     max_retries: 3
     retry_delay_ms: 500
     exponential_backoff: true
-    
+
   circuit_breaker:
     failure_threshold: 5
     recovery_timeout_sec: 30
@@ -533,10 +530,12 @@ mesh:
 
   budgets:
     daily_limits:
-      "deepseek-v4-pro": 10.00   # $10/day
-      "kimi-k2.7-code": 5.00          # $5/day
-      "kimi-k2.7-code": 5.00          # $5/day
-    monthly_hard_cap: 500.00     # $500/month aggregate
+      "deepseek-v4-pro": 10.00     # $10/day
+      "kimi-k2.7-code": 5.00       # $5/day
+      "kimi-k2.7-highspeed": 3.00  # $3/day
+      "glm-5.2-code": 8.00         # $8/day
+      "deepseek-v4-flash": 2.00    # $2/day
+    monthly_hard_cap: 500.00       # $500/month aggregate
 ```
 
 ---
@@ -581,12 +580,12 @@ mesh:
 ### 6.1 Estimated Per-Query Costs
 
 | Model | Input $/1K | Output $/1K | 500-token query | 2000-token query |
-| Kimi k2.7 Code | $0.001 | $0.002 | $0.00075 | $0.003 |
-| Kimi k2.7 Code | $0.001 | $0.002 | $0.00075 | $0.003 |
-| GLM 5.2 | $0.003 | $0.008 | $0.00275 | $0.011 |
-| MiniMax M3 | $0.002 | $0.005 | $0.00175 | $0.007 |
-| Qwen 3.7 Max | $0.002 | $0.006 | $0.002 | $0.008 |
-| DeepSeek V4 Pro | $0.004 | $0.012 | $0.004 | $0.016 |
+|-------|-----------|------------|----------------|----------------|
+| `kimi-k2.7-code` | $0.001 | $0.002 | $0.00075 | $0.003 |
+| `kimi-k2.7-highspeed` | $0.0005 | $0.001 | $0.000375 | $0.0015 |
+| `glm-5.2-code` | $0.003 | $0.008 | $0.00275 | $0.011 |
+| `deepseek-v4-pro` | $0.004 | $0.012 | $0.004 | $0.016 |
+| `deepseek-v4-flash` | $0.002 | $0.006 | $0.002 | $0.008 |
 
 ### 6.2 Savings Projection
 
@@ -642,7 +641,7 @@ The mesh will record which models are used for tool-calling queries, feeding int
 
 ---
 
-## 11. Acceptance Criteria
+## 9. Acceptance Criteria
 
 ### Routing Strategy Correctness
 - [ ] **AC-1.1**: `FIRST_AVAILABLE` strategy: given providers [A(healthy), B(healthy)], query routes to A; given [A(down), B(healthy)], query routes to B within 500ms of detecting A's failure
@@ -657,7 +656,7 @@ The mesh will record which models are used for tool-calling queries, feeding int
 - [ ] **AC-1.8**: Provider returns HTTP 503 → fallback chain activates, next provider selected within configurable timeout (default 5s)
 - [ ] **AC-1.9**: All 3 providers in chain fail → error returned with code `ALL_PROVIDERS_EXHAUSTED` and per-provider failure reasons
 - [ ] **AC-1.10**: Retry with exponential backoff: provider timeout → retry at 1s, 2s, 4s, then fallback (configurable max_retries=3)
-- [ ] **AC-1.11**: Circuit breaker: after 5 consecutive failures to provider A, it is marked unhealthy for 30s;在此期间 requests skip to next healthy provider
+- [ ] **AC-1.11**: Circuit breaker: after 5 consecutive failures to provider A, it is marked unhealthy for 30s; during this period requests skip to next healthy provider
 
 ### Cost Tracking
 - [ ] **AC-1.12**: CostTracker records input/output tokens per query with ±5% accuracy vs. actual API billing
@@ -670,7 +669,7 @@ The mesh will record which models are used for tool-calling queries, feeding int
 - [ ] **AC-1.17**: Estimated token count is within ±30% of actual token usage (measured against tiktoken ground truth)
 
 ### Backward Compatibility
-- [ ] **AC-1.18**: Phase 0 `harness.query(prompt, model_id="glm-5.2")` still works without mesh_options — direct routing preserved
+- [ ] **AC-1.18**: Phase 0 `harness.query(prompt, model_id="glm-5.2-code")` still works without mesh_options — direct routing preserved
 - [ ] **AC-1.19**: Existing `Model-API.md` V1.09 provider configurations load correctly into `ModelConfig` objects
 
 ### Performance
