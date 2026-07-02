@@ -1,58 +1,74 @@
 """
-Model Harness — Unified AI Orchestration Layer
-===============================================
+Model Harness - Unified AI Orchestration Layer
 
-A middleware layer that sits between your application and AI model providers,
-providing orchestration, memory, tools, workflows, scheduling, personalization,
-and observability.
+Public API exports for plug-and-play model middleware.
 
-Architecture: Monolithic Core (H0-H5, H8) + MCP Satellites (H6, H7)
-
-Quick Start:
-    from model_harness import ModelHarness
-
-    harness = ModelHarness()
-    print(harness.status())
+Usage:
+    from model_harness import ModelHarness, HarnessConfig
+    h = ModelHarness()
+    print(h.status())
 """
 
-from __future__ import annotations
-
-__version__ = "1.0.0"
-__all__ = [
-    "ModelHarness",
-    "HarnessConfig",
-    "ModelConfig",
-    "QueryRequest",
-    "QueryResponse",
-    "HarnessError",
-    "ProviderConfig",
-    "ModelCapabilities",
-    "Message",
-    "MessageRole",
-]
-
-# ─── Re-exports ──────────────────────────────────────────────
-from model_harness.core.harness import ModelHarness
 from model_harness.core.config import (
     HarnessConfig,
     ModelConfig,
     ProviderConfig,
     ModelCapabilities,
-    # Provider presets
-    DEFAULT_PROVIDER,
-    KIMI_K27_CODE,
-    KIMI_K27_HIGHSPEED,
-    DEEPSEEK_V4_PRO,
-    DEEPSEEK_V4_FLASH,
-    GLM_52_CODE,
-    MINIMAX_M3,
-    QWEN_37_MAX,
     DEFAULT_PROVIDERS,
+    DEFAULT_PROVIDER,
 )
+from model_harness.core.harness import ModelHarness
 from model_harness.core.interfaces import (
-    QueryRequest,
-    QueryResponse,
+    # DTOs
     Message,
     MessageRole,
+    QueryRequest,
+    QueryResponse,
     HarnessError,
+    MCPConnection,
+    MCPTransport,
+    WorkflowDefinition,
+    WorkflowStep,
+    StepType,
+    # Protocol interfaces
+    IProviderMesh,
+    IToolSystem,
+    IAgentFramework,
+    IMemorySystems,
+    IWorkflowScheduler,
+    ISkillLibrary,
+    IDomainKit,
+    IUserProfiles,
 )
+
+__version__ = "1.0.0"
+__all__ = [
+    # Core
+    "ModelHarness",
+    "HarnessConfig",
+    "ProviderConfig",
+    "ModelConfig",
+    "ModelCapabilities",
+    "DEFAULT_PROVIDERS",
+    "DEFAULT_PROVIDER",
+    # DTOs
+    "Message",
+    "MessageRole",
+    "QueryRequest",
+    "QueryResponse",
+    "HarnessError",
+    "MCPConnection",
+    "MCPTransport",
+    "WorkflowDefinition",
+    "WorkflowStep",
+    "StepType",
+    # Interfaces
+    "IProviderMesh",
+    "IToolSystem",
+    "IAgentFramework",
+    "IMemorySystems",
+    "IWorkflowScheduler",
+    "ISkillLibrary",
+    "IDomainKit",
+    "IUserProfiles",
+]
