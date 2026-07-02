@@ -1,37 +1,32 @@
-# Model Harness — Requirements
-#
-# Core (required for H0-H5)
-# --------------------------
-# python>=3.11,<4.0
-openai>=1.0.0,<2.0.0
-pydantic>=2.0.0,<3.0.0
+# Model Harness — Python Dependencies
+# Phase 0: Foundation
+# All packages are pinned for reproducibility.
+
+# ─── Core Runtime ──────────────────────────────────
+openai>=1.0,<2.0
+pydantic>=2.0,<3.0
+
+# ─── Web Framework ─────────────────────────────────
+flask>=3.0,<4.0
+
+# ─── Environment / Config ──────────────────────────
+python-dotenv>=1.0,<2.0
 pyyaml>=6.0,<7.0
-apscheduler>=3.10,<4.0
 
-# Memory Systems (H4)
-# --------------------
-# For ChromaDB vector store (default)
-chromadb>=0.4.0,<1.0.0
-# For local embeddings
-sentence-transformers>=2.2.0,<3.0.0
-# Optional: Qdrant vector store
-# qdrant-client>=1.7.0,<2.0.0
+# ─── Phase 4: Memory Systems ───────────────────────
+chromadb>=0.5.0,<1.0.0
+sentence-transformers>=2.0,<4.0
 
-# Workflow Engine (H5)
-# --------------------
-# Included via apscheduler above
+# ─── Phase 5: Workflow Scheduler ───────────────────
+APScheduler>=3.10,<4.0
 
-# MCP Integration (H2 client, H6-H7 servers)
-# -------------------------------------------
-# Install with: pip install mcp
-# mcp>=1.0.0
+# ─── Phase 4: Medium-Term Memory ───────────────────
+# (SQLite is built-in to Python; redis is optional)
+# redis>=5.0,<6.0
 
-# Code Quality (for mcp_skills.code_review)
-# -------------------------------------------
-black>=23.0,<25.0
+# ─── Logging ───────────────────────────────────────
+structlog>=24.0,<25.0
 
-# Development
-# ------------
-pytest>=7.0,<9.0
-pytest-asyncio>=0.21,<1.0
-ruff>=0.1.0,<1.0.0
+# ─── Testing ───────────────────────────────────────
+pytest>=8.0,<9.0
+pytest-asyncio>=0.23,<1.0

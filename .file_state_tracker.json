@@ -40,5 +40,26 @@
     "last_modified": "2026-07-02T19:16:33.780807",
     "write_count": 1,
     "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\requirements.txt": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\requirements.txt",
+    "content_hash": "5619182a03dd047ca1ddc72d2cefc6fc303aa51ca07771354b325e91ce158a4a",
+    "last_modified": "2026-07-02T19:16:40.192081",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\tests\\__init__.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\tests\\__init__.py",
+    "content_hash": "2ca02a5efa9ae7fe1c9d753b66b6278730ea6e4163f239d924f04bccfa3425a8",
+    "last_modified": "2026-07-02T19:16:45.181436",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\tests\\test_phase0.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\tests\\test_phase0.py",
+    "content_hash": "3b3320d45fd6e1051f1d0b08f9cf5337c0e777a2707a5334d6ee13b4a7c914d5",
+    "last_modified": "2026-07-02T19:17:33.159958",
+    "write_count": 1,
+    "previous_hash": null
   }
 }
