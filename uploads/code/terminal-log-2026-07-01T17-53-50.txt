@@ -1,0 +1,1644 @@
+# AI Coding Session Report
+
+**Generated:** 2026-07-01T21:53:50.543Z
+**Duration:** 126m 59s
+**Total Log Lines:** 436
+
+## 📊 Session Statistics
+
+| Metric | Count |
+|--------|-------|
+| Tool Executions | 209 |
+| Errors | 1 |
+| Warnings | 1 |
+| Iterations | 5 |
+| DMD/Loop Events | 41 |
+| Files Created | 7 |
+
+## 🔧 Tool Usage Analysis
+
+*No tool usage detected in this session.*
+
+## 📁 Files Tracked
+
+| File | Path | Written | Tested | Passed |
+|------|------|---------|--------|--------|
+| kucatoo-findings.md | `F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\kucatoo-findings.md` | ✅ | ❌ | ❌ |
+| Model-API.md | `guidance-library/Model-API.md` | ✅ | ❌ | ❌ |
+| Model-Harness_0-FOUNDATION.md | `F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-Harness_0-FOUNDATION.md` | ✅ | ❌ | ❌ |
+| Model-Harness_1-PROVIDER-MESH.md | `F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-Harness_1-PROVIDER-MESH.md` | ✅ | ❌ | ❌ |
+| kucatoo-findings-2.md | `F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\kucatoo-findings-2.md` | ✅ | ❌ | ❌ |
+| Model-Harness_5-WORKFLOW-SCHEDULER.md | `F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md` | ✅ | ❌ | ❌ |
+| Model-Harness_8-USER-PERSONALIZATION.md | `F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-Harness_8-USER-PERSONALIZATION.md` | ✅ | ❌ | ❌ |
+
+## ⚠️ Error Analysis
+
+**Total Errors:** 1
+
+### Error Breakdown:
+
+1. **[15:50:02]** [Billing] Warning: Credit deduction failed: Insufficient credits
+
+## 🚨 Tool Deficits & Missing Capabilities
+
+✅ No obvious tool gaps detected.
+
+## 🔁 Loop Detection (DMD)
+
+**Loop Events:** 41
+
+- **[15:46:56]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (289) (continuing - not a loop pattern)
+- **[15:46:56]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (290) (continuing - not a loop pattern)
+- **[15:47:05]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (291) (continuing - not a loop pattern)
+- **[15:47:05]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (292) (continuing - not a loop pattern)
+- **[15:47:05]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (293) (continuing - not a loop pattern)
+- **[15:47:14]** [execute_tool_immediate] ℹ️  Convergence check: File 'guidance-library/Model-Harness_0-FOUNDATION.md' read 14 times - use cached knowledge instead (continuing - not a loop pattern)
+- **[15:47:14]** [execute_tool_immediate] ℹ️  Convergence check: File 'guidance-library/Model-Harness_0-FOUNDATION.md' read 14 times - use cached knowledge instead (continuing - not a loop pattern)
+- **[15:47:14]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (296) (continuing - not a loop pattern)
+- **[15:47:14]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (297) (continuing - not a loop pattern)
+- **[15:47:33]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (298) (continuing - not a loop pattern)
+- **[15:47:33]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (299) (continuing - not a loop pattern)
+- **[15:47:33]** ⚠️  DMD check skipped: Not enough varied data (steps=11)
+- **[15:47:55]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (300) (continuing - not a loop pattern)
+- **[15:47:55]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (301) (continuing - not a loop pattern)
+- **[15:47:55]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (302) (continuing - not a loop pattern)
+- **[15:47:55]** ⚠️  DMD check skipped: Not enough varied data (steps=14)
+- **[15:48:03]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (303) (continuing - not a loop pattern)
+- **[15:48:03]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (304) (continuing - not a loop pattern)
+- **[15:48:03]** ⚠️  DMD check skipped: Not enough varied data (steps=16)
+- **[15:48:19]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (305) (continuing - not a loop pattern)
+- **[15:48:19]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (306) (continuing - not a loop pattern)
+- **[15:48:19]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (307) (continuing - not a loop pattern)
+- **[15:48:19]** [execute_tool_immediate] ℹ️  Convergence check: File 'guidance-library/Model-Harness_8-USER-PERSONALIZATION.md' read 18 times - use cached knowledge instead (continuing - not a loop pattern)
+- **[15:48:19]** ⚠️  DMD check skipped: Not enough varied data (steps=20)
+- **[15:48:48]** [execute_tool_immediate] ℹ️  Convergence check: File 'guidance-library/Model-Harness_8-USER-PERSONALIZATION.md' read 18 times - use cached knowledge instead (continuing - not a loop pattern)
+- **[15:48:48]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (310) (continuing - not a loop pattern)
+- **[15:48:48]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (311) (continuing - not a loop pattern)
+- **[15:48:48]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (312) (continuing - not a loop pattern)
+- **[15:48:48]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (313) (continuing - not a loop pattern)
+- **[15:48:48]** ⚠️  DMD check skipped: Not enough varied data (steps=25)
+- **[15:48:58]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (314) (continuing - not a loop pattern)
+- **[15:48:58]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (315) (continuing - not a loop pattern)
+- **[15:48:59]** guidance-library\Model-API.md:11:| Provider   | Base URL                                                  | Notes |
+guidance-library\Model-API.md:12:|------------|-----------------------------------------------------------|-------|
+guidance-library\Model-API.md:13:| `kimi`     | `https://api.moonshot.ai/v1`                              | Moonshot / Kimi |
+guidance-library\Model-API.md:14:| `glm`      | `https://api.z.ai/api/coding/paas/v4`                     | Zhipu GLM (智谱) |
+guidance-library\Model-API.md:15:| `minimax`  | `https://api.minimax.io/v1`                               | MiniMax |
+guidance-library\Model-API.md:16:| `qwen`     | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`  | Alibaba Qwen (international) |
+guidance-library\Model-API.md:17:| `deepseek` | `https://api.deepseek.com`                                | DeepSeek |
+guidance-library\Model-API.md:31:| model_id               | Display Label        | Provider   | Env Var (API Key)    | Temperature | Description                           |
+guidance-library\Model-API.md:32:|------------------------|----------------------|------------|----------------------|-------------|---------------------------------------|
+guidance-library\Model-API.md:33:| `kimi-k2.7-code`       | kimi-k2.7-code       | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi 128K context window     |
+guidance-library\Model-API.md:34:| `kimi-k2.7-highspeed`  | Kimi K2.7 Highspeed  | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi K2.7 low-latency variant|
+guidance-library\Model-API.md:35:| `GLM-5.2`              | GLM 5.2              | `glm`      | `GLM_API_KEY`        | `0.2`       | Zhipu GLM 5.2 multimodal model        |
+guidance-library\Model-API.md:36:| `glm-5.2-code`         | GLM 5.2 Code         | `glm`      | `GLM_API_KEY`        | `0.2`       | Zhipu GLM 5.2 optimized for code gen  |
+guidance-library\Model-API.md:37:| `MiniMax-M3`           | MiniMax M3           | `minimax`  | `MINIMAX_API_KEY`    | `0.2`       | MiniMax M3 multimodal model           |
+guidance-library\Model-API.md:38:| `qwen3.7-max`          | Qwen 3.7 Max         | `qwen`     | `QWEN_API_KEY`       | `0.2`       | Alibaba Qwen 3.7 Max multimodal       |
+guidance-library\Model-API.md:39:| `deepseek-v4-pro`      | DeepSeek V4 Pro      | `deepseek` | `DEEPSEEK_API_KEY`   | `0.2`       | DeepSeek V4 Pro multimodal model      |
+guidance-library\Model-API.md:40:| `deepseek-v4-flash`    | DeepSeek V4 Flash    | `deepseek` | `DEEPSEEK_API_KEY`   | `0.2`       | DeepSeek V4 fast/efficient variant    |
+guidance-library\Model-API.md:117:| Env Variable        | Provider   | Models Unlocked                                       |
+guidance-library\Model-API.md:118:|---------------------|------------|-------------------------------------------------------|
+guidance-library\Model-API.md:119:| `MOONSHOT_API_KEY`  | kimi       | `kimi-k2.7-code`, `kimi-k2.7-highspeed`               |
+guidance-library\Model-API.md:120:| `GLM_API_KEY`       | glm        | `GLM-5.2`, `glm-5.2-code`                             |
+guidance-library\Model-API.md:121:| `MINIMAX_API_KEY`   | minimax    | `MiniMax-M3`                                          |
+guidance-library\Model-API.md:122:| `QWEN_API_KEY`      | qwen       | `qwen3.7-max`                                         |
+guidance-library\Model-API.md:123:| `DEEPSEEK_API_KEY`  | deepseek   | `deepseek-v4-pro`, `deepseek-v4-flash`                |
+guidance-library\Model-API.md:131:| Package       | Usage                                    |
+guidance-library\Model-API.md:132:|---------------|------------------------------------------|
+guidance-library\Model-API.md:133:| `openai`      | Client for all providers (OpenAI SDK)    |
+guidance-library\Model-API.md:134:| `flask`       | Web framework                            |
+guidance-library\Model-API.md:135:| `python-dotenv` | Load `.env` file                       |
+guidance-library\Model-Harness_0-FOUNDATION.md:25:| Goal | Description |
+guidance-library\Model-Harness_0-FOUNDATION.md:26:|------|-------------|
+guidance-library\Model-Harness_0-FOUNDATION.md:27:| **G1** | Unified interface over any OpenAI-compatible model provider |
+guidance-library\Model-Harness_0-FOUNDATION.md:28:| **G2** | Skill/tool registry — models can call registered functions |
+guidance-library\Model-Harness_0-FOUNDATION.md:29:| **G3** | Three-tier memory (short/medium/long-term) |
+guidance-library\Model-Harness_0-FOUNDATION.md:30:| **G4** | Single & multi-agent orchestration |
+guidance-library\Model-Harness_0-FOUNDATION.md:31:| **G5** | DAG-based workflow engine with branching |
+guidance-library\Model-Harness_0-FOUNDATION.md:32:| **G6** | Cron/event-driven scheduler |
+guidance-library\Model-Harness_0-FOUNDATION.md:33:| **G7** | Domain-specific knowledge packs |
+guidance-library\Model-Harness_0-FOUNDATION.md:34:| **G8** | User-specific profiling & personalization |
+guidance-library\Model-Harness_0-FOUNDATION.md:35:| **G9** | Observability, cost tracking, and safety guardrails |
+guidance-library\Model-Harness_0-FOUNDATION.md:117:| Phase | Name | Scope | Sprint Estimate |
+guidance-library\Model-Harness_0-FOUNDATION.md:118:|-------|------|-------|-----------------|
+guidance-library\Model-Harness_0-FOUNDATION.md:119:| 0 | **FOUNDATION** | Architecture, concepts, data model (this doc) | 1 |
+guidance-library\Model-Harness_0-FOUNDATION.md:120:| 1 | **PROVIDER-MESH** | Multi-provider routing, fallback, load balancing, A/B testing | 2–3 |
+guidance-library\Model-Harness_0-FOUNDATION.md:121:| 2 | **TOOL-SYSTEM** | Tool definition, registration, function-calling protocol, sandbox | 3 |
+guidance-library\Model-Harness_0-FOUNDATION.md:122:| 3 | **AGENT-FRAMEWORK** | ReAct agent loop, planning, state persistence, self-correction | 3–4 |
+guidance-library\Model-Harness_0-FOUNDATION.md:123:| 4 | **MEMORY-SYSTEMS** | STM/MTM/LTM implementations, vector store integration, embeddings | 3–4 |
+guidance-library\Model-Harness_0-FOUNDATION.md:124:| 5 | **WORKFLOW-SCHEDULER** | DAG execution, branching, cron/event/webhook triggers, human-gates | 3–4 |
+guidance-library\Model-Harness_0-FOUNDATION.md:125:| 6 | **SKILLS-LIBRARY** | Composable, versioned skill registry; tool/agent/composite skills | 3 |
+guidance-library\Model-Harness_0-FOUNDATION.md:126:| 7 | **DOMAIN-ADAPTATION** | RAG, domain detection, domain prompt libraries, knowledge indexing | 3–4 |
+guidance-library\Model-Harness_0-FOUNDATION.md:127:| 8 | **USER-PERSONALIZATION** | User profiles, preference learning, personal memory, custom skills | 3–4 |
+guidance-library\Model-Harness_0-FOUNDATION.md:128:| 9 | **OBSERVABILITY** | Logging, tracing, cost tracking, guardrails, safety | TBD |
+guidance-library\Model-Harness_0-FOUNDATION.md:134:| Component | Choice | Rationale |
+guidance-library\Model-Harness_0-FOUNDATION.md:135:|-----------|--------|-----------|
+guidance-library\Model-Harness_0-FOUNDATION.md:136:| **Runtime** | Python 3.11+ | Same stack as existing Kucatoo-Kimi-Code |
+guidance-library\Model-Harness_0-FOUNDATION.md:137:| **Framework** | Flask + async support | Existing codebase; can add Quart later |
+guidance-library\Model-Harness_0-FOUNDATION.md:138:| **Model SDK** | `openai` Python SDK | Already in use, supports all providers |
+guidance-library\Model-Harness_0-FOUNDATION.md:139:| **Vector Store** | ChromaDB (embedded) | Zero-infrastructure, good for MVP |
+guidance-library\Model-Harness_0-FOUNDATION.md:140:| **Session Store** | Redis (optional) or in-memory dict | Simple for dev, Redis for production |
+guidance-library\Model-Harness_0-FOUNDATION.md:141:| **Task Queue** | `APScheduler` + in-memory queue | Lightweight, no external broker needed |
+guidance-library\Model-Harness_0-FOUNDATION.md:142:| **Serialization** | JSON + Pydantic models | Type safety, validation |
+guidance-library\Model-Harness_0-FOUNDATION.md:143:| **Logging** | `structlog` + JSON output | Structured, easy to ingest |
+guidance-library\Model-Harness_0-FOUNDATION.md:185:| Risk | Likelihood | Impact | Mitigation |
+guidance-library\Model-Harness_0-FOUNDATION.md:186:|------|-----------|--------|------------|
+guidance-library\Model-Harness_0-FOUNDATION.md:187:| Provider API changes break compatibility | Medium | High | Abstract behind adapter layer; integration tests per provider |
+guidance-library\Model-Harness_0-FOUNDATION.md:188:| Latency compounding across model chains | High | Medium | Streaming-first design; timeout policies; parallel execution |
+guidance-library\Model-Harness_0-FOUNDATION.md:189:| Vector store outgrows in-process memory | Medium | Medium | Design storage interface; swap ChromaDB for Pinecone/Qdrant later |
+guidance-library\Model-Harness_0-FOUNDATION.md:190:| Skill sandboxing (code execution risk) | High | Critical | Isolate skills in subprocess or Docker container; restrict system calls |
+guidance-library\Model-Harness_0-FOUNDATION.md:191:| Cost explosion from unbounded agent loops | Medium | High | Max-step limits per agent; budget tracking; human-in-the-loop checkpoints |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:28:| Metric | Target | Measurement |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:29:|--------|--------|-------------|
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:30:| Successful automatic fallback | > 99% | Inject simulated failures |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:31:| Cost reduction vs. single-model baseline | 30–50% | Cost per query tracking |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:32:| P50 latency improvement | 2× faster | Route simple queries to fast models |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:33:| Provider utilization balance | < 20% stddev across providers | Rate limit headroom |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:99:    complexity: str = "simple"  # simple | medium | complex
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:547:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:548:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:549:| Define `RouterStrategy` protocol | TL | 3 | Interface spec |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:550:| Implement `LeastCostStrategy` | Dev | 6 | Cost-based router |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:551:| Implement `LeastLatencyStrategy` | Dev | 6 | Latency-based router |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:552:| Implement `FallbackChainStrategy` | Dev | 4 | Ordered fallback |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:553:| Build `QueryProfile` detector | Dev | 5 | Heuristic profiler |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:554:| Unit tests for all strategies | Dev | 6 | Test suite |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:558:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:559:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:560:| Implement `ProviderMesh` orchestrator | Dev | 8 | Main mesh class |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:561:| Connect mesh to `ModelHarness` | Dev | 4 | Integration |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:562:| `CostTracker` with daily budgets | Dev | 5 | Cost management |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:563:| `HealthChecker` + `CircuitBreaker` | Dev | 6 | Resilience |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:564:| Mesh config YAML loader | Dev | 3 | Configuration |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:568:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:569:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:570:| Routing decision logging | Dev | 3 | Structured log events |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:571:| Prometheus metrics export | Dev | 5 | Latency/cost/fallback metrics |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:572:| Chaos monkey: inject provider failures | Dev | 4 | Resilience validation |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:573:| A/B test framework | TL | 6 | Traffic splitting |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:574:| Performance benchmark report | Dev | 4 | P50/P95/P99 latency |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:582:| Model | Input $/1K | Output $/1K | 500-token query | 2000-token query |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:583:|-------|-----------|------------|----------------|----------------|
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:584:| `kimi-k2.7-code` | $0.001 | $0.002 | $0.00075 | $0.003 |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:585:| `kimi-k2.7-highspeed` | $0.0005 | $0.001 | $0.000375 | $0.0015 |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:586:| `glm-5.2-code` | $0.003 | $0.008 | $0.00275 | $0.011 |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:587:| `deepseek-v4-pro` | $0.004 | $0.012 | $0.004 | $0.016 |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:588:| `deepseek-v4-flash` | $0.002 | $0.006 | $0.002 | $0.008 |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:594:| Scenario | Daily Cost (10K queries) | Savings vs. GLM-only |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:595:|----------|------------------------|---------------------|
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:596:| GLM-only (baseline) | $27.50 | — |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:597:| DeepSeek-only | $40.00 | -45% (worse!) |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:598:| **Mesh: LeastCost** | **$12.30** | **55% savings** |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:599:| Mesh: LeastLatency | $15.80 | 43% savings |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:605:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:606:|------|-----------|--------|------------|
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:607:| Cost tracking underestimates actual spend | Medium | High | Add buffer (10%) to all estimates; compare with provider billing weekly |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:608:| Latency strategy ping-pongs between providers | Low | Medium | Add dampening factor (min switch interval 60s) |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:609:| Circuit breaker false positives | Medium | Medium | Half-open state with graceful degradation |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:610:| Query profile misclassification | Medium | Medium | Log all decisions; allow manual override per user/domain |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:681:- [ ] **AC-1.23**: Provider health status is queryable via `mesh.health()` returning `{"provider_id": "healthy"|"degraded"|"down"}`
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:30:| Metric | Target | Measurement |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:31:|--------|--------|-------------|
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:32:| Schema generation accuracy | 100% valid JSON Schema | Automated validation |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:33:| Tool execution success rate | > 99% | Integration tests |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:34:| Injection correctness | 100% | Model sees correct tool results |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:35:| Security: no sandbox escapes | 0 incidents | Penetration testing |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:585:| Version Change | Example | Impact |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:586:|---------------|---------|--------|
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:587:| Patch | 1.0.0 → 1.0.1 | Backward-compatible (bug fix, new optional param) |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:588:| Minor | 1.0.0 → 1.1.0 | Non-breaking addition (new optional tool) |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:589:| Major | 1.0.0 → 2.0.0 | Breaking change (required param added, behavior change) |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:623:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:624:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:625:| `ToolSpec` + `Tool` dataclasses | Dev | 3 | Data model |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:626:| `ToolRegistry` with decorator API | Dev | 6 | Registration system |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:627:| Schema generator (type → JSON Schema) | Dev | 8 | Auto-schema from signatures |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:628:| Support for Optional, List, Dict types | Dev | 4 | Advanced type handling |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:629:| Unit tests for schema generation | Dev | 4 | Test suite |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:633:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:634:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:635:| `ToolExecutor` with timeout | Dev | 6 | Execution engine |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:636:| Argument validation | Dev | 4 | Schema-based validation |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:637:| Output serialization | Dev | 3 | JSON-safe output |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:638:| System tools: read/write/list files | Dev | 5 | File tools |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:639:| System tool: `execute_python` sandbox | Dev | 8 | Safe code execution |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:640:| `ToolCallHandler` for conversation injection | Dev | 6 | Full lifecycle |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:644:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:645:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:646:| Integrate tools with ModelHarness query | TL | 4 | End-to-end flow |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:647:| Tool versioning + migration support | Dev | 5 | Version manager |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:648:| Rate limiting per tool | Dev | 3 | Token bucket |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:649:| Error recovery: retry, graceful degradation | Dev | 4 | Resilience |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:650:| E2E tests: multi-tool conversations | Dev | 6 | Integration tests |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:651:| Documentation with usage examples | TL | 4 | Tool developer guide |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:676:| Operation | Allowed? | Safeguard |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:677:|-----------|----------|-----------|
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:678:| Read files in workspace | Yes | Path resolution + directory check |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:679:| Write files in workspace | Yes | Confirmation required |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:680:| Read files outside workspace | No | Path traversal guard |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:681:| Execute arbitrary Python | Yes | Restricted builtins, no imports |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:682:| Network requests | No (Phase 2) | Phase 7 with approval |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:683:| Delete files | No | Not exposed |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:684:| System commands | No | Not exposed |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:690:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:691:|------|-----------|--------|------------|
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:692:| Python sandbox escape | Low | Critical | Multiple isolation layers; code review of sandbox |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:693:| Schema gen produces invalid JSON Schema | Medium | Medium | Validate generated schema against JSON Schema draft 2020-12 |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:694:| Tool timeout blocks other requests | Low | High | Per-tool timeout using asyncio.wait_for |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:695:| Model hallucinates tool arguments | Medium | Medium | Schema validation catches mismatches; return clear error |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:696:| Recursive tool calls (tool calls tool) | Low | Medium | Max recursion depth = 3; circuit breaker |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:35:| Metric | Target | Measurement |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:36:|--------|--------|-------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:37:| Task completion rate | > 80% first-pass | E2E benchmarks |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:38:| Average steps per task | < 5 for typical tasks | Agent execution log |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:39:| Self-correction success | > 70% | Error → retry → success rate |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:40:| Planning accuracy | > 85% steps stay on plan | Plan vs. execution trace |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:487:    "assessment": "success|partial|failure",
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:489:    "next_action": "continue|retry|change_plan|complete",
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:704:    system_prompt: |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:747:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:748:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:749:| `BaseAgent` ABC + data models | TL | 4 | Base class |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:750:| `AgentState` + persistence | Dev | 4 | State management |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:751:| Message builder (system + history) | Dev | 3 | Context assembly |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:752:| `ReActAgent` implementation | Dev | 8 | Core loop |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:753:| Unit tests for basic loop | Dev | 5 | Test suite |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:757:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:758:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:759:| `PlanningAgent` with plan/execute split | Dev | 8 | Planner agent |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:760:| `ReflectiveAgent` with self-correction | Dev | 8 | Reflection loop |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:761:| `AgentRegistry` + factory | Dev | 3 | Agent creation |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:762:| Tool call formatting for agent loop | Dev | 4 | Integration with Phase 2 |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:763:| `FINAL_ANSWER` detection | Dev | 2 | Completion detection |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:767:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:768:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:769:| Flask endpoint (`/api/agent/run`) | Dev | 4 | REST API |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:770:| Agent config YAML loader | Dev | 3 | Configuration |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:771:| E2E tests: file-writing agent | Dev | 6 | Integration tests |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:772:| E2E tests: coding agent | Dev | 6 | Integration tests |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:773:| Error recovery: token limits, timeouts | Dev | 4 | Resilience |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:774:| Documentation + agent development guide | TL | 4 | Docs |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:778:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:779:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:780:| Benchmark suite (10 standard tasks) | Dev | 6 | Performance baseline |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:781:| Agent timeout handling | Dev | 3 | Graceful degradation |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:782:| Step-level token tracking | Dev | 3 | Cost attribution |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:783:| Circular reasoning detection | Dev | 4 | Loop breaker |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:784:| Agent state serialization/restore | Dev | 5 | Pause/resume |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:792:| Task | Complexity | Expected Steps | Models Tested |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:793:|------|-----------|---------------|--------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:794:| Read file and summarize | Simple | 2–3 | GLM, DeepSeek, Kimi |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:795:| Write code from spec | Medium | 5–10 | DeepSeek, GLM |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:796:| Multi-file refactor | Complex | 8–15 | DeepSeek |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:797:| Research + write report | Complex | 10–20 | GLM, DeepSeek |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:798:| Debug failing code | Medium | 3–8 | DeepSeek, Kimi |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:802:| Agent Type | Simple Tasks | Medium Tasks | Complex Tasks | Self-Correction |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:803:|-----------|-------------|-------------|--------------|-----------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:804:| ReAct | 85% | 65% | 40% | None |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:805:| Planner+ReAct | 80% | 70% | 55% | Minimal |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:806:| Reflective | 82% | 72% | 58% | Good (70% recovery) |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:812:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:813:|------|-----------|--------|------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:814:| Agent enters infinite loop | Medium | High | Max steps limit; loop detection (same action+result > 3×) |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:815:| Token usage spikes | Medium | Medium | Per-step token budget; truncate history |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:816:| Model refuses to use tools | Medium | Medium | Strong system prompt; fallback to direct instruction |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:817:| Reflection overhead slows execution | Low | Medium | Configurable; skip reflection for simple tasks |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:818:| Agent state data loss | Low | High | Periodic serialization; crash recovery |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:847:- [ ] **AC-3.15**: Agent status transitions follow valid state machine: IDLE → THINKING → ACTING → OBSERVING → (THINKING | COMPLETED | FAILED)
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:27:| Tier | Analogy | Duration | Capacity | Implementation |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:28:|------|---------|----------|----------|----------------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:29:| **STM** (Short-Term) | Working memory | Current conversation | ~10K tokens | In-memory ring buffer |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:30:| **MTM** (Medium-Term) | Notes/scratchpad | Current session | ~1M tokens | SQLite + embeddings |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:31:| **LTM** (Long-Term) | Episodic memory | Permanent | Unlimited | Vector DB + summarization |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:35:| Metric | Target | Measurement |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:36:|--------|--------|-------------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:37:| STM recall accuracy | 100% within window | Direct message replay |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:38:| MTM retrieval precision@5 | > 85% | RAG evaluation |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:39:| LTM relevance@10 | > 75% | Human-rated relevance |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:40:| Token savings vs. full history | 40–60% | Compare with/without memory |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:41:| Memory write latency | < 50ms | p99 storage time |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:910:  default_tier: "mtm"  # stm | mtm | ltm | auto
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:950:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:951:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:952:| `MemoryItem` + `MemoryQuery` dataclasses | Dev | 3 | Data models |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:953:| `MemoryStore` ABC | TL | 2 | Interface |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:954:| `STMStore` (ring buffer) | Dev | 6 | STM implementation |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:955:| Memory token accounting | Dev | 4 | Token budget management |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:956:| Unit tests for STM | Dev | 4 | Test suite |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:960:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:961:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:962:| `MTMStore` with SQLite + embeddings | Dev | 10 | MTM implementation |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:963:| `EmbeddingProvider` with fallback chain | TL | 6 | Pluggable embedder |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:964:| Local embedding via sentence-transformers | Dev | 4 | Local engine |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:965:| Remote embedding via OpenAI API | Dev | 3 | Remote engine |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:966:| Cosine similarity search | Dev | 4 | Search implementation |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:967:| MTM unit tests | Dev | 5 | Test suite |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:971:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:972:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:973:| `LTMStore` with summarization | Dev | 8 | LTM implementation |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:974:| Automatic summarization using GLM | Dev | 6 | Model-based compression |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:975:| `MemoryManager` orchestrator | TL | 6 | Multi-tier orchestration |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:976:| Memory-aware agent integration | Dev | 6 | Phase 3 integration |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:977:| `recall()` with cross-tier merge | Dev | 4 | Unified retrieval |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:978:| LTM consolidation stubs | Dev | 3 | Periodic cleanup |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:982:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:983:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:984:| E2E memory persistence tests | Dev | 6 | Integration tests |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:985:| Memory injection into agent prompts | TL | 4 | Context building |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:986:| Performance benchmarks (latency/recall) | Dev | 5 | Benchmark report |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:987:| Memory pruning / TTL policies | Dev | 4 | Auto-cleanup |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:988:| Token savings analysis | Dev | 3 | Compare with/without memory |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:989:| Documentation + memory guide | TL | 4 | Developer docs |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:995:| Scenario | Without Memory | With Memory | Savings |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:996:|----------|---------------|-------------|---------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:997:| Single-turn query | 100% context | 100% context | 0% |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:998:| 5-turn conversation | 5× initial tokens | 2× (summarized) | 60% |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:999:| 20-turn conversation | 20× initial tokens | 3× (compressed) | 85% |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1000:| Cross-session (same user) | Full rebuild | Relevant LTM recall | 70% avg |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1006:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1007:|------|-----------|--------|------------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1008:| Embedding model unavailable | Medium | High | Fallback chain (local → remote → hash) |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1009:| SQLite performance degrades with size | Medium | Medium | Periodic VACUUM; partition by date |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1010:| LTM summarization loses details | High | Medium | Store original alongside summary; importance-weighted retention |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1011:| Memory poisoning (bad memories degrade performance) | Low | Medium | Importance decay over time; manual memory editing API |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1012:| Cross-user memory leakage | Low | Critical | Strict user_id isolation in all queries |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:31:| Metric | Target | Measurement |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:32:|--------|--------|-------------|
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:33:| Workflow execution success | > 90% | E2E test suite |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:34:| Parallel step speedup | Linear with parallelism | Benchmark vs. sequential |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:35:| Schedule accuracy | < 1s drift | Cron trigger tests |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:36:| Human-in-the-loop response time | < 5 min | p95 approval time |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:37:| Pause/resume reliability | 100% | Serialization roundtrip |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:146:    error_handling: str = "fail"  # fail | continue | retry
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:158:    status: str = "pending"  # pending | running | paused | completed | failed
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:546:    goal_template: |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:564:      filepath: "reports/review_{{ filepath | basename }}.md"
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:896:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:897:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:898:| `WorkflowStep` + `WorkflowDefinition` dataclasses | Dev | 4 | Data models |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:899:| `StepType` enum (agent, tool, condition, parallel, human) | Dev | 2 | Step types |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:900:| YAML workflow parser | Dev | 6 | YAML → WorkflowDefinition |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:901:| DAG builder + topological sort | Dev | 5 | Dependency resolution |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:902:| Unit tests for DAG sorting | Dev | 4 | Test suite |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:906:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:907:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:908:| `WorkflowExecutor` with step execution | Dev | 10 | Core executor |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:909:| Agent step execution | Dev | 4 | Phase 3 integration |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:910:| Tool step execution | Dev | 3 | Phase 2 integration |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:911:| Condition (if/else) branching | Dev | 4 | Conditional logic |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:912:| Parallel branch execution | Dev | 5 | asyncio.gather fan-out |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:913:| Jinja2 template resolution | Dev | 3 | Variable injection |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:917:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:918:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:919:| Human gate step (pause/resume) | Dev | 8 | Approval workflow |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:920:| Approval API endpoint | Dev | 4 | REST API |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:921:| `WorkflowScheduler` with cron | Dev | 8 | Scheduling engine |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:922:| Webhook listener | Dev | 5 | Event-driven triggers |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:923:| Schedule persistence + recovery | Dev | 4 | Crash-safe schedules |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:924:| Workflow management API | Dev | 4 | CRUD endpoints |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:928:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:929:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:930:| E2E: code review pipeline workflow | Dev | 8 | Full workflow test |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:931:| E2E: parallel branch execution | Dev | 6 | Concurrency test |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:932:| E2E: human gate approval flow | Dev | 6 | HITL test |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:933:| E2E: scheduled cron workflow | Dev | 5 | Schedule test |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:934:| Error recovery: step retry | Dev | 4 | Resilience |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:935:| Performance benchmark: 100-step DAG | Dev | 4 | Throughput report |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:936:| Documentation + workflow authoring guide | TL | 6 | Developer docs |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:995:    goal_template: |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:1012:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:1013:|------|-----------|--------|------------|
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:1014:| DAG deadlock (circular dependency) | Low | Critical | Topological sort fails; validate at definition time |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:1015:| Parallel step resource contention | Medium | Medium | Max concurrency limit; per-step timeout |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:1016:| Human gate never resolves | Medium | Medium | Auto-timeout (1h default); notification escalation |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:1017:| Cron drift over long periods | Low | Low | Use `croniter` library; next_run always recomputed |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:1018:| Workflow state corruption on crash | Medium | High | Snapshot state after each step; recovery on restart |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:29:| Metric | Target | Measurement |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:30:|--------|--------|-------------|
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:31:| Skill discovery time | < 2 min to find right skill | UX testing |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:32:| Skill reuse rate | > 70% of new agents use existing skills | Registry audit |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:33:| Skill composition success | > 90% | Integration tests |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:34:| Skill isolation (no cross-talk) | 100% | Sandbox testing |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:96:    type: str  # "string" | "integer" | "boolean" | "file" | "code"
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:127:    composition_logic: str = "sequential"  # sequential | parallel | conditional
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:136:    cost_category: str = "low"  # low | medium | high
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:497:      description: "Review focus: all | security | performance | style"
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:500:  system_prompt_template: |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:542:      description: "Output format: paragraph | bullet | structured"
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:544:  system_prompt_template: |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:578:  system_prompt_template: |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:611:      description: "Organization strategy: type | date | size | custom"
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:685:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:686:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:687:| `SkillDefinition` + `SkillParameter` dataclasses | Dev | 4 | Data models |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:688:| `SkillRegistry` with CRUD operations | Dev | 6 | Registry |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:689:| YAML skill catalog loader | Dev | 4 | File persistence |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:690:| Skill search (text, tags, type) | Dev | 4 | Discovery |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:691:| Version resolution (latest, specific) | Dev | 3 | Versioning |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:695:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:696:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:697:| `SkillExecutor` with all 4 skill types | TL | 10 | Execution engine |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:698:| Tool skill execution | Dev | 3 | Phase 2 bridge |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:699:| Agent skill execution | Dev | 5 | Phase 3 bridge |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:700:| Composite skill (sequential) | Dev | 4 | Chaining |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:701:| Composite skill (parallel) | Dev | 4 | asyncio fan-out |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:702:| Memory skill execution | Dev | 3 | Phase 4 bridge |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:706:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:707:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:708:| `code-reviewer` skill | Dev | 6 | Skill + tests |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:709:| `summarizer` skill | Dev | 3 | Skill + tests |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:710:| `data-analyst` skill | Dev | 8 | Skill + tests |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:711:| `file-organizer` composite skill | Dev | 5 | Skill + tests |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:712:| `SkillAwareAgent` integration | TL | 6 | Phase 3 integration |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:713:| Skill developer guide + docs | TL | 6 | Documentation |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:714:| E2E tests for all built-in skills | Dev | 8 | Integration tests |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:756:| Pattern | Example | Description |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:757:|---------|---------|-------------|
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:758:| `{domain}-{action}` | `code-reviewer` | Domain-specific action |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:759:| `{verb}-{object}` | `summarize-text` | Action-oriented |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:760:| `{data-type}-{operation}` | `csv-analyzer` | Data-focused |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:766:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:767:|------|-----------|--------|------------|
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:768:| Skill conflicts (same id, different versions) | Medium | Medium | Semantic versioning; explicit version pinning |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:769:| Composite skill infinite recursion | Low | High | Max composition depth = 5; circular dependency detection |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:770:| Skill prompt injection via parameters | Medium | High | Sanitize user-provided parameters; template safety |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:771:| Skill performance varies by model | High | Medium | model_preference hint; automatic testing on multiple models |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:772:| Skill catalog becomes unmaintainable | Medium | Medium | Automated skill testing; deprecation policy; archive unused skills |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:36:| Metric | Target | Measurement |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:37:|--------|--------|-------------|
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:38:| Domain answer accuracy | +30% over generic baseline | Domain-specific Q&A test set |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:39:| RAG retrieval precision@5 | > 85% | Human-rated relevance |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:40:| Domain detection accuracy | > 90% | Classification test |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:41:| Context token savings | 40% | Compare RAG vs. full context |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:42:| New domain onboarding time | < 1 day | Time to configure + index |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:105:    chunking_strategy: str = "semantic"  # fixed | semantic | recursive
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:594:      system_template: |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:629:      system_template: |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:651:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:652:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:653:| `DomainDefinition` dataclasses | Dev | 3 | Data model |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:654:| `DomainDetector` (keyword + embedding) | Dev | 6 | Detection engine |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:655:| Built-in domains (software, data, devops) | Dev | 4 | Domain catalog |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:656:| Domain classifier evaluation | Dev | 4 | Accuracy benchmarks |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:657:| Unit tests for detection | Dev | 4 | Test suite |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:661:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:662:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:663:| `DocumentIngester` with chunking | Dev | 6 | File ingestion |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:664:| `DocumentChunk` data model | Dev | 2 | Chunk type |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:665:| `KnowledgeBase` with persistence | Dev | 8 | KB CRUD + index |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:666:| RAG query + augmentation | Dev | 6 | `augment_prompt()` |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:667:| Index rebuild from directory | Dev | 4 | Bulk indexing |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:668:| Unit + integration tests for KB | Dev | 6 | Test suite |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:672:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:673:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:674:| `DomainAwareAgent` with detection + KB | TL | 8 | Domain agent |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:675:| Domain prompt injection | Dev | 4 | System prompt override |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:676:| Domain skill auto-loading | Dev | 3 | Phase 6 integration |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:677:| Domain config YAML loader | Dev | 3 | Configuration |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:678:| Model routing by domain | Dev | 3 | Phase 1 integration |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:679:| E2E tests: software engineering queries | Dev | 6 | Integration tests |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:680:| E2E tests: data science queries | Dev | 6 | Integration tests |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:684:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:685:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:686:| KB indexing performance (10K+ docs) | Dev | 5 | Scale testing |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:687:| Incremental KB updates | Dev | 4 | Watch for file changes |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:688:| Domain detection confidence calibration | Dev | 4 | Threshold tuning |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:689:| KB fallback (no KB → use generic) | Dev | 2 | Graceful degradation |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:690:| Documentation: domain admin guide | TL | 6 | Admin docs |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:691:| Knowledge base browser API | Dev | 4 | KB exploration UI |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:739:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:740:|------|-----------|--------|------------|
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:741:| RAG retrieves irrelevant context (noise) | Medium | Medium | Boost min_score threshold; use re-ranking |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:742:| Domain detection misclassifies queries | Medium | Medium | Fallback to generic; log misclassifications for tuning |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:743:| KB becomes outdated | High | Medium | Version KB snapshots; incremental updates; stale detection |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:744:| Large KB slows down retrieval | Medium | High | Approximate nearest neighbor (ANN); tiered storage |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:745:| Domain prompt over-constrains model | Low | Medium | Allow user override; test generic queries still work |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:780:- [ ] **AC-7.22**: Phase 3 agent uses DomainAdapter to get domain-specific system prompt → agent behavior shifts measurably (domain-appropriate responses)
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:37:| Metric | Target | Measurement |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:38:|--------|--------|-------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:39:| User satisfaction score | +40% vs. generic | Post-interaction ratings |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:40:| Preference adoption rate | > 60% of users customize | Profile settings changes |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:41:| Cross-session recall relevance | > 80% | User rates "remembered" context as relevant |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:42:| Personal skill creation | > 20% of users create 1+ skills | Registry audit |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:43:| Time-to-personalization | < 5 interactions | Session count to stable preferences |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:98:    tone: str = "professional"  # professional | casual | technical | concise
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:99:    detail_level: str = "balanced"  # brief | balanced | thorough
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:100:    response_format: str = "auto"  # auto | text | bullet | code_first
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:103:    code_style: str = "python_pep8"  # python_pep8 | js_standard | custom
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:114:    knowledge_depth: str = "expert"  # beginner | intermediate | expert
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:265:            "concise": "Be concise. Prefer short responses with key information only.",
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:271:            additions.append("Keep responses brief. Provide a summary first, then details on request.")
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:273:            additions.append("Provide thorough, detailed responses with full explanations.")
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:407:        # If user consistently shortens responses, they prefer conciseness
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:808:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:809:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:810:| `UserPreferences` + `UserProfile` dataclasses | Dev | 3 | Data models |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:811:| `UserProfileManager` with JSON persistence | Dev | 6 | Profile CRUD |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:812:| Preference API endpoints | Dev | 4 | REST API |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:813:| Profile admin UI (basic) | Dev | 6 | Profile viewer |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:814:| Unit tests for profile operations | Dev | 4 | Test suite |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:818:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:819:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:820:| `PreferenceLearner` (explicit ratings) | Dev | 4 | Rating learning |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:821:| Correction pattern analysis | Dev | 6 | Implicit learning |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:822:| Behavior tracking (execute, approve, skill use) | Dev | 5 | Behavior learner |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:823:| System prompt generation from preferences | TL | 5 | Prompt builder |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:824:| `PersonalizedAgent` integration | Dev | 6 | Phase 3/7 integration |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:825:| Preference learning tests | Dev | 5 | Test suite |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:829:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:830:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:831:| `PersonalSkillManager` (create/fork) | Dev | 6 | Skill creation |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:832:| Personal skill API endpoints | Dev | 4 | REST API |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:833:| `UsageAnalytics` (per-user + global) | Dev | 6 | Analytics engine |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:834:| Analytics dashboards (admin) | Dev | 6 | Dashboard |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:835:| Collaborative filtering stubs | TL | 4 | Opt-in grouping |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:836:| E2E: personalized agent flow | Dev | 6 | Integration tests |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:840:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:841:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:842:| User-facing feedback UI (ratings) | Dev | 6 | Rating widget |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:843:| "Did this help?" interaction loop | Dev | 4 | UX feedback |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:844:| Preference suggestions API | Dev | 3 | Suggestions |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:845:| Preference reset/rollback | Dev | 3 | Versioned preferences |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:846:| A/B test framework (personalized vs generic) | TL | 6 | Experimentation |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:847:| Privacy controls + data export | Dev | 5 | GDPR compliance |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:848:| Documentation + user guide | TL | 6 | User docs |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:856:| Principle | Implementation |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:857:|-----------|---------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:858:| Data minimization | Only store preferences and interactions; no PII beyond user_id |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:859:| Right to deletion | `DELETE /api/user/{id}` removes all profile data |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:860:| Data portability | `GET /api/user/{id}/export` returns all data as JSON |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:861:| Opt-in collaboration | Collaborative filtering is opt-in, default off |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:862:| Anonymized analytics | Global stats never expose individual user data |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:863:| Retention policy | Interaction history auto-pruned after 90 days |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:917:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:918:|------|-----------|--------|------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:919:| User data leak across accounts | Low | Critical | Strict user_id isolation; encryption at rest; audit logging |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:920:| Preference learning reinforces bad patterns | Medium | Medium | Periodically reset to defaults; user can clear learning |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:921:| Privacy regulations (GDPR, CCPA) | Medium | High | Privacy-first design; data export/delete API; retention limits |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:922:| Users feel "watched" by personalization | Medium | Low | Transparent UI showing learned preferences; manual override |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:923:| Personal skill namespace conflicts | Low | Low | Prefix with user_id; user-scoped visibility |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:924:| Cold start (new user, no data) | High | Low | Use generic defaults until sufficient data collected (5+ interactions) |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:932:| Phase | Name | Depends On | Effort | Key Deliverable |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:933:|-------|------|-----------|--------|-----------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:934:| 0 | Foundation | — | 6–8w | Provider adapters, harness core |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:935:| 1 | Provider Mesh | Phase 0 | 4–6w | Intelligent routing, fallback, cost mgmt |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:936:| 2 | Tool System | Phase 0 | 6w | Tool registry, schema gen, sandbox |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:937:| 3 | Agent Framework | Phase 2 | 6–8w | ReAct/Planner/Reflective agents |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:938:| 4 | Memory Systems | Phase 3 | 6–8w | STM/MTM/LTM, embeddings, RAG |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:939:| 5 | Workflow Engine | Phase 3,4 | 6–8w | DAG pipelines, scheduler, HITL |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:940:| 6 | Skills Library | Phase 4,2 | 6w | Skill catalog, composition, registry |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:941:| 7 | Domain Adaptation | Phase 4,6 | 6–8w | RAG, domain detection, KB |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:942:| 8 | User Personalization | Phase 4,6,7 | 6–8w | Profiles, preference learning, analytics |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:949:| Component | Best Model | Rationale |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:950:|-----------|-----------|-----------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:951:| Schema generation (Phase 2) | DeepSeek V4 Pro | Structured output support |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:952:| Agent creativity (Phase 3) | Kimi k2.7 Code | High temperature, creative tasks |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:953:| Memory summarization (Phase 4) | GLM 5.2 | Long context, good compression |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:954:| RAG retrieval (Phase 7) | GLM 5.2 | Multimodal understanding |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:955:| Natural conversation | Kimi k2.7 Code | Creative, engaging responses |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:956:| Natural conversation | Kimi k2.7 Code | Creative, engaging responses || Natural conversation | Kimi k2.7 Code | Creative, engaging responses |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:975:- [ ] **AC-8.6**: User rates 5 "concise" responses positively and 3 "detailed" responses negatively → after 8 interactions, `preferred_styles` includes `concise` with weight > 0.5 and `detailed` with weight ≤ 0.3
+guidance-library\workflow_engine_analysis.md:313:| Factor | Linear (/llm/query) | Graph Workflow | Multiplier |
+guidance-library\workflow_engine_analysis.md:314:|--------|---------------------|----------------|------------|
+guidance-library\workflow_engine_analysis.md:315:| LLM calls per step | 1 | 1 (plan) + up to 8 (items) = 9 | 9× |
+guidance-library\workflow_engine_analysis.md:316:| Provider fallback | 0-1 | Up to 5 providers × 3 transient = 15 | 15× |
+guidance-library\workflow_engine_analysis.md:317:| Auto-retry | 0 | Up to 5 × full re-execution | 5× |
+guidance-library\workflow_engine_analysis.md:318:| Criteria retry | 0 | Up to 5 × full re-execution | 5× |
+guidance-library\workflow_engine_analysis.md:319:| Context size | Single prompt | Cumulative all predecessors | 2-10× |
+guidance-library\workflow_engine_analysis.md:320:| Timeout budget | Provider timeout (~5 min) | 3600s per node × retries | Variable |
+guidance-library\workflow_engine_analysis.md:321:| **Worst case** | **7 min** | **7 min × 9 × 15 × 5 × 5 = ~110 hours** | |
+- **[15:48:59]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (316) (continuing - not a loop pattern)
+- **[15:48:59]** ⚠️  DMD check skipped: Not enough varied data (steps=28)
+- **[15:49:22]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (317) (continuing - not a loop pattern)
+- **[15:49:23]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (318) (continuing - not a loop pattern)
+- **[15:49:23]** ⚠️  DMD check skipped: Not enough varied data (steps=30)
+- **[15:49:57]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (319) (continuing - not a loop pattern)
+- **[15:49:58]** [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (320) (continuing - not a loop pattern)
+- **[15:49:58]** ⚠️  DMD check skipped: Not enough varied data (steps=32)
+
+## 💡 Recommendations
+
+1. **Loops detected.** Consider improving prompt clarity or tool guidance to prevent repetitive behavior.
+2. **7 files created but not fully tested.** Consider adding automated testing workflows.
+
+---
+
+## 📋 Full Log
+
+```
+[15:46:50] [Terminal Report] [Terminal Report] Saved to database: ID=154, workspace=Plans v1_V1.01, auto_save=True
+[15:46:50] [Terminal Report] [Terminal Report] ✅ Auto-saved to: uploads/code/terminal-log-2026-07-01T15-46-50.txt
+[15:46:54] [STDOUT] ============================================================
+[15:46:54] [Console Log Endpoint] [Console Log Endpoint] Request received
+[15:46:54] [Console Log] [Console Log] Data received: True
+[15:46:54] [Console Log] [Console Log] Number of logs: 28
+[15:46:54] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[15:46:54] [Console Log] [Console Log] ✅ Successfully inserted 28 logs
+[15:46:54] [STDOUT] ============================================================
+[15:46:56] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_file_tree
+[15:46:56] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:46:56] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:46:56] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:46:56] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_file_tree immediately
+[15:46:56] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_file_tree
+[15:46:56] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (289) (continuing - not a loop pattern)
+[15:46:56] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_list_files
+[15:46:56] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:46:56] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:46:56] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:46:56] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_list_files immediately
+[15:46:56] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_list_files
+[15:46:56] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (290) (continuing - not a loop pattern)
+[15:46:59] [STDOUT] ============================================================
+[15:46:59] [Console Log Endpoint] [Console Log Endpoint] Request received
+[15:46:59] [Console Log] [Console Log] Data received: True
+[15:46:59] [Console Log] [Console Log] Number of logs: 4
+[15:46:59] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[15:46:59] [Console Log] [Console Log] ✅ Successfully inserted 4 logs
+[15:46:59] [STDOUT] ============================================================
+[15:47:05] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:47:05] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:47:05] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:47:05] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:47:05] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:47:05] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:47:05] [File Cache] [File Cache] ⌛ Cache EXPIRED for 'kucatoo-findings.md' (age: 356.3s > ttl: 300s)
+[15:47:05] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\kucatoo-findings.md
+[15:47:05] [File Cache] [File Cache] 💾 Cached 'kucatoo-findings.md' (12676 bytes)
+[15:47:05] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (291) (continuing - not a loop pattern)
+[15:47:05] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:47:05] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:47:05] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:47:05] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:47:05] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:47:05] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:47:05] [File Cache] [File Cache] ✅ Cache HIT for 'kucatoo-findings-2.md' (hit #3, age: 1007.1s, ttl: 1800s)
+[15:47:05] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (292) (continuing - not a loop pattern)
+[15:47:05] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:47:05] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:47:05] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:47:05] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:47:05] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:47:05] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:47:05] [File Cache] [File Cache] ✅ Cache HIT for 'guidance-library/Model-Harness_0-FOUNDATION.md' (hit #2, age: 882.1s, ttl: 1800s)
+[15:47:05] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (293) (continuing - not a loop pattern)
+[15:47:05] [LLM Routes] [LLM Routes] 📊 Periodic token update: iter=3, tokens=5192
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:47:14] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:47:14] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:47:14] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-Harness_0-FOUNDATION.md
+[15:47:14] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: File 'guidance-library/Model-Harness_0-FOUNDATION.md' read 14 times - use cached knowledge instead (continuing - not a loop pattern)
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:47:14] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:47:14] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:47:14] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\_check_refs.py
+[15:47:14] [File Cache] [File Cache] 💾 Cached '_check_refs.py' (634 bytes)
+[15:47:14] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: File 'guidance-library/Model-Harness_0-FOUNDATION.md' read 14 times - use cached knowledge instead (continuing - not a loop pattern)
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:47:14] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:47:14] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:47:14] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\_fix_kimi_refs.py
+[15:47:14] [File Cache] [File Cache] 💾 Cached '_fix_kimi_refs.py' (1719 bytes)
+[15:47:14] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (296) (continuing - not a loop pattern)
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:47:14] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:47:14] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:47:14] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:47:14] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\start.bat
+[15:47:14] [File Cache] [File Cache] 💾 Cached 'start.bat' (915 bytes)
+[15:47:14] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (297) (continuing - not a loop pattern)
+[15:47:14] [ContextCompactor] [ContextCompactor] Current tokens: ~24187, budget: 15000
+[15:47:14] [ContextCompactor] [ContextCompactor] Applying compaction strategies...
+[15:47:14] [ContextCompactor] [ContextCompactor] [refs] live refs (48): ['API', 'DEEPSEEK_API_KEY', 'DEFAULT_MODEL', 'DeepSeek', 'FOUNDATION', 'GLM']...
+[15:47:14] [ContextCompactor] [ContextCompactor] _aggressive_compact: kept 3 tool pairs, 1 user msgs, 1 plain assistant msgs
+[15:47:14] [ContextCompactor] [ContextCompactor] ✅ Compacted: ~24187 → ~24187 tokens (saved 0)
+[15:47:33] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:47:33] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:47:33] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:47:33] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:47:33] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:47:33] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:47:33] [File Cache] [File Cache] ⌛ Cache EXPIRED for 'guidance-library/Model-API.md' (age: 9042.0s > ttl: 1800s)
+[15:47:33] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-API.md
+[15:47:33] [File Cache] [File Cache] 💾 Cached 'guidance-library/Model-API.md' (5837 bytes)
+[15:47:33] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (298) (continuing - not a loop pattern)
+[15:47:33] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:47:33] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:47:33] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:47:33] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:47:33] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:47:33] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:47:33] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\uploads\code\terminal-log-2026-07-01T15-46-50.txt
+[15:47:33] [File Cache] [File Cache] 💾 Cached 'uploads/code/terminal-log-2026-07-01T15-46-50.txt' (6575 bytes)
+[15:47:33] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (299) (continuing - not a loop pattern)
+[15:47:33] [STDOUT] ⚠️  DMD check skipped: Not enough varied data (steps=11)
+[15:47:33] [ContextCompactor] [ContextCompactor] Current tokens: ~28546, budget: 15000
+[15:47:33] [ContextCompactor] [ContextCompactor] Applying compaction strategies...
+[15:47:33] [ContextCompactor] [ContextCompactor] [refs] live refs (50): ['API', 'DEEPSEEK_API_KEY', 'DEFAULT_MODEL', 'DeepSeek', 'FOUNDATION', 'GLM']...
+[15:47:33] [ContextCompactor] [ContextCompactor] _aggressive_compact: kept 4 tool pairs, 1 user msgs, 1 plain assistant msgs
+[15:47:33] [ContextCompactor] [ContextCompactor] ✅ Compacted: ~28546 → ~28546 tokens (saved 0)
+[15:47:55] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_list_files
+[15:47:55] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:47:55] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:47:55] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:47:55] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_list_files immediately
+[15:47:55] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_list_files
+[15:47:55] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (300) (continuing - not a loop pattern)
+[15:47:55] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_list_files
+[15:47:55] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:47:55] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:47:55] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:47:55] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_list_files immediately
+[15:47:55] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_list_files
+[15:47:55] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (301) (continuing - not a loop pattern)
+[15:47:55] [execute_tool] [execute_tool] 🔍 DEBUG: Called for executor_run_command
+[15:47:55] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:47:55] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:47:55] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:47:55] [execute_tool] [execute_tool] ⚡ Force automation: executing executor_run_command immediately
+[15:47:55] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for executor_run_command
+[15:47:55] [STDOUT] ============================================================
+[15:47:55] [executor_run_command] [executor_run_command] Command: cd /d "F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082" && findstr /s /i /n "kimi-k2.6" guidance-library\*.md
+[15:47:55] [executor_run_command] [executor_run_command] Working Directory: workspace root
+[15:47:55] [executor_run_command] [executor_run_command] Exit Code: 0
+[15:47:55] [executor_run_command] [executor_run_command] Duration: 0.1s
+[15:47:55] [executor_run_command] [executor_run_command] STDOUT:
+[15:47:55] [STDOUT] guidance-library\Model-API.md:26:DEFAULT_MODEL = "kimi-k2.6"
+[15:47:55] [STDOUT] ============================================================
+[15:47:55] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (302) (continuing - not a loop pattern)
+[15:47:55] [STDOUT] ⚠️  DMD check skipped: Not enough varied data (steps=14)
+[15:47:55] [ContextCompactor] [ContextCompactor] Current tokens: ~28744, budget: 15000
+[15:47:55] [ContextCompactor] [ContextCompactor] Applying compaction strategies...
+[15:47:55] [ContextCompactor] [ContextCompactor] [refs] live refs (54): ['API', 'DEEPSEEK_API_KEY', 'DEFAULT_MODEL', 'DeepSeek', 'FOUNDATION', 'GLM']...
+[15:47:55] [ContextCompactor] [ContextCompactor] _aggressive_compact: kept 5 tool pairs, 1 user msgs, 1 plain assistant msgs
+[15:47:55] [ContextCompactor] [ContextCompactor] ✅ Compacted: ~28744 → ~28744 tokens (saved 0)
+[15:47:55] [LLM Routes] [LLM Routes] 📊 Periodic token update: iter=6, tokens=5192
+[15:48:03] [execute_tool] [execute_tool] 🔍 DEBUG: Called for executor_run_command
+[15:48:03] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:48:03] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:48:03] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:48:03] [execute_tool] [execute_tool] ⚡ Force automation: executing executor_run_command immediately
+[15:48:03] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for executor_run_command
+[15:48:03] [STDOUT] ============================================================
+[15:48:03] [executor_run_command] [executor_run_command] Command: cd /d "F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082" && findstr /s /i /n "DEFAULT_MODEL" guidance-library\*.md
+[15:48:03] [executor_run_command] [executor_run_command] Working Directory: workspace root
+[15:48:03] [executor_run_command] [executor_run_command] Exit Code: 0
+[15:48:03] [executor_run_command] [executor_run_command] Duration: 0.18s
+[15:48:03] [executor_run_command] [executor_run_command] STDOUT:
+[15:48:03] [STDOUT] guidance-library\Model-API.md:26:DEFAULT_MODEL = "kimi-k2.6"
+[15:48:03] [STDOUT] ============================================================
+[15:48:03] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (303) (continuing - not a loop pattern)
+[15:48:03] [execute_tool] [execute_tool] 🔍 DEBUG: Called for executor_run_command
+[15:48:03] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:48:03] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:48:03] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:48:03] [execute_tool] [execute_tool] ⚡ Force automation: executing executor_run_command immediately
+[15:48:03] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for executor_run_command
+[15:48:03] [STDOUT] ============================================================
+[15:48:03] [executor_run_command] [executor_run_command] Command: cd /d "F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082" && findstr /s /i /n "Kimi k2.6\|Kimi k2\.6" guidance-library\*.md
+[15:48:03] [executor_run_command] [executor_run_command] Working Directory: workspace root
+[15:48:03] [executor_run_command] [executor_run_command] Exit Code: 0
+[15:48:03] [executor_run_command] [executor_run_command] Duration: 0.14s
+[15:48:03] [executor_run_command] [executor_run_command] STDOUT:
+[15:48:03] [ ] guidance-library\Model-API.md:1:# Model API Reference — Kucatoo-Kimi-Code V1.09
+guidance-library\Model-API.md:13:| `kimi`     | `https://api.moonshot.ai/v1`                              | Moonshot / Kimi |
+guidance-library\Model-API.md:26:DEFAULT_MODEL = "kimi-k2.6"
+guidance-library\Model-API.md:33:| `kimi-k2.7-code`       | kimi-k2.7-code       | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi 128K context window     |
+guidance-library\Model-API.md:34:| `kimi-k2.7-highspeed`  | Kimi K2.7 Highspeed  | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi K2.7 low-latency variant|
+guidance-library\Model-API.md:60:- Kimi k2.7 (both variants): `1.0` — higher creativity/variability
+guidance-library\Model-API.md:119:| `MOONSHOT_API_KEY`  | kimi       | `kimi-k2.7-code`, `kimi-k2.7-highspeed`               |
+guidance-library\Model-Harness_0-FOUNDATION.md:3:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_0-FOUNDATION.md:67:│  Kimi │ GLM │ MiniMax │ Qwen │ DeepSeek │ Custom         │
+guidance-library\Model-Harness_0-FOUNDATION.md:136:| **Runtime** | Python 3.11+ | Same stack as existing Kucatoo-Kimi-Code |
+guidance-library\Model-Harness_0-FOUNDATION.md:209:- [ ] **AC-0.8**: `ModelConfig` Pydantic model validates all providers from `Model-API.md` V1.09 (kimi, glm, minimax, qwen, deepseek)
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:5:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:54:│  │ (Kimi)   │ │ (GLM)    │ │ (DS)     │        │  │
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:503:          route_to: ["kimi-k2.7-highspeed"]  # Fast & cheap for simple queries
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:517:        - model: "kimi-k2.7-code"
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:534:      "kimi-k2.7-code": 5.00       # $5/day
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:535:      "kimi-k2.7-highspeed": 3.00  # $3/day
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:584:| `kimi-k2.7-code` | $0.001 | $0.002 | $0.00075 | $0.003 |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:585:| `kimi-k2.7-highspeed` | $0.0005 | $0.001 | $0.000375 | $0.0015 |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:592:With intelligent routing (route 60% simple → Kimi, 30% medium → DeepSeek, 10% complex → GLM):
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:4:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:5:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:794:| Read file and summarize | Simple | 2–3 | GLM, DeepSeek, Kimi |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:798:| Debug failing code | Medium | 3–8 | DeepSeek, Kimi |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:5:> **Target Models**: GLM 5.2 (memory architecture), DeepSeek V4 Pro (vector store), Kimi 2.7 Code (integration)  
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:5:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:5:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:5:> **Target Models**: GLM 5.2 (domain taxonomy), DeepSeek V4 Pro (RAG implementation), Kimi 2.7 Code (integration)  
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:5:> **Target Models**: GLM 5.2 (user modeling), DeepSeek V4 Pro (preference learning), Kimi 2.7 Code (integration)  
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:952:| Agent creativity (Phase 3) | Kimi k2.7 Code | High temperature, creative tasks |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:953:| Agent creativity (Phase 3) | Kimi k2.7 Code | High temperature, creative tasks |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:957:| Natural conversation | Kimi k2.7 Code | Creative, engaging responses || Natural conversation | Kimi k2.7 Code | Creative, engaging responses |
+[15:48:03] [STDOUT] ============================================================
+[15:48:03] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (304) (continuing - not a loop pattern)
+[15:48:03] [STDOUT] ⚠️  DMD check skipped: Not enough varied data (steps=16)
+[15:48:03] [ContextCompactor] [ContextCompactor] Current tokens: ~30326, budget: 15000
+[15:48:03] [ContextCompactor] [ContextCompactor] Applying compaction strategies...
+[15:48:03] [ContextCompactor] [ContextCompactor] [refs] live refs (27): ['API', 'DEFAULT_MODEL', 'FOUNDATION', 'Harness_0', 'Model-API.md', 'Model-Harness_0-FOUNDATION.md']...
+[15:48:03] [ContextCompactor] [ContextCompactor] [refs] keeping 1 extra tool pair(s) due to live refs
+[15:48:03] [ContextCompactor] [ContextCompactor] _aggressive_compact: kept 6 tool pairs, 1 user msgs, 1 plain assistant msgs
+[15:48:03] [ContextCompactor] [ContextCompactor] ✅ Compacted: ~30326 → ~30326 tokens (saved 0)
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:48:19] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:48:19] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:48:19] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md
+[15:48:19] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (305) (continuing - not a loop pattern)
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:48:19] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:48:19] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:48:19] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md
+[15:48:19] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (306) (continuing - not a loop pattern)
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:48:19] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:48:19] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:48:19] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-Harness_8-USER-PERSONALIZATION.md
+[15:48:19] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (307) (continuing - not a loop pattern)
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:48:19] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:48:19] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:48:19] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:48:19] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-Harness_8-USER-PERSONALIZATION.md
+[15:48:19] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: File 'guidance-library/Model-Harness_8-USER-PERSONALIZATION.md' read 18 times - use cached knowledge instead (continuing - not a loop pattern)
+[15:48:19] [STDOUT] ⚠️  DMD check skipped: Not enough varied data (steps=20)
+[15:48:19] [ContextCompactor] [ContextCompactor] Current tokens: ~31586, budget: 15000
+[15:48:19] [ContextCompactor] [ContextCompactor] Applying compaction strategies...
+[15:48:19] [ContextCompactor] [ContextCompactor] [refs] live refs (42): ['ADAPTATION', 'API', 'DEFAULT_MODEL', 'DOMAIN', 'FOUNDATION', 'Harness_0']...
+[15:48:19] [ContextCompactor] [ContextCompactor] [refs] keeping 2 extra tool pair(s) due to live refs
+[15:48:19] [ContextCompactor] [ContextCompactor] _aggressive_compact: kept 7 tool pairs, 1 user msgs, 1 plain assistant msgs
+[15:48:19] [ContextCompactor] [ContextCompactor] ✅ Compacted: ~31586 → ~31586 tokens (saved 0)
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Called for codegen_apply_diff
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:48:48] [execute_tool] [execute_tool] ⚡ Force automation: executing codegen_apply_diff immediately
+[15:48:48] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for codegen_apply_diff
+[15:48:48] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: File 'guidance-library/Model-Harness_8-USER-PERSONALIZATION.md' read 18 times - use cached knowledge instead (continuing - not a loop pattern)
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Called for codegen_apply_diff
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:48:48] [execute_tool] [execute_tool] ⚡ Force automation: executing codegen_apply_diff immediately
+[15:48:48] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for codegen_apply_diff
+[15:48:48] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (310) (continuing - not a loop pattern)
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Called for codegen_apply_diff
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:48:48] [execute_tool] [execute_tool] ⚡ Force automation: executing codegen_apply_diff immediately
+[15:48:48] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for codegen_apply_diff
+[15:48:48] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (311) (continuing - not a loop pattern)
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Called for codegen_apply_diff
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:48:48] [execute_tool] [execute_tool] ⚡ Force automation: executing codegen_apply_diff immediately
+[15:48:48] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for codegen_apply_diff
+[15:48:48] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (312) (continuing - not a loop pattern)
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Called for codegen_apply_diff
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:48:48] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:48:48] [execute_tool] [execute_tool] ⚡ Force automation: executing codegen_apply_diff immediately
+[15:48:48] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for codegen_apply_diff
+[15:48:48] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (313) (continuing - not a loop pattern)
+[15:48:48] [STDOUT] ⚠️  DMD check skipped: Not enough varied data (steps=25)
+[15:48:48] [ContextCompactor] [ContextCompactor] Current tokens: ~32180, budget: 15000
+[15:48:48] [ContextCompactor] [ContextCompactor] Applying compaction strategies...
+[15:48:48] [ContextCompactor] [ContextCompactor] [refs] live refs (54): ['ADAPTATION', 'API', 'DEFAULT_MODEL', 'DOMAIN', 'DeepSeek', 'FOUNDATION']...
+[15:48:48] [ContextCompactor] [ContextCompactor] [refs] keeping 3 extra tool pair(s) due to live refs
+[15:48:48] [ContextCompactor] [ContextCompactor] _aggressive_compact: kept 8 tool pairs, 1 user msgs, 1 plain assistant msgs
+[15:48:48] [ContextCompactor] [ContextCompactor] ✅ Compacted: ~32180 → ~32180 tokens (saved 0)
+[15:48:48] [LLM Routes] [LLM Routes] 📊 Periodic token update: iter=9, tokens=5192
+[15:48:57] [execute_tool] [execute_tool] 🔍 DEBUG: Called for executor_run_command
+[15:48:57] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:48:57] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:48:57] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:48:57] [execute_tool] [execute_tool] ⚡ Force automation: executing executor_run_command immediately
+[15:48:57] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for executor_run_command
+[15:48:58] [STDOUT] ============================================================
+[15:48:58] [executor_run_command] [executor_run_command] Command: cd /d "F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082" && findstr /s /i /n "kimi-k2.6" guidance-library\*.md
+[15:48:58] [executor_run_command] [executor_run_command] Working Directory: workspace root
+[15:48:58] [executor_run_command] [executor_run_command] Exit Code: 1
+[15:48:58] [executor_run_command] [executor_run_command] Duration: 0.51s
+[15:48:58] [executor_run_command] [executor_run_command] ⚠️ WARNING: Command exited with code 1
+[15:48:58] [STDOUT] ============================================================
+[15:48:58] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (314) (continuing - not a loop pattern)
+[15:48:58] [execute_tool] [execute_tool] 🔍 DEBUG: Called for executor_run_command
+[15:48:58] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:48:58] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:48:58] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:48:58] [execute_tool] [execute_tool] ⚡ Force automation: executing executor_run_command immediately
+[15:48:58] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for executor_run_command
+[15:48:58] [STDOUT] ============================================================
+[15:48:58] [executor_run_command] [executor_run_command] Command: cd /d "F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082" && findstr /s /n "Target Models" guidance-library\*.md
+[15:48:58] [executor_run_command] [executor_run_command] Working Directory: workspace root
+[15:48:58] [executor_run_command] [executor_run_command] Exit Code: 0
+[15:48:58] [executor_run_command] [executor_run_command] Duration: 0.22s
+[15:48:58] [executor_run_command] [executor_run_command] STDOUT:
+[15:48:58] [STDOUT] guidance-library\Model-API.md:21:## Models
+guidance-library\Model-API.md:29:### Registered Models
+guidance-library\Model-API.md:117:| Env Variable        | Provider   | Models Unlocked                                       |
+guidance-library\Model-Harness_0-FOUNDATION.md:3:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:5:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:28:| Metric | Target | Measurement |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:4:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:15:Models can declare intent to call tools, but the harness lacks:
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:30:| Metric | Target | Measurement |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:5:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:35:| Metric | Target | Measurement |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:792:| Task | Complexity | Expected Steps | Models Tested |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:5:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:35:| Metric | Target | Measurement |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:5:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:31:| Metric | Target | Measurement |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:5:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:29:| Metric | Target | Measurement |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:5:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:36:| Metric | Target | Measurement |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:5:> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:37:| Metric | Target | Measurement |
+[15:48:58] [STDOUT] ============================================================
+[15:48:58] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (315) (continuing - not a loop pattern)
+[15:48:58] [execute_tool] [execute_tool] 🔍 DEBUG: Called for executor_run_command
+[15:48:58] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:48:58] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:48:58] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:48:59] [execute_tool] [execute_tool] ⚡ Force automation: executing executor_run_command immediately
+[15:48:59] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for executor_run_command
+[15:48:59] [STDOUT] ============================================================
+[15:48:59] [executor_run_command] [executor_run_command] Command: cd /d "F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082" && findstr /s /n "Creative, engaging responses |" guidance-library\*.md
+[15:48:59] [executor_run_command] [executor_run_command] Working Directory: workspace root
+[15:48:59] [executor_run_command] [executor_run_command] Exit Code: 0
+[15:48:59] [executor_run_command] [executor_run_command] Duration: 0.39s
+[15:48:59] [executor_run_command] [executor_run_command] STDOUT:
+[15:48:59] [ ] guidance-library\Model-API.md:11:| Provider   | Base URL                                                  | Notes |
+guidance-library\Model-API.md:12:|------------|-----------------------------------------------------------|-------|
+guidance-library\Model-API.md:13:| `kimi`     | `https://api.moonshot.ai/v1`                              | Moonshot / Kimi |
+guidance-library\Model-API.md:14:| `glm`      | `https://api.z.ai/api/coding/paas/v4`                     | Zhipu GLM (智谱) |
+guidance-library\Model-API.md:15:| `minimax`  | `https://api.minimax.io/v1`                               | MiniMax |
+guidance-library\Model-API.md:16:| `qwen`     | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`  | Alibaba Qwen (international) |
+guidance-library\Model-API.md:17:| `deepseek` | `https://api.deepseek.com`                                | DeepSeek |
+guidance-library\Model-API.md:31:| model_id               | Display Label        | Provider   | Env Var (API Key)    | Temperature | Description                           |
+guidance-library\Model-API.md:32:|------------------------|----------------------|------------|----------------------|-------------|---------------------------------------|
+guidance-library\Model-API.md:33:| `kimi-k2.7-code`       | kimi-k2.7-code       | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi 128K context window     |
+guidance-library\Model-API.md:34:| `kimi-k2.7-highspeed`  | Kimi K2.7 Highspeed  | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi K2.7 low-latency variant|
+guidance-library\Model-API.md:35:| `GLM-5.2`              | GLM 5.2              | `glm`      | `GLM_API_KEY`        | `0.2`       | Zhipu GLM 5.2 multimodal model        |
+guidance-library\Model-API.md:36:| `glm-5.2-code`         | GLM 5.2 Code         | `glm`      | `GLM_API_KEY`        | `0.2`       | Zhipu GLM 5.2 optimized for code gen  |
+guidance-library\Model-API.md:37:| `MiniMax-M3`           | MiniMax M3           | `minimax`  | `MINIMAX_API_KEY`    | `0.2`       | MiniMax M3 multimodal model           |
+guidance-library\Model-API.md:38:| `qwen3.7-max`          | Qwen 3.7 Max         | `qwen`     | `QWEN_API_KEY`       | `0.2`       | Alibaba Qwen 3.7 Max multimodal       |
+guidance-library\Model-API.md:39:| `deepseek-v4-pro`      | DeepSeek V4 Pro      | `deepseek` | `DEEPSEEK_API_KEY`   | `0.2`       | DeepSeek V4 Pro multimodal model      |
+guidance-library\Model-API.md:40:| `deepseek-v4-flash`    | DeepSeek V4 Flash    | `deepseek` | `DEEPSEEK_API_KEY`   | `0.2`       | DeepSeek V4 fast/efficient variant    |
+guidance-library\Model-API.md:117:| Env Variable        | Provider   | Models Unlocked                                       |
+guidance-library\Model-API.md:118:|---------------------|------------|-------------------------------------------------------|
+guidance-library\Model-API.md:119:| `MOONSHOT_API_KEY`  | kimi       | `kimi-k2.7-code`, `kimi-k2.7-highspeed`               |
+guidance-library\Model-API.md:120:| `GLM_API_KEY`       | glm        | `GLM-5.2`, `glm-5.2-code`                             |
+guidance-library\Model-API.md:121:| `MINIMAX_API_KEY`   | minimax    | `MiniMax-M3`                                          |
+guidance-library\Model-API.md:122:| `QWEN_API_KEY`      | qwen       | `qwen3.7-max`                                         |
+guidance-library\Model-API.md:123:| `DEEPSEEK_API_KEY`  | deepseek   | `deepseek-v4-pro`, `deepseek-v4-flash`                |
+guidance-library\Model-API.md:131:| Package       | Usage                                    |
+guidance-library\Model-API.md:132:|---------------|------------------------------------------|
+guidance-library\Model-API.md:133:| `openai`      | Client for all providers (OpenAI SDK)    |
+guidance-library\Model-API.md:134:| `flask`       | Web framework                            |
+guidance-library\Model-API.md:135:| `python-dotenv` | Load `.env` file                       |
+guidance-library\Model-Harness_0-FOUNDATION.md:25:| Goal | Description |
+guidance-library\Model-Harness_0-FOUNDATION.md:26:|------|-------------|
+guidance-library\Model-Harness_0-FOUNDATION.md:27:| **G1** | Unified interface over any OpenAI-compatible model provider |
+guidance-library\Model-Harness_0-FOUNDATION.md:28:| **G2** | Skill/tool registry — models can call registered functions |
+guidance-library\Model-Harness_0-FOUNDATION.md:29:| **G3** | Three-tier memory (short/medium/long-term) |
+guidance-library\Model-Harness_0-FOUNDATION.md:30:| **G4** | Single & multi-agent orchestration |
+guidance-library\Model-Harness_0-FOUNDATION.md:31:| **G5** | DAG-based workflow engine with branching |
+guidance-library\Model-Harness_0-FOUNDATION.md:32:| **G6** | Cron/event-driven scheduler |
+guidance-library\Model-Harness_0-FOUNDATION.md:33:| **G7** | Domain-specific knowledge packs |
+guidance-library\Model-Harness_0-FOUNDATION.md:34:| **G8** | User-specific profiling & personalization |
+guidance-library\Model-Harness_0-FOUNDATION.md:35:| **G9** | Observability, cost tracking, and safety guardrails |
+guidance-library\Model-Harness_0-FOUNDATION.md:117:| Phase | Name | Scope | Sprint Estimate |
+guidance-library\Model-Harness_0-FOUNDATION.md:118:|-------|------|-------|-----------------|
+guidance-library\Model-Harness_0-FOUNDATION.md:119:| 0 | **FOUNDATION** | Architecture, concepts, data model (this doc) | 1 |
+guidance-library\Model-Harness_0-FOUNDATION.md:120:| 1 | **PROVIDER-MESH** | Multi-provider routing, fallback, load balancing, A/B testing | 2–3 |
+guidance-library\Model-Harness_0-FOUNDATION.md:121:| 2 | **TOOL-SYSTEM** | Tool definition, registration, function-calling protocol, sandbox | 3 |
+guidance-library\Model-Harness_0-FOUNDATION.md:122:| 3 | **AGENT-FRAMEWORK** | ReAct agent loop, planning, state persistence, self-correction | 3–4 |
+guidance-library\Model-Harness_0-FOUNDATION.md:123:| 4 | **MEMORY-SYSTEMS** | STM/MTM/LTM implementations, vector store integration, embeddings | 3–4 |
+guidance-library\Model-Harness_0-FOUNDATION.md:124:| 5 | **WORKFLOW-SCHEDULER** | DAG execution, branching, cron/event/webhook triggers, human-gates | 3–4 |
+guidance-library\Model-Harness_0-FOUNDATION.md:125:| 6 | **SKILLS-LIBRARY** | Composable, versioned skill registry; tool/agent/composite skills | 3 |
+guidance-library\Model-Harness_0-FOUNDATION.md:126:| 7 | **DOMAIN-ADAPTATION** | RAG, domain detection, domain prompt libraries, knowledge indexing | 3–4 |
+guidance-library\Model-Harness_0-FOUNDATION.md:127:| 8 | **USER-PERSONALIZATION** | User profiles, preference learning, personal memory, custom skills | 3–4 |
+guidance-library\Model-Harness_0-FOUNDATION.md:128:| 9 | **OBSERVABILITY** | Logging, tracing, cost tracking, guardrails, safety | TBD |
+guidance-library\Model-Harness_0-FOUNDATION.md:134:| Component | Choice | Rationale |
+guidance-library\Model-Harness_0-FOUNDATION.md:135:|-----------|--------|-----------|
+guidance-library\Model-Harness_0-FOUNDATION.md:136:| **Runtime** | Python 3.11+ | Same stack as existing Kucatoo-Kimi-Code |
+guidance-library\Model-Harness_0-FOUNDATION.md:137:| **Framework** | Flask + async support | Existing codebase; can add Quart later |
+guidance-library\Model-Harness_0-FOUNDATION.md:138:| **Model SDK** | `openai` Python SDK | Already in use, supports all providers |
+guidance-library\Model-Harness_0-FOUNDATION.md:139:| **Vector Store** | ChromaDB (embedded) | Zero-infrastructure, good for MVP |
+guidance-library\Model-Harness_0-FOUNDATION.md:140:| **Session Store** | Redis (optional) or in-memory dict | Simple for dev, Redis for production |
+guidance-library\Model-Harness_0-FOUNDATION.md:141:| **Task Queue** | `APScheduler` + in-memory queue | Lightweight, no external broker needed |
+guidance-library\Model-Harness_0-FOUNDATION.md:142:| **Serialization** | JSON + Pydantic models | Type safety, validation |
+guidance-library\Model-Harness_0-FOUNDATION.md:143:| **Logging** | `structlog` + JSON output | Structured, easy to ingest |
+guidance-library\Model-Harness_0-FOUNDATION.md:185:| Risk | Likelihood | Impact | Mitigation |
+guidance-library\Model-Harness_0-FOUNDATION.md:186:|------|-----------|--------|------------|
+guidance-library\Model-Harness_0-FOUNDATION.md:187:| Provider API changes break compatibility | Medium | High | Abstract behind adapter layer; integration tests per provider |
+guidance-library\Model-Harness_0-FOUNDATION.md:188:| Latency compounding across model chains | High | Medium | Streaming-first design; timeout policies; parallel execution |
+guidance-library\Model-Harness_0-FOUNDATION.md:189:| Vector store outgrows in-process memory | Medium | Medium | Design storage interface; swap ChromaDB for Pinecone/Qdrant later |
+guidance-library\Model-Harness_0-FOUNDATION.md:190:| Skill sandboxing (code execution risk) | High | Critical | Isolate skills in subprocess or Docker container; restrict system calls |
+guidance-library\Model-Harness_0-FOUNDATION.md:191:| Cost explosion from unbounded agent loops | Medium | High | Max-step limits per agent; budget tracking; human-in-the-loop checkpoints |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:28:| Metric | Target | Measurement |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:29:|--------|--------|-------------|
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:30:| Successful automatic fallback | > 99% | Inject simulated failures |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:31:| Cost reduction vs. single-model baseline | 30–50% | Cost per query tracking |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:32:| P50 latency improvement | 2× faster | Route simple queries to fast models |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:33:| Provider utilization balance | < 20% stddev across providers | Rate limit headroom |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:99:    complexity: str = "simple"  # simple | medium | complex
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:547:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:548:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:549:| Define `RouterStrategy` protocol | TL | 3 | Interface spec |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:550:| Implement `LeastCostStrategy` | Dev | 6 | Cost-based router |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:551:| Implement `LeastLatencyStrategy` | Dev | 6 | Latency-based router |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:552:| Implement `FallbackChainStrategy` | Dev | 4 | Ordered fallback |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:553:| Build `QueryProfile` detector | Dev | 5 | Heuristic profiler |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:554:| Unit tests for all strategies | Dev | 6 | Test suite |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:558:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:559:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:560:| Implement `ProviderMesh` orchestrator | Dev | 8 | Main mesh class |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:561:| Connect mesh to `ModelHarness` | Dev | 4 | Integration |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:562:| `CostTracker` with daily budgets | Dev | 5 | Cost management |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:563:| `HealthChecker` + `CircuitBreaker` | Dev | 6 | Resilience |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:564:| Mesh config YAML loader | Dev | 3 | Configuration |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:568:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:569:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:570:| Routing decision logging | Dev | 3 | Structured log events |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:571:| Prometheus metrics export | Dev | 5 | Latency/cost/fallback metrics |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:572:| Chaos monkey: inject provider failures | Dev | 4 | Resilience validation |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:573:| A/B test framework | TL | 6 | Traffic splitting |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:574:| Performance benchmark report | Dev | 4 | P50/P95/P99 latency |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:582:| Model | Input $/1K | Output $/1K | 500-token query | 2000-token query |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:583:|-------|-----------|------------|----------------|----------------|
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:584:| `kimi-k2.7-code` | $0.001 | $0.002 | $0.00075 | $0.003 |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:585:| `kimi-k2.7-highspeed` | $0.0005 | $0.001 | $0.000375 | $0.0015 |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:586:| `glm-5.2-code` | $0.003 | $0.008 | $0.00275 | $0.011 |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:587:| `deepseek-v4-pro` | $0.004 | $0.012 | $0.004 | $0.016 |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:588:| `deepseek-v4-flash` | $0.002 | $0.006 | $0.002 | $0.008 |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:594:| Scenario | Daily Cost (10K queries) | Savings vs. GLM-only |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:595:|----------|------------------------|---------------------|
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:596:| GLM-only (baseline) | $27.50 | — |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:597:| DeepSeek-only | $40.00 | -45% (worse!) |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:598:| **Mesh: LeastCost** | **$12.30** | **55% savings** |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:599:| Mesh: LeastLatency | $15.80 | 43% savings |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:605:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:606:|------|-----------|--------|------------|
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:607:| Cost tracking underestimates actual spend | Medium | High | Add buffer (10%) to all estimates; compare with provider billing weekly |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:608:| Latency strategy ping-pongs between providers | Low | Medium | Add dampening factor (min switch interval 60s) |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:609:| Circuit breaker false positives | Medium | Medium | Half-open state with graceful degradation |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:610:| Query profile misclassification | Medium | Medium | Log all decisions; allow manual override per user/domain |
+guidance-library\Model-Harness_1-PROVIDER-MESH.md:681:- [ ] **AC-1.23**: Provider health status is queryable via `mesh.health()` returning `{"provider_id": "healthy"|"degraded"|"down"}`
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:30:| Metric | Target | Measurement |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:31:|--------|--------|-------------|
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:32:| Schema generation accuracy | 100% valid JSON Schema | Automated validation |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:33:| Tool execution success rate | > 99% | Integration tests |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:34:| Injection correctness | 100% | Model sees correct tool results |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:35:| Security: no sandbox escapes | 0 incidents | Penetration testing |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:585:| Version Change | Example | Impact |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:586:|---------------|---------|--------|
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:587:| Patch | 1.0.0 → 1.0.1 | Backward-compatible (bug fix, new optional param) |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:588:| Minor | 1.0.0 → 1.1.0 | Non-breaking addition (new optional tool) |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:589:| Major | 1.0.0 → 2.0.0 | Breaking change (required param added, behavior change) |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:623:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:624:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:625:| `ToolSpec` + `Tool` dataclasses | Dev | 3 | Data model |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:626:| `ToolRegistry` with decorator API | Dev | 6 | Registration system |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:627:| Schema generator (type → JSON Schema) | Dev | 8 | Auto-schema from signatures |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:628:| Support for Optional, List, Dict types | Dev | 4 | Advanced type handling |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:629:| Unit tests for schema generation | Dev | 4 | Test suite |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:633:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:634:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:635:| `ToolExecutor` with timeout | Dev | 6 | Execution engine |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:636:| Argument validation | Dev | 4 | Schema-based validation |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:637:| Output serialization | Dev | 3 | JSON-safe output |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:638:| System tools: read/write/list files | Dev | 5 | File tools |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:639:| System tool: `execute_python` sandbox | Dev | 8 | Safe code execution |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:640:| `ToolCallHandler` for conversation injection | Dev | 6 | Full lifecycle |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:644:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:645:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:646:| Integrate tools with ModelHarness query | TL | 4 | End-to-end flow |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:647:| Tool versioning + migration support | Dev | 5 | Version manager |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:648:| Rate limiting per tool | Dev | 3 | Token bucket |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:649:| Error recovery: retry, graceful degradation | Dev | 4 | Resilience |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:650:| E2E tests: multi-tool conversations | Dev | 6 | Integration tests |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:651:| Documentation with usage examples | TL | 4 | Tool developer guide |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:676:| Operation | Allowed? | Safeguard |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:677:|-----------|----------|-----------|
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:678:| Read files in workspace | Yes | Path resolution + directory check |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:679:| Write files in workspace | Yes | Confirmation required |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:680:| Read files outside workspace | No | Path traversal guard |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:681:| Execute arbitrary Python | Yes | Restricted builtins, no imports |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:682:| Network requests | No (Phase 2) | Phase 7 with approval |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:683:| Delete files | No | Not exposed |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:684:| System commands | No | Not exposed |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:690:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:691:|------|-----------|--------|------------|
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:692:| Python sandbox escape | Low | Critical | Multiple isolation layers; code review of sandbox |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:693:| Schema gen produces invalid JSON Schema | Medium | Medium | Validate generated schema against JSON Schema draft 2020-12 |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:694:| Tool timeout blocks other requests | Low | High | Per-tool timeout using asyncio.wait_for |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:695:| Model hallucinates tool arguments | Medium | Medium | Schema validation catches mismatches; return clear error |
+guidance-library\Model-Harness_2-TOOL-SYSTEM.md:696:| Recursive tool calls (tool calls tool) | Low | Medium | Max recursion depth = 3; circuit breaker |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:35:| Metric | Target | Measurement |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:36:|--------|--------|-------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:37:| Task completion rate | > 80% first-pass | E2E benchmarks |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:38:| Average steps per task | < 5 for typical tasks | Agent execution log |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:39:| Self-correction success | > 70% | Error → retry → success rate |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:40:| Planning accuracy | > 85% steps stay on plan | Plan vs. execution trace |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:487:    "assessment": "success|partial|failure",
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:489:    "next_action": "continue|retry|change_plan|complete",
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:704:    system_prompt: |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:747:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:748:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:749:| `BaseAgent` ABC + data models | TL | 4 | Base class |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:750:| `AgentState` + persistence | Dev | 4 | State management |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:751:| Message builder (system + history) | Dev | 3 | Context assembly |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:752:| `ReActAgent` implementation | Dev | 8 | Core loop |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:753:| Unit tests for basic loop | Dev | 5 | Test suite |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:757:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:758:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:759:| `PlanningAgent` with plan/execute split | Dev | 8 | Planner agent |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:760:| `ReflectiveAgent` with self-correction | Dev | 8 | Reflection loop |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:761:| `AgentRegistry` + factory | Dev | 3 | Agent creation |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:762:| Tool call formatting for agent loop | Dev | 4 | Integration with Phase 2 |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:763:| `FINAL_ANSWER` detection | Dev | 2 | Completion detection |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:767:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:768:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:769:| Flask endpoint (`/api/agent/run`) | Dev | 4 | REST API |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:770:| Agent config YAML loader | Dev | 3 | Configuration |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:771:| E2E tests: file-writing agent | Dev | 6 | Integration tests |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:772:| E2E tests: coding agent | Dev | 6 | Integration tests |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:773:| Error recovery: token limits, timeouts | Dev | 4 | Resilience |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:774:| Documentation + agent development guide | TL | 4 | Docs |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:778:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:779:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:780:| Benchmark suite (10 standard tasks) | Dev | 6 | Performance baseline |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:781:| Agent timeout handling | Dev | 3 | Graceful degradation |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:782:| Step-level token tracking | Dev | 3 | Cost attribution |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:783:| Circular reasoning detection | Dev | 4 | Loop breaker |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:784:| Agent state serialization/restore | Dev | 5 | Pause/resume |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:792:| Task | Complexity | Expected Steps | Models Tested |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:793:|------|-----------|---------------|--------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:794:| Read file and summarize | Simple | 2–3 | GLM, DeepSeek, Kimi |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:795:| Write code from spec | Medium | 5–10 | DeepSeek, GLM |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:796:| Multi-file refactor | Complex | 8–15 | DeepSeek |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:797:| Research + write report | Complex | 10–20 | GLM, DeepSeek |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:798:| Debug failing code | Medium | 3–8 | DeepSeek, Kimi |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:802:| Agent Type | Simple Tasks | Medium Tasks | Complex Tasks | Self-Correction |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:803:|-----------|-------------|-------------|--------------|-----------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:804:| ReAct | 85% | 65% | 40% | None |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:805:| Planner+ReAct | 80% | 70% | 55% | Minimal |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:806:| Reflective | 82% | 72% | 58% | Good (70% recovery) |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:812:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:813:|------|-----------|--------|------------|
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:814:| Agent enters infinite loop | Medium | High | Max steps limit; loop detection (same action+result > 3×) |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:815:| Token usage spikes | Medium | Medium | Per-step token budget; truncate history |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:816:| Model refuses to use tools | Medium | Medium | Strong system prompt; fallback to direct instruction |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:817:| Reflection overhead slows execution | Low | Medium | Configurable; skip reflection for simple tasks |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:818:| Agent state data loss | Low | High | Periodic serialization; crash recovery |
+guidance-library\Model-Harness_3-AGENT-FRAMEWORK.md:847:- [ ] **AC-3.15**: Agent status transitions follow valid state machine: IDLE → THINKING → ACTING → OBSERVING → (THINKING | COMPLETED | FAILED)
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:27:| Tier | Analogy | Duration | Capacity | Implementation |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:28:|------|---------|----------|----------|----------------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:29:| **STM** (Short-Term) | Working memory | Current conversation | ~10K tokens | In-memory ring buffer |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:30:| **MTM** (Medium-Term) | Notes/scratchpad | Current session | ~1M tokens | SQLite + embeddings |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:31:| **LTM** (Long-Term) | Episodic memory | Permanent | Unlimited | Vector DB + summarization |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:35:| Metric | Target | Measurement |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:36:|--------|--------|-------------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:37:| STM recall accuracy | 100% within window | Direct message replay |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:38:| MTM retrieval precision@5 | > 85% | RAG evaluation |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:39:| LTM relevance@10 | > 75% | Human-rated relevance |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:40:| Token savings vs. full history | 40–60% | Compare with/without memory |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:41:| Memory write latency | < 50ms | p99 storage time |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:910:  default_tier: "mtm"  # stm | mtm | ltm | auto
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:950:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:951:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:952:| `MemoryItem` + `MemoryQuery` dataclasses | Dev | 3 | Data models |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:953:| `MemoryStore` ABC | TL | 2 | Interface |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:954:| `STMStore` (ring buffer) | Dev | 6 | STM implementation |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:955:| Memory token accounting | Dev | 4 | Token budget management |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:956:| Unit tests for STM | Dev | 4 | Test suite |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:960:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:961:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:962:| `MTMStore` with SQLite + embeddings | Dev | 10 | MTM implementation |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:963:| `EmbeddingProvider` with fallback chain | TL | 6 | Pluggable embedder |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:964:| Local embedding via sentence-transformers | Dev | 4 | Local engine |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:965:| Remote embedding via OpenAI API | Dev | 3 | Remote engine |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:966:| Cosine similarity search | Dev | 4 | Search implementation |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:967:| MTM unit tests | Dev | 5 | Test suite |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:971:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:972:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:973:| `LTMStore` with summarization | Dev | 8 | LTM implementation |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:974:| Automatic summarization using GLM | Dev | 6 | Model-based compression |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:975:| `MemoryManager` orchestrator | TL | 6 | Multi-tier orchestration |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:976:| Memory-aware agent integration | Dev | 6 | Phase 3 integration |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:977:| `recall()` with cross-tier merge | Dev | 4 | Unified retrieval |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:978:| LTM consolidation stubs | Dev | 3 | Periodic cleanup |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:982:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:983:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:984:| E2E memory persistence tests | Dev | 6 | Integration tests |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:985:| Memory injection into agent prompts | TL | 4 | Context building |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:986:| Performance benchmarks (latency/recall) | Dev | 5 | Benchmark report |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:987:| Memory pruning / TTL policies | Dev | 4 | Auto-cleanup |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:988:| Token savings analysis | Dev | 3 | Compare with/without memory |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:989:| Documentation + memory guide | TL | 4 | Developer docs |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:995:| Scenario | Without Memory | With Memory | Savings |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:996:|----------|---------------|-------------|---------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:997:| Single-turn query | 100% context | 100% context | 0% |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:998:| 5-turn conversation | 5× initial tokens | 2× (summarized) | 60% |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:999:| 20-turn conversation | 20× initial tokens | 3× (compressed) | 85% |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1000:| Cross-session (same user) | Full rebuild | Relevant LTM recall | 70% avg |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1006:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1007:|------|-----------|--------|------------|
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1008:| Embedding model unavailable | Medium | High | Fallback chain (local → remote → hash) |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1009:| SQLite performance degrades with size | Medium | Medium | Periodic VACUUM; partition by date |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1010:| LTM summarization loses details | High | Medium | Store original alongside summary; importance-weighted retention |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1011:| Memory poisoning (bad memories degrade performance) | Low | Medium | Importance decay over time; manual memory editing API |
+guidance-library\Model-Harness_4-MEMORY-SYSTEMS.md:1012:| Cross-user memory leakage | Low | Critical | Strict user_id isolation in all queries |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:31:| Metric | Target | Measurement |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:32:|--------|--------|-------------|
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:33:| Workflow execution success | > 90% | E2E test suite |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:34:| Parallel step speedup | Linear with parallelism | Benchmark vs. sequential |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:35:| Schedule accuracy | < 1s drift | Cron trigger tests |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:36:| Human-in-the-loop response time | < 5 min | p95 approval time |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:37:| Pause/resume reliability | 100% | Serialization roundtrip |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:146:    error_handling: str = "fail"  # fail | continue | retry
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:158:    status: str = "pending"  # pending | running | paused | completed | failed
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:546:    goal_template: |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:564:      filepath: "reports/review_{{ filepath | basename }}.md"
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:896:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:897:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:898:| `WorkflowStep` + `WorkflowDefinition` dataclasses | Dev | 4 | Data models |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:899:| `StepType` enum (agent, tool, condition, parallel, human) | Dev | 2 | Step types |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:900:| YAML workflow parser | Dev | 6 | YAML → WorkflowDefinition |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:901:| DAG builder + topological sort | Dev | 5 | Dependency resolution |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:902:| Unit tests for DAG sorting | Dev | 4 | Test suite |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:906:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:907:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:908:| `WorkflowExecutor` with step execution | Dev | 10 | Core executor |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:909:| Agent step execution | Dev | 4 | Phase 3 integration |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:910:| Tool step execution | Dev | 3 | Phase 2 integration |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:911:| Condition (if/else) branching | Dev | 4 | Conditional logic |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:912:| Parallel branch execution | Dev | 5 | asyncio.gather fan-out |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:913:| Jinja2 template resolution | Dev | 3 | Variable injection |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:917:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:918:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:919:| Human gate step (pause/resume) | Dev | 8 | Approval workflow |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:920:| Approval API endpoint | Dev | 4 | REST API |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:921:| `WorkflowScheduler` with cron | Dev | 8 | Scheduling engine |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:922:| Webhook listener | Dev | 5 | Event-driven triggers |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:923:| Schedule persistence + recovery | Dev | 4 | Crash-safe schedules |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:924:| Workflow management API | Dev | 4 | CRUD endpoints |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:928:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:929:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:930:| E2E: code review pipeline workflow | Dev | 8 | Full workflow test |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:931:| E2E: parallel branch execution | Dev | 6 | Concurrency test |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:932:| E2E: human gate approval flow | Dev | 6 | HITL test |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:933:| E2E: scheduled cron workflow | Dev | 5 | Schedule test |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:934:| Error recovery: step retry | Dev | 4 | Resilience |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:935:| Performance benchmark: 100-step DAG | Dev | 4 | Throughput report |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:936:| Documentation + workflow authoring guide | TL | 6 | Developer docs |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:995:    goal_template: |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:1012:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:1013:|------|-----------|--------|------------|
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:1014:| DAG deadlock (circular dependency) | Low | Critical | Topological sort fails; validate at definition time |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:1015:| Parallel step resource contention | Medium | Medium | Max concurrency limit; per-step timeout |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:1016:| Human gate never resolves | Medium | Medium | Auto-timeout (1h default); notification escalation |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:1017:| Cron drift over long periods | Low | Low | Use `croniter` library; next_run always recomputed |
+guidance-library\Model-Harness_5-WORKFLOW-SCHEDULER.md:1018:| Workflow state corruption on crash | Medium | High | Snapshot state after each step; recovery on restart |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:29:| Metric | Target | Measurement |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:30:|--------|--------|-------------|
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:31:| Skill discovery time | < 2 min to find right skill | UX testing |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:32:| Skill reuse rate | > 70% of new agents use existing skills | Registry audit |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:33:| Skill composition success | > 90% | Integration tests |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:34:| Skill isolation (no cross-talk) | 100% | Sandbox testing |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:96:    type: str  # "string" | "integer" | "boolean" | "file" | "code"
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:127:    composition_logic: str = "sequential"  # sequential | parallel | conditional
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:136:    cost_category: str = "low"  # low | medium | high
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:497:      description: "Review focus: all | security | performance | style"
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:500:  system_prompt_template: |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:542:      description: "Output format: paragraph | bullet | structured"
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:544:  system_prompt_template: |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:578:  system_prompt_template: |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:611:      description: "Organization strategy: type | date | size | custom"
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:685:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:686:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:687:| `SkillDefinition` + `SkillParameter` dataclasses | Dev | 4 | Data models |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:688:| `SkillRegistry` with CRUD operations | Dev | 6 | Registry |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:689:| YAML skill catalog loader | Dev | 4 | File persistence |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:690:| Skill search (text, tags, type) | Dev | 4 | Discovery |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:691:| Version resolution (latest, specific) | Dev | 3 | Versioning |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:695:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:696:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:697:| `SkillExecutor` with all 4 skill types | TL | 10 | Execution engine |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:698:| Tool skill execution | Dev | 3 | Phase 2 bridge |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:699:| Agent skill execution | Dev | 5 | Phase 3 bridge |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:700:| Composite skill (sequential) | Dev | 4 | Chaining |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:701:| Composite skill (parallel) | Dev | 4 | asyncio fan-out |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:702:| Memory skill execution | Dev | 3 | Phase 4 bridge |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:706:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:707:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:708:| `code-reviewer` skill | Dev | 6 | Skill + tests |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:709:| `summarizer` skill | Dev | 3 | Skill + tests |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:710:| `data-analyst` skill | Dev | 8 | Skill + tests |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:711:| `file-organizer` composite skill | Dev | 5 | Skill + tests |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:712:| `SkillAwareAgent` integration | TL | 6 | Phase 3 integration |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:713:| Skill developer guide + docs | TL | 6 | Documentation |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:714:| E2E tests for all built-in skills | Dev | 8 | Integration tests |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:756:| Pattern | Example | Description |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:757:|---------|---------|-------------|
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:758:| `{domain}-{action}` | `code-reviewer` | Domain-specific action |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:759:| `{verb}-{object}` | `summarize-text` | Action-oriented |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:760:| `{data-type}-{operation}` | `csv-analyzer` | Data-focused |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:766:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:767:|------|-----------|--------|------------|
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:768:| Skill conflicts (same id, different versions) | Medium | Medium | Semantic versioning; explicit version pinning |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:769:| Composite skill infinite recursion | Low | High | Max composition depth = 5; circular dependency detection |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:770:| Skill prompt injection via parameters | Medium | High | Sanitize user-provided parameters; template safety |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:771:| Skill performance varies by model | High | Medium | model_preference hint; automatic testing on multiple models |
+guidance-library\Model-Harness_6-SKILLS-LIBRARY.md:772:| Skill catalog becomes unmaintainable | Medium | Medium | Automated skill testing; deprecation policy; archive unused skills |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:36:| Metric | Target | Measurement |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:37:|--------|--------|-------------|
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:38:| Domain answer accuracy | +30% over generic baseline | Domain-specific Q&A test set |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:39:| RAG retrieval precision@5 | > 85% | Human-rated relevance |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:40:| Domain detection accuracy | > 90% | Classification test |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:41:| Context token savings | 40% | Compare RAG vs. full context |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:42:| New domain onboarding time | < 1 day | Time to configure + index |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:105:    chunking_strategy: str = "semantic"  # fixed | semantic | recursive
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:594:      system_template: |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:629:      system_template: |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:651:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:652:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:653:| `DomainDefinition` dataclasses | Dev | 3 | Data model |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:654:| `DomainDetector` (keyword + embedding) | Dev | 6 | Detection engine |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:655:| Built-in domains (software, data, devops) | Dev | 4 | Domain catalog |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:656:| Domain classifier evaluation | Dev | 4 | Accuracy benchmarks |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:657:| Unit tests for detection | Dev | 4 | Test suite |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:661:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:662:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:663:| `DocumentIngester` with chunking | Dev | 6 | File ingestion |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:664:| `DocumentChunk` data model | Dev | 2 | Chunk type |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:665:| `KnowledgeBase` with persistence | Dev | 8 | KB CRUD + index |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:666:| RAG query + augmentation | Dev | 6 | `augment_prompt()` |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:667:| Index rebuild from directory | Dev | 4 | Bulk indexing |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:668:| Unit + integration tests for KB | Dev | 6 | Test suite |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:672:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:673:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:674:| `DomainAwareAgent` with detection + KB | TL | 8 | Domain agent |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:675:| Domain prompt injection | Dev | 4 | System prompt override |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:676:| Domain skill auto-loading | Dev | 3 | Phase 6 integration |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:677:| Domain config YAML loader | Dev | 3 | Configuration |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:678:| Model routing by domain | Dev | 3 | Phase 1 integration |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:679:| E2E tests: software engineering queries | Dev | 6 | Integration tests |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:680:| E2E tests: data science queries | Dev | 6 | Integration tests |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:684:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:685:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:686:| KB indexing performance (10K+ docs) | Dev | 5 | Scale testing |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:687:| Incremental KB updates | Dev | 4 | Watch for file changes |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:688:| Domain detection confidence calibration | Dev | 4 | Threshold tuning |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:689:| KB fallback (no KB → use generic) | Dev | 2 | Graceful degradation |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:690:| Documentation: domain admin guide | TL | 6 | Admin docs |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:691:| Knowledge base browser API | Dev | 4 | KB exploration UI |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:739:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:740:|------|-----------|--------|------------|
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:741:| RAG retrieves irrelevant context (noise) | Medium | Medium | Boost min_score threshold; use re-ranking |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:742:| Domain detection misclassifies queries | Medium | Medium | Fallback to generic; log misclassifications for tuning |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:743:| KB becomes outdated | High | Medium | Version KB snapshots; incremental updates; stale detection |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:744:| Large KB slows down retrieval | Medium | High | Approximate nearest neighbor (ANN); tiered storage |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:745:| Domain prompt over-constrains model | Low | Medium | Allow user override; test generic queries still work |
+guidance-library\Model-Harness_7-DOMAIN-ADAPTATION.md:780:- [ ] **AC-7.22**: Phase 3 agent uses DomainAdapter to get domain-specific system prompt → agent behavior shifts measurably (domain-appropriate responses)
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:37:| Metric | Target | Measurement |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:38:|--------|--------|-------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:39:| User satisfaction score | +40% vs. generic | Post-interaction ratings |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:40:| Preference adoption rate | > 60% of users customize | Profile settings changes |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:41:| Cross-session recall relevance | > 80% | User rates "remembered" context as relevant |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:42:| Personal skill creation | > 20% of users create 1+ skills | Registry audit |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:43:| Time-to-personalization | < 5 interactions | Session count to stable preferences |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:98:    tone: str = "professional"  # professional | casual | technical | concise
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:99:    detail_level: str = "balanced"  # brief | balanced | thorough
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:100:    response_format: str = "auto"  # auto | text | bullet | code_first
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:103:    code_style: str = "python_pep8"  # python_pep8 | js_standard | custom
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:114:    knowledge_depth: str = "expert"  # beginner | intermediate | expert
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:265:            "concise": "Be concise. Prefer short responses with key information only.",
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:271:            additions.append("Keep responses brief. Provide a summary first, then details on request.")
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:273:            additions.append("Provide thorough, detailed responses with full explanations.")
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:407:        # If user consistently shortens responses, they prefer conciseness
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:808:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:809:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:810:| `UserPreferences` + `UserProfile` dataclasses | Dev | 3 | Data models |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:811:| `UserProfileManager` with JSON persistence | Dev | 6 | Profile CRUD |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:812:| Preference API endpoints | Dev | 4 | REST API |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:813:| Profile admin UI (basic) | Dev | 6 | Profile viewer |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:814:| Unit tests for profile operations | Dev | 4 | Test suite |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:818:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:819:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:820:| `PreferenceLearner` (explicit ratings) | Dev | 4 | Rating learning |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:821:| Correction pattern analysis | Dev | 6 | Implicit learning |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:822:| Behavior tracking (execute, approve, skill use) | Dev | 5 | Behavior learner |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:823:| System prompt generation from preferences | TL | 5 | Prompt builder |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:824:| `PersonalizedAgent` integration | Dev | 6 | Phase 3/7 integration |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:825:| Preference learning tests | Dev | 5 | Test suite |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:829:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:830:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:831:| `PersonalSkillManager` (create/fork) | Dev | 6 | Skill creation |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:832:| Personal skill API endpoints | Dev | 4 | REST API |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:833:| `UsageAnalytics` (per-user + global) | Dev | 6 | Analytics engine |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:834:| Analytics dashboards (admin) | Dev | 6 | Dashboard |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:835:| Collaborative filtering stubs | TL | 4 | Opt-in grouping |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:836:| E2E: personalized agent flow | Dev | 6 | Integration tests |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:840:| Task | Owner | Est. Hours | Deliverable |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:841:|------|-------|-----------|-------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:842:| User-facing feedback UI (ratings) | Dev | 6 | Rating widget |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:843:| "Did this help?" interaction loop | Dev | 4 | UX feedback |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:844:| Preference suggestions API | Dev | 3 | Suggestions |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:845:| Preference reset/rollback | Dev | 3 | Versioned preferences |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:846:| A/B test framework (personalized vs generic) | TL | 6 | Experimentation |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:847:| Privacy controls + data export | Dev | 5 | GDPR compliance |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:848:| Documentation + user guide | TL | 6 | User docs |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:856:| Principle | Implementation |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:857:|-----------|---------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:858:| Data minimization | Only store preferences and interactions; no PII beyond user_id |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:859:| Right to deletion | `DELETE /api/user/{id}` removes all profile data |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:860:| Data portability | `GET /api/user/{id}/export` returns all data as JSON |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:861:| Opt-in collaboration | Collaborative filtering is opt-in, default off |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:862:| Anonymized analytics | Global stats never expose individual user data |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:863:| Retention policy | Interaction history auto-pruned after 90 days |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:917:| Risk | Probability | Impact | Mitigation |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:918:|------|-----------|--------|------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:919:| User data leak across accounts | Low | Critical | Strict user_id isolation; encryption at rest; audit logging |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:920:| Preference learning reinforces bad patterns | Medium | Medium | Periodically reset to defaults; user can clear learning |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:921:| Privacy regulations (GDPR, CCPA) | Medium | High | Privacy-first design; data export/delete API; retention limits |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:922:| Users feel "watched" by personalization | Medium | Low | Transparent UI showing learned preferences; manual override |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:923:| Personal skill namespace conflicts | Low | Low | Prefix with user_id; user-scoped visibility |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:924:| Cold start (new user, no data) | High | Low | Use generic defaults until sufficient data collected (5+ interactions) |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:932:| Phase | Name | Depends On | Effort | Key Deliverable |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:933:|-------|------|-----------|--------|-----------------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:934:| 0 | Foundation | — | 6–8w | Provider adapters, harness core |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:935:| 1 | Provider Mesh | Phase 0 | 4–6w | Intelligent routing, fallback, cost mgmt |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:936:| 2 | Tool System | Phase 0 | 6w | Tool registry, schema gen, sandbox |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:937:| 3 | Agent Framework | Phase 2 | 6–8w | ReAct/Planner/Reflective agents |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:938:| 4 | Memory Systems | Phase 3 | 6–8w | STM/MTM/LTM, embeddings, RAG |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:939:| 5 | Workflow Engine | Phase 3,4 | 6–8w | DAG pipelines, scheduler, HITL |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:940:| 6 | Skills Library | Phase 4,2 | 6w | Skill catalog, composition, registry |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:941:| 7 | Domain Adaptation | Phase 4,6 | 6–8w | RAG, domain detection, KB |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:942:| 8 | User Personalization | Phase 4,6,7 | 6–8w | Profiles, preference learning, analytics |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:949:| Component | Best Model | Rationale |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:950:|-----------|-----------|-----------|
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:951:| Schema generation (Phase 2) | DeepSeek V4 Pro | Structured output support |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:952:| Agent creativity (Phase 3) | Kimi k2.7 Code | High temperature, creative tasks |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:953:| Memory summarization (Phase 4) | GLM 5.2 | Long context, good compression |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:954:| RAG retrieval (Phase 7) | GLM 5.2 | Multimodal understanding |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:955:| Natural conversation | Kimi k2.7 Code | Creative, engaging responses |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:956:| Natural conversation | Kimi k2.7 Code | Creative, engaging responses || Natural conversation | Kimi k2.7 Code | Creative, engaging responses |
+guidance-library\Model-Harness_8-USER-PERSONALIZATION.md:975:- [ ] **AC-8.6**: User rates 5 "concise" responses positively and 3 "detailed" responses negatively → after 8 interactions, `preferred_styles` includes `concise` with weight > 0.5 and `detailed` with weight ≤ 0.3
+guidance-library\workflow_engine_analysis.md:313:| Factor | Linear (/llm/query) | Graph Workflow | Multiplier |
+guidance-library\workflow_engine_analysis.md:314:|--------|---------------------|----------------|------------|
+guidance-library\workflow_engine_analysis.md:315:| LLM calls per step | 1 | 1 (plan) + up to 8 (items) = 9 | 9× |
+guidance-library\workflow_engine_analysis.md:316:| Provider fallback | 0-1 | Up to 5 providers × 3 transient = 15 | 15× |
+guidance-library\workflow_engine_analysis.md:317:| Auto-retry | 0 | Up to 5 × full re-execution | 5× |
+guidance-library\workflow_engine_analysis.md:318:| Criteria retry | 0 | Up to 5 × full re-execution | 5× |
+guidance-library\workflow_engine_analysis.md:319:| Context size | Single prompt | Cumulative all predecessors | 2-10× |
+guidance-library\workflow_engine_analysis.md:320:| Timeout budget | Provider timeout (~5 min) | 3600s per node × retries | Variable |
+guidance-library\workflow_engine_analysis.md:321:| **Worst case** | **7 min** | **7 min × 9 × 15 × 5 × 5 = ~110 hours** | |
+[15:48:59] [STDOUT] ============================================================
+[15:48:59] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (316) (continuing - not a loop pattern)
+[15:48:59] [STDOUT] ⚠️  DMD check skipped: Not enough varied data (steps=28)
+[15:48:59] [ContextCompactor] [ContextCompactor] Current tokens: ~54580, budget: 15000
+[15:48:59] [ContextCompactor] [ContextCompactor] Applying compaction strategies...
+[15:48:59] [ContextCompactor] [ContextCompactor] [refs] live refs (45): ['ADAPTATION', 'API', 'DEFAULT_MODEL', 'DOMAIN', 'DeepSeek', 'GLM']...
+[15:48:59] [ContextCompactor] [ContextCompactor] [refs] keeping 4 extra tool pair(s) due to live refs
+[15:48:59] [ContextCompactor] [ContextCompactor] _aggressive_compact: kept 9 tool pairs, 1 user msgs, 1 plain assistant msgs
+[15:48:59] [ContextCompactor] [ContextCompactor] ✅ Compacted: ~54580 → ~54580 tokens (saved 0)
+[15:49:22] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:49:22] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:49:22] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:49:22] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:49:22] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:49:22] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:49:22] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-Harness_8-USER-PERSONALIZATION.md
+[15:49:22] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (317) (continuing - not a loop pattern)
+[15:49:22] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[15:49:22] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:49:22] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:49:23] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:49:23] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[15:49:23] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[15:49:23] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-API.md
+[15:49:23] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (318) (continuing - not a loop pattern)
+[15:49:23] [STDOUT] ⚠️  DMD check skipped: Not enough varied data (steps=30)
+[15:49:23] [ContextCompactor] [ContextCompactor] Current tokens: ~55135, budget: 15000
+[15:49:23] [ContextCompactor] [ContextCompactor] Applying compaction strategies...
+[15:49:23] [ContextCompactor] [ContextCompactor] [refs] live refs (42): ['ADAPTATION', 'API', 'DEFAULT_MODEL', 'DOMAIN', 'DeepSeek', 'GLM']...
+[15:49:23] [ContextCompactor] [ContextCompactor] [refs] keeping 5 extra tool pair(s) due to live refs
+[15:49:23] [ContextCompactor] [ContextCompactor] _aggressive_compact: kept 10 tool pairs, 1 user msgs, 1 plain assistant msgs
+[15:49:23] [ContextCompactor] [ContextCompactor] ✅ Compacted: ~55135 → ~55135 tokens (saved 0)
+[15:49:56] [execute_tool] [execute_tool] 🔍 DEBUG: Called for codegen_write_file
+[15:49:56] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:49:56] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:49:56] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:49:56] [execute_tool] [execute_tool] ⚡ Force automation: executing codegen_write_file immediately
+[15:49:56] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for codegen_write_file
+[15:49:57] [codegen_write_file] [codegen_write_file] 📸 Auto-snapshot created: f1be6ded (revert with: repo_revert_snapshot)
+[15:49:57] [codegen_write_file] [codegen_write_file] Workspace root: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082
+[15:49:57] [codegen_write_file] [codegen_write_file] Input filepath: guidance-library/Model-API.md
+[15:49:57] [codegen_write_file] [codegen_write_file] Resolved absolute path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-API.md
+[15:49:57] [codegen_write_file] [codegen_write_file] WRITE - Content changed (previous: 64c36664... -> new: 6d816d43...)
+[15:49:57] [File Lock] [File Lock] 🔒 Acquired: write:guidance-library/Model-API.md
+[15:49:57] [File Lock] [File Lock] 🔓 Released: write:guidance-library/Model-API.md
+[15:49:57] [codegen_write_file] [codegen_write_file] ✅ Successfully wrote to: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-API.md
+[15:49:57] [codegen_write_file] [codegen_write_file] 📊 Checking progress tracking: query_id=359
+[15:49:57] [codegen_write_file] [codegen_write_file] 📊 Attempting to track progress: query_id=359, file=guidance-library\Model-API.md, lines=144
+[15:49:57] [Progress] [Progress] Tracked: guidance-library\Model-API.md - Created:True Complete:False Tested:False
+[15:49:57] [codegen_write_file] [codegen_write_file] ✅ Progress tracked successfully: guidance-library\Model-API.md
+[15:49:57] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (319) (continuing - not a loop pattern)
+[15:49:57] [execute_tool] [execute_tool] 🔍 DEBUG: Called for codegen_write_file
+[15:49:57] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=359
+[15:49:57] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=51cad849
+[15:49:57] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[15:49:57] [execute_tool] [execute_tool] ⚡ Force automation: executing codegen_write_file immediately
+[15:49:57] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for codegen_write_file
+[15:49:57] [codegen_write_file] [codegen_write_file] 📸 Auto-snapshot created: f6a18bc6 (revert with: repo_revert_snapshot)
+[15:49:57] [codegen_write_file] [codegen_write_file] Workspace root: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082
+[15:49:57] [codegen_write_file] [codegen_write_file] Input filepath: guidance-library/Model-Harness_8-USER-PERSONALIZATION.md
+[15:49:57] [codegen_write_file] [codegen_write_file] Resolved absolute path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-Harness_8-USER-PERSONALIZATION.md
+[15:49:58] [codegen_write_file] [codegen_write_file] WRITE - New file (hash: 57aa8dd5...)
+[15:49:58] [File Lock] [File Lock] 🔒 Acquired: write:guidance-library/Model-Harness_8-USER-PERSONALIZATION.md
+[15:49:58] [File Lock] [File Lock] 🔓 Released: write:guidance-library/Model-Harness_8-USER-PERSONALIZATION.md
+[15:49:58] [codegen_write_file] [codegen_write_file] ✅ Successfully wrote to: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.01_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-Harness_8-USER-PERSONALIZATION.md
+[15:49:58] [codegen_write_file] [codegen_write_file] 📊 Checking progress tracking: query_id=359
+[15:49:58] [codegen_write_file] [codegen_write_file] 📊 Attempting to track progress: query_id=359, file=guidance-library\Model-Harness_8-USER-PERSONALIZATION.md, lines=10
+[15:49:58] [Progress] [Progress] Tracked: guidance-library\Model-Harness_8-USER-PERSONALIZATION.md - Created:True Complete:False Tested:False
+[15:49:58] [codegen_write_file] [codegen_write_file] ✅ Progress tracked successfully: guidance-library\Model-Harness_8-USER-PERSONALIZATION.md
+[15:49:58] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: Maximum iterations reached (320) (continuing - not a loop pattern)
+[15:49:58] [STDOUT] ⚠️  DMD check skipped: Not enough varied data (steps=32)
+[15:49:58] [ContextCompactor] [ContextCompactor] Current tokens: ~55266, budget: 15000
+[15:49:58] [ContextCompactor] [ContextCompactor] Applying compaction strategies...
+[15:49:58] [ContextCompactor] [ContextCompactor] [refs] live refs (71): ['ADAPTATION', 'API', 'DEEPSEEK_API_KEY', 'DEFAULT_MODEL', 'DOMAIN', 'DeepSeek']...
+[15:49:58] [ContextCompactor] [ContextCompactor] [refs] keeping 6 extra tool pair(s) due to live refs
+[15:49:58] [ContextCompactor] [ContextCompactor] _aggressive_compact: kept 11 tool pairs, 1 user msgs, 1 plain assistant msgs
+[15:49:58] [ContextCompactor] [ContextCompactor] ✅ Compacted: ~55266 → ~54921 tokens (saved 345)
+[15:49:58] [LLM Routes] [LLM Routes] 📊 Periodic token update: iter=12, tokens=5192
+[15:50:02] [Guard Pipeline] [Guard Pipeline] Using factory provider 'groq' for workspace 55
+[15:50:02] [LLM Routes] [LLM Routes] ✅ QueryLog updated at END: id=359, model=None, cumulative_tokens=5192, iterations=12
+[15:50:02] [Billing] [Billing] Warning: Credit deduction failed: Insufficient credits
+[15:50:02] [Security] [Security] Activity logged for user 2 (streaming)
+[15:50:04] [STDOUT] ============================================================
+[15:50:04] [Console Log Endpoint] [Console Log Endpoint] Request received
+[15:50:04] [Console Log] [Console Log] Data received: True
+[15:50:04] [Console Log] [Console Log] Number of logs: 3
+[15:50:04] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[15:50:04] [Console Log] [Console Log] ✅ Successfully inserted 3 logs
+[15:50:04] [STDOUT] ============================================================
+[16:05:04] [STDOUT] ============================================================
+[16:05:04] [Console Log Endpoint] [Console Log Endpoint] Request received
+[16:05:04] [Console Log] [Console Log] Data received: True
+[16:05:04] [Console Log] [Console Log] Number of logs: 5
+[16:05:04] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[16:05:04] [Console Log] [Console Log] ✅ Successfully inserted 5 logs
+[16:05:04] [STDOUT] ============================================================
+[16:05:14] [STDOUT] ============================================================
+[16:05:14] [Console Log Endpoint] [Console Log Endpoint] Request received
+[16:05:14] [Console Log] [Console Log] Data received: True
+[16:05:14] [Console Log] [Console Log] Number of logs: 2
+[16:05:14] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[16:05:14] [Console Log] [Console Log] ✅ Successfully inserted 2 logs
+[16:05:14] [STDOUT] ============================================================
+[17:22:24] [STDOUT] ============================================================
+[17:22:24] [Console Log Endpoint] [Console Log Endpoint] Request received
+[17:22:24] [Console Log] [Console Log] Data received: True
+[17:22:24] [Console Log] [Console Log] Number of logs: 1
+[17:22:24] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[17:22:24] [Console Log] [Console Log] ✅ Successfully inserted 1 logs
+[17:22:24] [STDOUT] ============================================================
+[17:30:59] [STDOUT] ============================================================
+[17:30:59] [Console Log Endpoint] [Console Log Endpoint] Request received
+[17:30:59] [Console Log] [Console Log] Data received: True
+[17:30:59] [Console Log] [Console Log] Number of logs: 1
+[17:30:59] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[17:30:59] [Console Log] [Console Log] ✅ Successfully inserted 1 logs
+[17:30:59] [STDOUT] ============================================================
+```
