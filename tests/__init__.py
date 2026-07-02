@@ -1,3 +1,1 @@
-"""
-Tests directory for Model Harness.
-"""
+"""Tests package for Model Harness."""
