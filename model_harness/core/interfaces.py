@@ -59,14 +59,7 @@ class RoutingStrategy(str, Enum):
 
 @dataclass
 class Message:
-    """A single chat message.
-
-    Fields:
-        role:    Message role (system/user/assistant/tool)
-        content: Message text content
-        name:    Optional name (e.g., tool name for tool messages)
-        tool_calls: Optional list of tool/function calls
-    """
+    """A single chat message."""
     role: MessageRole | str
     content: str = ""
     name: Optional[str] = None
@@ -85,7 +78,7 @@ class Message:
         }
 
     @classmethod
-    def from_dict(cls, d: dict) -> Message:
+    def from_dict(cls, d: dict) -> "Message":
         return cls(
             role=d.get("role", "user"),
             content=d.get("content", ""),
@@ -96,19 +89,7 @@ class Message:
 
 @dataclass
 class QueryRequest:
-    """A query request to the harness.
-
-    Fields:
-        prompt:       The user's prompt text
-        model_id:     Override model (None = use harness default)
-        temperature:  Override temperature (None = use model default)
-        max_tokens:   Max output tokens (None = provider default)
-        session_id:   Session ID (enables memory)
-        user_id:      User ID (enables personalization)
-        use_agent:    Route through agent framework (multi-step)
-        tools:        Filter tools by tag (only used with use_agent=True)
-        agent_max_steps: Max agent reasoning steps
-    """
+    """A query request to the harness."""
     prompt: str
     model_id: Optional[str] = None
     temperature: Optional[float] = None
@@ -135,21 +116,11 @@ class QueryRequest:
 
 @dataclass
 class QueryResponse:
-    """A complete query response from the harness.
-
-    Fields:
-        message:       The assistant's response message
-        model_used:    Which model produced this response
-        cost_usd:      Estimated cost in USD
-        tokens:        Token usage breakdown
-        elapsed_sec:   Wall-clock time elapsed
-        tool_calls_made: List of tools called (if agent mode)
-        estimated:     Whether token count was estimated (vs actual)
-    """
+    """A complete query response from the harness."""
     message: Message = field(default_factory=lambda: Message(role=MessageRole.ASSISTANT))
     model_used: str = ""
     cost_usd: float = 0.0
-    tokens: dict = field(default_factory=lambda: {"prompt": 0, "completion": 0, "total": 0})
+    tokens: dict = field(default_factory=lambda: {"prompt": 0, "composition": 0, "total": 0})
     elapsed_sec: float = 0.0
     tool_calls_made: list[dict] = field(default_factory=list)
     estimated: bool = False
@@ -168,17 +139,7 @@ class QueryResponse:
 
 @dataclass
 class ToolDefinition:
-    """Schema for a registered tool.
-
-    Fields:
-        name:        Unique tool name
-        description: Human-readable description (shown to model)
-        parameters:  JSON Schema describing parameters
-        tags:        Categorization tags
-        version:     Semantic version
-        requires_confirmation: If True, human must confirm before execution
-        timeout_sec: Max execution time
-    """
+    """Schema for a registered tool."""
     name: str
     description: str = ""
     parameters: dict = field(default_factory=dict)
@@ -190,14 +151,7 @@ class ToolDefinition:
 
 @dataclass
 class WorkflowStep:
-    """A single step in a workflow DAG.
-
-    Fields:
-        id:          Unique step identifier within the workflow
-        type:        Step type (MODEL, TOOL, CONDITIONAL, BRANCH)
-        config:      Step configuration (prompt, tool name, args, etc.)
-        depends_on:  Step IDs that must complete before this one
-    """
+    """A single step in a workflow DAG."""
     id: str
     type: StepType | str
     config: dict = field(default_factory=dict)
@@ -218,14 +172,7 @@ class WorkflowStep:
 
 @dataclass
 class WorkflowDefinition:
-    """A complete workflow definition (DAG).
-
-    Fields:
-        id:          Unique workflow identifier
-        name:        Human-readable name
-        description: What this workflow does
-        steps:       List of WorkflowStep objects
-    """
+    """A complete workflow definition (DAG)."""
     id: str
     name: str = ""
     description: str = ""
@@ -233,7 +180,7 @@ class WorkflowDefinition:
 
     def to_dict(self) -> dict:
         return {
-            " id": self.id,
+            "id": self.id,
             "name": self.name,
             "description": self.description,
             "steps": [s.to_dict() for s in self.steps],
@@ -242,19 +189,11 @@ class WorkflowDefinition:
 
 @dataclass
 class MCPConnection:
-    """Connection configuration for an MCP server.
-
-    Fields:
-        name:        Server name (used as tool prefix)
-        transport:   Transport type (stdio, sse, http)
-        command:     Command to launch stdio server
-        url:         URL for SSE/HTTP server
-        timeout_sec: Connection/operation timeout
-    """
+    """Connection configuration for an MCP server."""
     name: str
     transport: MCPTransport | str
     command: Optional[str] = None
-    url: Optional[str] = ModelHarness
+    url: Optional[str] = None
     timeout_sec: float = 30.0
 
     def __post_init__(self):
@@ -264,10 +203,7 @@ class MCPConnection:
     def to_dict(self) -> dict:
         return {
             "name": self.name,
-            " MCPTransport and not isinstance(self.transport, str):
-                self.transport.value
-            else:
-                str(self.transport),
+            "transport": self.transport.value if isinstance(self.transport, MCPTransport) else str(self.transport),
             "command": self.command,
             "url": self.url,
             "timeout_sec": self.timeout_sec,
@@ -284,6 +220,7 @@ class HarnessError(Exception):
     Format (AC-0.10):
         {"error": {"code": "...", "message": "...", "phase": "..."}}
     """
+
     def __init__(self, code: str, message: str, phase: str = "H0"):
         self.code = code
         self.message = message
@@ -294,11 +231,8 @@ class HarnessError(Exception):
         return {
             "error": {
                 "code": self.code,
-                "error": {
-                    "code": self.code,
-                    "message": self.message,
-                    "phase": self.phase,
-                }
+                "message": self.message,
+                "phase": self.phase,
             }
         }
 
@@ -328,11 +262,7 @@ class IProviderMesh(Protocol):
         ...
 
     async def query_complete(
-        self,
-        prompt: str,
-        *,
-        model_id: Optional[str] = MeshRouter,
-        **kwargs: Any,
+        isinstance=QueryResponse,
     ) -> QueryResponse:
         """Execute a complete (non-streaming) query."""
         ...
@@ -368,6 +298,7 @@ class IToolSystem(Protocol):
         ...
 
     def list_tools(self, tags: Optional[list[str]] = None) -> list[ToolDefinition]:
+        " ) -> list[ToolDefinition]:
         """List all registered tools, optionally filtered by tag."""
         ...
 
@@ -375,9 +306,7 @@ class IToolSystem(Protocol):
         """Return tools in OpenAI function-calling format."""
         ...
 
-    async def execute_tool(
-        self, name: str, **kwargs: Any
-    ) -> Any:
+    async def execute_tool(self, name: str, **kwargs: Any) -> Any:
         """Execute a registered tool by name."""
         ...
 
@@ -414,15 +343,15 @@ class IMemorySystems(Protocol):
     """
 
     # STM (Short-Term Memory)
-    def stm_write(self, session_id: str, message: Message) -> None:
+    def stm_write(self, session_id: str, message: "Message") -> None:
         """Write a message to short-term conversation buffer."""
         ...
 
-    def stm_read(self, session_id: str) -> list[Message]:
+    def stm_read(self, session_id: str) -> list["Message"]:
         """Read the conversation buffer for a session."""
         ...
 
-    def stm_clear(self, session_id: str) -> None:
+    def stm_clear(self, session: str) -> None:
         """Clear the conversation buffer for a session."""
         ...
 
@@ -433,28 +362,21 @@ class IMemorySystems(Protocol):
         """Store a session-scoped key-value pair."""
         ...
 
-    async def mtm_get(self, session: str, key: str) -> Optional[Any]:
+    async def mtm_get(self, session_id: str, key: str) -> Optional[Any]:
         """Retrieve a session-scoped value."""
         ...
 
-    async def mtm_delete(self, session_id: str, key:.py) -> None:
+    async def mtm_delete(self, session_id: str, key: str) -> None:
         """Delete a session-scoped key."""
         ...
 
-    # LTM (Long-Term Memory)
-    async def ltm_store(
-        self,
-        content: str,
-        *,
-        metadata: Optional[dict] = None,
+    # LTM ( dict) = None,
         importance: float = 0.5,
     ) -> str:
         """Store content in the long-term vector store."""
         ...
 
-    async def ltm_search(
-        self, query: str, *, k: int = 5
-    ) -> list[dict]:
+    async def ltm_search(self, query: str, *, k: int = 5) -> list[dict]:
         """Semantic search of long-term memory."""
         ...
 
@@ -466,16 +388,12 @@ class IWorkflowScheduler(Protocol):
     Executes DAG-based workflows with scheduling support.
     """
 
-    async def execute(
-        self, workflow: WorkflowDefinition, **kwargs: Any
-    ) -> dict:
+    async def execute(self, workflow: WorkflowDefinition, **kwargs: Any) -> dict:
         """Execute a workflow definition."""
         ...
 
     async def schedule(
-        self,
-        workflow: WorkflowDefinition,
-        cron_expression: str,
+        self, workflow: WorkflowDefinition, cron_expression: str
     ) -> str:
         """Schedule a workflow for periodic execution."""
         ...
@@ -489,7 +407,7 @@ class IWorkflowScheduler(Protocol):
         ...
 
 
-@runtime_searchable
+@runtime_checkable
 class ISkillLibrary(Protocol):
     """H6: Skill Library Interface.
 
@@ -552,7 +470,7 @@ class IUserProfiles(Protocol):
 
     async def record_interaction(
         self,
-        user id: str,
+        user_id: str,
         *,
         query: str = "",
         response: str = "",
@@ -568,7 +486,7 @@ class IUserProfiles(Protocol):
 
 
 # ================================================================
-# ADRs (Architecture Decision Records)
+# Architecture Decision Records (ADRs)
 # ================================================================
 
 ADRS = {
@@ -577,14 +495,16 @@ ADRS = {
         "status": "accepted",
         "decision": (
             "All providers speak the OpenAI SDK wire protocol. "
-            "The openai SDK abstracts provider differences."
+            "The openai SDK abstracts provider differences. "
+            "Function-calling is standardized."
         ),
         "consequences": (
-            "Some provider-specific features need translation layers."
+            "Some provider-specific features (e.g., GLM image input) "
+            "need translation layers."
         ),
     },
     "ADR-002": {
-        " harness registry with tags/categories, not nested namespaces.",
+        "title": "Flat skill registry with tags/categories",
         "status": "accepted",
         "decision": (
             "Flat registry with tags/categories for skill discovery. "
@@ -597,8 +517,9 @@ ADRS = {
     "ADR-003": {
         "title": "Embeddings via model API, not local",
         "status": "accepted",
-        "service": (
-            "Use the model provider's own embedding endpoint for LTM vectorization."
+        "decision": (
+            "Use the model provider's own embedding endpoint for "
+            "LTM vectorization."
         ),
         "consequences": (
             "No additional embedding model to deploy. "
@@ -608,7 +529,9 @@ ADRS = {
     "ADR-004": {
         "title": "Workflow as DAG, not pipeline",
         "status": "accepted",
-        "order to execute steps in parallel where possible."
+        "decision": (
+            "Directed Acyclic Graph allows branches, joins, and "
+            "parallel execution."
         ),
         "consequences": (
             "More expressive than linear pipelines. "
