@@ -1,0 +1,21 @@
+[
+  {
+    "timestamp": "2026-07-02T21:49:27.744109Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/factory.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "f01ed5e9",
+    "original_line_count": 210,
+    "original_hash": "70e82619f1b6",
+    "diff_submitted": "--- factory.py\n+++ factory.py\n@@ -8,7 +8,7 @@\n from model_harness.core.config import (\n     HarnessConfig,\n     DEFAULT_PROVIDERS,\n )\n from model_harness.core.harness import ModelHarness\n+from model_harness.core.interfaces import ModelConfig\n from model_harness.provider_mesh import ProviderMesh, RoutingStrategy\n",
+    "diff_length": 313,
+    "patched_preview": "       9: import logging\n      10: from typing import Optional\n      11: from model_harness.core.config import (\n      12:     HarnessConfig,\n>>>   13: from model_harness.core.interfaces import ModelConfig\n      14:     DEFAULT_PROVIDERS,\n      15: )\n      16: from model_harness.core.harness import ModelHarness\n      17: from model_harness.provider_mesh import ProviderMesh, RoutingStrategy\n      18: from model_harness.tool_system import ToolSystem",
+    "error_detail": "SyntaxError line 13: invalid syntax",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
+  }
+]

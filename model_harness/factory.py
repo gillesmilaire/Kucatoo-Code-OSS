@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import logging
 from typing import Optional
-
 from model_harness.core.config import (
     HarnessConfig,
     DEFAULT_PROVIDERS,
 )
+from model_harness.core.interfaces import ModelConfig
 from model_harness.core.harness import ModelHarness
 from model_harness.provider_mesh import ProviderMesh, RoutingStrategy
 from model_harness.tool_system import ToolSystem
@@ -40,8 +40,6 @@ def create_minimal_harness(
     - Testing and development
 
     Example:
-        harness = create_minimal_harness()
-        response = await harness.query("What is the capital of France?")
     """
     from model_harness.core.config import ModelConfig
 
