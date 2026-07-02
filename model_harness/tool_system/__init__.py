@@ -9,12 +9,11 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import json
 import logging
 import time
 import traceback
 from collections import defaultdict
-from typing import Any, Callable, Optional
+from typing import Any, Callable
 
 from model_harness.core.interfaces import (
     IToolSystem,

@@ -14,7 +14,6 @@ import sqlite3
 import time
 import uuid
 from collections import defaultdict
-from datetime import datetime
 from typing import Any, Optional
 
 from model_harness.core.interfaces import IUserProfiles

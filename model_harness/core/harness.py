@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import AsyncIterator, Optional
+from typing import AsyncIterator
 
 from model_harness.core.config import HarnessConfig
 from model_harness.core.interfaces import (
@@ -335,7 +335,26 @@ class ModelHarness:
     def _ensure_initialized(self) -> None:
         """Lazy initialization on first use."""
         if not self._initialized:
-            asyncio.get_event_loop().run_until_complete(self.initialize())
+            import warnings
+            warnings.warn(
+                "Harness was not explicitly initialized. "
+                "Call 'await harness.initialize()' before querying.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop and loop.is_running():
+                raise RuntimeError(
+                    "Harness not initialized. Call 'await harness.initialize()' "
+                    "before using query methods."
+                )
+            elif loop:
+                loop.run_until_complete(self.initialize())
+            else:
+                asyncio.run(self.initialize())
 
     # ─── Property Accessors ─────────────────────────────────────
 

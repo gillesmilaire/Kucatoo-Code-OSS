@@ -7,12 +7,11 @@ Supports automatic fallback when providers fail.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import time
 from collections import defaultdict
-from typing import AsyncIterator, Optional
+from typing import AsyncIterator
 
 from openai import AsyncOpenAI
 

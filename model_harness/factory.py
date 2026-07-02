@@ -6,14 +6,15 @@ Provides quick-start functions for common deployment patterns.
 
 from __future__ import annotations
 
-import logging
 from typing import Optional
+
 from model_harness.core.config import (
     HarnessConfig,
     DEFAULT_PROVIDERS,
 )
 from model_harness.core.interfaces import ModelConfig
 from model_harness.core.harness import ModelHarness
+from model_harness.core.interfaces import ModelConfig
 from model_harness.provider_mesh import ProviderMesh, RoutingStrategy
 from model_harness.tool_system import ToolSystem
 from model_harness.agent_framework import ReActFramework, AgentStrategy
@@ -22,6 +23,36 @@ from model_harness.workflow_scheduler import DAGScheduler
 from model_harness.user_profiles import UserProfileStore
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_models(models: list | None) -> list[ModelConfig]:
+    """Convert a list of ProviderConfig / dict into ModelConfig objects."""
+    if models is None:
+        models = DEFAULT_PROVIDERS
+    resolved = []
+    for m in models:
+        if isinstance(m, ModelConfig):
+            resolved.append(m)
+        elif isinstance(m, dict):
+            resolved.append(ModelConfig(**m))
+        else:
+            # Assume it's a ProviderConfig or compatible dataclass — convert via fields
+            resolved.append(ModelConfig(
+                model_id=m.model_id,
+                provider=m.provider,
+                api_base=m.api_base,
+                api_key_env=m.api_key_env,
+                cost_per_1k_input=getattr(m, "cost_per_1k_input", 0.0),
+                cost_per_1k_output=getattr(m, "cost_per_1k_output", 0.0),
+                max_context_window=getattr(m, "max_context_window", 128_000),
+                supports_tools=getattr(m, "supports_tools", True),
+                supports_vision=getattr(m, "supports_vision", False),
+                supports_structured_output=getattr(m, "supports_structured_output", False),
+                priority=getattr(m, "priority", 10),
+                rate_limit_rpm=getattr(m, "rate_limit_rpm", 60),
+                tags=getattr(m, "tags", []),
+            ))
+    return resolved
 
 
 def create_minimal_harness(
@@ -40,14 +71,11 @@ def create_minimal_harness(
     - Testing and development
 
     Example:
+        harness = create_minimal_harness()
+        response = await harness.query("What is the capital of France?")
     """
-    from model_harness.core.config import ModelConfig
-
-    if models is None:
-        models = DEFAULT_PROVIDERS
-
     mesh = ProviderMesh(
-        models=[ModelConfig(**m) if isinstance(m, dict) else m for m in models],
+        models=_resolve_models(models),
         default_strategy=default_strategy,
     )
 
@@ -86,13 +114,8 @@ def create_agent_harness(
             use_agent=True,
         )
     """
-    from model_harness.core.config import ModelConfig
-
-    if models is None:
-        models = DEFAULT_PROVIDERS
-
     mesh = ProviderMesh(
-        models=[ModelConfig(**m) if isinstance(m, dict) else m for m in models],
+        models=_resolve_models(models),
         default_strategy=default_strategy,
     )
 
@@ -145,13 +168,8 @@ def create_full_harness(
         harness = create_full_harness(config=HarnessConfig.from_yaml("config.yaml"))
         response = await harness.query("Run the daily report generation workflow")
     """
-    from model_harness.core.config import ModelConfig
-
-    if models is None:
-        models = DEFAULT_PROVIDERS
-
     mesh = ProviderMesh(
-        models=[ModelConfig(**m) if isinstance(m, dict) else m for m in models],
+        models=_resolve_models(models),
         default_strategy=default_strategy,
     )
 
@@ -191,7 +209,7 @@ def create_full_harness(
     )
 
 
-# ─── Async factory (with initialization) ──────────────────────
+# ─── Async factory (with initialization) ─────────────────────
 
 async def create_and_init(
     factory_fn,
