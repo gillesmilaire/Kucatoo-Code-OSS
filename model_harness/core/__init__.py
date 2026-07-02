@@ -1,1 +1,1 @@
-"""Core module — configuration, interfaces, and the central harness composer."""
+"""Core module for Model Harness — config, harness, interfaces."""

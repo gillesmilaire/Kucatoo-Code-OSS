@@ -1,0 +1,37 @@
+# Model Harness — Requirements
+#
+# Core (required for H0-H5)
+# --------------------------
+# python>=3.11,<4.0
+openai>=1.0.0,<2.0.0
+pydantic>=2.0.0,<3.0.0
+pyyaml>=6.0,<7.0
+apscheduler>=3.10,<4.0
+
+# Memory Systems (H4)
+# --------------------
+# For ChromaDB vector store (default)
+chromadb>=0.4.0,<1.0.0
+# For local embeddings
+sentence-transformers>=2.2.0,<3.0.0
+# Optional: Qdrant vector store
+# qdrant-client>=1.7.0,<2.0.0
+
+# Workflow Engine (H5)
+# --------------------
+# Included via apscheduler above
+
+# MCP Integration (H2 client, H6-H7 servers)
+# -------------------------------------------
+# Install with: pip install mcp
+# mcp>=1.0.0
+
+# Code Quality (for mcp_skills.code_review)
+# -------------------------------------------
+black>=23.0,<25.0
+
+# Development
+# ------------
+pytest>=7.0,<9.0
+pytest-asyncio>=0.21,<1.0
+ruff>=0.1.0,<1.0.0
