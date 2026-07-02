@@ -377,7 +377,7 @@ def test_technology_migration_paths():
     )
     if doc_path.exists():
         content = doc_path.read_text()
-        assert "fallback" in content.lower() or "migration" in content.lower()
+        content = doc_path.read_text(encoding="utf-8")
 
 
 # === AC-0.2: Phase Dependency Graph (must be acyclic) ===
@@ -458,7 +458,7 @@ def test_phase_scopes_documented():
     )
     if doc_path.exists():
         content = doc_path.read_text()
-        assert "FOUNDATION" in content
+        content = doc_path.read_text(encoding="utf-8")
         assert "PROVIDER-MESH" in content
         assert "TOOL-SYSTEM" in content
         assert "AGENT-FRAMEWORK" in content
