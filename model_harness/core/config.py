@@ -117,7 +117,7 @@ class ProviderConfig:
         )
 
     def get_api_key(self) -> Optional[str]:
-        """Resolve the API key — direct key takes priority, then env var."""
+        """Resolve the API key: direct key takes priority, then env var."""
         if self.api_key:
             return self.api_key
         if self.api_key_env:
@@ -149,30 +149,13 @@ class ProviderConfig:
         }
 
 
-# Alias for clarity — PRD refers to "ModelConfig" in some contexts
+# Alias for clarity: PRD refers to "ModelConfig" in some contexts
 ModelConfig = ProviderConfig
 
 
 # ═══════════════════════════════════════════════════════════════
 # Provider Presets (from Model-API.md V1.09)
-# ═══════════════ Protocol (OpenAI SDK)
-    # ────────────────────────
-    model_id: str
-    provider: str
-    api_base: str
-    api_key_env: str
-    label: str
-    description: str
-    temperature: float
-    cost_per_1k_input: float
-    cost_per_1k_output: float
-    max_context_window: int
-    supports_tools: bool
-    supports_vision: bool
-    priority: int
-    tags: list[str]
-    has_api_key: bool  # computed, not serialized to key material
-
+# ═══════════════════════════════════════════════════════════════
 
 KIMI_K27_CODE = ProviderConfig(
     model_id="kimi-k2.7-code",
@@ -180,7 +163,7 @@ KIMI_K27_CODE = ProviderConfig(
     api_base="https://api.moonshot.cn/v1",
     api_key_env="KIMI_API_KEY",
     label="kimi-k2.7-code",
-    description="Moonshot Kimi K2.7 — 128K context, code-optimized",
+    description="Moonshot Kimi K2.7 - 128K context, code-optimized",
     temperature=1.0,
     cost_per_1k_input=0.001,
     cost_per_1k_output=0.002,
@@ -193,10 +176,11 @@ KIMI_K27_CODE = ProviderConfig(
 
 KIMI_K27_HIGHSPEED = ProviderConfig(
     model_id="kimi-k2.7-highspeed",
-    provider="kapi.moonshot.cn/v1",
+    provider="kimi",
+    api_base="https://api.moonshot.cn/v1",
     api_key_env="KIMI_API_KEY",
     label="Kimi K2.7 Highspeed",
-    description="Moonshot Kimi K2.7 — low-latency variant for fast responses",
+    description="Moonshot Kimi K2.7 - low-latency variant for fast responses",
     temperature=1.0,
     cost_per_1k_input=0.0005,
     cost_per_1k_output=0.001,
@@ -213,7 +197,7 @@ DEEPSEEK_V4_PRO = ProviderConfig(
     api_base="https://api.deepseek.com",
     api_key_env="DEEPSEEK_API_KEY",
     label="DeepSeek V4 Pro",
-    description="DeepSeek V4 Pro — professional-grade reasoning & multimodal",
+    description="DeepSeek V4 Pro - professional-grade reasoning and multimodal",
     temperature=0.2,
     cost_per_1k_input=0.004,
     cost_per_1k_output=0.012,
@@ -230,7 +214,7 @@ DEEPSEEK_V4_FLASH = ProviderConfig(
     api_base="https://api.deepseek.com",
     api_key_env="DEEPSEEK_API_KEY",
     label="DeepSeek V4 Flash",
-    description="DeepSeek V4 Flash — fast, cost-effective variant",
+    description="DeepSeek V4 Flash - fast, cost-effective variant",
     temperature=0.2,
     cost_per_1k_input=0.002,
     cost_per_1k_output=0.006,
@@ -247,10 +231,9 @@ GLM_52_CODE = ProviderConfig(
     api_base="https://open.bigmodel.cn/api/paas/v4",
     api_key_env="GLM_API_KEY",
     label="GLM 5.2 Code",
-    description="Zhipu GLM 5.2 — optimized for code generation",
+    description="Zhipu GLM 5.2 - optimized for code generation",
     temperature=0.2,
     cost_per_1k_input=0.003,
-    cost_uk",  # restore original
     cost_per_1k_output=0.008,
     max_context_window=128_000,
     supports_tools=True,
@@ -265,7 +248,7 @@ MINIMAX_M3 = ProviderConfig(
     api_base="https://api.minimax.io/v1",
     api_key_env="MINIMAX_API_KEY",
     label="MiniMax M3",
-    description="MiniMax M3 — multimodal model",
+    description="MiniMax M3 - multimodal model",
     temperature=0.2,
     cost_per_1k_input=0.002,
     cost_per_1k_output=0.006,
@@ -282,7 +265,7 @@ QWEN_37_MAX = ProviderConfig(
     api_base="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     api_key_env="QWEN_API_KEY",
     label="Qwen 3.7 Max",
-    description="Alibaba Qwen 3.7 Max — multimodal model",
+    description="Alibaba Qwen 3.7 Max - multimodal model",
     temperature=0.2,
     cost_per_1k_input=0.003,
     cost_per_1k_output=0.008,
@@ -327,7 +310,9 @@ class HarnessConfig:
     log_level: str = "INFO"
     data_dir: str = "data"
     default_model: str = "kimi-k2.7-code"
-    providers: list[ProviderConfig] = field(default_factory=lambda: list(DEFAULT_PROVIDERS))
+    providers: list[ProviderConfig] = field(
+        default_factory=lambda: list(DEFAULT_PROVIDERS)
+    )
 
     def __post_init__(self):
         # Ensure data directory exists

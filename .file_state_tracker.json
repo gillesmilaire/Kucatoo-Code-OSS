@@ -22,8 +22,22 @@
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\core\\config.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\core\\config.py",
-    "content_hash": "fc93ce2badc177ae7780432af979cfa3b1adc02f0e647cdcdd30375404708ad3",
-    "last_modified": "2026-07-02T19:15:04.275095",
+    "content_hash": "8dcbf58ccdb23d255021e0441ccf45ee3ea4b74dfbf838f02c3147345631d356",
+    "last_modified": "2026-07-02T19:15:45.497075",
+    "write_count": 2,
+    "previous_hash": "fc93ce2badc177ae7780432af979cfa3b1adc02f0e647cdcdd30375404708ad3"
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\core\\harness.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\core\\harness.py",
+    "content_hash": "4e63d84464dcbdd6aaa0eadb274c91b3396e1c6196a9f9a4c2b85d7069119839",
+    "last_modified": "2026-07-02T19:16:21.237398",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\factory.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\factory.py",
+    "content_hash": "3fe196dd8ab993782b7c21a77fa0636266957d538e66848452ddd136beb39aa6",
+    "last_modified": "2026-07-02T19:16:33.780807",
     "write_count": 1,
     "previous_hash": null
   }
