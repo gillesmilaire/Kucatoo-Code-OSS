@@ -1,84 +1,67 @@
 """
 Central orchestrator for Model Harness.
 
-The ModelHarness class composes all phase modules (H1-H8) via
-dependency injection. In Phase 0, it provides:
-  - Provider registry (model configs)
-  - Status reporting
-  - Module plug-and-play (.use() / .remove())
-  - Lifecycle management (initialize / shutdown)
-
-Future phases add real query execution via the plugged modules.
+The ModelHarness class is the main entry point for the application.
+It composes modules via Protocol-based dependency injection, enabling
+plug-and-play architecture.
 """
 
 from __future__ import annotations
 
-import time
-from datetime import datetime
-from typing import Any, AsyncIterator, Optional
+import asyncio
+from typing import Any, Optional
 
 from model_harness.core.config import (
-    DEFAULT_PROVIDERS,
     HarnessConfig,
     ProviderConfig,
+    DEFAULT_PROVIDERS,
 )
 from model_harness.core.interfaces import (
-    HarnessError,
-    IAgentFramework,
-    IDomainKit,
-    IMemorySystems,
     IProviderMesh,
-    ISkillLibrary,
     IToolSystem,
-    IUserProfiles,
+    IAgentFramework,
+    IMemorySystems,
     IWorkflowScheduler,
-    Message,
-    MessageRole,
+    ISkillLibrary,
+    IDomainKit,
+    IUserProfiles,
+    HarnessError,
     QueryRequest,
     QueryResponse,
+    Message,
+    MessageRole,
 )
+
+
+# Module slot names — used for use()/remove()/capabilities
+SLOT_NAMES = [
+    "provider_mesh",
+    "tool_system",
+    "agent_framework",
+    "memory_systems",
+    "workflow_scheduler",
+    "skill_library",
+    "domain_kit",
+    "user_profiles",
+]
 
 
 class ModelHarness:
-    """Central orchestrator for the Model Harness system.
+    """Central orchestrator for Model Harness.
 
-    Composes all phase modules through dependency injection.
-    Each module slot can hold any implementation conforming to
-    the corresponding Protocol interface.
+    Composes modules via Protocol-based dependency injection.
+    Each module slot can be filled at runtime with use() and removed with remove().
 
-    Usage:
-        # Minimal
-        harness = ModelHarness()
-        print(harness.status())
-
-        # With config
-        from model_harness.core.config import HarnessConfig
-        config = HarnessConfig(default_model="deepseek-v4-pro")
-        harness = ModelHarness(config=config)
-
-        # Plug in a module (future phases)
-        # harness.use(my_provider_mesh)
-        # harness.use(my_tool_system)
-
-        # Query (Phase 1+)
-        # response = await harness.query("Hello!")
+    Example:
+        h = ModelHarness()
+        await h.initialize()
+        print(h.status())
     """
-
-    # Module slot names (all lowercase, used as keys)
-    SLOT_PROVIDER_MESH = "provider_mesh"
-    SLOT_TOOL_SYSTEM = "tool_system"
-    SLOT_AGENT_FRAMEWORK = "agent_framework"
-    SLOT_MEMORY_SYSTEMS = "memory_systems"
-    SLOT_WORKFLOW_SCHEDULER = "workflow_scheduler"
-    SLOT_SKILL_LIBRARY = "skill_library"
-    SLOT_DOMAIN_KIT = "domain_kit"
-    SLOT_USER_PROFILES = "user_profiles"
 
     def __init__(
         self,
         config: Optional[HarnessConfig] = None,
         *,
-        providers: Optional[list[ProviderConfig]] = None,
         provider_mesh: Optional[IProviderMesh] = None,
         tool_system: Optional[IToolSystem] = None,
         agent_framework: Optional[IAgentFramework] = None,
@@ -88,14 +71,10 @@ class ModelHarness:
         domain_kit: Optional[IDomainKit] = None,
         user_profiles: Optional[IUserProfiles] = None,
     ):
-        self.config = config or HarnessConfig(providers=providers or list(DEFAULT_PROVIDERS))
-        if providers:
-            self.config.providers = providers
-
-        # Provider registry: model_id -> ProviderConfig
+        self.config = config or HarnessConfig()
         self.registry: dict[str, ProviderConfig] = {}
-        for p in self.config.providers:
-            self.registry[p.model_id] = p
+        self._initialized = False
+        self._query_count = 0
 
         # Module slots
         self.provider_mesh: Optional[IProviderMesh] = provider_mesh
@@ -107,267 +86,265 @@ class ModelHarness:
         self.domain_kit: Optional[IDomainKit] = domain_kit
         self.user_profiles: Optional[IUserProfiles] = user_profiles
 
-        # State
-        self._initialized = False
-        self._created_at = datetime.now()
-        self._query_count = 0
+        # Register all providers from config
+        for provider_cfg in self.config.providers:
+            self.registry[provider_cfg.model_id] = provider_cfg
 
-    # ═══════════════════════════════════════════════════════════
+    # ──────────────────────────────────────────────────────────
     # Lifecycle
-    # ═══════════════════════════════════════════════════════════
+    # ──────────────────────────────────────────────────────────
 
     async def initialize(self) -> None:
-        """Initialize all plugged modules.
-
-        Called automatically on first query if not called manually.
-        Safe to call multiple times (idempotent).
-        """
+        """Initialize the harness. Idempotent — safe to call multiple times."""
         if self._initialized:
             return
-
-        # Future phases will call module.initialize() here.
-        # Phase 0: just mark as initialized.
         self._initialized = True
 
     async def shutdown(self) -> None:
-        """Gracefully shut down all modules and release resources."""
-        # Future phases will call module.shutdown() here.
+        """Shut down the harness, releasing all resources."""
         self._initialized = False
 
-    # ╂══════════════════════════════════════════════════════════
+    # ──────────────────────────────────────────────────────────
+    # Model Registry
+    # ──────────────────────────────────────────────────────────
+
+    def get_model_config(self, model_id: str) -> ProviderConfig:
+        """Get the configuration for a specific model.
+
+        Raises:
+            HarnessError: If the model_id is not registered.
+        """
+        if model_id not in self.registry:
+            raise HarnessError(
+                code="MODEL_NOT_FOUND",
+                message=f"Model '{model_id}' is not registered. "
+                        f"Available: {list(self.registry.keys())}",
+                phase="H0",
+            )
+        return self.registry[model_id]
+
+    def register_model(self, config: ProviderConfig) -> None:
+        """Register a new model/provider configuration."""
+        self.registry[config.model_id] = config
+
+    def list_models(self) -> list[str]:
+        """Return a list of all registered model IDs."""
+        return list(self.registry.keys())
+
+    # ──────────────────────────────────────────────────────────
     # Module Management (Plug-and-Play)
-    # ═══════════════════════════════════════════════════════════
+    # ──────────────────────────────────────────────────────────
 
-    _SLOT_MAP: dict[type, str] = {}  # Populated below via class-level mapping
+    # Mapping from Protocol type to slot name
+    _PROTOCOL_MAP: dict[type, str] = {
+        IProviderMesh: "provider_mesh",
+        IToolSystem: "tool_system",
+        IAgentFramework: "agent_framework",
+        IMemorySystems: "memory_systems",
+        IWorkflowScheduler: "workflow_scheduler",
+        ISkillLibrary: "skill_library",
+        IDomainKit: "domain_kit",
+        IUserProfiles: "user_profiles",
+    }
 
-    def use(self, module: Any) -> str:
+    def use(self, module: Any) -> None:
         """Plug a module into the harness.
 
-        Automatically detects which slot to use based on the module's type.
-        Returns the slot name.
+        The slot is auto-detected based on the module's type. The module
+        must implement one of the I* Protocol interfaces.
+
+        Args:
+            module: The module instance to plug in.
 
         Raises:
             HarnessError: If the module type is not recognized.
-
-        Example:
-            harness.use(ProviderMesh(...))  # -> "provider_mesh"
         """
-        slot = self._detect_slot(module)
-        if slot is None:
+        if module is None:
+            raise HarnessError(
+                code="INVALID_MODULE",
+                message="Cannot plug in None",
+                phase="H0",
+            )
+
+        # Detect which slot this module belongs to
+        slot_name = None
+        for proto, name in self._PROTOCOL_MAP.items():
+            if isinstance(module, proto):
+                slot_name = name
+                break
+
+        if slot_name is None:
+            # Fallback: check by duck-typing on method names
+            slot_name = self._detect_slot_by_methods(module)
+
+        if slot_name is None:
             raise HarnessError(
                 code="UNKNOWN_MODULE_TYPE",
-                message=(
-                    f"Cannot determine module slot for {type(module).__name__}. "
-                    f"Expected one of: IProviderMesh, IToolSystem, IAgentFramework, "
-                    f"IMemorySystems, IWorkflowScheduler, ISkillLibrary, "
-                    f"IDomainKit, IUserProfiles"
-                ),
+                message=f"Cannot determine module slot for type "
+                        f"'{type(module).__name__}'. Module must implement "
+                        f"one of the Protocol interfaces.",
                 phase="H0",
             )
-        setattr(self, slot, module)
-        return slot
+
+        setattr(self, slot_name, module)
 
     def remove(self, slot_name: str) -> bool:
-        """Remove a module by slot name.
+        """Remove a module from a slot.
 
-        Returns True if a module was removed, False if slot was already empty.
+        Args:
+            slot_name: The slot to remove from (e.g. 'provider_mesh').
+
+        Returns:
+            True if a module was removed, False if the slot was already empty.
+
+        Raises:
+            HarnessError: If the slot name is not valid.
         """
-        valid_slots = self._all_slots()
-        if slot_name not in valid_slots:
+        if slot_name not in SLOT_NAMES:
             raise HarnessError(
                 code="INVALID_SLOT",
-                message=(
-                    f"Unknown slot '{slot_name}'. "
-                    f"Valid slots: {', '.join(valid_slots)}"
-                ),
+                message=f"'{slot_name}' is not a valid module slot. "
+                        f"Valid slots: {SLOT_NAMES}",
                 phase="H0",
             )
+
         current = getattr(self, slot_name, None)
         if current is None:
             return False
         setattr(self, slot_name, None)
         return True
 
-    def _detect_slot(self, module: Any) -> Optional[str]:
-        """Detect which slot a module belongs to based on its type."""
-        # Use isinstance checks against Protocol interfaces.
-        # Order matters: check more specific interfaces first.
-
-        if isinstance(module, (IProviderMesh,)):
-            return self.SLOT_PROVIDER_MESH
-        if isinstance(module, (IToolSystem,)):
-            return self.SLOT_TOOL_SYSTEM
-        if isinstance(module, (IAgentFramework,)):
-            return self.SLOT_AGENT_FRAMEWORK
-        if isinstance(module, (IMemorySystems,)):
-            return self.SLOT_MEMORY_SYSTEMS
-        if isinstance(module, (IWorkflowScheduler,)):
-            return self.SLOT_WORKFLOW_SCHEDULER
-        if isinstance(module, (ISkillLibrary,)):
-            return self.SLOT_SKILL_LIBRARY
-        if isinstance(module, (IDomainKit,)):
-            return self.SLOT_DOMAIN_KIT
-        if isinstance(module, (IUserProfiles,)):
-            return self.SLOT_USER_PROFILES
-
-        # Fallback: check for attribute name patterns
-        slot_map = {
-            "provider_mesh": self.SLOT_PROVIDER_MESH,
-            "tool_system": self.SLOT_TOOL_SYSTEM,
-            "agent_framework": self.SLOT_AGENT_FRAMEWORK,
-            "memory_systems": self.SLOT_MEMORY_SYSTEMS,
-            "workflow_scheduler": self.SLOT_WORKFLOW_SCHEDULER,
-            "skill_library": self.SLOT_SKILL_LIBRARY,
-            "domain_kit": self.SLOT_DOMAIN_KIT,
-            "user_profiles": self.SLOT_USER_PROFILES,
+    def _detect_slot_by_methods(self, module: Any) -> Optional[str]:
+        """Detect slot by duck-typing on method names."""
+        module_methods = set(dir(module))
+        method_signatures = {
+            "provider_mesh": {"query", "query_complete", "get_available_models"},
+            "tool_system": {"register_tool", "list_tools", "execute_tool"},
+            "agent_framework": {"run"},
+            "memory_systems": {"stm_write", "stm_read", "mtm_set", "mtm_get"},
+            "workflow_scheduler": {"execute", "schedule", "cancel"},
+            "skill_library": {"list_skills", "install_skill"},
+            "domain_kit": {"list_domains", "detect_domain"},
+            "user_profiles": {"create_profile", "get_profile", "record_interaction"},
         }
-        for attr in slot_map:
-            if hasattr(module, attr):
-                return slot_map[attr]
-
+        for slot, required_methods in method_signatures.items():
+            if required_methods.issubset(module_methods):
+                return slot
         return None
 
-    @staticmethod
-    def _all_slots() -> list[str]:
-        return [
-            ModelHarness.SLOT_PROVIDER_MESH,
-            ModelHarness.SLOT_TOOL_SYSTEM,
-            ModelHarness.SLOT_AGENT_FRAMEWORK,
-            ModelHarness.SLOT_MEMORY_SYSTEMS,
-            ModelHarness.SLOT_WORKFLOW_SCHEDULER,
-            ModelHarness.SLOT_SKILL_LIBRARY,
-            ModelHarness.SLOT_DOMAIN_KIT,
-            ModelHarness.SLOT_USER_PROFILES,
-        ]
+    # ──────────────────────────────────────────────────────────
+    # Status & Introspection
+    # ──────────────────────────────────────────────────────────
 
-    # ═══════════════════════════════════════════════════════════
-    # Query (Phase 1+)
-    # ═══════════════════════════════════════════════════════════
+    @property
+    def capabilities(self) -> dict[str, Optional[str]]:
+        """Return a dict of slot_name -> module_type_name (or None)."""
+        caps = {}
+        for slot in SLOT_NAMES:
+            mod = getattr(self, slot, None)
+            if mod is not None:
+                caps[slot] = type(mod).__name__
+            else:
+                caps[slot] = None
+        caps["initialized"] = self._initialized
+        return caps
+
+    def status(self) -> dict[str, Any]:
+        """Return the current status of the harness."""
+        return {
+            "version": "1.0.0",
+            "status": "ready" if self._initialized else "not_initialized",
+            "harness_name": self.config.harness_name,
+            "query_count": self._query_count,
+            "registered_models": list(self.registry.keys()),
+            "model_count": len(self.registry),
+            "default_model": self.config.default_model,
+            "capabilities": self.capabilities,
+        }
+
+    # ──────────────────────────────────────────────────────────
+    # Query Interface (requires provider_mesh or agent_framework)
+    # ──────────────────────────────────────────────────────────
 
     async def query(
         self,
         prompt: str,
+        *,
         model_id: Optional[str] = None,
-        **kwargs: Any,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        session_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        use_agent: bool = False,
+        tools: Optional[list[str]] = None,
+        agent_max_steps: int = 15,
     ) -> QueryResponse:
         """Execute a query against the harness.
 
-        Phase 0: Returns a placeholder indicating no provider mesh is plugged in.
-        Phase 1+: Delegates to ProviderMesh for actual model calls.
+        If use_agent=True and an agent framework is plugged in, routes through
+        the agent for multi-step reasoning. Otherwise, uses the provider mesh
+        for a direct model call.
+
+        Raises:
+            HarnessError: If no provider mesh or agent framework is available.
         """
         self._query_count += 1
 
-        # If a provider mesh is plugged in, delegate to it
-        if self.provider_mesh is not None:
-            response = await self.provider_mesh.query_complete(
-                prompt, model_id=model_id, **kwargs
+        if use_agent and self.agent_framework is not None:
+            result = await self.agent_framework.run(
+                prompt,
+                model_id=model_id,
+                tools=tools,
+                max_steps=agent_max_steps,
             )
-            return response
+            return result
 
-        # Phase 0: No provider mesh available
-        raise HarnessError(
-            code="NO_PROVIDER_MESH",
-            message=(
-                "No ProviderMesh module is plugged in. "
-                "Install Phase 1 (Provider Mesh) and call "
-                "harness.use(provider_mesh) to enable queries."
-            ),
-            phase="H0",
+        if self.provider_mesh is None:
+            raise HarnessError(
+                code="NO_PROVIDER_MESH",
+                message="No provider mesh is plugged in. "
+                        "Call harness.use(provider_mesh) to add one.",
+                phase="H0",
+            )
+
+        return await self.provider_mesh.query_complete(
+            prompt,
+            model_id=model_id or self.config.default_model,
+            temperature=temperature,
+            max_tokens=max_tokens,
         )
 
     async def query_stream(
         self,
         prompt: str,
+        *,
         model_id: Optional[str] = None,
         **kwargs: Any,
-    ) -> AsyncIterator[str]:
-        """Stream query response chunks.
+    ) -> Any:
+        """Stream query response chunks (requires provider_mesh).
 
-        Phase 0: Not available. Phase 1+ implements this.
+        Yields text chunks from the model as they arrive.
         """
-        if self.provider_mesh is not None:
-            async for chunk in self.provider_mesh.query(
-                prompt, model_id=model_id, **kwargs
-            ):
-                yield chunk
-            return
-
-        raise HarnessError(
-            code="NO_PROVIDER_MESH",
-            message=(
-                "No ProviderMesh module is plugged in. "
-                "Install Phase 1 to enable streaming queries."
-            ),
-            phase="H0",
-        )
-
-    # ═══════════════════════════════════════════════════════════
-    # Status & Introspection
-    # ═══════════════════════════════════════════════════════════
-
-    @property
-    def capabilities(self) -> dict[str, Optional[str]]:
-        """Return a summary of plugged modules and their types."""
-        return {
-            "provider_mesh": type(self.provider_mesh).__name__ if self.provider_mesh else None,
-            "tool_system": type(self.tool_system).__name__ if self.tool_system else None,
-            "agent_framework": type(self.agent_framework).__name__ if self.agent_framework else None,
-            "memory_systems": type(self.memory_systems).__name__ if self.memory_systems else None,
-            "workflow_scheduler": type(self.workflow_scheduler).__name__ if self.workflow_scheduler else None,
-            "skill_library": type(self.skill_library).__name__ if self.skill_library else None,
-            "domain_kit": type(self.domain_kit).__name__ if self.domain_kit else None,
-            "user_profiles": type(self.user_profiles).__name__ if self.user_profiles else None,
-            "initialized": self._initialized,
-        }
-
-    def status(self) -> dict[str, Any]:
-        """Return a comprehensive status report.
-
-        Useful for health checks, debugging, and the Phase 0 'hello world' test.
-        """
-        uptime = (datetime.now() - self._created_at).total_seconds()
-        return {
-            "harness_name": self.config.harness_name,
-            "version": "1.0.0",
-            "status": "ready" if self._initialized else "not_initialized",
-            "uptime_sec": round(uptime, 2),
-            "query_count": self._query_count,
-            "default_model": self.config.default_model,
-            "registered_models": list(self.registry.keys()),
-            "model_count": len(self.registry),
-            "modules": self.capabilities,
-            "data_dir": self.config.data_dir,
-        }
-
-    def get_model_config(self, model_id: str) -> ProviderConfig:
-        """Look up a model configuration by ID.
-
-        Raises:
-            HarnessError: If model_id is not registered.
-        """
-        cfg = self.registry.get(model_id)
-        if cfg is None:
+        if self.provider_mesh is None:
             raise HarnessError(
-                code="MODEL_NOT_FOUND",
-                message=(
-                    f"Model '{model_id}' is not registered. "
-                    f"Available: {', '.join(self.registry.keys())}"
-                ),
+                code="NO_PROVIDER_MESH",
+                message="No provider mesh is plugged in.",
                 phase="H0",
             )
-        return cfg
+        async for chunk in self.provider_mesh.query(
+            prompt,
+            model_id=model_id or self.config.default_model,
+            **kwargs,
+        ):
+            yield chunk
 
-    def get_available_models(self) -> list[ProviderConfig]:
-        """Return all registered provider configurations."""
-        return list(self.registry.values())
-
-    def register_model(self, config: ProviderConfig) -> None:
-        """Register an additional model configuration."""
-        self.registry[config.model_id] = config
+    # ──────────────────────────────────────────────────────────
+    # Dunder Methods
+    # ──────────────────────────────────────────────────────────
 
     def __repr__(self) -> str:
         return (
             f"ModelHarness(name={self.config.harness_name!r}, "
             f"models={len(self.registry)}, "
-            f"modules_plugged={sum(1 for v in self.capabilities.values() if v and v != 'NoneType')})"
+            f"status={'ready' if self._initialized else 'not_initialized'})"
         )
