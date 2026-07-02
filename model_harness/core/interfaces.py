@@ -78,7 +78,7 @@ class Message:
         }
 
     @classmethod
-    def from_dict(cls, d: dict) -> "Message":
+    def from_dict(cls, d: dict) -> Message:
         return cls(
             role=d.get("role", "user"),
             content=d.get("content", ""),
@@ -120,7 +120,7 @@ class QueryResponse:
     message: Message = field(default_factory=lambda: Message(role=MessageRole.ASSISTANT))
     model_used: str = ""
     cost_usd: float = 0.0
-    tokens: dict = field(default_factory=lambda: {"prompt": 0, "composition": 0, "total": 0})
+    tokens: dict = field(default_factory=lambda: {"prompt": 0, "completion": 0, "total": 0})
     elapsed_sec: float = 0.0
     tool_calls_made: list[dict] = field(default_factory=list)
     estimated: bool = False
@@ -262,7 +262,11 @@ class IProviderMesh(Protocol):
         ...
 
     async def query_complete(
-        isinstance=QueryResponse,
+        self,
+        prompt: str,
+        *,
+        model_id: Optional[str] = None,
+        **kwargs: Any,
     ) -> QueryResponse:
         """Execute a complete (non-streaming) query."""
         ...
@@ -298,7 +302,6 @@ class IToolSystem(Protocol):
         ...
 
     def list_tools(self, tags: Optional[list[str]] = None) -> list[ToolDefinition]:
-        " ) -> list[ToolDefinition]:
         """List all registered tools, optionally filtered by tag."""
         ...
 
@@ -343,15 +346,15 @@ class IMemorySystems(Protocol):
     """
 
     # STM (Short-Term Memory)
-    def stm_write(self, session_id: str, message: "Message") -> None:
+    def stm_write(self, session_id: str, message: Message) -> None:
         """Write a message to short-term conversation buffer."""
         ...
 
-    def stm_read(self, session_id: str) -> list["Message"]:
+    def stm_read(self, session_id: str) -> list[Message]:
         """Read the conversation buffer for a session."""
         ...
 
-    def stm_clear(self, session: str) -> None:
+    def stm_clear(self, session_id: str) -> None:
         """Clear the conversation buffer for a session."""
         ...
 
@@ -370,7 +373,12 @@ class IMemorySystems(Protocol):
         """Delete a session-scoped key."""
         ...
 
-    # LTM ( dict) = None,
+    # LTM (Long-Term Memory)
+    async def ltm_store(
+        self,
+        content: str,
+        *,
+        metadata: Optional[dict] = None,
         importance: float = 0.5,
     ) -> str:
         """Store content in the long-term vector store."""
