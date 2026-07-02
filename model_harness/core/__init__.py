@@ -1,1 +1,1 @@
-"""Core module for Model Harness — config, harness, interfaces."""
+"""Core module for Model Harness."""
