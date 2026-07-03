@@ -55,5 +55,24 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-03T20:46:01.925499Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/mesh/mesh.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "151beca7",
+    "original_line_count": 462,
+    "original_hash": "37c7ae2bc296",
+    "diff_submitted": "--- a/model_harness/mesh/mesh.py\n+++ b/model_harness/mesh/mesh.py\n@@ -161,6 +161,12 @@\n         \"\"\"\n         self._strategies[name] = strategy\n \n+    def set_strategy_config(self, strategy_name: str, **kwargs: Any) -> None:\n+        \"\"\"Dynamically update a strategy's configuration (e.g. weights for testing).\"\"\"\n+        strategy = self._strategies.get(strategy_name)\n+        if strategy is None:\n+            raise ValueError(f\"Unknown strategy: {strategy_name}\")\n+        for key, value in kwargs.items():\n+            if hasattr(strategy, key):\n+                setattr(strategy, key, value)\n+\n     # ----------------------------------------------------------\n     # IProviderMesh Protocol Implementation\n     # ----------------------------------------------------------\n",
+    "diff_length": 776,
+    "patched_preview": "     161:     def health(self) -> dict[str, str]:\n     162:         \"\"\"Get health status for all providers.\n     163: \n     164:     def set_strategy_config(self, strategy_name: str, **kwargs: Any) -> None:\n>>>  165:         \"\"\"Dynamically update a strategy's configuration (e.g. weights for testing).\"\"\"\n     166:         strategy = self._strategies.get(strategy_name)\n     167:         if strategy is None:\n     168:             raise ValueError(f\"Unknown strategy: {strategy_name}\")\n     169:         for key, value in kwargs.items():\n     170:             if hasattr(strategy, key):",
+    "error_detail": "SyntaxError line 165: unterminated string literal (detected at line 165)",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]

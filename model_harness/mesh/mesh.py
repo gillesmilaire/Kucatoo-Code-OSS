@@ -127,6 +127,9 @@ class ProviderMesh:
         self._strategies[RoutingStrategy.CAPABILITY_MATCH.value] = CapabilityMatchStrategy(
             routing_rules=self.config.routing_rules
         )
+        # Track which model actually succeeded (for query_complete metadata)
+        self._last_successful_model: Optional[str] = None
+
         self._strategies[RoutingStrategy.WEIGHTED.value] = WeightedStrategy()
         self._strategies[RoutingStrategy.A_B_TEST.value] = ABTestStrategy()
 
