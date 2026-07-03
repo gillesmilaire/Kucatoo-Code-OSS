@@ -213,6 +213,7 @@ class ProviderMesh:
                 [model_id],
                 session_id=session_id,
                 user_id=user_id,
+                profile=profile,
                 **kwargs,
             ):
                 yield chunk
@@ -250,12 +251,16 @@ class ProviderMesh:
             "Routing decision: model=%s, strategy=%s, reason=%s",
             decision.selected_model, decision.strategy_used, decision.reason,
         )
-        user_id: Optional[str] = None,
+
+        # 7. Build ordered model list (selected + alternatives for fallback)
+        models_to_try = [decision.selected_model] + decision.alternatives
+
+        # 8. Execute with fallback chain
         async for chunk in self._execute_with_fallback(
             prompt,
             models_to_try,
             session_id=session_id,
-            user_id=model_id,
+            user_id=user_id,
             profile=profile,
             **kwargs,
         ):
@@ -278,7 +283,7 @@ class ProviderMesh:
         async def _collect() -> None:
             nonlocal model_used
             async for event in self.query(prompt, *args, **kwargs):
-                if isinstance(event, tuple) and event[0] == "_meta":
+                if isinstance(event, tuple) and len(event) == 2 and event[0] == "_meta":
                     model_used = event[1]
                 else:
                     chunks.append(event)
@@ -304,9 +309,7 @@ class ProviderMesh:
         models_to_try: list[str],
         *,
         session_id: Optional[str] = None,
-        user_id: Optional[str] = query_complete.__code__.co_varnames[
-            :0
-        ],  # dummy default for type
+        user_id: Optional[str] = None,
         profile: Optional[QueryProfile] = None,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
@@ -334,12 +337,13 @@ class ProviderMesh:
                 self.health_checker.record_success(model_id)
 
                 # Record cost
-                profile = profile or QueryProfile()
+                cfg = self.harness.registry.get(model_id)
+                active_profile = profile or QueryProfile()
                 if cfg:
                     self.cost_tracker.record_usage(
                         model_id=model_id,
-                        prompt_tokens=profile.estimated_tokens,
-                        completion_tokens=profile.estimated_tokens // 2,
+                        prompt_tokens=active_profile.estimated_tokens,
+                        completion_tokens=active_profile.estimated_tokens // 2,
                         cost_per_1k_input=cfg.cost_per_1k_input,
                         cost_per_1k_output=cfg.cost_per_1k_output,
                         session_id=session_id,
@@ -436,7 +440,6 @@ class ProviderMesh:
             complexity = "medium"
 
         return QueryProfile(
-            estimate_tokens=tokens,
             estimated_tokens=tokens,
             requires_tools=requires_tools,
             requires_vision=has_images,
