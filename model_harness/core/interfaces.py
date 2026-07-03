@@ -39,14 +39,30 @@ class StepType(str, Enum):
 
 
 class MCPTransport(str, Enum):
+    FIRST_AVAILABLE = "first_available"
     """MCP server transport mechanisms."""
     STDIO = "stdio"
+    LEAST_LATENCY = "least_latency"
+    CAPABILITY_MATCH = "capability_match"
+    WEIGHTED = "weighted"
+    FIRST_AVAILABLE = "first_available"
+    LEAST_LATENCY = "least_latency"
+    CAPABILITY_MATCH = "capability_match"
+    WEIGHTED = "weighted"
+    A_B_TEST = "a_b_test"
+    A_B_TEST = "a_b_test"
     SSE = "sse"
+    FALLBACK_CHAIN = "fallback_chain"
     HTTP = "http"
 
 
 class RoutingStrategy(str, Enum):
     """Provider mesh routing strategies."""
+    FIRST_AVAILABLE = "first_available"
+    LEAST_LATENCY = "least_latency"
+    CAPABILITY_MATCH = "capability_match"
+    WEIGHTED = "weighted"
+    A_B_TEST = "a_b_test"
     PRIORITY = "priority"
     ROUND_ROBIN = "round_robin"
     LEAST_COST = "least_cost"

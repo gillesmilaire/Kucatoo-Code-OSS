@@ -22,8 +22,8 @@ from typing import Any, Optional
 # ==================================================================
 
 PROVIDER_BASE_URLS: dict[str, str] = {
-    "kimi":     "https://api.moonshot.cn/v1",
-    "glm":      "https://open.bigmodel.cn/api/paas/v4",
+    "kimi":     "https://api.moonshot.ai/v1",
+    "glm":      "https://api.z.ai/api/coding/paas/v4",
     "minimax":  "https://api.minimax.io/v1",
     "qwen":     "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     "deepseek": "https://api.deepseek.com",
@@ -160,7 +160,7 @@ ModelConfig = ProviderConfig
 KIMI_K27_CODE = ProviderConfig(
     model_id="kimi-k2.7-code",
     provider="kimi",
-    api_base="https://api.moonshot.cn/v1",
+    api_base="https://api.moonshot.ai/v1",
     api_key_env="KIMI_API_KEY",
     label="kimi-k2.7-code",
     description="Moonshot Kimi K2.7 - 128K context, code-optimized",
@@ -177,7 +177,7 @@ KIMI_K27_CODE = ProviderConfig(
 KIMI_K27_HIGHSPEED = ProviderConfig(
     model_id="kimi-k2.7-highspeed",
     provider="kimi",
-    api_base="https://api.moonshot.cn/v1",
+    api_base="https://api.moonshot.ai/v1",
     api_key_env="KIMI_API_KEY",
     label="Kimi K2.7 Highspeed",
     description="Moonshot Kimi K2.7 - low-latency variant for fast responses",
@@ -228,7 +228,7 @@ DEEPSEEK_V4_FLASH = ProviderConfig(
 GLM_52_CODE = ProviderConfig(
     model_id="glm-5.2-code",
     provider="glm",
-    api_base="https://open.bigmodel.cn/api/paas/v4",
+    api_base="https://api.z.ai/api/coding/paas/v4",
     api_key_env="GLM_API_KEY",
     label="GLM 5.2 Code",
     description="Zhipu GLM 5.2 - optimized for code generation",

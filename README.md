@@ -101,9 +101,9 @@ The core modules run **in-process** with direct function calls. Skills and domai
 
 | Provider | Environment Variable | Sign-Up URL |
 |----------|---------------------|-------------|
-| Kimi | `KIMI_API_KEY` | https://platform.moonshot.cn |
+| Kimi | `KIMI_API_KEY` | https://platform.kimi.ai/docs/overview |
 | DeepSeek | `DEEPSEEK_API_KEY` | https://platform.deepseek.com |
-| GLM | `GLM_API_KEY` | https://open.bigmodel.cn |
+| GLM | `GLM_API_KEY` | https://z.ai/model-api |
 
 ### Optional Dependencies
 
@@ -196,7 +196,7 @@ log_level: "INFO"
 providers:
   - model_id: "kimi-k2.7-code"
     provider: "kimi"
-    api_base: "https://api.moonshot.cn/v1"
+    api_base: "https://api.moonshot.ai/v1"
     api_key_env: "KIMI_API_KEY"
     priority: 1
 
