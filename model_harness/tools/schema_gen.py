@@ -34,11 +34,19 @@ def generate_tool_spec(
         A populated ToolSpec with JSON Schema parameters.
     """
     sig = inspect.signature(func)
+
+    # Use get_type_hints to resolve string annotations (from __future__ import annotations)
+    try:
+        hints = get_type_hints(func)
+    except Exception:
+        hints = {}
+
     parameters: dict[str, dict] = {}
     required: list[str] = []
 
     for param_name, param in sig.parameters.items():
-        annotation = param.annotation
+        # Resolve annotation via get_type_hints (handles string annotations)
+        annotation = hints.get(param_name, inspect.Parameter.empty)
         param_schema = _type_to_schema(annotation, param_name)
         parameters[param_name] = param_schema
 
