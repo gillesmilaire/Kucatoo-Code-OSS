@@ -10,7 +10,7 @@ Supports:
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Optional, TYPE_CHECKING
+from typing import Callable
 
 if TYPE_CHECKING:
     from model_harness.tools.registry import ToolRegistry

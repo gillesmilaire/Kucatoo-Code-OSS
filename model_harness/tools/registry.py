@@ -14,10 +14,10 @@ from __future__ import annotations
 import inspect
 import logging
 from collections import defaultdict
-from typing import Any, Callable, Optional, Union
+from typing import Callable, Optional, Union
 
 from model_harness.core.interfaces import ToolDefinition
-from model_harness.tools.dtos import Tool, ToolNotFoundError, ToolSpec
+from model_harness.tools.dtos import Tool, ToolNotFoundError
 from model_harness.tools.schema_gen import generate_tool_spec
 from model_harness.tools.versioning import parse_semver
 

@@ -10,17 +10,13 @@ import logging
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Optional
+from typing import Any
 
 from model_harness.tools.dtos import (
-    ConfirmationRequiredError,
     PathTraversalError,
-    RateLimitExceededError,
     RateLimitState,
     Tool,
-    ToolExecutionError,
     ToolExecutionResult,
-    ToolTimeoutError,
     ToolValidationError,
 )
 

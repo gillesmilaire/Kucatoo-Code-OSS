@@ -22,29 +22,26 @@ from model_harness.tools.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
 
-# Workspace root — files are resolved relative to this.
-# In production this would be set per-session. For Phase 2, default to CWD.
-WORKSPACE_ROOT = Path.cwd()
+# Workspace root — when None, uses the current working directory dynamically.
+# Set via register_builtin_tools(workspace_root=...) to pin it.
+WORKSPACE_ROOT: Optional[Path] = None
 
 
 def _get_workspace_root() -> Path:
     """Get the current workspace root.
 
-    For Phase 2, this uses the process CWD so that test fixtures
-    can chdir to temp directories for isolation.
+    When WORKSPACE_ROOT is None, uses Path.cwd() dynamically so that
+    test fixtures that chdir to temp directories get proper isolation.
     """
-    return WORKSPACE_ROOT.resolve()
+    if WORKSPACE_ROOT is not None:
+        return WORKSPACE_ROOT.resolve()
+    return Path.cwd().resolve()
 
 
 def _resolve_path(filepath: str, tool_name: str = "read_file") -> Path:
     """Resolve a filepath safely within the workspace.
 
-    # Use Path.cwd() dynamically so test fixtures that chdir to
-    # temp directories get proper isolation. WORKSPACE_ROOT is used
-    # only when explicitly set via register_builtin_tools(workspace_root=...).
-    if WORKSPACE_ROOT is not None:
-        return WORKSPACE_ROOT.resolve()
-    return Path.cwd().resolve()
+    Args:
         filepath: User-provided path (may be relative or absolute).
         tool_name: Name of the calling tool (for error messages).
 
@@ -122,8 +119,6 @@ SAFE_BUILTINS = {
     "KeyError": KeyError, "IndexError": IndexError, "StopIteration": StopIteration,
     "ZeroDivisionError": ZeroDivisionError, "AttributeError": AttributeError,
     "NameError": NameError, "RuntimeError": RuntimeError,
-    # Safe math functions
-    "min": min, "max": max,
 }
 
 # Global names allowed in the sandbox (beyond builtins)
@@ -147,6 +142,7 @@ def register_builtin_tools(
     Args:
         registry: The ToolRegistry to register into.
         workspace_root: Optional workspace root for filesystem tools.
+            When None, uses Path.cwd() dynamically at call time.
     """
     global WORKSPACE_ROOT
     if workspace_root is not None:
