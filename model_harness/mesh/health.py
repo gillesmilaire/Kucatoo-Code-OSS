@@ -17,7 +17,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime
 from typing import Any, Optional
 
 from model_harness.mesh.dtos import CircuitBreakerState
@@ -114,7 +113,6 @@ class CircuitBreaker:
         return False
 
     def _set_state(self, state: CircuitBreakerState) -> None:
-        """Update state, resetting counters as appropriate."""
         old = self.state
         self.state = state
         if state == CircuitBreakerState.CLOSED:

@@ -118,6 +118,14 @@ class ProviderMesh:
         # Routing decision history (for observability)
         self._decision_log: list[RoutingDecision] = []
 
+        # Last successful model and usage (for query_complete metadata)
+        self._last_successful_model: Optional[str] = None
+        self._last_usage: dict[str, int] = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+        }
+        self._last_cost: float = 0.0
+
     def _register_default_strategies(self) -> None:
         """Register all built-in routing strategies."""
         self._strategies[RoutingStrategy.FIRST_AVAILABLE.value] = FirstAvailableStrategy()
@@ -127,11 +135,18 @@ class ProviderMesh:
         self._strategies[RoutingStrategy.CAPABILITY_MATCH.value] = CapabilityMatchStrategy(
             routing_rules=self.config.routing_rules
         )
-        # Track which model actually succeeded (for query_complete metadata)
-        self._last_successful_model: Optional[str] = None
-
         self._strategies[RoutingStrategy.WEIGHTED.value] = WeightedStrategy()
         self._strategies[RoutingStrategy.A_B_TEST.value] = ABTestStrategy()
+
+        # Configure A/B test splits from config
+        if self.config.ab_test_splits:
+            for _name, splits in self.config.ab_test_splits.items():
+                ab_strategy = self._strategies.get(
+                    RoutingStrategy.A_B_TEST.value
+                )
+                if isinstance(ab_strategy, ABTestStrategy):
+                    ab_strategy.splits = splits
+                    break
 
     def register_strategy(self, name: str, strategy: Any) -> None:
         """Register a custom routing strategy.
@@ -141,6 +156,22 @@ class ProviderMesh:
             strategy: Object implementing the RouterStrategy protocol.
         """
         self._strategies[name] = strategy
+
+    def set_strategy_config(self, strategy_name: str, **kwargs: Any) -> None:
+        """Dynamically update a strategy's configuration.
+
+        Useful for testing (e.g., setting weights, splits).
+
+        Args:
+            strategy_name: The strategy to configure.
+            **kwargs: Attributes to set on the strategy object.
+        """
+        strategy = self._strategies.get(strategy_name)
+        if strategy is None:
+            raise ValueError(f"Unknown strategy: {strategy_name}")
+        for key, value in kwargs.items():
+            if hasattr(strategy, key):
+                setattr(strategy, key, value)
 
     # ----------------------------------------------------------
     # IProviderMesh Protocol Implementation
@@ -197,6 +228,12 @@ class ProviderMesh:
         Streams text chunks. If the primary model fails, automatically
         falls through the fallback chain.
 
+        if not candidates:
+            raise ValueError(
+                "No candidate models available "
+                f"(strategy={strategy_name}, fallback={fallback_models})"
+            )
+
         Args:
             prompt: The user prompt.
             model_id: If set, bypass routing and use this model directly.
@@ -208,15 +245,21 @@ class ProviderMesh:
 
         Yields:
             Text chunks from the selected model.
+
+        Raises:
+            ValueError: If an unknown strategy is specified.
+            AllProvidersExhaustedError: If all models in the chain fail.
         """
         # 1. Direct model bypass (AC-1.18 backward compat)
         if model_id and not strategy:
+            # Ensure profile is detected even in bypass path
+            active_profile = profile or self._detect_profile(prompt, **kwargs)
             async for chunk in self._execute_with_fallback(
                 prompt,
                 [model_id],
                 session_id=session_id,
                 user_id=user_id,
-                profile=profile,
+                profile=active_profile,
                 **kwargs,
             ):
                 yield chunk
@@ -236,6 +279,12 @@ class ProviderMesh:
         candidates = list(self.harness.registry.values())
         if fallback_models:
             candidates = [m for m in candidates if m.model_id in fallback_models]
+
+        if not candidates:
+            raise ValueError(
+                "No candidate models available in harness registry. "
+                "Register models before querying."
+            )
 
         # 5. Filter out unhealthy models
         healthy_candidates = [
@@ -258,7 +307,14 @@ class ProviderMesh:
         # 7. Build ordered model list (selected + alternatives for fallback)
         models_to_try = [decision.selected_model] + decision.alternatives
 
-        # 8. Execute with fallback chain
+        # 8. Guard against empty selected_model
+        if not models_to_try or not models_to_try[0]:
+            raise ValueError(
+                f"Routing strategy '{strategy_name}' returned empty "
+                f"selected_model with no alternatives."
+            )
+
+        # 9. Execute with fallback chain
         async for chunk in self._execute_with_fallback(
             prompt,
             models_to_try,
@@ -277,28 +333,33 @@ class ProviderMesh:
     ) -> QueryResponse:
         """Execute a complete (non-streaming) query.
 
-        Collects all chunks and returns a QueryResponse.
+        Collects all chunks and returns a QueryResponse with full
+        metadata including tokens used, cost, and model.
+
+        Returns:
+            QueryResponse with message, model_used, tokens, cost_usd.
         """
         chunks: list[str] = []
-        model_used = ""
         start_time = time.time()
 
-        async def _collect() -> None:
-            nonlocal model_used
-            async for event in self.query(prompt, *args, **kwargs):
-                if isinstance(event, tuple) and len(event) == 2 and event[0] == "_meta":
-                    model_used = event[1]
-                else:
-                    chunks.append(event)
-
-        await _collect()
+        async for chunk in self.query(prompt, *args, **kwargs):
+            chunks.append(chunk)
 
         elapsed = time.time() - start_time
         full_text = "".join(chunks)
 
         return QueryResponse(
             message=Message(role=MessageRole.ASSISTANT, content=full_text),
-            model_used=model_used,
+            model_used=self._last_successful_model or "",
+            cost_usd=self._last_cost,
+            tokens={
+                "prompt": self._last_usage.get("prompt_tokens", 0),
+                "completion": self._last_usage.get("completion_tokens", 0),
+                "total": (
+                    self._last_usage.get("prompt_tokens", 0)
+                    + self._last_usage.get("completion_tokens", 0)
+                ),
+            },
             elapsed_sec=elapsed,
         )
 
@@ -320,52 +381,92 @@ class ProviderMesh:
 
         Tries each model in order. On failure, logs the error and tries
         the next model. If all fail, raises AllProvidersExhaustedError.
+
+        AC-1.8:  Provider failure → fallback chain activates
+        AC-1.9:  All providers fail → ALL_PROVIDERS_EXHAUSTED
+        AC-1.10: Exponential backoff retry within same model
         """
         errors: list[str] = []
+        max_retries = self.config.max_retries
+        base_delay = self.config.retry_delay_ms / 1000.0
+
         for model_id in models_to_try:
-            try:
-                start = time.time()
-                full_text_parts: list[str] = []
+            retry_errors: list[str] = []
+            for attempt in range(max_retries):
+                try:
+                    start = time.time()
+                    full_text_parts: list[str] = []
 
-                async for chunk in self._raw_query(
-                    model_id=model_id,
-                    prompt=prompt,
-                    **kwargs,
-                ):
-                    full_text_parts.append(chunk)
-                    yield chunk
-
-                elapsed_ms = (time.time() - start) * 1000
-                self._latency_tracker.record_latency(model_id, elapsed_ms)
-                self.health_checker.record_success(model_id)
-
-                # Record cost
-                cfg = self.harness.registry.get(model_id)
-                active_profile = profile or QueryProfile()
-                if cfg:
-                    self.cost_tracker.record_usage(
+                    async for chunk in self._raw_query(
                         model_id=model_id,
-                        prompt_tokens=active_profile.estimated_tokens,
-                        completion_tokens=active_profile.estimated_tokens // 2,
-                        cost_per_1k_input=cfg.cost_per_1k_input,
-                        cost_per_1k_output=cfg.cost_per_1k_output,
-                        session_id=session_id,
-                        user_id=user_id,
+                        prompt=prompt,
+                        **kwargs,
+                    ):
+                        full_text_parts.append(chunk)
+                        yield chunk
+
+                    elapsed_ms = (time.time() - start) * 1000
+                    self._latency_tracker.record_latency(model_id, elapsed_ms)
+                    self.health_checker.record_success(model_id)
+
+                    # Calculate actual tokens from output
+                    full_text = "".join(full_text_parts)
+                    completion_tokens = max(1, len(full_text) // 4)
+                    active_profile = profile or self._detect_profile(prompt, **kwargs)
+                    prompt_tokens = active_profile.estimated_tokens
+
+                    # Record cost
+                    cfg = self.harness.registry.get(model_id)
+                    actual_cost = 0.0
+                    if cfg:
+                        actual_cost = self.cost_tracker.record_usage(
+                            model_id=model_id,
+                            prompt_tokens=prompt_tokens,
+                            completion_tokens=completion_tokens,
+                            cost_per_1k_input=cfg.cost_per_1k_input,
+                            cost_per_1k_output=cfg.cost_per_1k_output,
+                            session_id=session_id,
+                            user_id=user_id,
+                        )
+
+                    # Store metadata for query_complete
+                    self._last_successful_model = model_id
+                    self._last_usage = {
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": completion_tokens,
+                    }
+                    self._last_cost = actual_cost
+
+                    return  # Success — stop iterating
+
+                except Exception as e:
+                    error_msg = (
+                        f"{model_id} (attempt {attempt + 1}/{max_retries}): "
+                        f"{type(e).__name__}: {e}"
+                    )
+                    retry_errors.append(error_msg)
+                    logger.warning(
+                        "Model %s failed (attempt %d/%d): %s",
+                        model_id, attempt + 1, max_retries, e,
                     )
 
-                # Emit metadata for query_complete
-                yield ("_meta", model_id)
-                return  # Success
+                    # Exponential backoff before retry (AC-1.10)
+                    if attempt < max_retries - 1:
+                        delay = base_delay * (2 ** attempt)
+                        if self.config.exponential_backoff:
+                            logger.debug(
+                                "Retrying %s in %.1fs (backoff)",
+                                model_id, delay,
+                            )
+                            await asyncio.sleep(delay)
 
-            except Exception as e:
-                error_msg = f"{model_id}: {type(e).__name__}: {e}"
-                errors.append(error_msg)
-                logger.warning("Model %s failed: %s", model_id, e)
-                self.health_checker.record_failure(model_id)
-                continue
+            # All retries exhausted for this model — record and try next
+            errors.extend(retry_errors)
+            self.health_checker.record_failure(model_id)
 
+        # All models exhausted
         raise AllProvidersExhaustedError(
-            models_tried=models_to_try, errors=errors
+            models_tried=models_to_try, errors=errors,
         )
 
     async def _raw_query(

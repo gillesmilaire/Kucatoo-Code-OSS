@@ -17,7 +17,6 @@ AC coverage:
 from __future__ import annotations
 
 import random
-import time
 from collections import defaultdict
 from typing import Any, Optional, Protocol
 
