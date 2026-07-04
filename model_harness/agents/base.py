@@ -1,10 +1,19 @@
 """
-Base Agent ABC and shared infrastructure (Phase 3).
+Base Agent (Phase 3) — Abstract base class for all agent types.
 
 Provides:
-  - BaseAgent:    Abstract base class implementing the agent lifecycle
-  - LoopDetector: Detects circular reasoning (same action+input repeated)
-  - TokenBudget:  Tracks cumulative token usage against a budget cap
+  - Shared message-building logic for the agent loop
+  - Tool-call formatting helpers
+  - System-prompt management
+  - State lifecycle (create, persist, restore)
+  - Token budget tracking (AC-3.17)
+  - Cost tracking (AC-3.19)
+  - Tool-execution abstraction via Phase 2 ToolSystem
+
+Dependencies (constructor injection — AC-3.20):
+  - harness: ModelHarness instance (for model queries)
+  - tool_system: ToolSystem from Phase 2 (for tool registry + executor)
+  - model_id: Which model to use for reasoning
 """
 
 from __future__ import annotations
@@ -13,162 +22,61 @@ import json
 import logging
 import time
 from abc import ABC, abstractmethod
-from typing import Any, AsyncIterator, Optional, TYPE_CHECKING
+from typing import Any, AsyncIterator, Optional
 
 from model_harness.agents.dtos import (
+    AgentConfig,
+    AgentRunResult,
     AgentState,
     AgentStatus,
     AgentStep,
-    ModelResponse,
+    LoopDetector,
 )
-
-if TYPE_CHECKING:
-    from model_harness.core.harness import ModelHarness
-    from model_harness.tools.handler import ToolCallHandler
-    from model_harness.tools.registry import ToolRegistry
-    from model_harness.tools.executor import ToolExecutor
 
 logger = logging.getLogger(__name__)
 
 
-# ================================================================
-# Circular-Reasoning Detector (AC-3.12)
-# ================================================================
-
-class LoopDetector:
-    """Detects when an agent is stuck repeating the same action.
-
-    Tracks (action_name, args_hash) pairs. When the same pair repeats
-    ``threshold`` times consecutively, reports a loop.
-    """
-
-    def __init__(self, threshold: int = 3) -> None:
-        self.threshold = threshold
-        self._history: list[tuple[str, str]] = []
-
-    def observe(self, action: str, args: dict) -> bool:
-        """Record an observation and return True if a loop is detected.
-
-        A loop is detected when the same (action, args) appears
-        ``threshold`` times **consecutively**.
-        """
-        args_hash = json.dumps(args, sort_keys=True)
-        key = (action, args_hash)
-        self._history.append(key)
-
-        if len(self._history) < self.threshold:
-            return False
-
-        # Check last N entries are all the same
-        recent = self._history[-self.threshold:]
-        return all(k == key for k in recent)
-
-    def reset(self) -> None:
-        self._history.clear()
-
-
-# ================================================================
-# Token Budget Tracker (AC-3.17, AC-3.19)
-# ================================================================
-
-class TokenBudget:
-    """Tracks cumulative token usage against an optional budget cap.
-
-    AC-3.17: Stops when cumulative usage exceeds budget.
-    AC-3.19: Tracks cost per agent run.
-    """
-
-    def __init__(
-        self,
-        max_tokens: Optional[int] = None,
-        cost_per_1k_input: float = 0.001,
-        cost_per_1k_output: float = 0.002,
-    ) -> None:
-        self.max_tokens = max_tokens
-        self.cost_per_1k_input = cost_per_1k_input
-        self.cost_per_1k_output = cost_per_1k_output
-        self.total_tokens: int = 0
-        self.total_cost: float = 0.0
-        self.exceeded: bool = False
-
-    def record(self, prompt_tokens: int, completion_tokens: int) -> None:
-        """Record token usage from a model response."""
-        self.total_tokens += prompt_tokens + completion_tokens
-        self.total_cost += (
-            (prompt_tokens / 1000.0) * self.cost_per_1k_input
-            + (completion_tokens / 1000.0) * self.cost_per_1k_output
-        )
-        if self.max_tokens and self.total_tokens >= self.max_tokens:
-            self.exceeded = True
-
-    @property
-    def remaining(self) -> Optional[int]:
-        """Remaining tokens, or None if no budget set."""
-        if self.max_tokens is None:
-            return None
-        return max(0, self.max_tokens - self.total_tokens)
-
-
-# ================================================================
-# Base Agent (AC-3.14, AC-3.15, AC-3.20, AC-3.21)
-# ================================================================
-
 class BaseAgent(ABC):
     """Abstract base class for all agents.
 
-    Provides shared infrastructure:
-      - State management via AgentState
-      - Model interaction via the harness provider mesh
-      - Tool execution via ToolRegistry + ToolExecutor
-      - Token budget tracking (AC-3.17)
-      - Loop detection (AC-3.12)
-      - Memory write hooks for Phase 4 (AC-3.21)
-      - Confirmation-gated pauses (AC-3.18)
-
     Subclasses must implement:
-      - ``_default_system_prompt()``
-      - ``run()`` — the main reasoning loop (AsyncIterator[AgentStep])
+      - _default_system_prompt() -> str
+      - run(goal, **kwargs) -> AsyncIterator[AgentStep]
+
+    The base class provides shared utilities for message building,
+    tool execution, and state management.
     """
 
     def __init__(
         self,
-        harness: ModelHarness,
-        tool_registry: ToolRegistry,
-        tool_executor: ToolExecutor,
+        harness: Any,
+        tool_system: Any = None,
         *,
-        system_prompt: Optional[str] = None,
-        max_steps: int = 10,
         model_id: Optional[str] = None,
-        max_token_budget: Optional[int] = None,
+        max_steps: int = 10,
         max_retries: int = 3,
-        memory_manager: Optional[Any] = None,
-        cost_per_1k_input: float = 0.001,
-        cost_per_1k_output: float = 0.002,
-    ) -> None:
+        max_token_budget: int = 0,
+        system_prompt: Optional[str] = None,
+        enable_loop_detection: bool = True,
+        loop_threshold: int = 3,
+    ):
         self.harness = harness
-        self.tools = tool_registry
-        self.executor = tool_executor
-        self.system_prompt = system_prompt or self._default_system_prompt()
-        self.max_steps = max_steps
-        self.model_id = model_id
-        self.max_retries = max_retries
-        self.memory_manager = memory_manager  # Phase 4 integration (AC-3.21)
-
-        self.state: Optional[AgentState] = None
-        self.budget = TokenBudget(
-            max_tokens=max_token_budget,
-            cost_per_1k_input=cost_per_1k_input,
-            cost_per_1k_output=cost_per_1k_output,
+        self.tool_system = tool_system
+        self.model_id = model_id or getattr(
+            harness.config, "default_model", None
         )
-        self.loop_detector = LoopDetector(threshold=3)
+        self.max_steps = max_steps
+        self.max_retries = max_retries
+        self.max_token_budget = max_token_budget
+        self._system_prompt_override = system_prompt
+        self.enable_loop_detection = enable_loop_detection
+        self.loop_threshold = loop_threshold
+        self.state: Optional[AgentState] = None
+        self._loop_detector = LoopDetector(threshold=loop_threshold)
 
-        # Confirmation gate (AC-3.18)
-        self._paused_for_confirmation: bool = False
-        self._confirm_callback: Optional[Any] = None
-
-    # ------------------------------------------------------------------
-    # Abstract methods
-    # ------------------------------------------------------------------
+    # ──────────────────────────────────────────────────────────────
+    # Abstract interface
+    # ──────────────────────────────────────────────────────────────
 
     @abstractmethod
     def _default_system_prompt(self) -> str:
@@ -179,166 +87,375 @@ class BaseAgent(ABC):
     async def run(self, goal: str, **kwargs: Any) -> AsyncIterator[AgentStep]:
         """Execute the agent loop for a given goal.
 
-        Yields AgentStep objects as each step completes (AC-3.14).
+        Yields AgentStep objects as each step completes.
+        Must be consumed as an async iterator.
         """
-        ...
+        ...  # pragma: no cover
 
-    # ------------------------------------------------------------------
-    # Model interaction
-    # ------------------------------------------------------------------
+    # ──────────────────────────────────────────────────────────────
+    # System prompt management
+    # ──────────────────────────────────────────────────────────────
+
+    @property
+    def system_prompt(self) -> str:
+        """Get the active system prompt (override or default)."""
+        if self._system_prompt_override:
+            return self._system_prompt_override
+        return self._default_system_prompt()
+
+    def _get_tool_descriptions(self) -> str:
+        """Get formatted descriptions of available tools."""
+        if not self.tool_system:
+            return "(no tools available)"
+        try:
+            tools = self.tool_system.get_openai_tools()
+            if not tools:
+                return "(no tools available)"
+            lines = []
+            for t in tools:
+                fn = t.get("function", {})
+                name = fn.get("name", "unknown")
+                desc = fn.get("description", "")
+                lines.append(f"  - {name}: {desc}")
+            return "\n".join(lines)
+        except Exception as e:
+            logger.debug("Failed to get tool descriptions: %s", e)
+            return "(error loading tools)"
+
+    # ──────────────────────────────────────────────────────────────
+    # State management
+    # ──────────────────────────────────────────────────────────────
+
+    def _init_state(self, goal: str, agent_type: str = "base") -> AgentState:
+        """Initialize agent state for a new run."""
+        self.state = AgentState(goal=goal, agent_type=agent_type)
+        return self.state
+
+    def serialize_state(self) -> Optional[str]:
+        """Serialize current state to JSON (AC-3.8).
+
+        Returns None if no state exists.
+        """
+        if self.state is None:
+            return None
+        return self.state.to_json()
+
+    def restore_state(self, json_str: str) -> AgentState:
+        """Restore agent state from JSON (AC-3.9).
+
+        Raises:
+            ValueError: If JSON is corrupted or invalid.
+        """
+        self.state = AgentState.from_json(json_str)
+        return self.state
+
+    # ──────────────────────────────────────────────────────────────
+    # Model communication
+    # ──────────────────────────────────────────────────────────────
 
     async def _think(
         self,
         messages: list[dict],
         tools: Optional[list[dict]] = None,
-    ) -> ModelResponse:
+        model_id: Optional[str] = None,
+    ) -> dict:
         """Send messages to the model and get a response.
 
-        Uses the harness provider mesh's query_complete for full metadata
-        including token usage.
+        Uses the harness's provider mesh or direct adapter to query the model.
+        Returns a dict with keys: content, tool_calls, token_usage.
 
-        Returns a ModelResponse with content and optional tool_calls.
+        This is the core "think" action — it queries the AI model and
+        parses the response for content and any tool calls.
+
+        Args:
+            messages: Chat messages array (system, user, assistant, tool).
+            tools: Optional list of tools in OpenAI format for function calling.
+            model_id: Override the model for this call.
+
+        Returns:
+            Dict with keys:
+                - content: str (the model's text response)
+                - tool_calls: list[dict] (parsed tool call requests)
+                - token_usage: dict (prompt_tokens, completion_tokens, total_tokens)
         """
-        # Build a combined prompt from messages for the provider mesh
-        # The provider mesh's query() accepts a prompt string; we pass
-        # messages via the adapter's stream_completion kwargs.
-        response = ModelResponse()
+        active_model = model_id or self.model_id
 
-        if self.harness.provider_mesh is not None:
-            try:
-                # Use the mesh's underlying adapter for rich message support
-                mesh = self.harness.provider_mesh
-                cfg = None
-                if self.model_id:
-                    cfg = self.harness.registry.get(self.model_id)
-                elif hasattr(mesh, "harness"):
-                    cfg = mesh.harness.registry.get(
-                        self.harness.config.default_model
-                    )
+        # Build system message if not present
+        if messages and messages[0].get("role") != "system":
+            messages = [{"role": "system", "content": self.system_prompt}] + messages
 
-                if cfg and hasattr(mesh, "_get_adapter"):
-                    adapter = mesh._get_adapter(cfg.model_id)
-                    result = await adapter.complete(
-                        prompt="",  # We pass full messages
-                        messages_override=messages,
-                        tools_override=tools,
-                    )
-                    response.content = result.get("content", "")
-                    response.prompt_tokens = result.get("prompt_tokens", 0)
-                    response.completion_tokens = result.get("completion_tokens", 0)
-                    response.model_used = result.get("model", cfg.model_id)
-                    response.tool_calls = result.get("tool_calls", [])
-                else:
-                    # Fallback: use query_complete
-                    qr = await mesh.query_complete(
-                        prompt=messages[-1]["content"] if messages else "",
-                        model_id=self.model_id,
-                    )
-                    response.content = qr.message.content
-                    response.model_used = qr.model_used
-                    response.prompt_tokens = qr.tokens.get("prompt", 0)
-                    response.completion_tokens = qr.tokens.get("completion", 0)
-            except Exception as e:
-                logger.error("Model call failed: %s", e)
-                response.content = f"Error: {type(e).__name__}: {e}"
+        # Try to use the mesh's adapter directly for tool-calling support
+        try:
+            result = await self._query_with_tools(
+                active_model, messages, tools
+            )
+            return result
+        except Exception as e:
+            logger.warning("Tool-aware query failed, falling back: %s", e)
+            # Fallback: use harness.query_stream
+            return await self._query_fallback(active_model, messages, tools)
 
-        # Track budget (AC-3.17)
-        self.budget.record(
-            response.prompt_tokens, response.completion_tokens
+    async def _query_with_tools(
+        self,
+        model_id: str,
+        messages: list[dict],
+        tools: Optional[list[dict]],
+    ) -> dict:
+        """Query the model with tool-calling support via the adapter.
+
+        Uses OpenAI-compatible chat.completions.create with tools param.
+        """
+        # Get adapter from mesh
+        adapter = self._get_adapter(model_id)
+
+        # Build kwargs
+        kwargs: dict[str, Any] = {}
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = "auto"
+
+        # Determine temperature
+        cfg = self.harness.registry.get(model_id)
+        temperature = getattr(cfg, "temperature", 0.2) if cfg else 0.2
+        kwargs["temperature"] = temperature
+
+        response = await adapter.chat_complete(
+            messages=messages,
+            **kwargs,
         )
 
-        return response
+        # Parse response
+        content = response.get("content", "")
+        tool_calls = response.get("tool_calls", [])
+        usage = response.get("token_usage", {})
 
-    def _parse_final_answer(self, text: str) -> Optional[str]:
-        """Check if text contains FINAL_ANSWER and extract it."""
-        if "FINAL_ANSWER:" in text:
-            return text.split("FINAL_ANSWER:")[-1].strip()
-        return None
+        return {
+            "content": content,
+            "tool_calls": tool_calls,
+            "token_usage": usage,
+        }
 
-    def _format_tool_calls(self, step: AgentStep) -> list[dict]:
-        """Format a step's action as OpenAI tool_call dict."""
+    async def _query_fallback(
+        self,
+        model_id: str,
+        messages: list[dict],
+        tools: Optional[list[dict]],
+    ) -> dict:
+        """Fallback query method using harness streaming.
+
+        This doesn't support native tool-calling but can still produce text.
+        """
+        # Build a prompt from messages
+        prompt_parts = []
+        for msg in messages:
+            role = msg.get("role", "user")
+            content = msg.get("content", "")
+            if role == "system":
+                prompt_parts.append(f"[SYSTEM]: {content}")
+            elif role == "assistant":
+                prompt_parts.append(f"[ASSISTANT]: {content}")
+            elif role == "tool":
+                prompt_parts.append(f"[TOOL RESULT]: {content}")
+            else:
+                prompt_parts.append(content)
+
+        prompt = "\n\n".join(prompt_parts)
+
+        chunks: list[str] = []
+        async for chunk in self.harness.query_stream(
+            prompt,
+            model_id=model_id,
+        ):
+            chunks.append(chunk)
+
+        full_text = "".join(chunks)
+        token_estimate = max(1, len(full_text) // 4)
+
+        return {
+            "content": full_text,
+            "tool_calls": [],
+            "token_usage": {
+                "prompt_tokens": max(1, len(prompt) // 4),
+                "completion_tokens": token_estimate,
+                "total_tokens": max(1, len(prompt) // 4) + token_estimate,
+            },
+        }
+
+    def _get_adapter(self, model_id: str) -> Any:
+        """Get the adapter for a model, creating one if needed.
+
+        Looks for an existing adapter in the mesh, or creates a new one.
+        """
+        # Check if the mesh has an adapter
+        if hasattr(self.harness, "provider_mesh") and self.harness.provider_mesh:
+            mesh = self.harness.provider_mesh
+            if model_id in mesh._adapters:
+                return mesh._adapters[model_id]
+
+        # Create adapter directly from config
+        from model_harness.mesh.adapter import OpenAIAdapter
+
+        cfg = self.harness.registry.get(model_id)
+        if cfg is None:
+            raise ValueError(f"Unknown model: {model_id}")
+
+        adapter = OpenAIAdapter(cfg)
+        return adapter
+
+    # ──────────────────────────────────────────────────────────────
+    # Tool execution
+    # ──────────────────────────────────────────────────────────────
+
+    async def _execute_tool_call(
+        self,
+        tool_name: str,
+        arguments: dict,
+    ) -> tuple[bool, Any, Optional[str]]:
+        """Execute a tool call via the Phase 2 ToolSystem.
+
+        Returns:
+            Tuple of (success, output, error_message).
+        """
+        if not self.tool_system:
+            return False, None, "No tool system available"
+
+        try:
+            result = await self.tool_system.execute_tool(tool_name, **arguments)
+            if result.success:
+                return True, result.output, None
+            else:
+                return False, None, result.error or "Tool execution failed"
+        except Exception as e:
+            return False, None, f"{type(e).__name__}: {e}"
+
+    def _parse_tool_calls(self, tool_calls_raw: list[dict]) -> list[dict]:
+        """Parse raw tool calls from model response into standard format.
+
+        Handles various formats from different providers:
+            OpenAI format: [{"id": ..., "function": {"name": ..., "arguments": "..."}, "type": "function"}]
+        """
+        parsed = []
+        for tc in tool_calls_raw:
+            fn = tc.get("function", {})
+            name = fn.get("name", tc.get("name", ""))
+            args_str = fn.get("arguments", tc.get("arguments", "{}"))
+
+            # Parse arguments (may be JSON string or dict)
+            if isinstance(args_str, str):
+                try:
+                    args = json.loads(args_str)
+                except json.JSONDecodeError:
+                    args = {"_raw": args_str}
+            elif isinstance(args_str, dict):
+                args = args_str
+            else:
+                args = {}
+
+            parsed.append({
+                "id": tc.get("id", ""),
+                "name": name,
+                "arguments": args,
+            })
+        return parsed
+
+    def _format_tool_calls_for_history(self, step: AgentStep) -> Optional[list[dict]]:
+        """Format a step's tool call for conversation history.
+
+        Returns OpenAI-format tool_calls or None.
+        """
         if not step.action:
-            return []
+            return None
         return [{
             "id": f"call_{step.step_number}",
             "type": "function",
             "function": {
                 "name": step.action,
-                "arguments": json.dumps(step.action_input or {}),
+                "arguments": json.dumps(step.action_input or {}, ensure_ascii=False),
             },
         }]
 
-    def _format_tool_descriptions(self) -> str:
-        """Format available tools as a human-readable description string."""
-        try:
-            tools = self.tools.openai_tools()
-            if not tools:
-                return "(no tools available)"
-            lines = []
-            for t in tools:
-                func = t["function"]
-                lines.append(
-                    f"  - {func['name']}: {func['description']}"
-                )
-            return "\n".join(lines)
-        except Exception:
-            return "(error listing tools)"
+    # ──────────────────────────────────────────────────────────────
+    # Budget tracking
+    # ──────────────────────────────────────────────────────────────
 
-    # ------------------------------------------------------------------
-    # Memory hooks (AC-3.21)
-    # ------------------------------------------------------------------
+    def _check_budget(self, token_usage: dict) -> bool:
+        """Check if token budget is exceeded (AC-3.17).
 
-    def _write_memory(self, key: str, value: Any) -> None:
-        """Write to the memory manager if one is injected.
-
-        Gracefully degrades when memory_manager is None (AC-3.21).
+        Returns:
+            True if budget is exceeded.
         """
-        if self.memory_manager is None:
-            return
-        try:
-            # Phase 4 interface: mtm_set(session_id, key, value)
-            if hasattr(self.memory_manager, "mtm_set"):
-                # Fire-and-forget; this is sync for compatibility
-                self.memory_manager.mtm_set(
-                    self.state.agent_id if self.state else "default",
-                    key,
-                    value,
-                )
-        except Exception as e:
-            logger.debug("Memory write failed (graceful skip): %s", e)
-
-    # ------------------------------------------------------------------
-    # Confirmation gate (AC-3.18)
-    # ------------------------------------------------------------------
-
-    def _check_confirmation_needed(self, action: str, action_input: dict) -> bool:
-        """Check if the action requires confirmation (AC-3.18)."""
-        tool = self.tools.get(action)
-        if tool is None:
+        if self.max_token_budget <= 0:
             return False
-        return getattr(tool, "requires_confirmation", False)
+        if self.state:
+            total = self.state.total_tokens + token_usage.get("total_tokens", 0)
+            return total > self.max_token_budget
+        return False
 
-    # ------------------------------------------------------------------
-    # Convenience: state machine transitions (AC-3.15)
-    # ------------------------------------------------------------------
+    def _estimate_cost(self, token_usage: dict, model_id: str) -> float:
+        """Estimate cost for a step (AC-3.19).
 
-    def _begin_state(self, goal: str) -> AgentState:
-        """Create a fresh AgentState for a new run."""
-        self.state = AgentState(goal=goal)
-        self.state.transition_to(AgentStatus.THINKING)
-        self.loop_detector.reset()
-        return self.state
+        Uses the model config's cost per 1K tokens.
+        """
+        cfg = self.harness.registry.get(model_id)
+        if not cfg:
+            return 0.0
 
-    def _finalize_state(
-        self, completed: bool, output: str = ""
-    ) -> None:
-        """Set final state based on completion."""
-        if self.state is None:
-            return
-        target = AgentStatus.COMPLETED if completed else AgentStatus.FAILED
-        self.state.status = target
-        self.state.total_tokens = self.budget.total_tokens
-        self.state.total_cost = self.budget.total_cost
-        self.state.budget_exceeded = self.budget.exceeded
-        if output:
-            self.state.context["final_output"] = output
+        prompt_tokens = token_usage.get("prompt_tokens", 0)
+        completion_tokens = token_usage.get("completion_tokens", 0)
+
+        cost = (
+            (prompt_tokens / 1000.0) * cfg.cost_per_1k_input
+            + (completion_tokens / 1000.0) * cfg.cost_per_1k_output
+        )
+        return round(cost, 6)
+
+    # ──────────────────────────────────────────────────────────────
+    # Result aggregation
+    # ──────────────────────────────────────────────────────────────
+
+    def _build_run_result(
+        self,
+        steps: list[AgentStep],
+        elapsed_ms: float,
+        model_id: str,
+    ) -> AgentRunResult:
+        """Build an AgentRunResult from collected steps."""
+        total_tokens = sum(s.token_usage.get("total_tokens", 0) for s in steps)
+        total_cost = sum(
+            self._estimate_cost(s.token_usage, model_id) for s in steps
+        )
+
+        # Determine final output
+        output = ""
+        status = AgentStatus.FAILED
+        for step in reversed(steps):
+            if step.output:
+                output = step.output
+                status = step.status
+                break
+
+        # Collect tool calls
+        tool_calls = [
+            {
+                "step": s.step_number,
+                "tool": s.action,
+                "input": s.action_input,
+                "observation": s.observation,
+            }
+            for s in steps
+            if s.action
+        ]
+
+        return AgentRunResult(
+            agent_id=self.state.agent_id if self.state else "",
+            goal=self.state.goal if self.state else "",
+            output=output,
+            status=status,
+            steps=steps,
+            total_tokens=total_tokens,
+            total_duration_ms=elapsed_ms,
+            cost_usd=total_cost,
+            model_used=model_id,
+            tool_calls_made=tool_calls,
+            state=self.state,
+        )
