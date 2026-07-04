@@ -1,0 +1,86 @@
+"""
+Model Harness — Unified AI Orchestration Layer
+
+Public API exports the core types needed to use the harness.
+"""
+
+__version__ = "1.0.0"
+
+from model_harness.core.config import (
+    HarnessConfig,
+    ProviderConfig,
+    ModelConfig,
+    ModelCapabilities,
+    KIMI_K27_CODE,
+    KIMI_K27_HIGHSPEED,
+    GLM_52_CODE,
+    DEEPSEEK_V4_PRO,
+    DEEPSEEK_V4_FLASH,
+    MINIMAX_M3,
+    QWEN_37_MAX,
+    DEFAULT_PROVIDER,
+    DEFAULT_PROVIDERS,
+)
+from model_harness.core.interfaces import (
+    Message,
+    MessageRole,
+    StepType,
+    MCPTransport,
+    RoutingStrategy,
+    QueryRequest,
+    QueryResponse,
+    ToolDefinition,
+    WorkflowDefinition,
+    WorkflowStep,
+    MCPConnection,
+    HarnessError,
+    IProviderMesh,
+    IToolSystem,
+    IAgentFramework,
+    IMemorySystems,
+    IWorkflowScheduler,
+    ISkillLibrary,
+    IDomainKit,
+    IUserProfiles,
+    ADRS,
+)
+from model_harness.core.harness import ModelHarness
+
+__all__ = [
+    "__version__",
+    "ModelHarness",
+    "HarnessConfig",
+    "HarnessError",
+    "ProviderConfig",
+    "ModelConfig",
+    "ModelCapabilities",
+    "KIMI_K27_CODE",
+    "KIMI_K27_HIGHSPEED",
+    "GLM_52_CODE",
+    "DEEPSEEK_V4_PRO",
+    "DEEPSEEK_V4_FLASH",
+    "MINIMAX_M3",
+    "QWEN_37_MAX",
+    "DEFAULT_PROVIDER",
+    "DEFAULT_PROVIDERS",
+    "Message",
+    "MessageRole",
+    "StepType",
+    "MCPTransport",
+    "RoutingStrategy",
+    "QueryRequest",
+    "QueryResponse",
+    "ToolDefinition",
+    "WorkflowDefinition",
+    "WorkflowStep",
+    "MCPConnection",
+    "IProviderMesh",
+    "IToolSystem",
+    "IAgentFramework",
+    "IMemorySystems",
+    "IWorkflowScheduler",
+    "ISkillLibrary",
+    "IDomainKit",
+    "IUserProfiles",
+    "ADRS",
+]

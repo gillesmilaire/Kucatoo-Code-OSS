@@ -3,7 +3,6 @@
 > **Status**: ✅ All 52 automated tests passing  
 > **Test Suite**: `tests/test_phase2.py`  
 > **Runtime**: 2.11s  
-> **Date**: $(date)  
 > **Environment**: Python 3.13.5, pytest 9.1.1, Windows (win32)
 
 ---
@@ -38,18 +37,7 @@
 
 ---
 
-## 3. Full Test Output
-
-### Test Session Header
-```
-============================= test session starts =============================
-platform win32 -- Python 3.13.5, pytest-9.1.1, pluggy-1.6.0
-plugins: anyio-4.14.1, asyncio-1.4.0, tornasync-0.6.0.post2, trio-0.8.0, twisted-1.14.3
-asyncio: mode=Mode.STRICT, debug=False
-collected 52 items
-```
-
-### Per-Test Results
+## 3. Per-Test Results
 
 | # | Test ID | Status |
 |---|---------|--------|
@@ -60,11 +48,11 @@ collected 52 items
 | 5 | `TestSchemaGeneration::test_ac_2_2_specific_schema_shape` | ✅ PASSED |
 | 6 | `TestRegistryListing::test_ac_2_3_list_all_tools` | ✅ PASSED |
 | 7 | `TestRegistryListing::test_ac_2_3_filter_by_tag` | ✅ PASSED |
-| 8 | `TestRegistryListing::test_ac_2_3_multi_tag_union` | ✅ Gilles |
+| 8 | `TestRegistryListing::test_ac_2_3_multi_tag_union` | ✅ PASSED |
 | 9 | `TestRegistryListing::test_ac_2_4_openai_format` | ✅ PASSED |
 | 10 | `TestRegistryPerformance::test_ac_2_5_bulk_lookup_performance` | ✅ PASSED |
 | 11 | `TestToolExecution::test_ac_2_6_sync_execution` | ✅ PASSED |
-| 2 | `TestToolExecution::test_ac_2_6_timeout_raises` | ✅ PASSED |
+| 12 | `TestToolExecution::test_ac_2_6_timeout_raises` | ✅ PASSED |
 | 13 | `TestToolExecution::test_ac_2_7_async_tool` | ✅ PASSED |
 | 14 | `TestToolExecution::test_ac_2_8_validation_missing_required` | ✅ PASSED |
 | 15 | `TestToolExecution::test_ac_2_8_validation_wrong_type` | ✅ PASSED |
@@ -83,21 +71,20 @@ collected 52 items
 | 28 | `TestSecuritySandbox::test_ac_2_12_sandbox_escape_vectors[object.__subclasses__()]` | ✅ PASSED |
 | 29 | `TestSecuritySandbox::test_ac_2_12_sandbox_escape_vectors[[c for c in ().__class__.__bases__[0].__subclasses__()]]` | ✅ PASSED |
 | 30 | `TestSecuritySandbox::test_ac_2_12_sandbox_escape_vectors[globals()['__builtins__']]` | ✅ PASSED |
-|  testing items
+| 31 | `TestSecuritySandbox::test_ac_2_13_confirmation_required` | ✅ PASSED |
 | 32 | `TestToolCallHandler::test_ac_2_14_basic_injection` | ✅ PASSED |
 | 33 | `TestToolCallHandler::test_ac_2_15_consecutive_roundtrips` | ✅ PASSED |
-| 34 | `TestTool-2_16_parallel_tool_calls` | ✅ PASSED |
+| 34 | `TestToolCallHandler::test_ac_2_16_parallel_tool_calls` | ✅ PASSED |
 | 35 | `TestToolCallHandler::test_unknown_tool_handled_gracefully` | ✅ PASSED |
 | 36 | `TestToolVersioning::test_ac_2_17_multi_version_registration` | ✅ PASSED |
 | 37 | `TestToolVersioning::test_ac_2_18_get_latest_version` | ✅ PASSED |
-| 38 | `TestToolVersioning::test_ac_2_19_old_version_unaffected` | ✅ PASSED |
-| /* Version manager tests */
+| 38 | `TestToolVersioning::test_ac_2_19_old_version_unaffected_by_new` | ✅ PASSED |
 | 39 | `TestToolVersioning::test_version_manager_migration` | ✅ PASSED |
 | 40 | `TestToolVersioning::test_semver_comparison` | ✅ PASSED |
 | 41 | `TestRateLimiting::test_ac_2_20_rate_limit_exceeded` | ✅ PASSED |
 | 42 | `TestRateLimiting::test_ac_2_21_rate_limit_reset` | ✅ PASSED |
 | 43 | `TestIntegration::test_ac_2_22_itoolsystem_compliance` | ✅ PASSED |
-| 44 | `TestIntegration::test_ac_2_21_dependency_injection` | ✅ PASSED |
+| 44 | `TestIntegration::test_ac_2_22_dependency_injection` | ✅ PASSED |
 | 45 | `TestIntegration::test_ac_2_22_handler_accessible` | ✅ PASSED |
 | 46 | `TestIntegration::test_ac_2_23_tag_discovery` | ✅ PASSED |
 | 47 | `TestIntegration::test_ac_2_23_filesystem_tag_discovery` | ✅ PASSED |
@@ -106,11 +93,6 @@ collected 52 items
 | 50 | `TestBuiltinTools::test_execute_python_safe` | ✅ PASSED |
 | 51 | `TestEndToEnd::test_full_lifecycle` | ✅ PASSED |
 | 52 | `TestEndToEnd::test_decorator_syntax_variants` | ✅ PASSED |
-
-### Test Session Footer
-```
-============================= 52 passed in 2.11s ==============================
-```
 
 ---
 
@@ -126,18 +108,19 @@ All 23 acceptance criteria (AC-2.1 through AC-2.23) are fully covered and valida
 | AC-2.4 | OpenAI-format tool definitions | 1 | ✅ |
 | AC-2.5 | Registry lookup performance (<1ms) | 1 | ✅ |
 | AC-2.6 | Sync execution + timeout handling | 2 | ✅ |
-| AC-2.6 | Async tool execution | 1 | ✅ |
+| AC-2.7 | Async tool execution | 1 | ✅ |
 | AC-2.8 | Input validation (missing + wrong type) | 2 | ✅ |
 | AC-2.9 | Exception wrapping with type info | 1 | ✅ |
 | AC-2.10 | Path traversal blocked | 2 | ✅ |
 | AC-2.11 | Sandbox blocks imports & restricted builtins | 2 | ✅ |
-| AC-2.2 | Sandbox escape vectors (×10) | 10 | ✅ |
+| AC-2.12 | Sandbox escape vectors (×10) | 10 | ✅ |
 | AC-2.13 | Confirmation gate for dangerous ops | 1 | ✅ |
 | AC-2.14 | Tool result injected as role=tool message | 1 | ✅ |
 | AC-2.15 | 100 consecutive roundtrips ordering | 1 | ✅ |
 | AC-2.16 | Parallel tool calls in single response | 1 | ✅ |
 | AC-2.17 | Multi-version registration | 1 | ✅ |
-| AC-2.18 | Get latest version by semver | 1 | ✅ manager test, 1 semver comparison test) | ✅ |
+| AC-2.18 | Get latest version by semver | 1 | ✅ |
+| AC-2.19 | Old version unaffected by new registration | 1 | ✅ |
 | AC-2.20 | Rate limit exceeded after threshold | 1 | ✅ |
 | AC-2.21 | Rate limit window reset | 1 | ✅ |
 | AC-2.22 | IToolSystem compliance + DI + handler | 3 | ✅ |
@@ -151,14 +134,14 @@ These tests validate integration and end-to-end behavior beyond the original acc
 
 | Test ID | Description | Status |
 |---------|-------------|--------|
-| `TestToolCallHandler::test_unknown_tool_handled_gracefully` | Unknown tool name doesn't crash handler | ✅ |
-| `TestToolVersioning::test_version_manager_migration` | Migration functions transform old args correctly | ✅ |
-| `TestToolVersioning::test_semver_comparison` | parse_semver + compare_semver utilities | ✅ |
-| `TestBuiltinTools::test_read_write_file` | write_file → read_file roundtrip | ✅ |
-| `TestBuiltinTools::test_list_files` | list_files returns directory contents | ✅ |
-| `TestBuiltinTools::test_execute_python_safe` | execute_python runs safe math | ✅ |
-| `TestEndToEnd::test_full_lifecycle` | register → list → execute → inject lifecycle | ✅ |
-| `TestEndToEnd::test_decorator_syntax_variants` | Bare and parameterized decorators | ✅ |
+| `TestToolCallHandler::test_unknown_tool_handled_gracefully` | Unknown tool name doesn't crash handler | ✅ PASSED |
+| `TestToolVersioning::test_version_manager_migration` | Migration functions transform old args correctly | ✅ PASSED |
+| `TestToolVersioning::test_semver_comparison` | parse_semver + compare_semver utilities | ✅ PASSED |
+| `TestBuiltinTools::test_read_write_file` | write_file → read_file roundtrip | ✅ PASSED |
+| `TestBuiltinTools::test_list_files` | list_files returns directory contents | ✅ PASSED |
+| `TestBuiltinTools::test_execute_python_safe` | execute_python runs safe math | ✅ PASSED |
+| `TestEndToEnd::test_full_lifecycle` | register → list → execute → inject lifecycle | ✅ PASSED |
+| `TestEndToEnd::test_decorator_syntax_variants` | Bare and parameterized decorators | ✅ PASSED |
 
 ---
 
@@ -178,7 +161,7 @@ tests/test_phase2.py::TestSchemaGeneration::test_ac_2_1_optional_types PASSED [ 
 tests/test_phase2.py::TestSchemaGeneration::test_ac_2_1_list_dict_types PASSED [  5%]
 tests/test_phase2.py::TestSchemaGeneration::test_ac_2_1_no_annotation_defaults_string PASSED [  7%]
 tests/test_phase2.py::TestSchemaGeneration::test_ac_2_2_specific_schema_shape PASSED [  9%]
-tests/test_phase2.py::TestSchemaGeneration::test_ac_2_3_list_all_tools PASSED [ 11%]
+tests/test_phase2.py::TestRegistryListing::test_ac_2_3_list_all_tools PASSED [ 11%]
 tests/test_phase2.py::TestRegistryListing::test_ac_2_3_filter_by_tag PASSED [ 13%]
 tests/test_phase2.py::TestRegistryListing::test_ac_2_3_multi_tag_union PASSED [ 15%]
 tests/test_phase2.py::TestRegistryListing::test_ac_2_4_openai_format PASSED [ 17%]
@@ -188,7 +171,7 @@ tests/test_phase2.py::TestToolExecution::test_ac_2_6_timeout_raises PASSED [ 23%
 tests/test_phase2.py::TestToolExecution::test_ac_2_7_async_tool PASSED   [ 25%]
 tests/test_phase2.py::TestToolExecution::test_ac_2_8_validation_missing_required PASSED [ 26%]
 tests/test_phase2.py::TestToolExecution::test_ac_2_8_validation_wrong_type PASSED [ 28%]
-tests/test_phase2.py::TestToolSection::test_ac_2_9_exception_wrapped PASSED [ 30%]
+tests/test_phase2.py::TestToolExecution::test_ac_2_9_exception_wrapped PASSED [ 30%]
 tests/test_phase2.py::TestSecuritySandbox::test_ac_2_10_path_traversal_blocked PASSED [ 32%]
 tests/test_phase2.py::TestSecuritySandbox::test_ac_2_10_path_traversal_variants PASSED [ 34%]
 tests/test_phase2.py::TestSecuritySandbox::test_ac_2_11_sandbox_no_import PASSED [ 36%]
@@ -197,7 +180,7 @@ tests/test_phase2.py::TestSecuritySandbox::test_ac_2_12_sandbox_escape_vectors[i
 tests/test_phase2.py::TestSecuritySandbox::test_ac_2_12_sandbox_escape_vectors[__builtins__['__import__']('os').system('id')] PASSED [ 42%]
 tests/test_phase2.py::TestSecuritySandbox::test_ac_2_12_sandbox_escape_vectors[''.__class__.__mro__[1].__subclasses__()] PASSED [ 44%]
 tests/test_phase2.py::TestSecuritySandbox::test_ac_2_12_sandbox_escape_vectors[getattr(getattr(__builtins__, '__import__'), '__name__')] PASSED [ 46%]
-tests/test_phase2.py.TestSecuritySandbox::test_ac_2_12_sandbox_escape_vectors[__builtins__['exec']('import os')] PASSED [ 48%]
+tests/test_phase2.py::TestSecuritySandbox::test_ac_2_12_sandbox_escape_vectors[__builtins__['exec']('import os')] PASSED [ 48%]
 tests/test_phase2.py::TestSecuritySandbox::test_ac_2_12_sandbox_escape_vectors[__builtins__['eval']('1+1')] PASSED [ 50%]
 tests/test_phase2.py::TestSecuritySandbox::test_ac_2_12_sandbox_escape_vectors[type('X', (object,), {'__init__': lambda s: __import__('os')})()] PASSED [ 51%]
 tests/test_phase2.py::TestSecuritySandbox::test_ac_2_12_sandbox_escape_vectors[object.__subclasses__()] PASSED [ 53%]
@@ -219,10 +202,9 @@ tests/test_phase2.py::TestIntegration::test_ac_2_22_itoolsystem_compliance PASSE
 tests/test_phase2.py::TestIntegration::test_ac_2_22_dependency_injection PASSED [ 84%]
 tests/test_phase2.py::TestIntegration::test_ac_2_22_handler_accessible PASSED [ 86%]
 tests/test_phase2.py::TestIntegration::test_ac_2_23_tag_discovery PASSED [ 88%]
-tests/test_phase2.py::TestIntegration::test_ac_2_23_filesystem_tag_discovery PASSED PASSED [ 90%]
+tests/test_phase2.py::TestIntegration::test_ac_2_23_filesystem_tag_discovery PASSED [ 90%]
 tests/test_phase2.py::TestBuiltinTools::test_read_write_file PASSED      [ 92%]
 tests/test_phase2.py::TestBuiltinTools::test_list_files PASSED           [ 94%]
-tests/test_phase2.py::TestB corrupted output
 tests/test_phase2.py::TestBuiltinTools::test_execute_python_safe PASSED  [ 96%]
 tests/test_phase2.py::TestEndToEnd::test_full_lifecycle PASSED           [ 98%]
 tests/test_phase2.py::TestEndToEnd::test_decorator_syntax_variants PASSED [100%]
@@ -239,7 +221,7 @@ tests/test_phase2.py::TestEndToEnd::test_decorator_syntax_variants PASSED [100%]
 - ✅ **Schema Generation** (AC-2.1, AC-2.2): Type hints → JSON Schema with correct types, defaults, optionals, and complex types
 - ✅ **Registry Operations** (AC-2.3–AC-2.5): Listing, tag filtering, OpenAI format, and sub-millisecond lookups
 - ✅ **Tool Execution** (AC-2.6–AC-2.9): Sync/async execution, timeouts, input validation, exception wrapping
-- ✅ **Security Sandbox** (10 known escape vectors blocked, restricted builtins, confirmation gates
+- ✅ **Security Sandbox** (AC-2.10–AC-2.13): 10 known escape vectors blocked, restricted builtins, confirmation gates
 - ✅ **Conversation Injection** (AC-2.14–AC-2.16): Tool result injection, 100 roundtrip ordering, parallel calls
 - ✅ **Versioning** (AC-2.17–AC-2.19): Multi-version registration, latest-by-semver, old version immutability, migrations
 - ✅ **Rate Limiting** (AC-2.20, AC-2.21): Per-tool RPM limits with window reset
