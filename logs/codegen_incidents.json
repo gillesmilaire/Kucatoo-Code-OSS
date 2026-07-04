@@ -264,5 +264,24 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-04T14:15:14.377853Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/tools/builtin.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "2c68e4a0",
+    "original_line_count": 287,
+    "original_hash": "f75528c2c40f",
+    "diff_submitted": "@@ -28,7 +28,8 @@\n logger = logging.getLogger(__name__)\n \n-# Workspace root — files are resolved relative to this.\n-# In production this would be set per-session. For Phase 2, default to CWD.\n-WORKSPACE_ROOT = Path.cwd()\n+# Workspace root — when None, uses the current working directory dynamically.\n+# Set via register_builtin_tools(workspace_root=...) to pin it.\n+WORKSPACE_ROOT: Optional[Path] = None\n",
+    "diff_length": 404,
+    "patched_preview": "      29: \n      30: # Workspace root — when None, uses the current working directory dynamically.\n      31: # Set via register_builtin_tools(workspace_root=...) to pin it.\n      32: WORKSPACE_ROOT: Optional[Path] = None\n>>>   33:     For Phase 2, this uses the process CWD so that test fixtures\n      34:     can chdir to temp directories for isolation.\n      35:     \"\"\"\n      36:     return WORKSPACE_ROOT.resolve()\n      37: \n      38: ",
+    "error_detail": "SyntaxError line 33: unexpected indent",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]

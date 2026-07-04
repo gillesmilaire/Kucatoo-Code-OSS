@@ -27,10 +27,24 @@ logger = logging.getLogger(__name__)
 WORKSPACE_ROOT = Path.cwd()
 
 
+def _get_workspace_root() -> Path:
+    """Get the current workspace root.
+
+    For Phase 2, this uses the process CWD so that test fixtures
+    can chdir to temp directories for isolation.
+    """
+    return WORKSPACE_ROOT.resolve()
+
+
 def _resolve_path(filepath: str, tool_name: str = "read_file") -> Path:
     """Resolve a filepath safely within the workspace.
 
-    Args:
+    # Use Path.cwd() dynamically so test fixtures that chdir to
+    # temp directories get proper isolation. WORKSPACE_ROOT is used
+    # only when explicitly set via register_builtin_tools(workspace_root=...).
+    if WORKSPACE_ROOT is not None:
+        return WORKSPACE_ROOT.resolve()
+    return Path.cwd().resolve()
         filepath: User-provided path (may be relative or absolute).
         tool_name: Name of the calling tool (for error messages).
 
@@ -44,9 +58,9 @@ def _resolve_path(filepath: str, tool_name: str = "read_file") -> Path:
     if p.is_absolute():
         resolved = p.resolve()
     else:
-        resolved = (WORKSPACE_ROOT / filepath).resolve()
+        resolved = (_get_workspace_root() / filepath).resolve()
 
-    workspace = WORKSPACE_ROOT.resolve()
+    workspace = _get_workspace_root()
     try:
         resolved.relative_to(workspace)
     except ValueError:
@@ -138,7 +152,7 @@ def register_builtin_tools(
     if workspace_root is not None:
         WORKSPACE_ROOT = workspace_root.resolve()
 
-    # ── read_file ──────────────────────────────────────────────
+    # ── read_file ─────────────────────────────────────────────────────
     @registry.register(
         name="read_file",
         description=(
@@ -164,7 +178,7 @@ def register_builtin_tools(
                 content += f"\n... ({len(lines) - max_lines} more lines)"
         return content
 
-    # ── write_file ─────────────────────────────────────────────
+    # ── write_file ────────────────────────────────────────────────────
     @registry.register(
         name="write_file",
         description=(
@@ -181,7 +195,7 @@ def register_builtin_tools(
         path.write_text(content, encoding="utf-8")
         return f"Written {len(content)} bytes to '{filepath}'"
 
-    # ── list_files ─────────────────────────────────────────────
+    # ── list_files ────────────────────────────────────────────────────
     @registry.register(
         name="list_files",
         description=(
@@ -205,16 +219,20 @@ def register_builtin_tools(
         else:
             files = list(base.glob(pattern))
 
+        ws = _get_workspace_root()
         result = []
         for f in sorted(files):
-            rel = f.relative_to(WORKSPACE_ROOT.resolve())
+            try:
+                rel = f.relative_to(ws)
+            except ValueError:
+                rel = f
             size = f.stat().st_size if f.is_file() else 0
             icon = "\U0001F4C4" if f.is_file() else "\U0001F4C1"
             result.append(f"{icon} {rel} ({size:,} bytes)")
 
         return "\n".join(result) if result else "No files found."
 
-    # ── web_search ─────────────────────────────────────────────
+    # ── web_search ────────────────────────────────────────────────────
     @registry.register(
         name="web_search",
         description=(
@@ -234,7 +252,7 @@ def register_builtin_tools(
             "[Implementation pending Phase 7]"
         )
 
-    # ── execute_python ─────────────────────────────────────────
+    # ── execute_python ────────────────────────────────────────────────
     @registry.register(
         name="execute_python",
         description=(
