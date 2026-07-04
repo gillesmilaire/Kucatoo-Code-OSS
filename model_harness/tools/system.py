@@ -19,16 +19,7 @@ from typing import Any, Optional
 
 from model_harness.core.interfaces import IToolSystem, MCPConnection, ToolDefinition
 from model_harness.tools.builtin import register_builtin_tools
-from model_harness.tools.dtos import (
-    ConfirmationRequiredError,
-    RateLimitExceededError,
-    Tool,
-    ToolExecutionError,
-    ToolExecutionResult,
-    ToolNotFoundError,
-    ToolTimeoutError,
-    ToolValidationError,
-)
+from model_harness.tools.dtos import Tool, ToolExecutionResult, ToolNotFoundError
 from model_harness.tools.executor import ToolExecutor
 from model_harness.tools.handler import ToolCallHandler
 from model_harness.tools.registry import ToolRegistry
@@ -79,9 +70,9 @@ class ToolSystem(IToolSystem):
 
         logger.info("ToolSystem initialized with %d tools", len(self.registry))
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # IToolSystem protocol implementation
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     def register_tool(
         self,
@@ -166,9 +157,9 @@ class ToolSystem(IToolSystem):
             else connection.transport,
         )
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Convenience aliases / shortcuts
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     @property
     def register(self):
@@ -197,8 +188,3 @@ class ToolSystem(IToolSystem):
         return await self.handler.handle_tool_calls(
             tool_calls, conversation, confirm_all=confirm_all
         )
-
-    def shutdown(self) -> None:
-        """Release executor resources."""
-        self.executor.shutdown()
-        logger.info("ToolSystem shut down.")
