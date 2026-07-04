@@ -1,26 +1,33 @@
 """
-Tool System — main facade implementing the IToolSystem protocol.
+Tool System — the Phase 2 facade that implements IToolSystem.
 
-This is the module that plugs into the ModelHarness via ``harness.use(tool_system)``.
-It composes the registry, executor, handler, and version manager into a
-single cohesive interface.
+Composes:
+  - ToolRegistry (registration + schema export)
+  - ToolExecutor (sandboxed execution)
+  - ToolCallHandler (conversation injection)
+  - ToolVersionManager (versioning + migration)
+  - Built-in tools (read_file, write_file, list_files, web_search, execute_python)
+
+This class plugs into the harness via ``harness.use(ToolSystem())``.
 """
 
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any, Optional
 
-from model_harness.core.interfaces import (
-    IToolSystem,
-    MCPConnection,
-    ToolDefinition,
-)
+from model_harness.core.interfaces import IToolSystem, MCPConnection, ToolDefinition
 from model_harness.tools.builtin import register_builtin_tools
 from model_harness.tools.dtos import (
+    ConfirmationRequiredError,
     RateLimitExceededError,
     Tool,
+    ToolExecutionError,
+    ToolExecutionResult,
     ToolNotFoundError,
+    ToolTimeoutError,
+    ToolValidationError,
 )
 from model_harness.tools.executor import ToolExecutor
 from model_harness.tools.handler import ToolCallHandler
@@ -30,24 +37,32 @@ from model_harness.tools.versioning import ToolVersionManager
 logger = logging.getLogger(__name__)
 
 
-class ToolSystem:
-    """IToolSystem implementation for Phase 2.
+class ToolSystem(IToolSystem):
+    """Phase 2 Tool System facade.
 
-    Composes:
-      - ``ToolRegistry``      — tool registration and lookup
-      - ``ToolExecutor``      — sandboxed execution
-      - ``ToolCallHandler``   — conversation injection lifecycle
-      - ``ToolVersionManager``— versioning and migrations
+    Implements the IToolSystem protocol, composing the registry,
+    executor, handler, and version manager into a single interface
+    that plugs into ModelHarness.
 
-    Args:
-        max_workers: Thread-pool size for sync tool execution.
-        max_memory_mb: Target memory ceiling (informational).
-        register_builtins: If True (default), registers read_file, write_file,
-                           list_files, and execute_python.
+    Usage::
+
+        ts = ToolSystem()
+        harness.use(ts)
+
+        # Register custom tools
+        @ts.register(tags=["custom"])
+        def my_tool(x: str) -> str:
+            '''Echo input.'''
+            return x
+
+        # Execute
+        result = await ts.execute_tool("my_tool", x="hello")
     """
 
     def __init__(
         self,
+        *,
+        workspace_root: Optional[Path] = None,
         max_workers: int = 4,
         max_memory_mb: int = 512,
         register_builtins: bool = True,
@@ -57,14 +72,15 @@ class ToolSystem:
             max_workers=max_workers, max_memory_mb=max_memory_mb
         )
         self.handler = ToolCallHandler(self.registry, self.executor)
-        self.versioning = ToolVersionManager(self.registry)
+        self.version_manager = ToolVersionManager(self.registry)
 
         if register_builtins:
-            register_builtin_tools(self.registry)
-            logger.info("Built-in tools registered: %s", self.registry.tool_names())
+            register_builtin_tools(self.registry, workspace_root=workspace_root)
+
+        logger.info("ToolSystem initialized with %d tools", len(self.registry))
 
     # ──────────────────────────────────────────────────────────────
-    # IToolSystem protocol methods
+    # IToolSystem protocol implementation
     # ──────────────────────────────────────────────────────────────
 
     def register_tool(
@@ -82,23 +98,20 @@ class ToolSystem:
 
         Can be used as a decorator::
 
-            ts = ToolSystem()
+            @ts.register_tool(tags=["io"])
+            def my_tool(data: str) -> str:
+                ...
 
-            @ts.register_tool(name="greet", tags=["demo"])
-            def greet(name: str) -> str:
-                '''Greet someone.'''
-                return f"Hello, {name}!"
-
-        Or called directly::
+        Or directly::
 
             ts.register_tool(my_func, name="custom")
         """
         return self.registry.register(
-            func,
+            fn=func,
             name=name,
-            description=description or None,
-            version=version,
+            description=description if description else None,
             tags=tags,
+            version=version,
             timeout_sec=timeout_sec,
             requires_confirmation=requires_confirmation,
         )
@@ -106,7 +119,7 @@ class ToolSystem:
     def list_tools(
         self, tags: Optional[list[str]] = None
     ) -> list[ToolDefinition]:
-        """List all registered tools, optionally filtered by tag."""
+        """List all registered tools, optionally filtered by tags."""
         return self.registry.list_tools(tags)
 
     def get_openai_tools(
@@ -116,44 +129,62 @@ class ToolSystem:
         return self.registry.openai_tools(tags)
 
     async def execute_tool(
-        self, name: str, confirm: bool = False, **kwargs: Any
-    ) -> Any:
+        self, name: str, **kwargs: Any
+    ) -> ToolExecutionResult:
         """Execute a registered tool by name.
 
         Args:
-            name: The tool name.
-            confirm: Pass True to auto-confirm tools that require it.
-            **kwargs: Arguments for the tool function.
+            name: Tool name.
+            **kwargs: Arguments passed to the tool function.
+                Pass ``confirm=True`` to auto-confirm tools requiring
+                confirmation.
 
         Returns:
-            The tool's output (serialized to JSON-safe types).
-
-        Raises:
-            ToolNotFoundError: If the tool is not registered.
-            ToolTimeoutError: If the tool exceeds its timeout.
-            RateLimitExceededError: If the rate limit is exceeded.
+            ToolExecutionResult with output or error details.
         """
-        tool = self.registry.get_required(name)
-        result = await self.executor.execute(tool, kwargs, confirm=confirm)
-        if not result.success:
-            logger.warning("Tool '%s' failed: %s", name, result.error)
-        return result
+        # Extract special kwargs
+        confirm = kwargs.pop("confirm", False)
+
+        tool = self.registry.get(name)
+        if not tool:
+            raise ToolNotFoundError(name)
+
+        return await self.executor.execute(tool, kwargs, confirm=confirm)
 
     async def connect_mcp_server(self, connection: MCPConnection) -> None:
         """Connect to an MCP server for remote tool discovery.
 
-        Phase 2 stub — MCP client integration is deferred to Phase 6/7.
+        Note: Full MCP client support is planned for a later phase.
+        Currently logs the connection attempt.
         """
         logger.info(
-            "MCP connection '%s' requested (transport=%s). "
-            "MCP client integration deferred to Phase 6/7.",
+            "MCP connect requested: %s (transport=%s) — "
+            "full MCP client support pending",
             connection.name,
-            connection.transport,
+            connection.transport.value
+            if hasattr(connection.transport, "value")
+            else connection.transport,
         )
 
     # ──────────────────────────────────────────────────────────────
-    # Convenience: expose handler for Phase 3 (Agent Framework)
+    # Convenience aliases / shortcuts
     # ──────────────────────────────────────────────────────────────
+
+    @property
+    def register(self):
+        """Alias for register_tool (decorator-friendly)."""
+        return self.register_tool
+
+    @property
+    def tools(self) -> list[str]:
+        """Return all registered tool names."""
+        return self.registry.tool_names()
+
+    def get_tool(
+        self, name: str, version: Optional[str] = None
+    ) -> Optional[Tool]:
+        """Direct registry access."""
+        return self.registry.get(name, version)
 
     async def handle_tool_calls(
         self,
@@ -162,20 +193,12 @@ class ToolSystem:
         *,
         confirm_all: bool = False,
     ) -> list[dict]:
-        """Process model tool calls and inject results into conversation.
-
-        This delegates to the ToolCallHandler and is the primary entry point
-        for the Phase 3 Agent Framework (AC-2.22).
-        """
+        """Delegate to ToolCallHandler."""
         return await self.handler.handle_tool_calls(
             tool_calls, conversation, confirm_all=confirm_all
         )
 
-    # ──────────────────────────────────────────────────────────────
-    # Shutdown
-    # ──────────────────────────────────────────────────────────────
-
     def shutdown(self) -> None:
-        """Release thread-pool resources."""
+        """Release executor resources."""
         self.executor.shutdown()
-        logger.info("ToolSystem shutdown complete.")
+        logger.info("ToolSystem shut down.")
