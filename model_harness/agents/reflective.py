@@ -114,6 +114,13 @@ class ReflectiveAgent(BaseAgent):
             observation=observation[:500],  # Truncate to avoid token bloat
         )
 
+        # --- BUGFIX: Initialize raw before try block to avoid
+        #     UnboundLocalError when _think() itself raises an exception
+        #     before the assignment `raw = think_result.get(...)`.
+        #     Previously used `"raw" in dir()` which is unreliable and
+        #     always False inside a function scope.
+        raw = ""
+
         try:
             think_result = await self._think(
                 messages=[{"role": "user", "content": reflection_msg}],
@@ -121,8 +128,7 @@ class ReflectiveAgent(BaseAgent):
             )
             raw = think_result.get("content", "")
 
-            # Try to parse JSON
-            # Extract JSON from response
+            # Try to parse JSON — extract the outermost { ... } block
             text = raw.strip()
             if "{" in text and "}" in text:
                 start = text.index("{")
@@ -135,7 +141,7 @@ class ReflectiveAgent(BaseAgent):
             logger.debug("Reflection JSON parse failed: %s", e)
             return {
                 "assessment": "unknown",
-                "reasoning": raw[:200] if "raw" in dir() else "Could not parse reflection",
+                "reasoning": raw[:200] if raw else "Could not parse reflection",
                 "next_action": "continue",
                 "revised_approach": "",
             }
@@ -190,7 +196,7 @@ class ReflectiveAgent(BaseAgent):
         collected_steps.append(step_0)
         yield step_0
 
-        # ── Main reflective loop ──────────────────────────────────
+        # ── Main reflective loop ───────────────────────────────────────
         for step_num in range(1, override_max_steps + 1):
             step_start = time.time()
             step = AgentStep(step_number=step_num, status=AgentStatus.THINKING)
@@ -403,7 +409,7 @@ class ReflectiveAgent(BaseAgent):
                     continue
                 break
 
-        # ── Max steps exhausted ──────────────────────────────────
+        # ── Max steps exhausted ─────────────────────────────────────────
         if not collected_steps or collected_steps[-1].status != AgentStatus.COMPLETED:
             final_step = AgentStep(
                 step_number=override_max_steps + 1,
