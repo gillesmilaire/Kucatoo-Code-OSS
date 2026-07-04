@@ -302,5 +302,24 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-04T14:18:31.359132Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/tools/system.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "2c68e4a0",
+    "original_line_count": 204,
+    "original_hash": "dbe058553d0f",
+    "diff_submitted": "@@ -14,19 +14,8 @@\n from typing import Any, Optional\n \n from model_harness.core.interfaces import IToolSystem, MCPConnection, ToolDefinition\n-from model_harness.tools.builtin import register_builtin_tools\n-from model_harness.tools.dtos import (\n-    ConfirmationRequiredError,\n-    RateLimitExceededError,\n-    Tool,\n-    ToolExecutionError,\n-    ToolExecutionResult,\n-    ToolNotFoundError,\n-    ToolTimeoutError,\n-    ToolValidationError,\n-)\n+from model_harness.tools.builtin import register_builtin_tools\n+from model_harness.tools.dtos import Tool, ToolExecutionResult, ToolNotFoundError\n from model_harness.tools.executor import ToolExecutor\n from model_harness.tools.handler import ToolCallHandler\n from model_harness.tools.registry import ToolRegistry\n",
+    "diff_length": 758,
+    "patched_preview": "      15: \n      16: import logging\n      17: from model_harness.tools.builtin import register_builtin_tools\n      18: from model_harness.tools.dtos import Tool, ToolExecutionResult, ToolNotFoundError\n>>>   19:     ToolNotFoundError,\n      20:     ToolTimeoutError,\n      21:     ToolValidationError,\n      22: )\n      23: from model_harness.tools.executor import ToolExecutor\n      24: from model_harness.tools.handler import ToolCallHandler",
+    "error_detail": "SyntaxError line 19: unexpected indent",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]

@@ -12,13 +12,8 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Optional
 
-from model_harness.tools.dtos import (
-    ConfirmationRequiredError,
-    ToolNotFoundError,
-    ToolExecutionResult,
-)
+from model_harness.tools.dtos import ToolExecutionResult
 from model_harness.tools.executor import ToolExecutor
 from model_harness.tools.registry import ToolRegistry
 
