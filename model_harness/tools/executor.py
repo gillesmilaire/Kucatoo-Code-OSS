@@ -14,6 +14,7 @@ from typing import Any, Optional
 
 from model_harness.tools.dtos import (
     ConfirmationRequiredError,
+    PathTraversalError,
     RateLimitExceededError,
     RateLimitState,
     Tool,
@@ -22,7 +23,6 @@ from model_harness.tools.dtos import (
     ToolTimeoutError,
     ToolValidationError,
 )
-from model_harness.tools.schema_gen import _type_to_schema
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ class ToolExecutor:
         """
         result = ToolExecutionResult(tool_name=tool.spec.name)
 
-        # ── Confirmation gate ────────────────────────────────────
+        # ── Confirmation gate ──────────────────────────────────────────
         if tool.requires_confirmation and not confirm:
             result.error = "Confirmation required"
             result.confirmed = False
@@ -75,19 +75,27 @@ class ToolExecutor:
             )
             return result
 
-        # ── Rate-limit gate ───────────────────────────────────────
+        # ── Rate-limit gate ────────────────────────────────────────────
         if tool.rate_limit_rpm > 0:
             allowed, retry_after = self._check_rate_limit(tool)
             if not allowed:
-                raise RateLimitExceededError(tool.spec.name, retry_after)
+                result.error = (
+                    f"Rate limit exceeded for tool '{tool.spec.name}'. "
+                    f"Retry after {retry_after:.1f}s"
+                )
+                logger.warning(
+                    "Tool '%s' rate-limited — retry after %.1fs",
+                    tool.spec.name, retry_after,
+                )
+                return result
 
         start = time.monotonic()
 
         try:
-            # ── Validate arguments ───────────────────────────────
+            # ── Validate arguments ─────────────────────────────────────
             self._validate_arguments(tool.spec, arguments)
 
-            # ── Execute with timeout ─────────────────────────────
+            # ── Execute with timeout ───────────────────────────────────
             if tool.is_async:
                 output = await asyncio.wait_for(
                     tool.fn(**arguments),
@@ -102,7 +110,7 @@ class ToolExecutor:
                     timeout=tool.timeout_sec,
                 )
 
-            # ── Serialize output ─────────────────────────────────
+            # ── Serialize output ───────────────────────────────────────
             output = self._serialize_output(output)
             result.success = True
             result.output = output
@@ -114,8 +122,15 @@ class ToolExecutor:
             logger.warning(
                 "Tool '%s' timed out after %ss", tool.spec.name, tool.timeout_sec
             )
-        except (ToolValidationError, RateLimitExceededError) as e:
+        except PathTraversalError:
+            # Security errors must propagate — never swallow
             raise
+        except ToolValidationError as e:
+            result.error = str(e)
+            logger.warning(
+                "Validation failed for tool '%s': %s",
+                tool.spec.name, e,
+            )
         except Exception as e:
             result.error = f"{type(e).__name__}: {e}"
             logger.debug(
@@ -142,9 +157,9 @@ class ToolExecutor:
         self._thread_pool.shutdown(wait=False)
         logger.info("ToolExecutor thread pool shut down.")
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Internal helpers
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     def _check_rate_limit(self, tool: Tool) -> tuple[bool, float]:
         """Check rate limit; returns (allowed, retry_after_sec)."""
