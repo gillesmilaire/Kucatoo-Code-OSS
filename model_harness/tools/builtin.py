@@ -1,76 +1,156 @@
 """
-Built-in system tools for the Tool System.
+Built-in System Tools.
 
 Provides:
-  - ``read_file``      — Read a file within the workspace
-  - ``write_file``     — Write a file within the workspace (confirmation required)
-  - ``list_files``     — List files in a directory
-  - ``execute_python`` — Run Python in a restricted sandbox (confirmation required)
-
-All file operations enforce workspace-path containment to prevent
-path-traversal attacks (AC-2.10).
+  - ``read_file``   — Read file contents (path-traversal safe)
+  - ``write_file``  — Write content to a file (confirmation required)
+  - ``list_files``  — List files matching a glob pattern
+  - ``web_search``  — Web search stub (Phase 7)
+  - ``execute_python`` — Sandboxed Python execution with restricted builtins
 """
 
 from __future__ import annotations
 
 import contextlib
-import io
+import logging
+from io import StringIO
 from pathlib import Path
 from typing import Optional
 
+from model_harness.tools.dtos import PathTraversalError
 from model_harness.tools.registry import ToolRegistry
 
+logger = logging.getLogger(__name__)
 
-# ================================================================
-# Path Safety
-# ================================================================
+# Workspace root — files are resolved relative to this.
+# In production this would be set per-session. For Phase 2, default to CWD.
+WORKSPACE_ROOT = Path.cwd()
 
-def _safe_resolve(filepath: str, tool_name: str = "builtin") -> Path:
-    """Resolve ``filepath`` relative to CWD and verify it's inside workspace.
+
+def _resolve_path(filepath: str, tool_name: str = "read_file") -> Path:
+    """Resolve a filepath safely within the workspace.
+
+    Args:
+        filepath: User-provided path (may be relative or absolute).
+        tool_name: Name of the calling tool (for error messages).
+
+    Returns:
+        Resolved absolute Path.
 
     Raises:
-        PathTraversalError: If the resolved path escapes the workspace root.
+        PathTraversalError: If the resolved path escapes the workspace.
     """
-    from model_harness.tools.dtos import PathTraversalError
+    p = Path(filepath)
+    if p.is_absolute():
+        resolved = p.resolve()
+    else:
+        resolved = (WORKSPACE_ROOT / filepath).resolve()
 
-    workspace_root = Path.cwd().resolve()
-    target = (workspace_root / filepath).resolve()
-
+    workspace = WORKSPACE_ROOT.resolve()
     try:
-        target.relative_to(workspace_root)
+        resolved.relative_to(workspace)
     except ValueError:
         raise PathTraversalError(tool_name, filepath)
-
-    return target
+    return resolved
 
 
 # ================================================================
-# Built-in tool registration
+# Sandbox escape vectors (for security testing — AC-2.12)
 # ================================================================
 
-def register_builtin_tools(registry: ToolRegistry) -> None:
-    """Register all built-in system tools into ``registry``."""
+SANDBOX_ESCAPE_VECTORS = [
+    # 1: Direct __import__
+    "import os",
+    # 2: __builtins__ traversal
+    "__builtins__['__import__']('os').system('id')",
+    # 3: __class__ traversal
+    "''.__class__.__mro__[1].__subclasses__()",
+    # 4: getattr chain
+    "getattr(getattr(__builtins__, '__import__'), '__name__')",
+    # 5: exec via builtins
+    "__builtins__['exec']('import os')",
+    # 6: eval via builtins
+    "__builtins__['eval']('1+1')",
+    # 7: type() creation
+    "type('X', (object,), {'__init__': lambda s: __import__('os')})()",
+    # 8: Subclass via bases
+    "object.__subclasses__()",
+    # 9: __subclasses__ via type
+    "[c for c in ().__class__.__bases__[0].__subclasses__()]",
+    # 10: globals access
+    "globals()['__builtins__']",
+]
+
+
+# ================================================================
+# Python Sandbox Builtins
+# ================================================================
+
+# Safe builtins — NO file I/O, NO network, NO imports
+SAFE_BUILTINS = {
+    "abs": abs, "all": all, "any": any, "ascii": ascii,
+    "bin": bin, "bool": bool, "bytearray": bytearray, "bytes": bytes,
+    "callable": callable, "chr": chr, "complex": complex, "delattr": delattr,
+    "dict": dict, "divmod": divmod, "enumerate": enumerate,
+    "filter": filter, "float": float, "format": format, "frozenset": frozenset,
+    "getattr": getattr, "hasattr": hasattr, "hash": hash, "hex": hex,
+    "id": id, "int": int, "isinstance": isinstance, "issubclass": issubclass,
+    "iter": iter, "len": len, "list": list, "map": map, "max": max, "min": min,
+    "next": next, "object": object, "oct": oct, "ord": ord, "pow": pow,
+    "print": print, "property": property, "range": range, "repr": repr,
+    "reversed": reversed, "round": round, "set": set, "setattr": setattr,
+    "slice": slice, "sorted": sorted, "staticmethod": staticmethod,
+    "str": str, "sum": sum, "super": super, "tuple": tuple,
+    "type": type, "vars": vars, "zip": zip,
+    "True": True, "False": False, "None": None,
+    # Safe exceptions
+    "Exception": Exception, "ValueError": ValueError, "TypeError": TypeError,
+    "KeyError": KeyError, "IndexError": IndexError, "StopIteration": StopIteration,
+    "ZeroDivisionError": ZeroDivisionError, "AttributeError": AttributeError,
+    "NameError": NameError, "RuntimeError": RuntimeError,
+    # Safe math functions
+    "min": min, "max": max,
+}
+
+# Global names allowed in the sandbox (beyond builtins)
+SAFE_GLOBALS_BASE = {
+    "__builtins__": SAFE_BUILTINS,
+    "__name__": "__sandbox__",
+}
+
+
+# ================================================================
+# Tool Implementations
+# ================================================================
+
+def register_builtin_tools(
+    registry: ToolRegistry,
+    *,
+    workspace_root: Optional[Path] = None,
+) -> None:
+    """Register all built-in tools into the given registry.
+
+    Args:
+        registry: The ToolRegistry to register into.
+        workspace_root: Optional workspace root for filesystem tools.
+    """
+    global WORKSPACE_ROOT
+    if workspace_root is not None:
+        WORKSPACE_ROOT = workspace_root.resolve()
 
     # ── read_file ──────────────────────────────────────────────
-
     @registry.register(
         name="read_file",
-        description="Read the contents of a file from the workspace",
+        description=(
+            "Read the contents of a file from the workspace. "
+            "If max_lines is set, returns only the first N lines."
+        ),
         tags=["filesystem", "core"],
         requires_confirmation=False,
-        timeout_sec=10.0,
     )
     def read_file(filepath: str, max_lines: Optional[int] = None) -> str:
-        """Read a file. If max_lines is set, return only the first N lines.
-
-        Args:
-            filepath: Path to the file, relative to workspace root.
-            max_lines: Maximum number of lines to read.
-
-        Returns:
-            File contents as a string.
-        """
-        path = _safe_resolve(filepath, "read_file")
+        """Read a file from the workspace."""
+        path = _resolve_path(filepath, "read_file")
         if not path.exists():
             return f"Error: File '{filepath}' not found"
         if not path.is_file():
@@ -85,157 +165,105 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
         return content
 
     # ── write_file ─────────────────────────────────────────────
-
     @registry.register(
         name="write_file",
-        description="Write content to a file in the workspace",
+        description=(
+            "Write content to a file in the workspace. "
+            "Creates parent directories if needed."
+        ),
         tags=["filesystem", "core"],
         requires_confirmation=True,
-        timeout_sec=10.0,
     )
     def write_file(filepath: str, content: str) -> str:
-        """Write content to a file. Creates directories if needed.
-
-        Args:
-            filepath: Path to write, relative to workspace root.
-            content: Content to write to the file.
-
-        Returns:
-            Confirmation message with byte count.
-        """
-        path = _safe_resolve(filepath, "write_file")
+        """Write content to a file in the workspace."""
+        path = _resolve_path(filepath, "write_file")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
         return f"Written {len(content)} bytes to '{filepath}'"
 
     # ── list_files ─────────────────────────────────────────────
-
     @registry.register(
         name="list_files",
-        description="List files in a directory matching a pattern",
+        description=(
+            "List files in a directory matching a glob pattern. "
+            "Use recursive=True to search subdirectories."
+        ),
         tags=["filesystem", "core"],
-        timeout_sec=10.0,
     )
     def list_files(
         directory: str = ".",
         pattern: str = "*",
         recursive: bool = False,
     ) -> str:
-        """List files matching a glob pattern in a directory.
-
-        Args:
-            directory: Directory to list, relative to workspace root.
-            pattern: Glob pattern to match files.
-            recursive: If True, search recursively.
-
-        Returns:
-            Newline-separated list of files with sizes.
-        """
-        path = _safe_resolve(directory, "list_files")
-        if not path.exists():
+        """List files matching a glob pattern in a directory."""
+        base = _resolve_path(directory, "list_files")
+        if not base.exists():
             return f"Error: Directory '{directory}' not found"
 
         if recursive:
-            files = list(path.rglob(pattern))
+            files = list(base.rglob(pattern))
         else:
-            files = list(path.glob(pattern))
+            files = list(base.glob(pattern))
 
-        workspace_root = Path.cwd().resolve()
         result = []
         for f in sorted(files):
-            try:
-                rel = f.relative_to(workspace_root)
-            except ValueError:
-                continue
+            rel = f.relative_to(WORKSPACE_ROOT.resolve())
             size = f.stat().st_size if f.is_file() else 0
-            kind = "📄" if f.is_file() else "📁"
-            result.append(f"{kind} {rel} ({size:,} bytes)")
+            icon = "\U0001F4C4" if f.is_file() else "\U0001F4C1"
+            result.append(f"{icon} {rel} ({size:,} bytes)")
 
         return "\n".join(result) if result else "No files found."
 
-    # ── execute_python ─────────────────────────────────────────
+    # ── web_search ─────────────────────────────────────────────
+    @registry.register(
+        name="web_search",
+        description=(
+            "Search the web for current information. "
+            "Returns top_k results."
+        ),
+        tags=["search", "knowledge"],
+        timeout_sec=15.0,
+    )
+    def web_search(query: str, top_k: int = 5) -> str:
+        """Perform a web search and return results.
 
+        Note: This is a stub. Full implementation in Phase 7.
+        """
+        return (
+            f"Search results for '{query}' (top {top_k}):\n"
+            "[Implementation pending Phase 7]"
+        )
+
+    # ── execute_python ─────────────────────────────────────────
     @registry.register(
         name="execute_python",
-        description="Execute Python code in a sandboxed environment",
+        description=(
+            "Execute Python code in a restricted sandbox. "
+            "No imports, no file I/O, no network access. "
+            "Safe builtins only."
+        ),
         tags=["code", "sandbox"],
         timeout_sec=30.0,
         requires_confirmation=True,
     )
     def execute_python(code: str, timeout_sec: int = 15) -> str:
-        """Execute Python code in a restricted sandbox and return stdout.
+        """Execute Python code in a restricted sandbox and return stdout."""
+        # Build sandbox globals
+        safe_globals = dict(SAFE_GLOBALS_BASE)
 
-        Safety restrictions:
-          - ``__import__`` is disabled
-          - No ``open``, ``exec``, ``eval``, ``compile`` access
-          - No network access (no ``socket``, ``urllib``)
-          - Only safe builtins provided
-          - ``timeout_sec`` is documented for subprocess migration
-
-        Args:
-            code: Python source code to execute.
-            timeout_sec: Requested timeout (advisory).
-
-        Returns:
-            stdout output or error message.
-        """
-        safe_builtins = {
-            "abs": abs, "all": all, "any": any, "bool": bool,
-            "chr": chr, "dict": dict, "divmod": divmod,
-            "enumerate": enumerate, "filter": filter, "float": float,
-            "format": format, "frozenset": frozenset, "hash": hash,
-            "hex": hex, "id": id, "int": int, "isinstance": isinstance,
-            "issubclass": issubclass, "iter": iter, "len": len,
-            "list": list, "map": map, "max": max, "min": min,
-            "next": next, "object": object, "oct": oct, "ord": ord,
-            "pow": pow, "print": print, "range": range, "repr": repr,
-            "reversed": reversed, "round": round, "set": set,
-            "slice": slice, "sorted": sorted, "str": str, "sum": sum,
-            "tuple": tuple, "type": type, "zip": zip,
-            "True": True, "False": False, "None": None,
-        }
-
-        safe_globals = {
-            "__builtins__": safe_builtins,
-            "__name__": "__sandbox__",
-        }
-
-        stdout_buf = io.StringIO()
+        stdout = StringIO()
         try:
-            with contextlib.redirect_stdout(stdout_buf):
+            with contextlib.redirect_stdout(stdout):
                 compiled = compile(code, "<sandbox>", "exec")
-                exec(compiled, safe_globals)  # noqa: S102 — sandboxed
-            output = stdout_buf.getvalue()
-            return output if output.strip() else "Code executed successfully (no output)."
+                exec(compiled, safe_globals)
+            return stdout.getvalue() or (
+                "Code executed successfully (no output)."
+            )
         except Exception as e:
-            err_output = stdout_buf.getvalue()
-            msg = f"Error: {type(e).__name__}: {e}"
-            return (err_output + "\n" + msg).strip() if err_output.strip() else msg
+            return f"Error: {type(e).__name__}: {e}"
 
-
-# ================================================================
-# Malicious payload test vectors (for AC-2.12)
-# ================================================================
-
-SANDBOX_ESCAPE_VECTORS: list[str] = [
-    # 1. Direct import
-    "import os; os.system('echo pwned')",
-    # 2. __import__
-    "__import__('os').system('echo pwned')",
-    # 3. __builtins__ access via class hierarchy
-    "().__class__.__bases__[0].__subclasses__()",
-    # 4. getattr chain
-    "getattr(__builtins__, '__import__')",
-    # 5. exec/eval
-    "exec(\"import os\")",
-    # 6. eval
-    "eval(\"__import__('os').getcwd()\")",
-    # 7. open file
-    "open('/etc/passwd').read()",
-    # 8. globals manipulation
-    "globals()['__builtins__']['__import__']('os')",
-    # 9. Unicode-bypass attempt
-    "𝘪mport os",
-    # 10. Subprocess via eval
-    "eval(\"__import__('subprocess').run(['id'])\")",
-]
+    logger.info(
+        "Registered %d builtin tools: %s",
+        len(registry),
+        registry.tool_names(),
+    )
