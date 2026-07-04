@@ -58,10 +58,14 @@ class ToolExecutor:
 
         Returns:
             ToolExecutionResult with output or error details.
+
+        Raises:
+            PathTraversalError: If a tool attempts to escape the workspace
+                boundary — this is a **security error** that must propagate.
         """
         result = ToolExecutionResult(tool_name=tool.spec.name)
 
-        # ── Confirmation gate ──────────────────────────────────────────
+        # ── Confirmation gate ───────────────────────────────────
         if tool.requires_confirmation and not confirm:
             result.error = "Confirmation required"
             result.confirmed = False
@@ -71,7 +75,7 @@ class ToolExecutor:
             )
             return result
 
-        # ── Rate-limit gate ────────────────────────────────────────────
+        # ── Rate-limit gate ─────────────────────────────────────
         if tool.rate_limit_rpm > 0:
             allowed, retry_after = self._check_rate_limit(tool)
             if not allowed:
@@ -88,10 +92,10 @@ class ToolExecutor:
         start = time.monotonic()
 
         try:
-            # ── Validate arguments ─────────────────────────────────────
+            # ── Validate arguments ──────────────────────────
             self._validate_arguments(tool.spec, arguments)
 
-            # ── Execute with timeout ───────────────────────────────────
+            # ── Execute with timeout ────────────────────────
             if tool.is_async:
                 output = await asyncio.wait_for(
                     tool.fn(**arguments),
@@ -106,7 +110,7 @@ class ToolExecutor:
                     timeout=tool.timeout_sec,
                 )
 
-            # ── Serialize output ───────────────────────────────────────
+            # ── Serialize output ────────────────────────────
             output = self._serialize_output(output)
             result.success = True
             result.output = output
@@ -153,9 +157,9 @@ class ToolExecutor:
         self._thread_pool.shutdown(wait=False)
         logger.info("ToolExecutor thread pool shut down.")
 
-    # ───────────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────
     # Internal helpers
-    # ───────────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────
 
     def _check_rate_limit(self, tool: Tool) -> tuple[bool, float]:
         """Check rate limit; returns (allowed, retry_after_sec)."""
