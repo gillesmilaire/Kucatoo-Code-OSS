@@ -1,10 +1,15 @@
 """
-Reflective Agent Implementation (Phase 3).
+Reflective Agent (Phase 3) — ReAct with self-reflection and self-correction.
 
-Extends ReAct with a self-reflection step after each action.
-The agent assesses its progress, detects errors, and adjusts strategy.
+Extends the ReAct pattern with a reflection phase after each tool execution:
+  1. THINK → 2. ACT → 3. OBSERVE → 4. REFLECT → (repeat or adjust)
 
-Covers AC-3.11 through AC-3.13.
+Key behaviors:
+  - Post-action reflection: assesses success, failure, or partial progress
+  - Self-correction: retries failed actions with different arguments (AC-3.11)
+  - Invalid JSON detection: self-corrects by re-parsing (AC-3.13)
+  - Max retries: bounds the number of correction attempts
+  - Plan change: can request a change of approach when stuck
 """
 
 from __future__ import annotations
@@ -15,33 +20,40 @@ import time
 from typing import Any, AsyncIterator, Optional
 
 from model_harness.agents.base import BaseAgent
-from model_harness.agents.dtos import AgentState, AgentStatus, AgentStep, ModelResponse
-from model_harness.agents.react import ReActAgent
+from model_harness.agents.dtos import (
+    AgentState,
+    AgentStatus,
+    AgentStep,
+)
 
 logger = logging.getLogger(__name__)
 
 
 REFLECTIVE_SYSTEM_PROMPT = """\
-You are a reflective autonomous agent. After each action, you will \
-analyze whether it succeeded and adjust your strategy.
+You are an autonomous agent that works through tasks step by step with \
+self-reflection.
 
-For each step:
-1. **THINK**: Analyze the situation and decide what to do.
-2. **ACT**: Use a tool to make progress.
-3. **OBSERVE**: See the result.
-4. **REFLECT**: Assess progress, detect errors, adjust approach.
-5. **REPEAT** until the goal is complete.
+For each step, you will:
+1. **THINK**: Analyze the situation and decide what to do next
+2. **ACT**: Use one of the available tools to make progress
+3. **OBSERVE**: See the result of your action
+4. **REFLECT**: Assess whether the action succeeded and if you should continue
 
-When complete, respond with: FINAL_ANSWER: [your response]
+CRITICAL RULES:
+- Always think before acting
+- Use tools to gather information, not to guess
+- If a tool fails, try a different approach with different arguments
+- When the goal is complete, respond with: FINAL_ANSWER: [your final response]
+- If stuck after multiple attempts, explain what you know and what you're missing
 
 Available tools:
 {tool_descriptions}
 """
 
 
-REFLECTION_PROMPT_TEMPLATE = """\
-You are an AI agent that has just completed a step. \
-Analyze the result and decide what to do next.
+REFLECTION_PROMPT = """\
+You are an AI agent that has just completed a step. Analyze the result \
+and decide what to do next.
 
 Previous goal: {goal}
 Current step: {step_number}
@@ -67,213 +79,228 @@ Output your analysis as JSON:
 class ReflectiveAgent(BaseAgent):
     """ReAct agent with self-reflection after each step.
 
-    Adds:
-      - Post-action reflection (AC-3.11)
-      - Retry with different arguments on failure (AC-3.11)
-      - Loop detection (AC-3.12)
-      - JSON self-correction (AC-3.13)
-      - Token budget tracking (AC-3.17)
+    Usage:
+        agent = ReflectiveAgent(
+            harness, tool_system,
+            model_id="deepseek-v4-pro",
+            max_steps=10,
+            max_retries=3,
+        )
+        async for step in agent.run("Debug this failing code"):
+            print(f"Step {step.step_number}: {step.status.value}")
     """
 
     def _default_system_prompt(self) -> str:
-        return REFLECTIVE_SYSTEM_PROMPT
-
-    async def run(self, goal: str, **kwargs: Any) -> AsyncIterator[AgentStep]:
-        """Execute reflective agent loop.
-
-        Yields each AgentStep including reflection results.
-        """
-        self.model_id = kwargs.get("model_id", self.model_id)
-        self.state = self._begin_state(goal)
-
-        # Format system prompt with available tools
-        tool_descriptions = self._format_tool_descriptions()
-        self.system_prompt = self._default_system_prompt().format(
-            tool_descriptions=tool_descriptions
+        return REFLECTIVE_SYSTEM_PROMPT.format(
+            tool_descriptions=self._get_tool_descriptions()
         )
 
-        yield AgentStep(
+    async def _reflect(
+        self,
+        goal: str,
+        step_num: int,
+        action: Optional[str],
+        observation: str,
+    ) -> dict:
+        """Perform reflection on the last action result.
+
+        Returns:
+            Dict with assessment, reasoning, next_action, revised_approach.
+        """
+        reflection_msg = REFLECTION_PROMPT.format(
+            goal=goal,
+            step_number=step_num,
+            action=action or "(none)",
+            observation=observation[:500],  # Truncate to avoid token bloat
+        )
+
+        try:
+            think_result = await self._think(
+                messages=[{"role": "user", "content": reflection_msg}],
+                tools=[],
+            )
+            raw = think_result.get("content", "")
+
+            # Try to parse JSON
+            # Extract JSON from response
+            text = raw.strip()
+            if "{" in text and "}" in text:
+                start = text.index("{")
+                end = text.rindex("}") + 1
+                text = text[start:end]
+
+            reflection = json.loads(text)
+            return reflection
+        except (json.JSONDecodeError, ValueError) as e:
+            logger.debug("Reflection JSON parse failed: %s", e)
+            return {
+                "assessment": "unknown",
+                "reasoning": raw[:200] if "raw" in dir() else "Could not parse reflection",
+                "next_action": "continue",
+                "revised_approach": "",
+            }
+        except Exception as e:
+            logger.debug("Reflection failed: %s", e)
+            return {
+                "assessment": "unknown",
+                "reasoning": f"Reflection error: {e}",
+                "next_action": "continue",
+                "revised_approach": "",
+            }
+
+    async def run(self, goal: str, **kwargs: Any) -> AsyncIterator[AgentStep]:
+        """Execute the reflective ReAct loop for a given goal.
+
+        Yields each AgentStep as it completes, including reflection
+        annotations in the thought field.
+
+        Args:
+            goal: The task/goal for the agent to accomplish.
+            **kwargs: Optional overrides:
+                - model_id: Override model for this run
+                - max_steps: Override max steps
+
+        Yields:
+            AgentStep objects with reflection metadata.
+        """
+        # Initialize state
+        self._init_state(goal, agent_type="reflective")
+        self.model_id = kwargs.get("model_id", self.model_id)
+        override_max_steps = kwargs.get("max_steps", self.max_steps)
+
+        messages: list[dict] = [
+            {"role": "user", "content": goal},
+        ]
+
+        collected_steps: list[AgentStep] = []
+        retry_count = 0
+
+        # Get available tools
+        tools = []
+        if self.tool_system:
+            tools = self.tool_system.get_openai_tools()
+
+        # Yield initial step
+        step_0 = AgentStep(
             step_number=0,
             thought=f"Goal: {goal}\nStarting reflective execution...",
             status=AgentStatus.THINKING,
         )
+        self.state.add_step(step_0)
+        collected_steps.append(step_0)
+        yield step_0
 
-        messages: list[dict] = [
-            {"role": "system", "content": self.system_prompt},
-            {"role": "user", "content": goal},
-        ]
-
-        tools_schema = self.tools.openai_tools()
-        retry_count = 0
-
-        for step_num in range(1, self.max_steps + 1):
+        # ── Main reflective loop ──────────────────────────────────
+        for step_num in range(1, override_max_steps + 1):
             step_start = time.time()
             step = AgentStep(step_number=step_num, status=AgentStatus.THINKING)
 
             try:
-                # Check token budget (AC-3.17)
-                if self.budget.exceeded:
+                # ═══ THINK ═══
+                think_result = await self._think(messages, tools)
+                thought = think_result.get("content", "")
+                raw_tool_calls = think_result.get("tool_calls", [])
+                token_usage = think_result.get("token_usage", {})
+
+                step.thought = thought
+                step.token_usage = token_usage
+
+                # Budget check (AC-3.17)
+                if self._check_budget(token_usage):
                     step.status = AgentStatus.FAILED
-                    step.output = (
-                        f"Token budget exceeded ({self.budget.total_tokens} tokens >= "
-                        f"{self.budget.max_tokens}). Agent stopped."
+                    step.error = (
+                        f"Token budget exceeded: "
+                        f"{self.state.total_tokens + token_usage.get('total_tokens', 0)}"
                     )
+                    self.state.budget_exceeded = True
+                    self.state.status = AgentStatus.FAILED
                     step.duration_ms = (time.time() - step_start) * 1000
                     self.state.add_step(step)
-                    self.state.budget_exceeded = True
+                    collected_steps.append(step)
                     yield step
-                    self._finalize_state(False, step.output)
                     return
 
-                # === THINK ===
-                response: ModelResponse = await self._think(
-                    messages, tools=tools_schema or None
-                )
+                # AC-3.13: Handle invalid JSON tool calls
+                parsed_tool_calls = self._parse_tool_calls(raw_tool_calls)
 
-                step.thought = response.content
-                step.token_usage = {
-                    "prompt": response.prompt_tokens,
-                    "completion": response.completion_tokens,
-                    "total": response.total_tokens,
-                }
-
-                # Check for FINAL_ANSWER
-                final = self._parse_final_answer(response.content)
-                if final is not None:
+                # ═══ FINAL_ANSWER detection ═══
+                if "FINAL_ANSWER:" in thought:
+                    final = thought.split("FINAL_ANSWER:")[-1].strip()
+                    final = final.strip("`'\"")
                     step.output = final
                     step.status = AgentStatus.COMPLETED
                     step.duration_ms = (time.time() - step_start) * 1000
                     self.state.add_step(step)
-                    self.state.transition_to(AgentStatus.COMPLETED)
+                    self.state.status = AgentStatus.COMPLETED
+                    collected_steps.append(step)
                     yield step
-                    self._finalize_state(True, final)
                     return
 
-                # No tool calls
-                if not response.has_tool_calls:
-                    if not tools_schema:
-                        # AC-3.2: No tools available
-                        step.output = (
-                            f"FINAL_ANSWER: I don't have any tools available "
-                            f"to complete this task: {goal}"
-                        )
-                        step.thought = f"No tools available for goal: {goal}"
-                        step.status = AgentStatus.COMPLETED
-                        step.duration_ms = (time.time() - step_start) * 1000
-                        self.state.add_step(step)
-                        self.state.transition_to(AgentStatus.COMPLETED)
-                        yield step
-                        self._finalize_state(True, step.output)
-                        return
-
+                # ═══ No tool calls ═══
+                if not parsed_tool_calls:
                     step.observation = (
                         "No tool called. Trying again with explicit instruction."
                     )
                     step.status = AgentStatus.OBSERVING
                     step.duration_ms = (time.time() - step_start) * 1000
                     self.state.add_step(step)
+                    collected_steps.append(step)
                     yield step
-                    messages.append({
-                        "role": "assistant",
-                        "content": response.content,
-                    })
                     messages.append({
                         "role": "user",
                         "content": (
                             "You didn't use any tools. "
-                            "Please use the available tools to make progress. "
-                            "When done, respond with FINAL_ANSWER: <answer>."
+                            "Please use the available tools to make progress."
                         ),
                     })
                     continue
 
-                # === ACT (one action at a time for reflection) ===
-                tool_call = response.tool_calls[0]
-                func = tool_call.get("function", {})
-                step.action = func.get("name", "")
-                try:
-                    step.action_input = json.loads(func.get("arguments", "{}"))
-                except (json.JSONDecodeError, TypeError):
-                    # AC-3.13: Self-correct invalid JSON by defaulting
-                    step.action_input = {}
-                    step.thought += (
-                        "\n[Note: Tool arguments were not valid JSON, "
-                        "using empty args.]"
-                    )
-
-                # Confirmation gate (AC-3.18)
-                if self._check_confirmation_needed(step.action, step.action_input):
-                    step.status = AgentStatus.PAUSED
-                    step.thought += f"\n[Confirmation required for: {step.action}]"
-                    step.duration_ms = (time.time() - step_start) * 1000
-                    self.state.add_step(step)
-                    yield step
-                    messages.append({
-                        "role": "assistant",
-                        "content": step.thought,
-                    })
-                    messages.append({
-                        "role": "user",
-                        "content": (
-                            f"Tool '{step.action}' requires confirmation. "
-                            "Please confirm or try a different approach."
-                        ),
-                    })
-                    continue
-
+                # ═══ ACT + OBSERVE (one action at a time for reflection) ═══
+                tc = parsed_tool_calls[0]
+                step.action = tc["name"]
+                step.action_input = tc["arguments"]
                 step.status = AgentStatus.ACTING
                 yield step
 
-                # === OBSERVE ===
-                tool = self.tools.get(step.action)
-                if tool is None:
-                    step.observation = f"Error: Unknown tool '{step.action}'"
+                # Execute tool
+                step.status = AgentStatus.OBSERVING
+                success, output, error = await self._execute_tool_call(
+                    step.action, step.action_input
+                )
+
+                if success:
+                    try:
+                        step.observation = json.dumps(
+                            output, ensure_ascii=False, default=str
+                        )
+                    except (TypeError, ValueError):
+                        step.observation = str(output)
                 else:
-                    result = await self.executor.execute(
-                        tool, step.action_input or {}
-                    )
-                    step.observation = json.dumps(result.to_dict(), ensure_ascii=False)
+                    step.observation = f"Error: {error}"
+                    step.error = error
 
-                # === REFLECT ===
-                reflection_msg = REFLECTION_PROMPT_TEMPLATE.format(
+                # ═══ REFLECT ═══
+                step.status = AgentStatus.REFLECTING
+
+                reflection = await self._reflect(
                     goal=goal,
-                    step_number=step_num,
-                    action=step.action or "(none)",
-                    observation=step.observation or "(none)",
+                    step_num=step_num,
+                    action=step.action,
+                    observation=step.observation or "",
                 )
 
-                reflection_response: ModelResponse = await self._think(
-                    [{"role": "user", "content": reflection_msg}],
-                    tools=[],
-                )
-
-                # Track reflection cost
-                self.budget.record(
-                    reflection_response.prompt_tokens,
-                    reflection_response.completion_tokens,
-                )
-
-                # Parse reflection (AC-3.13: handle invalid JSON gracefully)
-                reflection: dict[str, Any] = {}
-                try:
-                    reflection = json.loads(reflection_response.content)
-                    if not isinstance(reflection, dict):
-                        reflection = {}
-                except json.JSONDecodeError:
-                    reflection = {
-                        "assessment": "unknown",
-                        "next_action": "continue",
-                    }
-
-                step.thought += (
-                    f"\n\n[Reflection: {reflection.get('assessment', 'unknown')}]"
-                )
+                assessment = reflection.get("assessment", "unknown")
                 reasoning = reflection.get("reasoning", "")
-                if reasoning:
-                    step.thought += f"\n[Reasoning: {reasoning}]"
+                next_action = reflection.get("next_action", "continue")
+                revised = reflection.get("revised_approach", "")
+
+                # Append reflection to thought
+                step.thought += (
+                    f"\n\n[Reflection: {assessment}]\n"
+                    f"[Reasoning: {reasoning}]"
+                )
 
                 # Handle failure with retry (AC-3.11)
-                assessment = reflection.get("assessment", "unknown")
                 if assessment == "failure":
                     retry_count += 1
                     if retry_count >= self.max_retries:
@@ -282,46 +309,63 @@ class ReflectiveAgent(BaseAgent):
                             f"Failed after {retry_count} retries. "
                             f"Last error: {step.observation}"
                         )
+                        step.thought += f"\n[Retry {retry_count}/{self.max_retries}]"
                         step.duration_ms = (time.time() - step_start) * 1000
                         self.state.add_step(step)
-                        self.state.transition_to(AgentStatus.FAILED)
+                        self.state.status = AgentStatus.FAILED
+                        collected_steps.append(step)
                         yield step
-                        self._finalize_state(False, step.output)
                         return
-                    step.thought += (
-                        f"\n[Retry {retry_count}/{self.max_retries}]"
-                    )
 
-                # Loop detection (AC-3.12)
-                looped = self.loop_detector.observe(
-                    step.action or "", step.action_input or {}
-                )
-                if looped:
-                    step.thought += (
-                        "\n[WARNING: Loop detected — same action+input "
-                        "repeated 3 times. Forcing strategy change.]"
-                    )
-                    logger.warning(
-                        "Reflective agent loop detected: action=%s",
-                        step.action,
-                    )
-                    # Force a plan change
-                    reflection["next_action"] = "change_plan"
-                    reflection["revised_approach"] = (
-                        "Avoid repeating the same action. Try a different tool "
-                        "or approach."
-                    )
+                    step.thought += f"\n[Retry {retry_count}/{self.max_retries}]"
 
-                step.duration_ms = (time.time() - step_start) * 1000
-                self.state.status = AgentStatus.OBSERVING
-                self.state.add_step(step)
-                yield step
+                    # Reset loop detector on retry
+                    self._loop_detector.reset()
 
-                # Add to conversation messages
+                # Handle change_plan
+                if next_action == "change_plan":
+                    step.thought += f"\n[Change of plan: {revised}]"
+                    messages.append({
+                        "role": "assistant",
+                        "content": step.thought,
+                        "tool_calls": self._format_tool_calls_for_history(step),
+                    })
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": f"call_{step_num}",
+                        "content": step.observation or "",
+                    })
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            f"Change of plan: {revised}\n"
+                            f"Continue working on: {goal}"
+                        ),
+                    })
+                    step.duration_ms = (time.time() - step_start) * 1000
+                    self.state.add_step(step)
+                    collected_steps.append(step)
+                    yield step
+                    continue
+
+                # Handle complete
+                if next_action == "complete":
+                    step.status = AgentStatus.COMPLETED
+                    step.output = (
+                        step.output or f"Goal achieved in {step_num} steps"
+                    )
+                    step.duration_ms = (time.time() - step_start) * 1000
+                    self.state.add_step(step)
+                    self.state.status = AgentStatus.COMPLETED
+                    collected_steps.append(step)
+                    yield step
+                    return
+
+                # Normal continue: add to conversation history
                 messages.append({
                     "role": "assistant",
                     "content": step.thought,
-                    "tool_calls": self._format_tool_calls(step),
+                    "tool_calls": self._format_tool_calls_for_history(step),
                 })
                 messages.append({
                     "role": "tool",
@@ -329,69 +373,51 @@ class ReflectiveAgent(BaseAgent):
                     "content": step.observation or "",
                 })
 
-                # Check reflection directives
-                next_action = reflection.get("next_action", "continue")
+                step.duration_ms = (time.time() - step_start) * 1000
+                self.state.add_step(step)
+                collected_steps.append(step)
+                yield step
 
-                if next_action == "complete":
-                    step.status = AgentStatus.COMPLETED
-                    step.output = f"Goal achieved in {step_num} steps."
-                    self.state.transition_to(AgentStatus.COMPLETED)
-                    self._finalize_state(True, step.output)
-                    return
-
-                if next_action == "change_plan":
-                    revised = reflection.get("revised_approach", "")
-                    messages.append({
-                        "role": "user",
-                        "content": (
-                            f"Change of plan: {revised}"
-                            if revised
-                            else "Adjust strategy and continue."
-                        ),
-                    })
-
-                # Write to memory if injected (AC-3.21)
-                self._write_memory(
-                    f"step_{step_num}_reflection",
-                    {
-                        "assessment": assessment,
-                        "reasoning": reasoning,
-                        "next_action": next_action,
-                    },
-                )
+                # Reset retry count on success
+                if assessment == "success":
+                    retry_count = 0
 
             except Exception as e:
                 step.status = AgentStatus.FAILED
-                step.observation = f"Error: {type(e).__name__}: {e}"
+                step.error = f"{type(e).__name__}: {e}"
+                step.observation = f"Error: {e}"
                 step.duration_ms = (time.time() - step_start) * 1000
                 self.state.add_step(step)
+                self.state.status = AgentStatus.FAILED
+                collected_steps.append(step)
                 yield step
 
-                if step_num < self.max_steps:
+                if step_num < override_max_steps:
                     messages.append({
                         "role": "user",
                         "content": (
                             f"The previous step failed: {step.observation}\n"
-                            "Please try a different approach."
+                            f"Please try a different approach."
                         ),
                     })
                     continue
                 break
 
-        # Max steps exhausted
-        final_step = AgentStep(
-            step_number=self.max_steps + 1,
-            thought=(
-                f"Reached maximum steps ({self.max_steps}) without "
-                f"completing goal: {goal}"
-            ),
-            status=AgentStatus.FAILED,
-            output=(
-                f"Unable to complete the task within {self.max_steps} steps. "
-                f"Completed {len(self.state.steps)} steps."
-            ),
-        )
-        self.state.add_step(final_step)
-        self.state.transition_to(AgentStatus.FAILED)
-        yield final_step
-        self._finalize_state(False, final_step.output)
+        # ── Max steps exhausted ──────────────────────────────────
+        if not collected_steps or collected_steps[-1].status != AgentStatus.COMPLETED:
+            final_step = AgentStep(
+                step_number=override_max_steps + 1,
+                thought=(
+                    f"Reached maximum steps ({override_max_steps}) "
+                    f"without completing goal: {goal}"
+                ),
+                status=AgentStatus.FAILED,
+                output=(
+                    f"Unable to complete the task within "
+                    f"{override_max_steps} steps."
+                ),
+            )
+            self.state.add_step(final_step)
+            self.state.status = AgentStatus.FAILED
+            collected_steps.append(final_step)
+            yield final_step
