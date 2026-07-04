@@ -156,7 +156,7 @@ class Tool:
         """Convert to the lighter ToolDefinition DTO (for listing/API)."""
         return ToolDefinition(
             name=self.spec.name,
-            description=self spec.description,
+            description=self.spec.description,
             parameters=dict(self.spec.parameters),
             tags=list(self.tags),
             version=self.version,
