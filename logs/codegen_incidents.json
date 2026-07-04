@@ -245,5 +245,24 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-04T14:00:01.332302Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/tools/dtos.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "2c68e4a0",
+    "original_line_count": 217,
+    "original_hash": "b569b665d4f5",
+    "diff_submitted": "--- a/model_harness/tools/dtos.py\n+++ b/model_harness/tools/dtos.py\n@@ -176,7 +176,7 @@\n     def to_definition(self) -> ToolDefinition:\n         \"\"\"Convert to the lighter ToolDefinition DTO (for listing/API).\"\"\"\n         return ToolDefinition(\n             name=self.spec.name,\n-            description=self spec.description,\n+            description=self.spec.description,\n             parameters=dict(self.spec.parameters),\n             tags=list(self.tags),\n             version=self.version,",
+    "diff_length": 495,
+    "patched_preview": "     183:             \"output\": self.output,\n     184:             \"error\": self.error,\n     185:             \"duration_ms\": self.duration_ms,\n     186:             \"confirmed\": self.confirmed,\n>>>  187:         }\n     188: \n     189: \n     190: @dataclass\n     191: class RateLimitState:\n     192:     \"\"\"Rate-limit state for a single tool.\"\"\"",
+    "error_detail": "SyntaxError line 187: unmatched '}'",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]

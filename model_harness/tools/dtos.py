@@ -1,119 +1,129 @@
 """
-Data Transfer Objects for the Tool System (Phase 2).
+Data Transfer Objects (DTOs) for the Tool System.
 
-These are the internal data structures used by the registry, executor,
-handler, and versioning components. They are distinct from the public
-ToolDefinition in interfaces.py, which is the cross-module DTO.
+This module defines the core data structures used across the
+tool registry, executor, handler, and version manager.
 """
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Optional
 
+from model_harness.core.interfaces import HarnessError, ToolDefinition
+
 
 # ================================================================
-# Exceptions
+# Error Hierarchy
 # ================================================================
 
-class ToolError(Exception):
-    """Base exception for tool-system errors."""
+class ToolError(HarnessError):
+    """Base error for tool-system exceptions."""
 
-    def __init__(self, tool_name: str, message: str, code: str = "TOOL_ERROR"):
+    def __init__(self, code: str, message: str, tool_name: str = ""):
         self.tool_name = tool_name
-        self.code = code
-        super().__init__(f"[{code}] {tool_name}: {message}")
+        super().__init__(code, message, phase="H2")
 
 
 class ToolNotFoundError(ToolError):
-    """Raised when a requested tool does not exist."""
+    """Raised when a tool is not found in the registry."""
 
     def __init__(self, tool_name: str):
-        super().__init__(tool_name, f"Tool '{tool_name}' is not registered.", "TOOL_NOT_FOUND")
-
-
-class ToolTimeoutError(ToolError):
-    """Raised when a tool exceeds its timeout."""
-
-    def __init__(self, tool_name: str, timeout_sec: float):
-        self.timeout_sec = timeout_sec
         super().__init__(
-            tool_name,
-            f"Execution timed out after {timeout_sec}s.",
-            "TOOL_TIMEOUT",
+            code="TOOL_NOT_FOUND",
+            message=f"Tool '{tool_name}' is not registered",
+            tool_name=tool_name,
         )
 
 
 class ToolExecutionError(ToolError):
-    """Wraps an exception raised during tool execution."""
+    """Raised when tool execution fails."""
 
-    def __init__(self, tool_name: str, message: str, original: Optional[Exception] = None):
-        self.original = original
-        super().__init__(tool_name, message, "TOOL_EXECUTION_ERROR")
+    def __init__(self, tool_name: str, message: str, original_error: Optional[Exception] = None):
+        self.original_error = original_error
+        super().__init__(
+            code="TOOL_EXECUTION_ERROR",
+            message=f"Tool '{tool_name}' failed: {message}",
+            tool_name=tool_name,
+        )
+
+
+class ToolTimeoutError(ToolError):
+    """Raised when tool execution exceeds the timeout."""
+
+    def __init__(self, tool_name: str, timeout_sec: float):
+        super().__init__(
+            code="TOOL_TIMEOUT",
+            message=f"Tool '{tool_name}' timed out after {timeout_sec}s",
+            tool_name=tool_name,
+        )
 
 
 class ToolValidationError(ToolError):
-    """Raised when arguments fail schema validation."""
+    """Raised when tool arguments fail validation."""
 
     def __init__(self, tool_name: str, message: str):
-        super().__init__(tool_name, message, "TOOL_VALIDATION_ERROR")
+        super().__init__(
+            code="TOOL_VALIDATION_ERROR",
+            message=message,
+            tool_name=tool_name,
+        )
 
 
 class PathTraversalError(ToolError):
-    """Raised when a path escapes the workspace root."""
+    """Raised when a file operation attempts to escape the workspace."""
 
-    def __init__(self, tool_name: str, path: str):
+    def __init__(self, tool_name: str, filepath: str):
         super().__init__(
-            tool_name,
-            f"Path '{path}' escapes the workspace root (path traversal blocked).",
-            "PATH_TRAVERSAL",
+            code="PATH_TRAVERSAL",
+            message=f"Path '{filepath}' escapes workspace boundaries",
+            tool_name=tool_name,
         )
 
 
 class RateLimitExceededError(ToolError):
-    """Raised when a tool exceeds its rate limit."""
+    """Raised when a tool's rate limit is exceeded."""
 
     def __init__(self, tool_name: str, retry_after_sec: float):
         self.retry_after_sec = retry_after_sec
         super().__init__(
-            tool_name,
-            f"Rate limit exceeded. Retry after {retry_after_sec:.0f}s.",
-            "RATE_LIMIT_EXCEEDED",
+            code="RATE_LIMIT_EXCEEDED",
+            message=(
+                f"Rate limit exceeded for tool '{tool_name}'. "
+                f"Retry after {retry_after_sec:.1f}s"
+            ),
+            tool_name=tool_name,
         )
 
 
 class ConfirmationRequiredError(ToolError):
-    """Raised when a tool requires confirmation before execution."""
+    """Raised when a tool requires confirmation but none was given."""
 
     def __init__(self, tool_name: str):
         super().__init__(
-            tool_name,
-            "Tool requires confirmation. Call execute_tool again with confirm=True.",
-            "CONFIRMATION_REQUIRED",
+            code="CONFIRMATION_REQUIRED",
+            message=f"Tool '{tool_name}' requires explicit confirmation",
+            tool_name=tool_name,
         )
 
 
 # ================================================================
-# Tool Spec & Tool
+# Core DTOs
 # ================================================================
 
 @dataclass
 class ToolSpec:
-    """JSON-Schema-compatible specification for a tool.
-
-    Follows the OpenAI tool format: the ``parameters`` field is a dict
-    of ``property_name → JSON Schema fragment`` and ``required`` lists
-    the mandatory parameter names.
-    """
+    """Schema definition for a tool, following OpenAI tool format."""
     name: str
     description: str
-    parameters: dict[str, dict] = field(default_factory=dict)
+    parameters: dict = field(default_factory=dict)  # JSON Schema properties
     required: list[str] = field(default_factory=list)
 
     def to_openai_tool(self) -> dict:
-        """Convert to the OpenAI function-calling tool dict."""
+        """Convert to OpenAI function-calling format."""
         return {
             "type": "function",
             "function": {
@@ -121,7 +131,7 @@ class ToolSpec:
                 "description": self.description,
                 "parameters": {
                     "type": "object",
-                    "properties": dict(self.parameters),
+                    "properties": self.parameters,
                     "required": list(self.required),
                 },
             },
@@ -130,25 +140,24 @@ class ToolSpec:
 
 @dataclass
 class Tool:
-    """A registered tool with metadata, schema, and implementation."""
+    """A registered tool with metadata and implementation."""
     spec: ToolSpec
-    fn: Callable[..., Any]
+    fn: Callable
     version: str = "1.0.0"
     tags: list[str] = field(default_factory=list)
     author: str = "system"
     created_at: datetime = field(default_factory=datetime.now)
     timeout_sec: float = 30.0
-    rate_limit_rpm: int = 0          # 0 = unlimited
+    rate_limit_rpm: int = 0
     requires_confirmation: bool = False
     is_async: bool = False
 
-    def to_definition(self) -> "ToolDefinition":
-        """Convert to the public ToolDefinition DTO from interfaces.py."""
-        from model_harness.core.interfaces import ToolDefinition
+    def to_definition(self) -> ToolDefinition:
+        """Convert to the lighter ToolDefinition DTO (for listing/API)."""
         return ToolDefinition(
             name=self.spec.name,
-            description=self.spec.description,
-            parameters=self.spec.parameters,
+            description=self spec.description,
+            parameters=dict(self.spec.parameters),
             tags=list(self.tags),
             version=self.version,
             requires_confirmation=self.requires_confirmation,
@@ -156,21 +165,18 @@ class Tool:
         )
 
 
-# ================================================================
-# Execution Result
-# ================================================================
-
 @dataclass
 class ToolExecutionResult:
-    """Structured result returned by the executor."""
+    """Result of a tool execution."""
     tool_name: str
     success: bool = False
     output: Any = None
     error: Optional[str] = None
     duration_ms: int = 0
-    confirmed: bool = False
+    confirmed: bool = True
 
     def to_dict(self) -> dict:
+        """Serialize to JSON-compatible dict."""
         return {
             "tool_name": self.tool_name,
             "success": self.success,
@@ -181,29 +187,31 @@ class ToolExecutionResult:
         }
 
 
-# ================================================================
-# Rate Limit State (in-memory token-bucket)
-# ================================================================
-
 @dataclass
 class RateLimitState:
-    """Simple sliding-window rate-limit tracker."""
+    """Rate-limit state for a single tool."""
     limit_rpm: int
     window_sec: float = 60.0
-    _calls: list[float] = field(default_factory=list)
+    _call_times: list[float] = field(default_factory=list)
 
-    def check(self, now: Optional[float] = None) -> tuple[bool, float]:
-        """Return (allowed, retry_after_sec)."""
-        now = now or time.monotonic()
-        # Evict expired entries
-        self._calls = [t for t in self._calls if now - t < self.window_sec]
-        if len(self._calls) >= self.limit_rpm:
-            oldest = self._calls[0]
+    def check(self) -> tuple[bool, float]:
+        """Check if a call is allowed.
+
+        Returns:
+            (allowed, retry_after_sec)
+        """
+        now = time.monotonic()
+        # Prune old timestamps
+        self._call_times = [
+            t for t in self._call_times if now - t < self.window_sec
+        ]
+        if len(self._call_times) >= self.limit_rpm:
+            oldest = self._call_times[0]
             retry_after = self.window_sec - (now - oldest)
-            return False, max(retry_after, 0.0)
-        self._calls.append(now)
-        return True, 0.0
+            return (False, max(0.0, retry_after))
+        self._call_times.append(now)
+        return (True, 0.0)
 
     def reset(self) -> None:
-        """Clear all recorded calls (used for testing)."""
-        self._calls.clear()
+        """Reset the rate-limit state."""
+        self._call_times.clear()
