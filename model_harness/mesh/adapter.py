@@ -157,4 +157,109 @@ class OpenAIAdapter:
 
     async def close(self) -> None:
         """Close the adapter and release any resources."""
+
+    # ================================================================
+    # Phase 3: Tool-calling support for Agent Framework
+    # ================================================================
+
+    async def chat_complete(
+        self,
+        messages: list[dict] | None = None,
+        *,
+        prompt: str | None = None,
+        system_prompt: str | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        tools: list[dict] | None = None,
+        tool_choice: str = "auto",
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Execute a chat completion with tool-calling support.
+
+        This is the Phase 3 entry point used by BaseAgent._think() to
+        send the full conversation history (including tool messages)
+        and receive structured tool call responses.
+
+        Args:
+            messages: Full conversation messages array. If provided,
+                overrides prompt/system_prompt.
+            prompt: User prompt (used if messages is None).
+            system_prompt: System prompt (used if messages is None).
+            temperature: Override default temperature.
+            max_tokens: Override max output tokens.
+            tools: List of tools in OpenAI function-calling format.
+            tool_choice: "auto" or specific tool selection.
+
+        Returns:
+            Dict with keys:
+                - content: str (text response)
+                - tool_calls: list[dict] (parsed tool call requests)
+                - token_usage: dict (prompt_tokens, completion_tokens, total_tokens)
+        """
+        client = self._get_client()
+
+        # Build messages
+        if messages is None:
+            messages = []
+            if system_prompt:
+                messages.append({"role": "system", "content": system_prompt})
+            if prompt:
+                messages.append({"role": "user", "content": prompt})
+
+        # Build API kwargs
+        api_kwargs: dict[str, Any] = {}
+
+        temp = temperature if temperature is not None else self.config.temperature
+        if not getattr(self.config, "omit_temperature", False):
+            api_kwargs["temperature"] = temp
+
+        if max_tokens is not None:
+            api_kwargs["max_tokens"] = max_tokens
+
+        if tools:
+            api_kwargs["tools"] = tools
+            api_kwargs["tool_choice"] = tool_choice
+
+        response = await client.chat.completions.create(
+            model=self.model_id,
+            messages=messages,
+            stream=False,
+            **api_kwargs,
+        )
+
+        choice = response.choices[0]
+        message = choice.message
+        content = message.content or ""
+
+        # Parse tool calls
+        tool_calls: list[dict] = []
+        if hasattr(message, "tool_calls") and message.tool_calls:
+            for tc in message.tool_calls:
+                tc_dict: dict[str, Any] = {
+                    "id": tc.id,
+                    "type": "function",
+                    "function": {
+                        "name": tc.function.name,
+                        "arguments": tc.function.arguments,
+                    },
+                }
+                tool_calls.append(tc_dict)
+
+        # Parse token usage
+        prompt_tokens = 0
+        completion_tokens = 0
+        if hasattr(response, "usage") and response.usage:
+            prompt_tokens = getattr(response.usage, "prompt_tokens", 0) or 0
+            completion_tokens = getattr(response.usage, "completion_tokens", 0) or 0
+        total_tokens = prompt_tokens + completion_tokens
+
+        return {
+            "content": content,
+            "tool_calls": tool_calls,
+            "token_usage": {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": total_tokens,
+            },
+        }
         self._client = None

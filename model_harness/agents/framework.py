@@ -1,27 +1,37 @@
 """
-Agent Framework Facade (Phase 3).
+Agent Framework (Phase 3) — The IAgentFramework facade.
 
-The AgentFramework is the top-level facade that implements the
-IAgentFramework protocol. It composes the agent registry, tool system,
-and harness to provide a single ``run()`` entry point.
+This is the Phase 3 equivalent of Phase 2's ToolSystem facade.
+It composes the agent registry, configuration loader, and lifecycle
+management into a single interface that plugs into ModelHarness
+via harness.use(AgentFramework()).
 
-This class plugs into the harness via ``harness.use(AgentFramework())``.
+Public API:
+  - create_agent(type, model_id=...) → BaseAgent
+  - run_agent(agent, goal) → AgentRunResult
+  - run_agent_async(agent, goal) → AsyncIterator[AgentStep]
+  - register_agent_type(name, cls) → register custom agents
+  - load_config(yaml_path) → load agent config YAML
+  - save_state(agent) / load_state(agent, json) → persistence
 """
 
 from __future__ import annotations
 
 import logging
-import time
+from pathlib import Path
 from typing import Any, AsyncIterator, Optional
 
 from model_harness.agents.base import BaseAgent
-from model_harness.agents.dtos import AgentState, AgentStatus, AgentStep, ModelResponse
-from model_harness.agents.registry import AgentRegistry, create_default_registry
-from model_harness.core.interfaces import (
-    IAgentFramework,
-    Message,
-    MessageRole,
-    QueryResponse,
+from model_harness.agents.dtos import (
+    AgentConfig,
+    AgentRunResult,
+    AgentState,
+    AgentStatus,
+    AgentStep,
+)
+from model_harness.agents.registry import (
+    AgentRegistry,
+    create_default_registry,
 )
 
 logger = logging.getLogger(__name__)
@@ -30,211 +40,341 @@ logger = logging.getLogger(__name__)
 class AgentFramework:
     """Phase 3 Agent Framework facade.
 
-    Implements the IAgentFramework protocol, composing the agent registry,
-    tool system, and harness into a single interface.
+    Composes the agent registry with configuration management and
+    provides a simplified API for creating and running agents.
 
-    Usage::
+    Usage:
+        # Setup
+        framework = AgentFramework(harness=harness, tool_system=tool_system)
+        harness.use(framework)
 
-        af = AgentFramework()
-        harness.use(af)
+        # Create and run an agent
+        agent = framework.create_agent("reflective", model_id="deepseek-v4-pro")
+        result = await framework.run_agent(agent, "Find the weather in Paris")
 
-        # Run an agent
-        response = await harness.query(
-            "Find the weather in Paris",
-            use_agent=True,
-            agent_max_steps=10,
-        )
+        # Or stream steps
+        async for step in framework.run_agent_streaming(agent, goal):
+            print(f"Step {step.step_number}: {step.status.value}")
     """
 
     def __init__(
         self,
+        harness: Any = None,
+        tool_system: Any = None,
         registry: Optional[AgentRegistry] = None,
-        default_agent_type: str = "react",
-        default_max_steps: int = 10,
     ) -> None:
+        self.harness = harness
+        self.tool_system = tool_system
         self.registry = registry or create_default_registry()
-        self.default_agent_type = default_agent_type
-        self.default_max_steps = default_max_steps
-        self._last_agent: Optional[BaseAgent] = None
-        self._last_state: Optional[AgentState] = None
+        self._configs: dict[str, AgentConfig] = {}
+        self._active_agents: dict[str, BaseAgent] = {}
 
-    # ------------------------------------------------------------------
-    # IAgentFramework Protocol Implementation
-    # ------------------------------------------------------------------
+        logger.info(
+            "AgentFramework initialized with %d agent types: %s",
+            len(self.registry.list_types()),
+            self.registry.list_types(),
+        )
 
-    async def run(
+    # ──────────────────────────────────────────────────────────────
+    # Agent creation
+    # ──────────────────────────────────────────────────────────────
+
+    def create_agent(
         self,
-        prompt: str,
-        *,
+        agent_type: str = "reflective",
         model_id: Optional[str] = None,
-        tools: Optional[list[str]] = None,
-        max_steps: int = 15,
-        agent_type: Optional[str] = None,
         **kwargs: Any,
-    ) -> QueryResponse:
-        """Execute an agent reasoning loop.
+    ) -> BaseAgent:
+        """Create an agent instance.
 
         Args:
-            prompt: The goal/task for the agent.
-            model_id: Model to use for reasoning.
-            tools: Optional list of tool names to make available.
-            max_steps: Maximum reasoning steps.
-            agent_type: Agent type ("react", "planner", "reflective").
-            **kwargs: Additional agent configuration.
+            agent_type: Registered agent type ("react", "planner", "reflective").
+            model_id: Override model.
+            **kwargs: Additional agent constructor args.
 
         Returns:
-            QueryResponse with the agent's final output.
+            A BaseAgent instance ready to run.
         """
-        start_time = time.time()
-        agent_type = agent_type or self.default_agent_type
-        max_steps = max_steps or self.default_max_steps
+        # Merge with stored config if available
+        config = self._configs.get(agent_type)
+        if config:
+            if model_id is None:
+                model_id = config.model_id
+            for key in ("max_steps", "max_retries", "max_token_budget"):
+                if key not in kwargs and hasattr(config, key):
+                    val = getattr(config, key)
+                    if val:
+                        kwargs[key] = val
 
-        # Resolve harness and tool system from kwargs or fallback
-        harness = kwargs.pop("harness", None)
-        tool_registry = kwargs.pop("tool_registry", None)
-        tool_executor = kwargs.pop("tool_executor", None)
-
-        if harness is None:
-            raise ValueError(
-                "AgentFramework.run() requires a 'harness' kwarg. "
-                "Pass harness=harness_instance."
-            )
-
-        if tool_registry is None or tool_executor is None:
-            # Try to get from harness.tool_system
-            ts = getattr(harness, "tool_system", None)
-            if ts is not None:
-                tool_registry = tool_registry or ts.registry
-                tool_executor = tool_executor or ts.executor
-            else:
-                from model_harness.tools.registry import ToolRegistry
-                from model_harness.tools.executor import ToolExecutor
-                tool_registry = tool_registry or ToolRegistry()
-                tool_executor = tool_executor or ToolExecutor()
-
-        # Create agent
         agent = self.registry.create(
             agent_type=agent_type,
-            harness=harness,
-            tool_registry=tool_registry,
-            tool_executor=tool_executor,
-            max_steps=max_steps,
+            harness=self.harness,
+            tool_system=self.tool_system,
             model_id=model_id,
             **kwargs,
         )
-        self._last_agent = agent
 
-        # Run agent and collect final output
-        final_output = ""
-        final_status = AgentStatus.FAILED
-        steps_collected: list[AgentStep] = []
+        # Track active agent
+        if agent.state:
+            self._active_agents[agent.state.agent_id] = agent
+        else:
+            # Will be tracked after first run
+            pass
 
-        async for step in agent.run(prompt, model_id=model_id):
-            steps_collected.append(step)
-            if step.output:
-                final_output = step.output
-            if step.status == AgentStatus.COMPLETED:
-                final_status = AgentStatus.COMPLETED
+        return agent
 
-        self._last_state = agent.state
-
-        elapsed = time.time() - start_time
-
-        return QueryResponse(
-            message=Message(
-                role=MessageRole.ASSISTANT,
-                content=final_output or "Agent completed without output.",
-            ),
-            model_used=model_id or "",
-            cost_usd=agent.budget.total_cost,
-            tokens={
-                "prompt": sum(
-                    s.token_usage.get("prompt", 0) for s in steps_collected
-                ),
-                "completion": sum(
-                    s.token_usage.get("completion", 0) for s in steps_collected
-                ),
-                "total": sum(
-                    s.token_usage.get("total", 0) for s in steps_collected
-                ),
-            },
-            elapsed_sec=elapsed,
-            tool_calls_made=[
-                {"name": s.action, "input": s.action_input}
-                for s in steps_collected
-                if s.action
-            ],
-            estimated=False,
-        )
-
-    # ------------------------------------------------------------------
-    # Streaming interface (for SSE/Flask)
-    # ------------------------------------------------------------------
-
-    async def run_stream(
+    def register_agent_type(
         self,
-        prompt: str,
-        *,
-        model_id: Optional[str] = None,
-        tools: Optional[list[str]] = None,
-        max_steps: int = 15,
-        agent_type: Optional[str] = None,
-        **kwargs: Any,
-    ) -> AsyncIterator[AgentStep]:
-        """Execute an agent and yield steps as they complete.
+        name: str,
+        agent_class: type[BaseAgent],
+        default_config: Optional[AgentConfig] = None,
+    ) -> None:
+        """Register a custom agent type.
 
-        This is the streaming interface suitable for SSE endpoints.
+        Args:
+            name: Agent type name.
+            agent_class: Must subclass BaseAgent.
+            default_config: Optional default configuration.
         """
-        agent_type = agent_type or self.default_agent_type
-
-        harness = kwargs.pop("harness", None)
-        tool_registry = kwargs.pop("tool_registry", None)
-        tool_executor = kwargs.pop("tool_executor", None)
-
-        if harness is None:
-            raise ValueError("run_stream() requires harness kwarg.")
-
-        if tool_registry is None or tool_executor is None:
-            ts = getattr(harness, "tool_system", None)
-            if ts is not None:
-                tool_registry = tool_registry or ts.registry
-                tool_executor = tool_executor or ts.executor
-            else:
-                from model_harness.tools.registry import ToolRegistry
-                from model_harness.tools.executor import ToolExecutor
-                tool_registry = tool_registry or ToolRegistry()
-                tool_executor = tool_executor or ToolExecutor()
-
-        agent = self.registry.create(
-            agent_type=agent_type,
-            harness=harness,
-            tool_registry=tool_registry,
-            tool_executor=tool_executor,
-            max_steps=max_steps,
-            model_id=model_id,
-            **kwargs,
-        )
-        self._last_agent = agent
-
-        async for step in agent.run(prompt, model_id=model_id):
-            yield step
-
-        self._last_state = agent.state
-
-    # ------------------------------------------------------------------
-    # Introspection
-    # ------------------------------------------------------------------
-
-    @property
-    def last_agent(self) -> Optional[BaseAgent]:
-        """Return the last agent instance used."""
-        return self._last_agent
-
-    @property
-    def last_state(self) -> Optional[AgentState]:
-        """Return the state of the last agent run."""
-        return self._last_state
+        self.registry.register(name, agent_class, default_config)
 
     def list_agent_types(self) -> list[str]:
-        """Return available agent types."""
+        """Return all registered agent types."""
         return self.registry.list_types()
+
+    # ──────────────────────────────────────────────────────────────
+    # Agent execution
+    # ──────────────────────────────────────────────────────────────
+
+    async def run_agent(
+        self,
+        agent: BaseAgent,
+        goal: str,
+        **kwargs: Any,
+    ) -> AgentRunResult:
+        """Run an agent and collect all steps into a result.
+
+        This consumes the async iterator and builds an AgentRunResult.
+
+        Args:
+            agent: The agent to run.
+            goal: The goal/task description.
+            **kwargs: Additional arguments passed to agent.run().
+
+        Returns:
+            AgentRunResult with all steps and metadata.
+        """
+        import time
+
+        steps: list[AgentStep] = []
+        start = time.time()
+
+        async for step in agent.run(goal, **kwargs):
+            steps.append(step)
+
+        elapsed_ms = (time.time() - start) * 1000
+
+        result = agent._build_run_result(steps, elapsed_ms, agent.model_id)
+
+        # Track active agent
+        if agent.state:
+            self._active_agents[agent.state.agent_id] = agent
+
+        logger.info(
+            "Agent run completed: goal='%s...', steps=%d, status=%s, "
+            "tokens=%d, cost=$%.4f",
+            goal[:50],
+            len(steps),
+            result.status.value,
+            result.total_tokens,
+            result.cost_usd,
+        )
+
+        return result
+
+    async def run_agent_streaming(
+        self,
+        agent: BaseAgent,
+        goal: str,
+        **kwargs: Any,
+    ) -> AsyncIterator[AgentStep]:
+        """Run an agent in streaming mode.
+
+        Yields each step as it completes. The consumer processes steps
+        incrementally.
+
+        Args:
+            agent: The agent to run.
+            goal: The goal/task description.
+            **kwargs: Additional arguments passed to agent.run().
+
+        Yields:
+            AgentStep objects as they complete.
+        """
+        async for step in agent.run(goal, **kwargs):
+            yield step
+
+    # ──────────────────────────────────────────────────────────────
+    # State persistence (AC-3.8, AC-3.9, AC-3.10)
+    # ──────────────────────────────────────────────────────────────
+
+    def save_state(self, agent: BaseAgent) -> Optional[str]:
+        """Serialize agent state to JSON (AC-3.8).
+
+        Args:
+            agent: The agent whose state to save.
+
+        Returns:
+            JSON string of agent state, or None if no state.
+        """
+        return agent.serialize_state()
+
+    def load_state(
+        self,
+        agent: BaseAgent,
+        json_str: str,
+    ) -> AgentState:
+        """Restore agent state from JSON (AC-3.9).
+
+        Args:
+            agent: The agent to restore state into.
+            json_str: JSON string from save_state().
+
+        Returns:
+            The restored AgentState.
+
+        Raises:
+            ValueError: If the JSON is corrupted (AC-3.10).
+        """
+        return agent.restore_state(json_str)
+
+    def save_state_to_file(
+        self,
+        agent: BaseAgent,
+        filepath: str,
+    ) -> None:
+        """Save agent state to a file.
+
+        Args:
+            agent: The agent whose state to save.
+            filepath: Path to the output file.
+        """
+        import json
+
+        state_json = self.save_state(agent)
+        if state_json is None:
+            raise ValueError("Agent has no state to save")
+
+        path = Path(filepath)
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(state_json)
+
+        logger.info("Agent state saved to %s", filepath)
+
+    def load_state_from_file(
+        self,
+        agent: BaseAgent,
+        filepath: str,
+    ) -> AgentState:
+        """Load agent state from a file.
+
+        AC-3.10: Corrupted state file → detect, log error, start fresh.
+
+        Args:
+            agent: The agent to restore state into.
+            filepath: Path to the saved state file.
+
+        Returns:
+            The restored AgentState.
+
+        Raises:
+            ValueError: If the file is corrupted and cannot be parsed.
+        """
+        import json
+
+        path = Path(filepath)
+        if not path.exists():
+            raise FileNotFoundError(f"State file not found: {filepath}")
+
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                content = f.read()
+
+            return self.load_state(agent, content)
+
+        except (json.JSONDecodeError, ValueError) as e:
+            logger.error(
+                "Corrupted state file '%s': %s — starting fresh", filepath, e
+            )
+            raise ValueError(
+                f"Corrupted state file '{filepath}': {e}. "
+                f"Start a new agent run."
+            ) from e
+
+    # ──────────────────────────────────────────────────────────────
+    # Configuration
+    # ──────────────────────────────────────────────────────────────
+
+    def load_config(self, config_path: str) -> None:
+        """Load agent configuration from a YAML file (Section 4.1).
+
+        Expected YAML structure:
+            agents:
+              default_agent: "reflective"
+              react:
+                type: "react"
+                model_id: "deepseek-v4-pro"
+                max_steps: 15
+                tools: ["read_file", "write_file"]
+              reflective:
+                type: "reflective"
+                model_id: "deepseek-v4-pro"
+                max_steps: 10
+
+        Args:
+            config_path: Path to the YAML config file.
+        """
+        import yaml
+
+        with open(config_path, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+
+        agents_section = data.get("agents", data)
+
+        for name, cfg_dict in agents_section.items():
+            if name == "default_agent":
+                continue
+
+            if isinstance(cfg_dict, dict):
+                agent_type = cfg_dict.get("type", name)
+                config = AgentConfig.from_dict(cfg_dict)
+                self._configs[agent_type] = config
+                logger.debug(
+                    "Loaded config for agent '%s': model=%s, max_steps=%s",
+                    name, config.model_id, config.max_steps,
+                )
+
+        self.default_agent_type = agents_section.get("default_agent", "reflective")
+        logger.info(
+            "Loaded agent config from %s: %d configs, default=%s",
+            config_path,
+            len(self._configs),
+            self.default_agent_type,
+        )
+
+    # ──────────────────────────────────────────────────────────────
+    # Status helpers
+    # ──────────────────────────────────────────────────────────────
+
+    def get_active_agents(self) -> dict[str, BaseAgent]:
+        """Return dict of currently tracked active agents."""
+        return dict(self._active_agents)
+
+    def get_agent_state(self, agent_id: str) -> Optional[AgentState]:
+        """Get the state of a tracked agent by ID."""
+        agent = self._active_agents.get(agent_id)
+        if agent:
+            return agent.state
+        return None

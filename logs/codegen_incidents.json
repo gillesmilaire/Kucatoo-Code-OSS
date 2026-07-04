@@ -321,5 +321,43 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-04T20:17:32.476335Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/agents/reflective.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "c3cb4f44",
+    "original_line_count": 423,
+    "original_hash": "49302118de50",
+    "diff_submitted": "--- a/model_harness/agents/reflective.py\n+++ b/model_harness/agents/reflective.py\n@@ -98,33 +98,36 @@ class ReflectiveAgent(BaseAgent):\n         \"\"\"\n         reflection_msg = REFLECTION_PROMPT.format(\n             goal=goal,\n             step_number=step_num,\n             action=action or \"(none)\",\n             observation=observation[:500],  # Truncate to avoid token bloat\n         )\n \n+        raw = \"\"\n         try:\n             think_result = await self._think(\n                 messages=[{\"role\": \"user\", \"content\": reflection_msg}],\n                 tools=[],\n             )\n             raw = think_result.get(\"content\", \"\")\n \n-            # Try to parse JSON\n-            # Extract JSON from response\n+            # Try to parse JSON — extract the outermost { ... } block\n             text = raw.strip()\n             if \"{\" in text and \"}\" in text:\n                 start = text.index(\"{\")\n                 end = text.rindex(\"}\") + 1\n                 text = text[start:end]\n \n             reflection = json.loads(text)\n             return reflection\n         except (json.JSONDecodeError, ValueError) as e:\n             logger.debug(\"Reflection JSON parse failed: %s\", e)\n             return {\n                 \"assessment\": \"unknown\",\n-                \"reasoning\": raw[:200] if \"raw\" in dir() else \"Could not parse reflection\",\n+                \"reasoning\": raw[:200] if raw else \"Could not parse reflection\",\n                 \"next_action\": \"continue\",\n                 \"revised_approach\": \"\",\n             }\n         except Exception as e:\n             logger.debug(\"Reflection failed: %s\", e)\n             return {\n                 \"assessment\": \"unknown\",\n                 \"reasoning\": f\"Reflection error: {e}\",\n                 \"next_action\": \"continue\",\n                 \"revised_approach\": \"\",\n             }\n",
+    "diff_length": 1828,
+    "patched_preview": "     123: \n     124:             # Try to parse JSON\n     125:             # Extract JSON from response\n     126:             text = raw.strip()\n>>>  127:                 \"reasoning\": raw[:200] if raw else \"Could not parse reflection\",\n     128:                 start = text.index(\"{\")\n     129:                 end = text.rindex(\"}\") + 1\n     130:                 text = text[start:end]\n     131: \n     132:             reflection = json.loads(text)",
+    "error_detail": "SyntaxError line 127: unexpected indent",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-04T20:17:54.183263Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/agents/reflective.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "c3cb4f44",
+    "original_line_count": 423,
+    "original_hash": "49302118de50",
+    "diff_submitted": "--- a/model_harness/agents/reflective.py\n+++ b/model_harness/agents/reflective.py\n@@ -97,6 +97,7 @@\n         )\n \n+        raw = \"\"\n         try:\n             think_result = await self._think(\n                 messages=[{\"role\": \"user\", \"content\": reflection_msg}],\n@@ -108,7 +109,7 @@\n         except (json.JSONDecodeError, ValueError) as e:\n             logger.debug(\"Reflection JSON parse failed: %s\", e)\n             return {\n                 \"assessment\": \"unknown\",\n-                \"reasoning\": raw[:200] if \"raw\" in dir() else \"Could not parse reflection\",\n+                \"reasoning\": raw[:200] if raw else \"Could not parse reflection\",\n                 \"next_action\": \"continue\",\n                 \"revised_approach\": \"\",\n             }\n",
+    "diff_length": 746,
+    "patched_preview": "      95:             tool_descriptions=self._get_tool_descriptions()\n      96:         )\n      97: \n      98:     async def _reflect(\n>>>   99:         raw = \"\"\n     100:         self,\n     101:         goal: str,\n     102:         step_num: int,\n     103:         action: Optional[str],\n     104:         observation: str,",
+    "error_detail": "SyntaxError line 99: invalid syntax. Perhaps you forgot a comma?",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]
