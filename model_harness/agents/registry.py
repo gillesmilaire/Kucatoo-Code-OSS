@@ -1,86 +1,75 @@
 """
-Agent Registry & Factory (Phase 3).
+Agent Registry (Phase 3) — Registry and factory for agent types.
 
 Provides:
-  - AgentRegistry: Registers agent types and creates instances
-  - Built-in registrations: react, planner, reflective
+  - AgentRegistry: Registers agent classes and creates instances
+  - Built-in agent registrations (react, planner, reflective)
+  - Factory method with configuration support
 
-Covers AC-3.16.
+The registry follows the same pattern as Phase 2's ToolRegistry:
+register classes by name, create instances with DI.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional, TYPE_CHECKING
+from typing import Any, Optional
 
 from model_harness.agents.base import BaseAgent
-from model_harness.agents.dtos import AgentStatus, AgentState
-from model_harness.agents.planner import PlanningAgent
+from model_harness.agents.dtos import AgentConfig
+from model_harness.agents.planning import PlanningAgent
 from model_harness.agents.react import ReActAgent
 from model_harness.agents.reflective import ReflectiveAgent
-
-if TYPE_CHECKING:
-    from model_harness.core.harness import ModelHarness
-    from model_harness.tools.registry import ToolRegistry
-    from model_harness.tools.executor import ToolExecutor
 
 logger = logging.getLogger(__name__)
 
 
 class AgentRegistry:
-    """Registry of available agent types (AC-3.16).
+    """Registry of available agent types.
 
-    Usage::
-
+    Usage:
         registry = AgentRegistry()
         agent = registry.create(
-            agent_type="reactive",
+            "reflective",
             harness=harness,
-            tool_registry=registry,
-            tool_executor=executor,
+            tool_system=tool_system,
+            model_id="deepseek-v4-pro",
         )
     """
 
     def __init__(self) -> None:
         self._agents: dict[str, type[BaseAgent]] = {}
+        self._configs: dict[str, AgentConfig] = {}
 
-    def register(self, name: str, agent_class: type[BaseAgent]) -> None:
-        """Register an agent type.
+    def register(
+        self,
+        name: str,
+        agent_class: type[BaseAgent],
+        default_config: Optional[AgentConfig] = None,
+    ) -> None:
+        """Register an agent class under a given name.
 
         Args:
-            name: Name to register the agent under.
+            name: Agent type identifier (e.g., "react").
             agent_class: The agent class (must subclass BaseAgent).
+            default_config: Optional default configuration.
         """
         if not issubclass(agent_class, BaseAgent):
             raise TypeError(
-                f"Agent class must subclass BaseAgent, got {agent_class}"
+                f"Agent class '{agent_class.__name__}' must subclass BaseAgent"
             )
         self._agents[name] = agent_class
-        logger.debug("Registered agent type '%s' -> %s", name, agent_class.__name__)
-
-    def list_types(self) -> list[str]:
-        """Return all registered agent type names."""
-        return list(self._agents.keys())
-
-    def get(self, name: str) -> type[BaseAgent]:
-        """Return the agent class for a registered type.
-
-        Raises:
-            KeyError: If the agent type is not registered.
-        """
-        if name not in self._agents:
-            raise KeyError(
-                f"Unknown agent type: '{name}'. "
-                f"Available: {self.list_types()}"
-            )
-        return self._agents[name]
+        if default_config:
+            self._configs[name] = default_config
+        logger.debug(
+            "Registered agent type '%s' → %s", name, agent_class.__name__
+        )
 
     def create(
         self,
         agent_type: str,
-        harness: ModelHarness,
-        tool_registry: ToolRegistry,
-        tool_executor: ToolExecutor,
+        harness: Any,
+        tool_system: Any = None,
         **kwargs: Any,
     ) -> BaseAgent:
         """Create an agent instance.
@@ -88,37 +77,87 @@ class AgentRegistry:
         Args:
             agent_type: Registered agent type name.
             harness: ModelHarness instance.
-            tool_registry: ToolRegistry from Phase 2.
-            tool_executor: ToolExecutor from Phase 2.
-            **kwargs: Additional kwargs passed to the agent constructor.
+            tool_system: ToolSystem from Phase 2.
+            **kwargs: Additional arguments passed to the agent constructor.
 
         Returns:
-            A new agent instance.
+            An instantiated BaseAgent subclass.
 
         Raises:
-            KeyError: If the agent type is not registered.
+            KeyError: If agent_type is not registered.
         """
-        agent_class = self.get(agent_type)
-        return agent_class(
+        agent_class = self._agents.get(agent_type)
+        if agent_class is None:
+            available = list(self._agents.keys())
+            raise KeyError(
+                f"Unknown agent type: '{agent_type}'. "
+                f"Available types: {available}"
+            )
+
+        # Merge default config with kwargs
+        merged_kwargs = {}
+        default_cfg = self._configs.get(agent_type)
+        if default_cfg:
+            merged_kwargs.update({
+                "model_id": default_cfg.model_id,
+                "max_steps": default_cfg.max_steps,
+                "max_retries": default_cfg.max_retries,
+                "max_token_budget": default_cfg.max_token_budget,
+                "system_prompt": default_cfg.system_prompt,
+                "enable_loop_detection": default_cfg.enable_loop_detection,
+                "loop_threshold": default_cfg.loop_threshold,
+            })
+
+        # Override with explicit kwargs
+        merged_kwargs.update(kwargs)
+
+        # Remove None values to let agent use defaults
+        merged_kwargs = {
+            k: v for k, v in merged_kwargs.items() if v is not None
+        }
+
+        agent = agent_class(
             harness=harness,
-            tool_registry=tool_registry,
-            tool_executor=tool_executor,
-            **kwargs,
+            tool_system=tool_system,
+            **merged_kwargs,
         )
+
+        logger.info(
+            "Created agent '%s' (%s) with model=%s, max_steps=%s",
+            agent_type,
+            agent_class.__name__,
+            agent.model_id,
+            agent.max_steps,
+        )
+        return agent
+
+    def list_types(self) -> list[str]:
+        """Return all registered agent type names (AC-3.16)."""
+        return list(self._agents.keys())
+
+    def get_class(self, name: str) -> Optional[type[BaseAgent]]:
+        """Get the agent class for a type name."""
+        return self._agents.get(name)
+
+    def is_registered(self, name: str) -> bool:
+        """Check if an agent type is registered."""
+        return name in self._agents
 
 
 # ================================================================
-# Global Registry with Built-in Agents
+# Default Registry Instance with Built-in Agents
 # ================================================================
 
 def create_default_registry() -> AgentRegistry:
-    """Create an AgentRegistry pre-loaded with all built-in agent types."""
+    """Create and populate the default agent registry.
+
+    Registers:
+      - "react": Standard ReAct agent
+      - "planner": Planning agent (plan → execute)
+      - "reflective": ReAct with self-reflection
+    """
     registry = AgentRegistry()
     registry.register("react", ReActAgent)
     registry.register("planner", PlanningAgent)
     registry.register("reflective", ReflectiveAgent)
     return registry
-
-
-# Module-level default registry (AC-3.16)
-default_registry = create_default_registry()
