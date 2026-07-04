@@ -1,0 +1,6 @@
+{
+  "source": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\tools\\executor.py",
+  "snapshot": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\.versions\\executor.py.20260704_142906",
+  "note": "Before Phase 2 fix: executor re-raises validation/rate-limit errors",
+  "created_at": "2026-07-04T14:29:06.018689"
+}

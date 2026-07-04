@@ -22,16 +22,21 @@ from model_harness.tools.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
 
-# Workspace root — when None, uses the current working directory dynamically.
-# Set via register_builtin_tools(workspace_root=...) to pin it.
+# ─────────────────────────────────────────────────────────────────────
+# Workspace resolution
+# ─────────────────────────────────────────────────────────────────────
+
+# When None, uses Path.cwd() dynamically so test fixtures that chdir
+# to temp directories get proper isolation.
 WORKSPACE_ROOT: Optional[Path] = None
 
 
 def _get_workspace_root() -> Path:
     """Get the current workspace root.
 
-    When WORKSPACE_ROOT is None, uses Path.cwd() dynamically so that
-    test fixtures that chdir to temp directories get proper isolation.
+    If WORKSPACE_ROOT was explicitly set (via register_builtin_tools),
+    return that path. Otherwise, return the current working directory
+    dynamically — this allows test fixtures to chdir for isolation.
     """
     if WORKSPACE_ROOT is not None:
         return WORKSPACE_ROOT.resolve()
@@ -41,27 +46,34 @@ def _get_workspace_root() -> Path:
 def _resolve_path(filepath: str, tool_name: str = "read_file") -> Path:
     """Resolve a filepath safely within the workspace.
 
+    Ensures the resolved path stays within the workspace boundary.
+    Relative paths are resolved against the workspace root.
+    Absolute paths must already be within the workspace.
+
     Args:
         filepath: User-provided path (may be relative or absolute).
         tool_name: Name of the calling tool (for error messages).
 
     Returns:
-        Resolved absolute Path.
+        Resolved absolute Path within the workspace.
 
     Raises:
         PathTraversalError: If the resolved path escapes the workspace.
     """
+    workspace = _get_workspace_root()
     p = Path(filepath)
+
     if p.is_absolute():
         resolved = p.resolve()
     else:
-        resolved = (_get_workspace_root() / filepath).resolve()
+        resolved = (workspace / filepath).resolve()
 
-    workspace = _get_workspace_root()
+    # Security: ensure the resolved path is within workspace
     try:
         resolved.relative_to(workspace)
     except ValueError:
         raise PathTraversalError(tool_name, filepath)
+
     return resolved
 
 
@@ -148,7 +160,7 @@ def register_builtin_tools(
     if workspace_root is not None:
         WORKSPACE_ROOT = workspace_root.resolve()
 
-    # ── read_file ─────────────────────────────────────────────────────
+    # ── read_file ────────────────────────────────────────────────────
     @registry.register(
         name="read_file",
         description=(
@@ -174,7 +186,7 @@ def register_builtin_tools(
                 content += f"\n... ({len(lines) - max_lines} more lines)"
         return content
 
-    # ── write_file ────────────────────────────────────────────────────
+    # ── write_file ───────────────────────────────────────────────────
     @registry.register(
         name="write_file",
         description=(
@@ -191,7 +203,7 @@ def register_builtin_tools(
         path.write_text(content, encoding="utf-8")
         return f"Written {len(content)} bytes to '{filepath}'"
 
-    # ── list_files ────────────────────────────────────────────────────
+    # ── list_files ───────────────────────────────────────────────────
     @registry.register(
         name="list_files",
         description=(
@@ -228,7 +240,7 @@ def register_builtin_tools(
 
         return "\n".join(result) if result else "No files found."
 
-    # ── web_search ────────────────────────────────────────────────────
+    # ── web_search ───────────────────────────────────────────────────
     @registry.register(
         name="web_search",
         description=(
@@ -248,7 +260,7 @@ def register_builtin_tools(
             "[Implementation pending Phase 7]"
         )
 
-    # ── execute_python ────────────────────────────────────────────────
+    # ── execute_python ───────────────────────────────────────────────
     @registry.register(
         name="execute_python",
         description=(
