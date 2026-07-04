@@ -1,72 +1,77 @@
 """
-Tool Versioning — semver-based version management for tools.
+Tool Version Manager — semantic versioning and migration support.
 
 Supports:
-  - Multi-version registration (same tool name, different versions)
-  - ``get(name)`` returns the latest (highest semver) version
-  - ``get(name, version)`` returns a specific version
-  - Migration functions for backward-compatible argument transforms
-  - Semantic-version comparison utilities
+  - Semver parsing and comparison
+  - Migration registration for version bumps
+  - Argument migration from older versions to current
 """
 
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any, Callable, Optional
 
 from model_harness.tools.registry import ToolRegistry
+from model_harness.tools.dtos import Tool
 
 logger = logging.getLogger(__name__)
 
-_SEMVER_RE = re.compile(
-    r"^(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)"
-    r"(?:-(?P<pre>[0-9A-Za-z.-]+))?"
-    r"(?:\+(?P<build>[0-9A-Za-z.-]+))?$"
-)
 
+# ================================================================
+# Semver utilities (module-level functions)
+# ================================================================
 
 def parse_semver(version: str) -> tuple[int, int, int]:
-    """Parse a semver string into (major, minor, patch).
+    """Parse a semantic version string into a (major, minor, patch) tuple.
 
-    Returns (0, 0, 0) for non-semver strings.
+    Args:
+        version: Version string like "1.2.3".
+
+    Returns:
+        Tuple of (major, minor, patch) integers.
+
+    Raises:
+        ValueError: If the version string is not valid semver.
     """
-    m = _SEMVER_RE.match(version.strip())
-    if not m:
-        return (0, 0, 0)
-    return (int(m.group("major")), int(m.group("minor")), int(m.group("patch")))
+    parts = version.strip().split(".")
+    if len(parts) != 3:
+        raise ValueError(
+            f"Invalid semver '{version}': expected MAJOR.MINOR.PATCH"
+        )
+    return (int(parts[0]), int(parts[1]), int(parts[2]))
 
 
-def compare_semver(a: str, b: str) -> int:
+def compare_semver(v1: str, v2: str) -> int:
     """Compare two semver strings.
 
     Returns:
-        -1 if a < b, 0 if a == b, 1 if a > b.
+        -1 if v1 < v2, 0 if v1 == v2, 1 if v1 > v2
     """
-    ta = parse_semver(a)
-    tb = parse_semver(b)
-    if ta < tb:
+    p1 = parse_semver(v1)
+    p2 = parse_semver(v2)
+    if p1 < p2:
         return -1
-    if ta > tb:
+    if p1 > p2:
         return 1
     return 0
 
+
+# ================================================================
+# Version Manager
+# ================================================================
 
 class ToolVersionManager:
     """Manage tool version compatibility and migrations.
 
     Args:
-        registry: The ToolRegistry this manager operates on.
+        registry: The ToolRegistry to manage.
     """
 
     def __init__(self, registry: ToolRegistry) -> None:
         self.registry = registry
         # tool_name → {from_version → migration_fn}
         self._migrations: dict[str, dict[str, Callable[[dict], dict]]] = {}
-
-    # ──────────────────────────────────────────────────────────────
-    # Migration Registration
-    # ──────────────────────────────────────────────────────────────
 
     def register_migration(
         self,
@@ -76,17 +81,17 @@ class ToolVersionManager:
     ) -> None:
         """Register a migration function for a tool version bump.
 
-        The migration function takes the old arguments dict and returns
-        the new arguments dict.
-
         Args:
-            tool_name: Name of the tool.
-            from_version: The version being migrated FROM.
-            migration_fn: Callable that transforms arguments.
+            tool_name: The tool to migrate.
+            from_version: The version to migrate FROM.
+            migration_fn: Function that takes old args dict and returns new args dict.
         """
-        self._migrations.setdefault(tool_name, {})[from_version] = migration_fn
+        if tool_name not in self._migrations:
+            self._migrations[tool_name] = {}
+        self._migrations[tool_name][from_version] = migration_fn
         logger.debug(
-            "Registered migration for '%s' from v%s", tool_name, from_version
+            "Registered migration: %s %s → latest",
+            tool_name, from_version,
         )
 
     def migrate_arguments(
@@ -98,37 +103,41 @@ class ToolVersionManager:
         """Migrate arguments from an older version to current.
 
         Args:
-            tool_name: Name of the tool.
-            from_version: The version the arguments are in.
-            arguments: The old arguments dict.
+            tool_name: The tool name.
+            from_version: The version the arguments were generated for.
+            arguments: The arguments dict to migrate.
 
         Returns:
-            The migrated arguments dict (or original if no migration registered).
+            Migrated arguments dict (or original if no migration needed).
         """
         migrations = self._migrations.get(tool_name, {})
-        fn = migrations.get(from_version)
-        if fn is not None:
+        if from_version in migrations:
             logger.debug(
-                "Migrating '%s' args from v%s", tool_name, from_version
+                "Migrating arguments for '%s' from v%s", tool_name, from_version
             )
-            return fn(arguments)
+            return migrations[from_version](arguments)
         return arguments
 
-    # ──────────────────────────────────────────────────────────────
-    # Version Queries
-    # ──────────────────────────────────────────────────────────────
+    def get_version_info(self, tool_name: str) -> dict:
+        """Get versioning info for a tool.
 
-    def get_latest_version(self, tool_name: str) -> Optional[str]:
-        """Return the highest semver registered for ``tool_name``."""
+        Returns:
+            Dict with:
+              - ``versions``: list of registered versions
+              - ``latest``: latest version string
+              - ``has_migrations``: bool
+        """
         versions = self.registry.get_versions(tool_name)
         if not versions:
-            return None
-        return max(versions, key=lambda v: parse_semver(v))
+            return {
+                "versions": [],
+                "latest": None,
+                "has_migrations": tool_name in self._migrations,
+            }
 
-    def is_breaking_change(
-        self, old_version: str, new_version: str
-    ) -> bool:
-        """Check if the version bump is a breaking (major) change."""
-        old = parse_semver(old_version)
-        new = parse_semver(new_version)
-        return new[0] > old[0]
+        latest = max(versions, key=parse_semver)
+        return {
+            "versions": versions,
+            "latest": latest,
+            "has_migrations": tool_name in self._migrations,
+        }
