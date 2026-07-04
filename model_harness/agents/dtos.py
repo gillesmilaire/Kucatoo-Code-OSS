@@ -1,11 +1,15 @@
 """
-Data Transfer Objects (DTOs) for the Agent Framework (Phase 3).
+Data Transfer Objects for the Agent Framework (Phase 3).
 
-Defines:
+Defines the core data structures used across all agent types:
   - AgentStatus: State-machine enum for agent lifecycle
-  - AgentStep:   A single reasoning step (think → act → observe)
-  - AgentState:  Persistent state across an agent run
-  - ModelResponse: Response from a chat model call
+  - AgentStep: A single reasoning step (think → act → observe)
+  - AgentState: Persistent state across an agent run
+  - AgentConfig: Configuration for agent instantiation
+  - AgentRunResult: Aggregated result from a complete agent run
+
+All DTOs support JSON serialization/deserialization for state persistence
+(AC-3.8 through AC-3.10).
 """
 
 from __future__ import annotations
@@ -23,82 +27,67 @@ from typing import Any, Optional
 # ================================================================
 
 class AgentStatus(str, Enum):
-    """Agent lifecycle states (AC-3.15 state machine)."""
+    """State-machine states for agent lifecycle (AC-3.15).
+
+    Valid transitions:
+        IDLE → THINKING
+        THINKING → ACTING | OBSERVING | REFLECTING | COMPLETED | FAILED | PAUSED
+        ACTING → OBSERVING
+        OBSERVING → THINKING | REFLECTING | COMPLETED | FAILED
+        REFLECTING → THINKING | ACTING | COMPLETED | FAILED
+        COMPLETED → (terminal)
+        FAILED → (terminal)
+        PAUSED → THINKING (on resume)
+    """
 
     IDLE = "idle"
     THINKING = "thinking"
     ACTING = "acting"
     OBSERVING = "observing"
+    REFLECTING = "reflecting"
     COMPLETED = "completed"
     FAILED = "failed"
     PAUSED = "paused"
 
-
-# Valid state transitions for AC-3.15
-VALID_TRANSITIONS: dict[AgentStatus, set[AgentStatus]] = {
-    AgentStatus.IDLE: {AgentStatus.THINKING},
-    AgentStatus.THINKING: {
-        AgentStatus.ACTING,
-        AgentStatus.OBSERVING,
-        AgentStatus.COMPLETED,
-        AgentStatus.FAILED,
-    },
-    AgentStatus.ACTING: {
-        AgentStatus.OBSERVING,
-        AgentStatus.PAUSED,
-        AgentStatus.FAILED,
-    },
-    AgentStatus.OBSERVING: {AgentStatus.THINKING, AgentStatus.COMPLETED, AgentStatus.FAILED},
-    AgentStatus.PAUSED: {AgentStatus.ACTING, AgentStatus.FAILED},
-    AgentStatus.COMPLETED: set(),
-    AgentStatus.FAILED: set(),
-}
-
-
-# ================================================================
-# Core DTOs
-# ================================================================
-
-@dataclass
-class ModelResponse:
-    """Response from a chat model call.
-
-    Encapsulates both text content and structured tool-call requests
-    returned by the model.
-    """
-
-    content: str = ""
-    tool_calls: list[dict] = field(default_factory=list)
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
-    model_used: str = ""
-
-    @property
-    def total_tokens(self) -> int:
-        return self.prompt_tokens + self.completion_tokens
-
-    @property
-    def has_tool_calls(self) -> bool:
-        return len(self.tool_calls) > 0
-
-    def to_dict(self) -> dict:
-        return {
-            "content": self.content,
-            "tool_calls": list(self.tool_calls),
-            "prompt_tokens": self.prompt_tokens,
-            "completion_tokens": self.completion_tokens,
-            "model_used": self.model_used,
+    @classmethod
+    def is_valid_transition(cls, current: AgentStatus, next_: AgentStatus) -> bool:
+        """Check if a state transition is valid."""
+        transitions = {
+            cls.IDLE: {cls.THINKING},
+            cls.THINKING: {
+                cls.ACTING, cls.OBSERVING, cls.REFLECTING,
+                cls.COMPLETED, cls.FAILED, cls.PAUSED,
+            },
+            cls.ACTING: {cls.OBSERVING, cls.FAILED},
+            cls.OBSERVING: {
+                cls.THINKING, cls.REFLECTING,
+                cls.COMPLETED, cls.FAILED,
+            },
+            cls.REFLECTING: {
+                cls.THINKING, cls.ACTING,
+                cls.COMPLETED, cls.FAILED,
+            },
+            cls.PAUSED: {cls.THINKING},
         }
+        terminal = {cls.COMPLETED, cls.FAILED}
+        if current in terminal:
+            return False
+        return next_ in transitions.get(current, set())
 
+
+# ================================================================
+# DTOs
+# ================================================================
 
 @dataclass
 class AgentStep:
     """A single step in the agent's reasoning chain.
 
-    Each step captures one full cycle: THINK → ACT → OBSERVE.
+    Each step captures the full think-act-observe cycle for that
+    iteration of the agent loop.
     """
 
-    step_number: int
+    step_number: int = 0
     thought: str = ""
     action: Optional[str] = None
     action_input: Optional[dict] = None
@@ -107,8 +96,10 @@ class AgentStep:
     status: AgentStatus = AgentStatus.THINKING
     duration_ms: float = 0.0
     token_usage: dict = field(default_factory=dict)
+    error: Optional[str] = None
 
     def to_dict(self) -> dict:
+        """Serialize to JSON-compatible dict."""
         return {
             "step_number": self.step_number,
             "thought": self.thought,
@@ -119,20 +110,28 @@ class AgentStep:
             "status": self.status.value if isinstance(self.status, AgentStatus) else str(self.status),
             "duration_ms": self.duration_ms,
             "token_usage": dict(self.token_usage),
+            "error": self.error,
         }
 
     @classmethod
     def from_dict(cls, d: dict) -> AgentStep:
+        """Deserialize from dict."""
+        status_val = d.get("status", "thinking")
+        try:
+            status = AgentStatus(status_val)
+        except ValueError:
+            status = AgentStatus.THINKING
         return cls(
-            step_number=d["step_number"],
+            step_number=d.get("step_number", 0),
             thought=d.get("thought", ""),
             action=d.get("action"),
             action_input=d.get("action_input"),
             observation=d.get("observation"),
             output=d.get("output"),
-            status=AgentStatus(d.get("status", "thinking")),
+            status=status,
             duration_ms=d.get("duration_ms", 0.0),
             token_usage=d.get("token_usage", {}),
+            error=d.get("error"),
         )
 
 
@@ -140,12 +139,15 @@ class AgentStep:
 class AgentState:
     """Persistent state for an agent run.
 
-    Serializes to JSON and back without data loss (AC-3.8).
-    Supports pause/resume across processes (AC-3.9).
+    Supports JSON serialization for pause/resume and crash recovery
+    (AC-3.8, AC-3.9, AC-3.10).
     """
 
-    agent_id: str = field(default_factory=lambda: f"agent_{uuid.uuid4().hex[:8]}")
+    agent_id: str = field(
+        default_factory=lambda: f"agent_{uuid.uuid4().hex[:12]}"
+    )
     goal: str = ""
+    agent_type: str = "react"
     created_at: datetime = field(default_factory=datetime.now)
     updated_at: datetime = field(default_factory=datetime.now)
     status: AgentStatus = AgentStatus.IDLE
@@ -154,109 +156,219 @@ class AgentState:
     context: dict = field(default_factory=dict)
     memory: list[dict] = field(default_factory=list)
     total_tokens: int = 0
-    total_cost: float = 0.0
     budget_exceeded: bool = False
+    last_completed_step: int = 0
 
-    # ------------------------------------------------------------------
-    # Mutators
-    # ------------------------------------------------------------------
+    def touch(self) -> None:
+        """Update the updated_at timestamp."""
+        self.updated_at = datetime.now()
 
     def add_step(self, step: AgentStep) -> None:
-        """Append a step and update aggregate counters."""
+        """Add a step and update aggregate tracking."""
         self.steps.append(step)
-        self.updated_at = datetime.now()
-        self.total_tokens += step.token_usage.get("total", 0)
+        self.total_tokens += step.token_usage.get("total_tokens", 0)
+        if step.status == AgentStatus.COMPLETED:
+            self.last_completed_step = step.step_number
+        self.touch()
 
-    def transition_to(self, new_status: AgentStatus) -> bool:
-        """Attempt a state-machine transition.
+    def get_final_output(self) -> str:
+        """Extract the final output from the last completed step."""
+        for step in reversed(self.steps):
+            if step.output:
+                return step.output
+        return ""
 
-        Returns True if the transition is valid, False otherwise.
+    def to_dict(self) -> dict:
+        """Serialize to JSON-compatible dict."""
+        return {
+            "agent_id": self.agent_id,
+            "goal": self.goal,
+            "agent_type": self.agent_type,
+            "created_at": self.created_at.isoformat(),
+            "updated_at": self.updated_at.isoformat(),
+            "status": self.status.value if isinstance(self.status, AgentStatus) else str(self.status),
+            "steps": [s.to_dict() for s in self.steps],
+            "plan": list(self.plan) if self.plan else None,
+            "context": dict(self.context),
+            "memory": list(self.memory),
+            "total_tokens": self.total_tokens,
+            "budget_exceeded": self.budget_exceeded,
+            "last_completed_step": self.last_completed_step,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> AgentState:
+        """Deserialize from dict."""
+        status_val = d.get("status", "idle")
+        try:
+            status = AgentStatus(status_val)
+        except ValueError:
+            status = AgentStatus.IDLE
+
+        created = d.get("created_at")
+        updated = d.get("updated_at")
+        try:
+            created_dt = datetime.fromisoformat(created) if created else datetime.now()
+        except (ValueError, TypeError):
+            created_dt = datetime.now()
+        try:
+            updated_dt = datetime.fromisoformat(updated) if updated else datetime.now()
+        except (ValueError, TypeError):
+            updated_dt = datetime.now()
+
+        return cls(
+            agent_id=d.get("agent_id", f"agent_{uuid.uuid4().hex[:12]}"),
+            goal=d.get("goal", ""),
+            agent_type=d.get("agent_type", "react"),
+            created_at=created_dt,
+            updated_at=updated_dt,
+            status=status,
+            steps=[AgentStep.from_dict(s) for s in d.get("steps", [])],
+            plan=d.get("plan"),
+            context=d.get("context", {}),
+            memory=d.get("memory", []),
+            total_tokens=d.get("total_tokens", 0),
+            budget_exceeded=d.get("budget_exceeded", False),
+            last_completed_step=d.get("last_completed_step", 0),
+        )
+
+    def to_json(self, indent: int = 2) -> str:
+        """Serialize to JSON string."""
+        return json.dumps(self.to_dict(), indent=indent, ensure_ascii=False)
+
+    @classmethod
+    def from_json(cls, json_str: str) -> AgentState:
+        """Deserialize from JSON string.
+
+        Raises:
+            ValueError: If the JSON is malformed or missing required fields.
         """
-        current = self.status
-        if new_status in VALID_TRANSITIONS.get(current, set()):
-            self.status = new_status
-            self.updated_at = datetime.now()
-            return True
-        return False
+        try:
+            data = json.loads(json_str)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"Invalid agent state JSON: {e}") from e
+        return cls.from_dict(data)
 
-    # ------------------------------------------------------------------
-    # Serialization (AC-3.8, AC-3.9, AC-3.10)
-    # ------------------------------------------------------------------
+
+@dataclass
+class AgentConfig:
+    """Configuration for instantiating an agent.
+
+    Used by AgentRegistry.create() and loaded from YAML.
+    """
+
+    agent_type: str = "react"
+    model_id: Optional[str] = None
+    max_steps: int = 10
+    max_retries: int = 3
+    max_token_budget: int = 0  # 0 = unlimited
+    system_prompt: Optional[str] = None
+    tools: Optional[list[str]] = None
+    enable_loop_detection: bool = True
+    loop_threshold: int = 3
+
+    def to_dict(self) -> dict:
+        return {
+            "agent_type": self.agent_type,
+            "model_id": self.model_id,
+            "max_steps": self.max_steps,
+            "max_retries": self.max_retries,
+            "max_token_budget": self.max_token_budget,
+            "system_prompt": self.system_prompt,
+            "tools": list(self.tools) if self.tools else None,
+            "enable_loop_detection": self.enable_loop_detection,
+            "loop_threshold": self.loop_threshold,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> AgentConfig:
+        return cls(
+            agent_type=d.get("agent_type", "react"),
+            model_id=d.get("model_id"),
+            max_steps=d.get("max_steps", 10),
+            max_retries=d.get("max_retries", 3),
+            max_token_budget=d.get("max_token_budget", 0),
+            system_prompt=d.get("system_prompt"),
+            tools=d.get("tools"),
+            enable_loop_detection=d.get("enable_loop_detection", True),
+            loop_threshold=d.get("loop_threshold", 3),
+        )
+
+
+@dataclass
+class AgentRunResult:
+    """Aggregated result from a complete agent run.
+
+    Contains the final output, all steps, token usage, and cost.
+    """
+
+    agent_id: str = ""
+    goal: str = ""
+    output: str = ""
+    status: AgentStatus = AgentStatus.IDLE
+    steps: list[AgentStep] = field(default_factory=list)
+    total_tokens: int = 0
+    total_duration_ms: float = 0.0
+    cost_usd: float = 0.0
+    model_used: str = ""
+    tool_calls_made: list[dict] = field(default_factory=list)
+    state: Optional[AgentState] = None
 
     def to_dict(self) -> dict:
         return {
             "agent_id": self.agent_id,
             "goal": self.goal,
-            "created_at": self.created_at.isoformat(),
-            "updated_at": self.updated_at.isoformat(),
+            "output": self.output,
             "status": self.status.value if isinstance(self.status, AgentStatus) else str(self.status),
             "steps": [s.to_dict() for s in self.steps],
-            "plan": self.plan,
-            "context": dict(self.context),
-            "memory": list(self.memory),
             "total_tokens": self.total_tokens,
-            "total_cost": self.total_cost,
-            "budget_exceeded": self.budget_exceeded,
+            "total_duration_ms": self.total_duration_ms,
+            "cost_usd": self.cost_usd,
+            "model_used": self.model_used,
+            "tool_calls_made": list(self.tool_calls_made),
         }
 
-    def to_json(self) -> str:
-        """Serialize to JSON string."""
-        return json.dumps(self.to_dict(), ensure_ascii=False, indent=2)
 
-    def save(self, path: str) -> None:
-        """Save state to a file."""
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(self.to_json())
+# ================================================================
+# Loop Detector
+# ================================================================
 
-    @classmethod
-    def from_dict(cls, d: dict) -> AgentState:
-        """Deserialize from dict. Handles corrupted data gracefully (AC-3.10)."""
+class LoopDetector:
+    """Detects circular reasoning (same action+input repeated).
+
+    AC-3.12: Same action+input repeats N times → agent recognizes loop.
+    """
+
+    def __init__(self, threshold: int = 3):
+        self.threshold = threshold
+        self._history: list[tuple[str, str]] = []
+
+    def observe(self, action: str, action_input: dict) -> bool:
+        """Record an action and check if it's looping.
+
+        Returns:
+            True if a loop is detected (action repeated >= threshold times).
+        """
+        # Create a hashable signature
         try:
-            created_raw = d.get("created_at")
-            updated_raw = d.get("updated_at")
-            created = (
-                datetime.fromisoformat(created_raw)
-                if isinstance(created_raw, str)
-                else datetime.now()
-            )
-            updated = (
-                datetime.fromisoformat(updated_raw)
-                if isinstance(updated_raw, str)
-                else datetime.now()
-            )
-            steps = [AgentStep.from_dict(s) for s in d.get("steps", [])]
-            return cls(
-                agent_id=d.get("agent_id", ""),
-                goal=d.get("goal", ""),
-                created_at=created,
-                updated_at=updated,
-                status=AgentStatus(d.get("status", "idle")),
-                steps=steps,
-                plan=d.get("plan"),
-                context=d.get("context", {}),
-                memory=d.get("memory", []),
-                total_tokens=d.get("total_tokens", 0),
-                total_cost=d.get("total_cost", 0.0),
-                budget_exceeded=d.get("budget_exceeded", False),
-            )
-        except (KeyError, ValueError, TypeError) as e:
-            raise ValueError(f"Corrupted state data: {e}") from e
+            import hashlib
+            sig_input = json.dumps(action_input, sort_keys=True)
+        except (TypeError, ValueError):
+            sig_input = str(action_input)
+        signature = f"{action}::{sig_input}"
 
-    @classmethod
-    def from_json(cls, json_str: str) -> AgentState:
-        """Deserialize from JSON string (AC-3.10: handles corrupted data)."""
-        try:
-            data = json.loads(json_str)
-        except json.JSONDecodeError as e:
-            raise ValueError(f"Corrupted state JSON: {e}") from e
-        return cls.from_dict(data)
+        self._history.append((action, signature))
 
-    @classmethod
-    def load(cls, path: str) -> AgentState:
-        """Load state from a file (AC-3.10: handles corrupted files)."""
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                content = f.read()
-            return cls.from_json(content)
-        except (FileNotFoundError, ValueError) as e:
-            raise ValueError(f"Failed to load state from {path}: {e}") from e
+        # Count consecutive identical signatures
+        count = 0
+        for _, sig in reversed(self._history):
+            if sig == signature:
+                count += 1
+            else:
+                break
+
+        return count >= self.threshold
+
+    def reset(self) -> None:
+        """Clear history."""
+        self._history.clear()

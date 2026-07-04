@@ -211,10 +211,10 @@
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\agents\\dtos.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\agents\\dtos.py",
-    "content_hash": "d8b8423842e6e868fb702377e8e44f53f9f47b5114e98110885274c091985e9e",
-    "last_modified": "2026-07-04T15:57:55.153168",
-    "write_count": 1,
-    "previous_hash": null
+    "content_hash": "3c2b2ad53a279905292c456490b8cb8058f9e20fe2f80056fcbec1572d2c8ea8",
+    "last_modified": "2026-07-04T15:59:32.190657",
+    "write_count": 2,
+    "previous_hash": "d8b8423842e6e868fb702377e8e44f53f9f47b5114e98110885274c091985e9e"
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\agents\\base.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\agents\\base.py",
@@ -234,6 +234,20 @@
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\agents\\planner.py",
     "content_hash": "cee3c001feab366891be975429f6b64def8f0e7ea83dbb9da055cc1fc976f522",
     "last_modified": "2026-07-04T15:59:26.324619",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\agents\\reflective.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\agents\\reflective.py",
+    "content_hash": "8df15dc499dd26ae7032bc19444d5120364db6de0d6e7de358891fad68773366",
+    "last_modified": "2026-07-04T16:00:02.525287",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\agents\\registry.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\agents\\registry.py",
+    "content_hash": "d16d9b5f1323ddb33ff9086fed5af912515ecbb812ca0cdb2a54b56df6fedaff",
+    "last_modified": "2026-07-04T16:00:19.039390",
     "write_count": 1,
     "previous_hash": null
   }
