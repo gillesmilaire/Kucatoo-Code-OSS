@@ -8,10 +8,10 @@ Supports:
 """
 
 from __future__ import annotations
-
+from typing import Any, Callable, Optional, TYPE_CHECKING
 import logging
-from typing import Any, Callable, Optional
-
+if TYPE_CHECKING:
+    from model_harness.tools.registry import ToolRegistry
 from model_harness.tools.registry import ToolRegistry
 from model_harness.tools.dtos import Tool
 
