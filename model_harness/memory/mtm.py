@@ -20,12 +20,11 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
-
+MemoryItem,
 from model_harness.memory.store_base import MemoryStore
+MemoryItem,
+MemoryQuery,
 from model_harness.memory.dtos import (
-    MemoryItem,
-    MemoryQuery,
-    cosine_similarity,
     estimate_tokens,
 )
 from model_harness.memory.embeddings import EmbeddingProvider

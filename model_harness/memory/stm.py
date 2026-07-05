@@ -7,7 +7,6 @@ context within a single agent run.
 
 Design:
   - OrderedDict for O(1) append + eviction
-  - Token-aware eviction (AC-4.2): oldest items evicted to stay within budget
   - Case-insensitive text search (AC-4.5)
   - get_context_window() for building prompt context (AC-4.3)
 """

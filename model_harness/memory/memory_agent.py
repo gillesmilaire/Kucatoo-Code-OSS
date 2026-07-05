@@ -12,9 +12,9 @@ prompt and stores the results in memory.
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
-from model_harness.memory.dtos import MemoryItem, MemoryTier
+from model_harness.memory.dtos import MemoryItem
 from model_harness.memory.manager import MemoryManager
 
 logger = logging.getLogger(__name__)

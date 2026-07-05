@@ -12,7 +12,6 @@ Design:
   - Graceful degradation when no model is available for summarization
 
 Persistence:
-  Each item is stored as a JSON file under storage_path/{item_id}.json
 """
 
 from __future__ import annotations

@@ -10,12 +10,11 @@ Defines the core data structures used across all memory tiers:
 
 from __future__ import annotations
 
-import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Optional
+from typing import Optional
 
 
 # ================================================================
@@ -32,8 +31,8 @@ class MemoryTier(str, Enum):
     STM = "stm"   # Short-Term Memory (in-memory ring buffer)
     MTM = "mtm"   # Medium-Term Memory (SQLite + embeddings)
     LTM = "ltm"   # Long-Term Memory (vector DB + summarization)
-    AUTO = "auto" # Route to all relevant tiers based on importance
-
+    LTM = "ltm"    # Long-Term Memory (vector DB + summarization)
+    AUTO = "auto"  # Route to all relevant tiers based on importance
 
 # ================================================================
 # DTOs

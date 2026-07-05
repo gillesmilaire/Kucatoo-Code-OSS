@@ -1,0 +1,6 @@
+{
+  "source": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\ltm.py",
+  "snapshot": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\.versions\\ltm.py.20260705_134508",
+  "note": "Fix stray import in docstring, remove duplicate embedding import, add missing datetime imports",
+  "created_at": "2026-07-05T13:45:08.076812"
+}
