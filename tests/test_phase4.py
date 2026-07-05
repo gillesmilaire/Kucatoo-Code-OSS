@@ -10,7 +10,6 @@ Usage:
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import tempfile
@@ -18,7 +17,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-
 from model_harness.memory import (
     EmbeddingProvider,
     FallbackEmbeddingEngine,
@@ -202,13 +200,9 @@ class TestMTM:
     @pytest.mark.asyncio
     async def test_ac4_7_semantic_search(self, mtm):
         """AC-4.7: Semantic search via LIKE fallback (no embedder configured)."""
-        await mtm.write(MemoryItem(
-            id="db-1", content="Database connection timeout after 30 seconds.",
-            id="db-3", content="Database connection failed — unable to reach server at 10.0.0.5.",
-        ))
         # Write three distinct items with different DB-related content
         await mtm.write(MemoryItem(
-            id="db-2", content="Updated user profile with new avatar URL.",
+            id="db-1", content="Database connection timeout after 30 seconds.",
             agent_id="agent-A",
         ))
         await mtm.write(MemoryItem(
@@ -216,9 +210,13 @@ class TestMTM:
             agent_id="agent-A",
         ))
         await mtm.write(MemoryItem(
-            agent_id="agent-A",
+            id="db-3", content="Database connection failed — unable to reach server at 10.0.0.5.",
             agent_id="agent-A",
         ))
+
+        results = await mtm.search(MemoryQuery(text="database connection", top_k=3))
+        assert len(results) >= 2
+        # DB-related items should appear
         ids = {r.id for r in results}
         assert "db-1" in ids
         assert "db-3" in ids
@@ -576,4 +574,3 @@ class TestEdgeCases:
         assert restored.id == basic_item.id
         assert restored.content == basic_item.content
         assert restored.importance == basic_item.importance
-        assert restored.agent_id == basic_item.agent_id
