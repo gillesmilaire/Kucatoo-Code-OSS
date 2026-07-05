@@ -271,7 +271,7 @@ class OpenAIAdapter:
             completion_tokens = getattr(response.usage, "completion_tokens", 0) or 0
         total_tokens = prompt_tokens + completion_tokens
 
-        return {
+        result = {
             "content": content,
             "tool_calls": tool_calls,
             "token_usage": {
@@ -280,5 +280,6 @@ class OpenAIAdapter:
                 "total_tokens": total_tokens,
             },
         }
+        return result
         # --- BUGFIX REMOVED: ``self._client = None`` was dead code here
         #     (unreachable after return).  Moved to close() method above.

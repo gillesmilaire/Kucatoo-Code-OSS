@@ -38,8 +38,8 @@ For each step in the plan, specify:
 1. What action to take
 2. Which tool to use (if any)
 3. What information you expect to gain
-
-Format your response as a JSON array of steps:
+    {{"step": 1, "action": "description", "tool": "tool_name", "expected_outcome": "..."}},
+    {{"step": 2, "action": "description", "tool": "tool_name", "expected_outcome": "..."}}
 [
     {"step": 1, "action": "description", "tool": "tool_name", "expected_outcome": "..."},
     {"step": 2, "action": "description", "tool": "tool_name", "expected_outcome": "..."}

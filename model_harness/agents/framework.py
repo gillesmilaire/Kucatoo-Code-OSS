@@ -155,14 +155,25 @@ class AgentFramework:
         """Run an agent and collect all steps into a result.
 
         This consumes the async iterator and builds an AgentRunResult.
+        import copy
 
         Args:
             agent: The agent to run.
-            goal: The goal/task description.
+            # Shallow-copy: agent may yield the same step object multiple
+            # times with different statuses (e.g. ACTING then OBSERVING).
+            # Without a copy, all references would show the final status.
+            steps.append(copy.copy(step))
             **kwargs: Additional arguments passed to agent.run().
 
+        
+        # Deduplicate: keep last occurrence per step_number (the one
+        # with the final status — OBSERVING or COMPLETED).
+        seen: dict[int, AgentStep] = {}
+        for s in steps:
+            seen[s.step_number] = s
+        deduped = sorted(seen.values(), key=lambda s: s.step_number)
         Returns:
-            AgentRunResult with all steps and metadata.
+        result = agent._build_run_result(deduped, elapsed_ms, agent.model_id)
         """
         import time
 
