@@ -1,32 +1,40 @@
 ================================================================================
-DETAILED CODE ANALYSIS: model_harness/memory/mtm.py
+DETAILED CODE ANALYSIS: model_harness/memory/stm.py
 ================================================================================
-Generated: 2026-07-05 09:21:49
+Generated: 2026-07-05 09:21:50
 Workspace: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082
-Focus: IMPORT_ERRORS
+Focus: SYNTAX_ERRORS
 ================================================================================
 
 FILE INFORMATION
 --------------------------------------------------------------------------------
-File: model_harness/memory/mtm.py
-Total Lines: 347
-File Size: 657 bytes (0.64 KB)
+File: model_harness/memory/stm.py
+Total Lines: 209
+File Size: 7096 bytes (6.93 KB)
 
 CODE METRICS
 --------------------------------------------------------------------------------
-Total Lines: 21
-Blank Lines: 4
-Code Lines: 17
-Comment Lines: 0
-Imports: 6
-Classes: 0
-Functions/Methods: 0
-Docstrings: 2
+Total Lines: 201
+Blank Lines: 39
+Code Lines: 147
+Comment Lines: 15
+Imports: 7
+Classes: 1
+Functions/Methods: 4
+Docstrings: 13
 TODOs/FIXMEs: 0
-Comment Ratio: 0.0%
+Comment Ratio: 7.5%
 
 CODE STRUCTURE
 --------------------------------------------------------------------------------
+Classes (1):
+  • STMStore
+
+Functions (4):
+  • __init__()
+  • size()
+  • token_count()
+  • _evict_oldest()
 
 ISSUES DETECTED
 --------------------------------------------------------------------------------
