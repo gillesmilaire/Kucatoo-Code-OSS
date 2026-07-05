@@ -2,7 +2,7 @@
 Data Transfer Objects for the Memory Systems (Phase 4).
 
 Defines the core data structures used across all memory tiers:
-  - MemoryTier: Enum for the three tiers (STM, MTM, LTM, AUTO)
+  - MemoryTier: Enum for the three tiers + AUTO routing
   - MemoryItem: A single memory entry with metadata
   - MemoryQuery: Query parameters for memory retrieval
   - cosine_similarity: Pure-Python vector similarity (no numpy dependency)
@@ -10,11 +10,12 @@ Defines the core data structures used across all memory tiers:
 
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import Any, Optional
 
 
 # ================================================================
@@ -22,13 +23,16 @@ from typing import Optional
 # ================================================================
 
 class MemoryTier(str, Enum):
-    AUTO = "auto"  # Auto-route based on importance (used by manager)
-    """The three memory tiers modeled on human cognition, plus AUTO routing."""
+    """The three memory tiers modeled on human cognition.
 
-    STM = "stm"    # Short-Term Memory (in-memory ring buffer)
-    MTM = "mtm"    # Medium-Term Memory (SQLite + embeddings)
-    LTM = "ltm"    # Long-Term Memory (vector DB + summarization)
-    AUTO = "auto"  # Automatic tier routing (write-to-all / search-all)
+    AUTO is a special value used by the MemoryManager to indicate that
+    the item should be routed to all relevant tiers based on importance.
+    """
+
+    STM = "stm"   # Short-Term Memory (in-memory ring buffer)
+    MTM = "mtm"   # Medium-Term Memory (SQLite + embeddings)
+    LTM = "ltm"   # Long-Term Memory (vector DB + summarization)
+    AUTO = "auto" # Route to all relevant tiers based on importance
 
 
 # ================================================================
@@ -40,15 +44,15 @@ class MemoryItem:
     """A single memory entry with metadata.
 
     Attributes:
-        id:           Unique identifier (auto-generated).
-        content:      The memory content text.
-        metadata:     Free-form metadata dict.
-        timestamp:    When the memory was created.
-        importance:   0.0 (trivial) to 1.0 (critical).
-        embedding:    Pre-computed embedding vector (optional).
-        agent_id:     Agent that created this memory.
-        session_id:   Session scope.
-        user_id:      User scope.
+        id:          Unique identifier (auto-generated).
+        content:     The memory content text.
+        metadata:    Free-form metadata dict.
+        timestamp:   When the memory was created.
+        importance:  0.0 (trivial) to 1.0 (critical).
+        embedding:   Pre-computed embedding vector (optional).
+        agent_id:    Agent that created this memory.
+        session_id:  Session scope.
+        user_id:     User scope.
         access_count: Number of times this item has been retrieved.
     """
 
