@@ -1,11 +1,12 @@
 """
-Compatibility shim — re-exports from embeddings.py.
+Backwards-compatibility shim — re-exports from embeddings.py.
 
-The canonical EmbeddingProvider lives in embeddings.py.
-This module exists for backwards compatibility.
+Canonical embedding module is embeddings.py.
+This file exists so existing imports `from model_harness.memory.embedding import ...`
+continue to work.
 """
 
-from model_harness.memory.embeddings import (
+from model_harness.memory.embeddings import (  # noqa: F401
     EmbeddingEngine,
     EmbeddingProvider,
     FallbackEmbeddingEngine,
