@@ -1,5 +1,5 @@
 """
-Medium-Term Memory (MTM) — SQLite + embeddings (Phase 4).
+Medium-Term Memory (MTM) - SQLite + embeddings (Phase 4).
 
 Persists across agent runs within a session (e.g., day-long coding session).
 Uses cosine similarity on embeddings for semantic retrieval.
@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from model_harness.memory.base import MemoryStore
+from model_harness.memory.store_base import MemoryStore
 from model_harness.memory.dtos import (
     MemoryItem,
     MemoryQuery,
@@ -92,9 +92,9 @@ class MTMStore(MemoryStore):
         conn.row_factory = sqlite3.Row
         return conn
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Core interface
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def write(self, item: MemoryItem) -> str:
         """Store a memory item with embedding.
@@ -307,9 +307,9 @@ class MTMStore(MemoryStore):
         conn.close()
         return row["c"] if row else 0
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Helpers
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     def _row_to_item(self, row: sqlite3.Row) -> MemoryItem:
         """Convert a database row to a MemoryItem."""
