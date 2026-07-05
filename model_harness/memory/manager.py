@@ -12,7 +12,7 @@ Usage:
     manager = MemoryManager()
     await manager.remember("User asked about Python", importance=0.7)
     results = await manager.recall("Python", top_k=5)
-from model_harness.memory.store_base import MemoryStore
+    context = await manager.summarize_context(max_tokens=4000)
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import asyncio
 import logging
 from typing import Optional
 
-from model_harness.memory.base import MemoryStore
+from model_harness.memory.store_base import MemoryStore
 from model_harness.memory.dtos import MemoryItem, MemoryQuery, MemoryTier
 from model_harness.memory.ltm import LTMStore
 from model_harness.memory.mtm import MTMStore
@@ -55,9 +55,17 @@ class MemoryManager:
         self.promotion_threshold = promotion_threshold
         self.ltm_access_threshold = ltm_access_threshold
 
-    # ──────────────────────────────────────────────────────────────
+    def _tier_to_store(self, tier: MemoryTier) -> MemoryStore:
+        """Map a MemoryTier enum to its store instance."""
+        return {
+            MemoryTier.STM: self.stm,
+            MemoryTier.MTM: self.mtm,
+            MemoryTier.LTM: self.ltm,
+        }[tier]
+
+    # ───────────────────────────────────────────────────────────────────
     # Write: remember()
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     async def remember(
         self,
@@ -109,9 +117,26 @@ class MemoryManager:
 
         return stm_id
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
+    # Direct tier write
+    # ───────────────────────────────────────────────────────────────────
+
+    async def write_tier(self, item: MemoryItem, tier: MemoryTier) -> str:
+        """Write directly to a specific tier (AC-4.16).
+
+        Args:
+            item: The MemoryItem to write.
+            tier: Which tier to write to.
+
+        Returns:
+            The item ID.
+        """
+        store = self._tier_to_store(tier)
+        return await store.write(item)
+
+    # ───────────────────────────────────────────────────────────────────
     # Read: recall()
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     async def recall(
         self,
@@ -120,6 +145,7 @@ class MemoryManager:
         agent_id: Optional[str] = None,
         session_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        min_importance: float = 0.0,
         tiers: Optional[list[MemoryTier]] = None,
     ) -> list[MemoryItem]:
         """Search across all memory tiers, merging and deduplicating results.
@@ -133,6 +159,7 @@ class MemoryManager:
             agent_id=agent_id,
             session_id=session_id,
             user_id=user_id,
+            min_importance=min_importance,
         )
 
         # Determine which tiers to search
@@ -176,9 +203,27 @@ class MemoryManager:
 
         return merged[:top_k]
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
+    # Direct tier read / search
+    # ───────────────────────────────────────────────────────────────────
+
+    async def read_tier(
+        self, item_id: str, tier: MemoryTier
+    ) -> Optional[MemoryItem]:
+        """Read directly from a specific tier."""
+        store = self._tier_to_store(tier)
+        return await store.read(item_id)
+
+    async def search_tier(
+        self, query: MemoryQuery, tier: MemoryTier
+    ) -> list[MemoryItem]:
+        """Search directly in a specific tier."""
+        store = self._tier_to_store(tier)
+        return await store.search(query)
+
+    # ───────────────────────────────────────────────────────────────────
     # Context building: summarize_context()
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     async def summarize_context(self, max_tokens: int = 4000) -> str:
         """Build a summarized context string for agent prompt injection.
@@ -209,9 +254,9 @@ class MemoryManager:
 
         return "\n\n".join(parts)
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Read single item
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     async def read(
         self,
@@ -236,9 +281,9 @@ class MemoryManager:
                 return item
         return None
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Update
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     async def update(
         self,
@@ -251,12 +296,7 @@ class MemoryManager:
         For AUTO, attempts all tiers. Returns True if any succeeded.
         """
         if tier != MemoryTier.AUTO:
-            stores = {
-                MemoryTier.STM: [self.stm],
-                MemoryTier.MTM: [self.mtm],
-                MemoryTier.LTM: [self.ltm],
-            }
-            stores_to_try = stores.get(tier, [])
+            stores_to_try = [self._tier_to_store(tier)]
         else:
             stores_to_try = [self.stm, self.mtm, self.ltm]
 
@@ -266,9 +306,9 @@ class MemoryManager:
             any_updated = any_updated or updated
         return any_updated
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Delete: forget()
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     async def forget(self, item_id: str) -> bool:
         """Delete a memory from all tiers.
@@ -280,9 +320,9 @@ class MemoryManager:
         ltm_result = await self.ltm.delete(item_id)
         return stm_result or mtm_result or ltm_result
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Session lifecycle
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     async def clear_session(self, session_id: str) -> None:
         """Clear all memories for a specific session across all tiers."""
@@ -303,9 +343,9 @@ class MemoryManager:
             self.ltm.clear(),
         )
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Cascade promotion (AC-4.18)
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     async def _check_promotion(self, item_id: str) -> None:
         """Check if an item should be promoted to a higher tier.
@@ -344,27 +384,66 @@ class MemoryManager:
             await self.mtm.update(item_id, {"access_count": new_count})
             await self._check_promotion(item_id)
 
-    # ──────────────────────────────────────────────────────────────
-    # Status / stats
-    # ──────────────────────────────────────────────────────────────
+    async def promote(
+        self,
+        item_id: str,
+        from_tier: MemoryTier,
+        to_tier: MemoryTier,
+    ) -> bool:
+        """Manually promote a memory from one tier to another.
+
+        Args:
+            item_id: The memory item ID.
+            from_tier: Source tier.
+            to_tier: Destination tier.
+
+        Returns:
+            True if the item was found and promoted.
+        """
+        source_store = self._tier_to_store(from_tier)
+        dest_store = self._tier_to_store(to_tier)
+
+        item = await source_store.read(item_id)
+        if not item:
+            return False
+
+        await dest_store.write(item)
+        return True
+
+    # ───────────────────────────────────────────────────────────────────
+    # Consolidation
+    # ───────────────────────────────────────────────────────────────────
+
+    async def consolidate(self) -> dict:
+        """Run periodic maintenance across tiers.
+
+        - LTM: prune low-importance, merge near-duplicates
+        - Returns a summary dict.
+        """
+        results: dict = {}
+        if hasattr(self.ltm, "consolidate"):
+            results = await self.ltm.consolidate()
+        return results
+
+    # ───────────────────────────────────────────────────────────────────
+    # Stats
+    # ───────────────────────────────────────────────────────────────────
 
     def status(self) -> dict:
+        """Return a summary of memory system status (deprecated alias)."""
+        return self.stats()
+
+    def stats(self) -> dict:
         """Return a summary of memory system status."""
         return {
-            "stm": {
-                "size": self.stm.size if hasattr(self.stm, "size") else -1,
-                "token_count": (
-                    self.stm.token_count
-                    if hasattr(self.stm, "token_count")
-                    else -1
-                ),
-            },
-            "mtm": {
-                "count": self.mtm.count if hasattr(self.mtm, "count") else -1,
-            },
-            "ltm": {
-                "count": self.ltm.count if hasattr(self.ltm, "count") else -1,
-            },
+            "stm_items": self.stm.size if hasattr(self.stm, "size") else -1,
+            "stm_token_count": (
+                self.stm.token_count
+                if hasattr(self.stm, "token_count")
+                else -1
+            ),
+            "mtm_items": self.mtm.count if hasattr(self.mtm, "count") else -1,
+            "ltm_items": self.ltm.count if hasattr(self.ltm, "count") else -1,
             "promotion_threshold": self.promotion_threshold,
             "ltm_access_threshold": self.ltm_access_threshold,
         }
