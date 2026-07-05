@@ -1,11 +1,9 @@
 """
 Backward-compatibility shim: re-exports from ``base.py``.
 
-Both ``base`` and ``store_base`` are used across the codebase.
-This module ensures all import paths resolve to the same canonical
-MemoryStore ABC.
-
-Canonical source: model_harness.memory.base
+Canonical MemoryStore ABC lives in base.py.
+This file exists so imports `from model_harness.memory.store_base import ...`
+continue to work.
 """
 
 from model_harness.memory.base import MemoryStore  # noqa: F401

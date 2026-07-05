@@ -167,11 +167,10 @@ class MemorySystems:
         return self.manager.stats()
 
     # ───────────────────────────────────────────────────────────────────
-    # Harness integration (ModelHarness protocol compatibility)
     # ───────────────────────────────────────────────────────────────────
-
-    @property
-    def name(self) -> str:
+    # ──────────────────────────────────────────────────────────────
+    # Harness integration (ModelHarness protocol compatibility)
+    # ──────────────────────────────────────────────────────────────
         """Module name for harness registration."""
         return "memory_systems"
 
