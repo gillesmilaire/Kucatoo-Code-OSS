@@ -54,9 +54,9 @@ class MemorySystems:
         else:
             self.manager = MemoryManager(stm=stm, mtm=mtm, ltm=ltm)
 
-    # ──────────────────────────────────────────────────────────
+    # ──────────────────────────────────────────────────────────────
     # Primary API (used by agents and workflows)
-    # ──────────────────────────────────────────────────────────
+    # ──────────────────────────────────────────────────────────────
 
     async def store(
         self,
@@ -99,7 +99,6 @@ class MemorySystems:
             agent_id=agent_id,
             session_id=session_id,
             user_id=user_id,
-            min_importance=min_importance,
         )
 
     async def get_context(
@@ -115,9 +114,9 @@ class MemorySystems:
         """
         return await self.manager.summarize_context(max_tokens=max_tokens)
 
-    # ──────────────────────────────────────────────────────────
+    # ──────────────────────────────────────────────────────────────
     # Lifecycle operations
-    # ──────────────────────────────────────────────────────────
+    # ──────────────────────────────────────────────────────────────
 
     async def forget(self, item_id: str) -> bool:
         """Delete a memory item from all tiers."""
@@ -129,11 +128,49 @@ class MemorySystems:
 
     async def consolidate(self):
         """Run periodic maintenance (prune low-importance, consolidate LTM)."""
-        await self.manager.consolidate()
+        # LTM consolidation
+        if hasattr(self.manager.ltm, "consolidate"):
+            await self.manager.ltm.consolidate()
 
-    # ──────────────────────────────────────────────────────────
-    # Advanced operations
-    # ──────────────────────────────────────────────────────────
+    # ──────────────────────────────────────────────────────────────
+    # Advanced operations (tier-specific access)
+    # ──────────────────────────────────────────────────────────────
+
+    async def write_tier(
+        self, item: MemoryItem, tier: MemoryTier
+    ) -> str:
+        """Write directly to a specific tier."""
+        if tier == MemoryTier.STM:
+            return await self.manager.stm.write(item)
+        elif tier == MemoryTier.MTM:
+            return await self.manager.mtm.write(item)
+        elif tier == MemoryTier.LTM:
+            return await self.manager.ltm.write(item)
+        raise ValueError(f"Unknown tier: {tier}")
+
+    async def read_tier(
+        self, item_id: str, tier: MemoryTier
+    ) -> Optional[MemoryItem]:
+        """Read directly from a specific tier."""
+        if tier == MemoryTier.STM:
+            return await self.manager.stm.read(item_id)
+        elif tier == MemoryTier.MTM:
+            return await self.manager.mtm.read(item_id)
+        elif tier == MemoryTier.LTM:
+            return await self.manager.ltm.read(item_id)
+        return None
+
+    async def search_tier(
+        self, query: MemoryQuery, tier: MemoryTier
+    ) -> list[MemoryItem]:
+        """Search directly in a specific tier."""
+        if tier == MemoryTier.STM:
+            return await self.manager.stm.search(query)
+        elif tier == MemoryTier.MTM:
+            return await self.manager.mtm.search(query)
+        elif tier == MemoryTier.LTM:
+            return await self.manager.ltm.search(query)
+        return []
 
     async def promote(
         self,
@@ -141,34 +178,39 @@ class MemorySystems:
         from_tier: MemoryTier,
         to_tier: MemoryTier,
     ) -> bool:
-        """Manually promote a memory from one tier to another."""
-        return await self.manager.promote(item_id, from_tier, to_tier)
+        """Manually promote a memory from one tier to another.
 
-    async def write_tier(
-        self, item: MemoryItem, tier: MemoryTier
-    ) -> str:
-        """Write directly to a specific tier."""
-        return await self.manager.write_tier(item, tier)
+        Reads from the source tier and writes to the destination.
+        Does not delete from the source.
+        """
+        source = self._get_store(from_tier)
+        dest = self._get_store(to_tier)
+        if not source or not dest:
+            return False
 
-    async def read_tier(
-        self, item_id: str, tier: MemoryTier
-    ) -> Optional[MemoryItem]:
-        """Read directly from a specific tier."""
-        return await self.manager.read_tier(item_id, tier)
+        item = await source.read(item_id)
+        if not item:
+            return False
+        await dest.write(item)
+        return True
 
-    async def search_tier(
-        self, query: MemoryQuery, tier: MemoryTier
-    ) -> list[MemoryItem]:
-        """Search directly in a specific tier."""
-        return await self.manager.search_tier(query, tier)
+    def _get_store(self, tier: MemoryTier) -> Optional[MemoryStore]:
+        """Helper: get the store for a tier."""
+        if tier == MemoryTier.STM:
+            return self.manager.stm
+        elif tier == MemoryTier.MTM:
+            return self.manager.mtm
+        elif tier == MemoryTier.LTM:
+            return self.manager.ltm
+        return None
 
-    async def stats(self) -> dict:
+    def stats(self) -> dict:
         """Return memory usage statistics."""
-        return await self.manager.stats()
+        return self.manager.status()
 
-    # ──────────────────────────────────────────────────────────
+    # ──────────────────────────────────────────────────────────────
     # Harness integration (ModelHarness protocol compatibility)
-    # ──────────────────────────────────────────────────────────
+    # ──────────────────────────────────────────────────────────────
 
     @property
     def name(self) -> str:
@@ -177,12 +219,12 @@ class MemorySystems:
 
     async def initialize(self) -> None:
         """Initialize the memory subsystem (called by harness on startup)."""
-        stats = await self.stats()
+        stats = self.stats()
         logger.info(
             "MemorySystems initialized: STM=%s, MTM=%s, LTM=%s",
-            stats.get("stm_items", "?"),
-            stats.get("mtm_items", "?"),
-            stats.get("ltm_items", "?"),
+            stats.get("stm", {}).get("size", "?"),
+            stats.get("mtm", {}).get("count", "?"),
+            stats.get("ltm", {}).get("count", "?"),
         )
 
     async def shutdown(self) -> None:

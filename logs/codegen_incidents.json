@@ -492,5 +492,24 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-05T12:43:03.782042Z",
+    "event": "diff_auto_repaired",
+    "guard_type": "auto_repair",
+    "context": "normal_workflow",
+    "filepath": "model_harness/memory/dtos.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "ed79fa61",
+    "original_line_count": 176,
+    "original_hash": "7f195e60b850",
+    "diff_submitted": "@@ -21,6 +21,7 @@\n     STM = \"stm\"  # Short-Term Memory (in-memory ring buffer)\n     MTM = \"mtm\"  # Medium-Term Memory (SQLite + embeddings)\n     LTM = \"ltm\"  # Long-Term Memory (vector DB + summarization)\n+    AUTO = \"auto\"  # Automatic tier routing (write-to-all / search-all)\n",
+    "diff_length": 279,
+    "patched_preview": "      20: \n      21: # ================================================================\n      22: # Enums\n      23: # ================================================================\n>>>   24: AUTO = \"auto\"  # Automatic tier routing (write-to-all / search-all)\n      25: \n      26: class MemoryTier(str, Enum):\n      27:     \"\"\"The three memory tiers modeled on human cognition.\"\"\"\n      28: \n      29:     STM = \"stm\"  # Short-Term Memory (in-memory ring buffer)",
+    "error_detail": "SyntaxError line 24: unexpected indent → REPAIRED",
+    "duplicates": [],
+    "recovery_action": "auto_repair: dedented 1 orphan indented line(s) at line 24 (removed 4 leading spaces)",
+    "recovery_success": true
   }
 ]

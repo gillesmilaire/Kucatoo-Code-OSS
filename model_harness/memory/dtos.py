@@ -21,6 +21,7 @@ from typing import Any, Optional
 # ================================================================
 # Enums
 # ================================================================
+AUTO = "auto"  # Automatic tier routing (write-to-all / search-all)
 
 class MemoryTier(str, Enum):
     """The three memory tiers modeled on human cognition."""
