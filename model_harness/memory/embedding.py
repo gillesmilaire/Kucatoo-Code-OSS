@@ -1,9 +1,11 @@
 """
-Backwards-compatibility shim — re-exports from embeddings.py.
+Backward-compatibility shim: re-exports everything from ``embeddings.py``.
 
-Canonical embedding module is embeddings.py.
-This file exists so existing imports `from model_harness.memory.embedding import ...`
-continue to work.
+Both ``embedding`` (singular) and ``embeddings`` (plural) are used
+across the codebase.  This module ensures all import paths resolve
+to the same canonical implementation.
+
+Canonical source: model_harness.memory.embeddings
 """
 
 from model_harness.memory.embeddings import (  # noqa: F401
