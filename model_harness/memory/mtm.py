@@ -11,9 +11,9 @@ Design:
   - Agent isolation (AC-4.9: agent_id filtering)
   - Fallback to LIKE-based text search if embeddings fail
 """
-from model_harness.memory.store_base import MemoryStore
 from __future__ import annotations
 
+from model_harness.memory.store_base import MemoryStore
 import json
 import logging
 import sqlite3

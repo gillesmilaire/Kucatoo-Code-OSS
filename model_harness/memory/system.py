@@ -163,7 +163,7 @@ class MemorySystems:
         return await self.manager.search_tier(query, tier)
 
     async def stats(self) -> dict:
-        """Return memory usage statistics."""
+        return await self.manager.stats()
         return self.manager.stats()
 
     # ───────────────────────────────────────────────────────────────────
@@ -176,7 +176,7 @@ class MemorySystems:
         return "memory_systems"
 
     async def initialize(self) -> None:
-        """Initialize the memory subsystem (called by harness on startup)."""
+        stats = await self.manager.stats()
         stats = self.manager.stats()
         logger.info(
             "MemorySystems initialized: STM=%s, MTM=%s, LTM=%s",
