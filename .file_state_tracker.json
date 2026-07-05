@@ -323,10 +323,10 @@
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\embedding.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\embedding.py",
-    "content_hash": "6df73e87ef1e70088f9f0553bee07231579fc06f3353deab1baf2b457b51bc87",
-    "last_modified": "2026-07-05T08:31:44.961118",
-    "write_count": 1,
-    "previous_hash": null
+    "content_hash": "ff89f100e9f2e45202082d4ea23f36bcbf2d2a623597483d9cc3a6def5f905c1",
+    "last_modified": "2026-07-05T08:40:48.102673",
+    "write_count": 2,
+    "previous_hash": "6df73e87ef1e70088f9f0553bee07231579fc06f3353deab1baf2b457b51bc87"
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\stm.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\stm.py",

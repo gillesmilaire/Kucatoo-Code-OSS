@@ -13,14 +13,14 @@ Design:
 
 Persistence:
   Each item is stored as a JSON file under storage_path/{item_id}.json
-  On startup, items are loaded back into memory.
+from model_harness.memory.store_base import MemoryStore
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timedelta
+from model_harness.memory.embedding import EmbeddingProvider
 from pathlib import Path
 from typing import Any, Optional
 

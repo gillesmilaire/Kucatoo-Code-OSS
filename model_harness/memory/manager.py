@@ -12,7 +12,7 @@ Usage:
     manager = MemoryManager()
     await manager.remember("User asked about Python", importance=0.7)
     results = await manager.recall("Python", top_k=5)
-    context = await manager.summarize_context(max_tokens=4000)
+from model_harness.memory.store_base import MemoryStore
 """
 
 from __future__ import annotations
