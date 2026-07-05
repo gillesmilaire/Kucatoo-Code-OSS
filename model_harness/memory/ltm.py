@@ -1,5 +1,5 @@
 """
-Long-Term Memory (LTM) — Vector store + summarization (Phase 4).
+Long-Term Memory (LTM) - Vector store + summarization (Phase 4).
 
 Stores memories permanently with automatic summarization for long content.
 Uses cosine similarity on embeddings for semantic retrieval.
@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
-from model_harness.memory.base import MemoryStore
+from model_harness.memory.store_base import MemoryStore
 from model_harness.memory.dtos import (
     MemoryItem,
     MemoryQuery,
@@ -64,9 +64,9 @@ class LTMStore(MemoryStore):
         self._embedder = embedding_provider
         self._fallback_dim = embedding_dim
 
-        # In-memory store: id → MemoryItem
+        # In-memory store: id -> MemoryItem
         self._store: dict[str, MemoryItem] = {}
-        # In-memory index: id → embedding vector
+        # In-memory index: id -> embedding vector
         self._indices: dict[str, list[float]] = {}
 
         # Load existing items from disk
@@ -88,9 +88,9 @@ class LTMStore(MemoryStore):
         if loaded:
             logger.info("LTM loaded %d items from disk", loaded)
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Core interface
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def write(self, item: MemoryItem) -> str:
         """Store a memory item with optional summarization.
@@ -110,7 +110,7 @@ class LTMStore(MemoryStore):
                 item.metadata["summarized"] = True
                 item.content = summary
                 logger.info(
-                    "LTM summarized item %s: %d → %d tokens",
+                    "LTM summarized item %s: %d -> %d tokens",
                     item.id,
                     content_tokens,
                     estimate_tokens(summary),
@@ -246,9 +246,9 @@ class LTMStore(MemoryStore):
         """Return total number of stored memories."""
         return len(self._store)
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Summarization
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def _summarize(self, content: str) -> str:
         """Use a model to summarize long content for LTM storage.
@@ -276,9 +276,9 @@ class LTMStore(MemoryStore):
         # Fallback: truncate
         return content[: self.context_summary_threshold * 4]
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Consolidation (best-effort in-memory; full vector-DB is Phase 6)
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def consolidate(
         self,
@@ -341,15 +341,15 @@ class LTMStore(MemoryStore):
         )
         return {"pruned": pruned, "merged": merged}
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Persistence
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     def _persist(self, item: MemoryItem) -> None:
         """Write a single item to disk as JSON."""
         filepath = self.storage_path / f"{item.id}.json"
         data = item.to_dict()
-        # Store embedding separately to avoid huge JSON files
+        # Store embedding alongside other data
         if item.embedding:
             data["embedding"] = item.embedding
         filepath.write_text(json.dumps(data, ensure_ascii=False, default=str))
