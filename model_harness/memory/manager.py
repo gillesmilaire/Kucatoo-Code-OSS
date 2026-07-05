@@ -113,7 +113,7 @@ class MemoryManager:
         query: str,
         top_k: int = 5,
         agent_id: Optional[str] = None,
-        session_id: Optional[str]     = None,
+        session_id: Optional[str] = None,
         user_id: Optional[str] = None,
         min_importance: float = 0.0,
     ) -> list[MemoryItem]:
@@ -275,7 +275,9 @@ class MemoryManager:
     ) -> list[MemoryItem]:
         """Search directly in a specific tier."""
         tier_map = {
-            Memory_tier_map(tier)
+            MemoryTier.STM: self.stm,
+            MemoryTier.MTM: self.mtm,
+            MemoryTier.LTM: self.ltm,
         }
         store = tier_map.get(tier)
         if not store:

@@ -372,10 +372,10 @@
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\manager.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\manager.py",
-    "content_hash": "aeca621fca22863a380bbb1c8f232a77fedf2d22104112aa2e88816e998cf09c",
-    "last_modified": "2026-07-05T08:35:29.637294",
-    "write_count": 1,
-    "previous_hash": null
+    "content_hash": "e90031c9ce44796cfbb8a6b5a1564ec4e234e5abcbaba61f0e355667b8a3d401",
+    "last_modified": "2026-07-05T08:36:35.220041",
+    "write_count": 2,
+    "previous_hash": "aeca621fca22863a380bbb1c8f232a77fedf2d22104112aa2e88816e998cf09c"
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\embeddings.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\embeddings.py",
