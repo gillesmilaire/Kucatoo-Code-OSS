@@ -24,10 +24,6 @@ Public API:
     results = await memory.retrieve("hello")
 """
 
-# Canonical imports — embedding/embeddings and base/store_base are
-# kept as shims for backward compatibility, but we import from the
-# canonical modules here.
-
 from model_harness.memory.dtos import (
     MemoryItem,
     MemoryQuery,
@@ -36,12 +32,13 @@ from model_harness.memory.dtos import (
     estimate_tokens,
 )
 from model_harness.memory.embeddings import (
+    EmbeddingEngine,
     EmbeddingProvider,
     FallbackEmbeddingEngine,
     LocalEmbeddingEngine,
     RemoteEmbeddingEngine,
 )
-from model_harness.memory.base import MemoryStore
+from model_harness.memory.store_base import MemoryStore
 from model_harness.memory.stm import STMStore
 from model_harness.memory.mtm import MTMStore
 from model_harness.memory.ltm import LTMStore
@@ -59,6 +56,7 @@ __all__ = [
     "STMStore",
     "MTMStore",
     "LTMStore",
+    "EmbeddingEngine",
     "EmbeddingProvider",
     "FallbackEmbeddingEngine",
     "LocalEmbeddingEngine",

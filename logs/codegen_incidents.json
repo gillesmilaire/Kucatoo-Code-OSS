@@ -530,5 +530,24 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-05T13:07:16.884062Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/memory/manager.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "4923a702",
+    "original_line_count": 493,
+    "original_hash": "18111124fa0f",
+    "diff_submitted": "--- a/model_harness/memory/manager.py\n+++ b/model_harness/memory/manager.py\n@@ -101,6 +101,7 @@ class MemoryManager:\n         agent_id: Optional[str] = None,\n         session_id: Optional[str] = None,\n         user_id: Optional[str] = None,\n+        min_importance: float = 0.0,\n         tiers: Optional[list[MemoryTier]] = None,\n     ) -> list[MemoryItem]:\n         \"\"\"Search across all memory tiers, merging and deduplicating results.\n@@ -111,6 +112,7 @@ class MemoryManager:\n         query_obj = MemoryQuery(\n             text=query,\n             top_k=top_k,\n+            min_importance=min_importance,\n             agent_id=agent_id,\n             session_id=session_id,\n             user_id=user_id,\n",
+    "diff_length": 705,
+    "patched_preview": "     100:         item = MemoryItem(\n     101:             content=content,\n     102:             importance=importance,\n     103:             agent_id=agent_id,\n>>>  104:         min_importance: float = 0.0,\n     105:             session_id=session_id,\n     106:             user_id=user_id,\n     107:             metadata=metadata or {},\n     108:         )\n     109: ",
+    "error_detail": "SyntaxError line 104: positional argument follows keyword argument",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]
