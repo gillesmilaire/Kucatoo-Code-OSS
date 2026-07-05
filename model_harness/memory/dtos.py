@@ -22,6 +22,7 @@ from typing import Optional
 # ================================================================
 
 class MemoryTier(str, Enum):
+    AUTO = "auto"  # Auto-route based on importance (used by manager)
     """The three memory tiers modeled on human cognition, plus AUTO routing."""
 
     STM = "stm"    # Short-Term Memory (in-memory ring buffer)
