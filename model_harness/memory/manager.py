@@ -1,11 +1,11 @@
 """
-Memory Manager (Phase 4) — Central orchestrator for all three memory tiers.
+Memory Manager (Phase 4) - Central orchestrator for all three memory tiers.
 
 Responsibilities:
   1. Multi-tier write: store memories across STM/MTM/LTM based on importance
   2. Cross-tier recall: merge results from all tiers, deduplicated
   3. Context summarization: build compressed context for prompt injection
-  4. Cascade promotion: STM→MTM→LTM based on importance and access patterns
+  4. Cascade promotion: STM->MTM->LTM based on importance and access patterns
   5. Session lifecycle: clear all tiers for a session
   6. Advanced ops: tier-specific read/write/search, consolidation, promotion
 
@@ -20,15 +20,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Optional
+from typing import Any, Optional
 
-from model_harness.memory.base import MemoryStore
+from model_harness.memory.store_base import MemoryStore
 from model_harness.memory.dtos import MemoryItem, MemoryQuery, MemoryTier
 from model_harness.memory.ltm import LTMStore
 from model_harness.memory.mtm import MTMStore
 from model_harness.memory.stm import STMStore
 
-from typing import Any, Optional
+logger = logging.getLogger(__name__)
 
 # Mapping from MemoryTier enum to the store attribute name
 _TIER_STORE_MAP: dict[MemoryTier, str] = {
@@ -63,9 +63,9 @@ class MemoryManager:
         self.promotion_threshold = promotion_threshold
         self.ltm_access_threshold = ltm_access_threshold
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Tier routing helpers
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     def _get_store(self, tier: MemoryTier) -> MemoryStore:
         """Return the MemoryStore for the given tier."""
@@ -74,9 +74,9 @@ class MemoryManager:
             raise ValueError(f"Unknown memory tier: {tier!r}")
         return getattr(self, attr)
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Write: remember()
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def remember(
         self,
@@ -128,9 +128,9 @@ class MemoryManager:
 
         return stm_id
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Tier-specific write/read/search
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def write_tier(self, item: MemoryItem, tier: MemoryTier) -> str:
         """Write a MemoryItem directly to a specific tier.
@@ -154,9 +154,9 @@ class MemoryManager:
         store = self._get_store(tier)
         return await store.search(query)
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Read: recall()
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def recall(
         self,
@@ -190,7 +190,7 @@ class MemoryManager:
         ]
 
         # Search all requested tiers in parallel
-        tasks: list[asyncio.Future] = []
+        tasks: list = []
         tier_names: list[str] = []
         if MemoryTier.STM in search_tiers:
             tasks.append(self.stm.search(query_obj))
@@ -210,7 +210,9 @@ class MemoryManager:
 
         for tier_name, result in zip(tier_names, tier_results):
             if isinstance(result, Exception):
-                logger.warning("Memory recall from %s failed: %s", tier_name, result)
+                logger.warning(
+                    "Memory recall from %s failed: %s", tier_name, result
+                )
                 continue
             for item in result:
                 if item.id not in seen_ids:
@@ -223,9 +225,9 @@ class MemoryManager:
 
         return merged[:top_k]
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Context building: summarize_context()
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def summarize_context(self, max_tokens: int = 4000) -> str:
         """Build a summarized context string for agent prompt injection.
@@ -256,9 +258,9 @@ class MemoryManager:
 
         return "\n\n".join(parts)
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Read single item
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def read(
         self,
@@ -267,7 +269,7 @@ class MemoryManager:
     ) -> Optional[MemoryItem]:
         """Retrieve a specific memory item from the specified tier.
 
-        For AUTO, searches all tiers in order: STM → MTM → LTM.
+        For AUTO, searches all tiers in order: STM then MTM then LTM.
         """
         if tier == MemoryTier.STM:
             return await self.stm.read(item_id)
@@ -283,9 +285,9 @@ class MemoryManager:
                 return item
         return None
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Update
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def update(
         self,
@@ -313,9 +315,9 @@ class MemoryManager:
             any_updated = any_updated or updated
         return any_updated
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Delete: forget()
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def forget(self, item_id: str) -> bool:
         """Delete a memory from all tiers.
@@ -327,9 +329,9 @@ class MemoryManager:
         ltm_result = await self.ltm.delete(item_id)
         return stm_result or mtm_result or ltm_result
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Session lifecycle
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def clear_session(self, session_id: str) -> None:
         """Clear all memories for a specific session across all tiers."""
@@ -342,7 +344,7 @@ class MemoryManager:
     async def clear_all(self) -> None:
         """Clear ALL memories across all tiers.
 
-        ⚠️ Destructive operation — use with caution.
+        WARNING: Destructive operation. Use with caution.
         """
         await asyncio.gather(
             self.stm.clear(),
@@ -350,25 +352,25 @@ class MemoryManager:
             self.ltm.clear(),
         )
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Cascade promotion (AC-4.18)
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def _check_promotion(self, item_id: str) -> None:
         """Check if an item should be promoted to a higher tier.
 
-        - STM item with importance >= threshold → ensure in MTM
-        - MTM item with access_count >= threshold → promote to LTM
+        - STM item with importance >= threshold: ensure in MTM
+        - MTM item with access_count >= threshold: promote to LTM
         """
-        # Check STM → MTM promotion
+        # Check STM -> MTM promotion
         stm_item = await self.stm.read(item_id)
         if stm_item and stm_item.importance >= self.promotion_threshold:
             mtm_item = await self.mtm.read(item_id)
             if not mtm_item:
                 await self.mtm.write(stm_item)
-                logger.debug("Promoted item %s: STM → MTM", item_id)
+                logger.debug("Promoted item %s: STM -> MTM", item_id)
 
-        # Check MTM → LTM promotion
+        # Check MTM -> LTM promotion
         mtm_item = await self.mtm.read(item_id)
         if (
             mtm_item
@@ -377,7 +379,7 @@ class MemoryManager:
             ltm_item = await self.ltm.read(item_id)
             if not ltm_item:
                 await self.ltm.write(mtm_item)
-                logger.debug("Promoted item %s: MTM → LTM", item_id)
+                logger.debug("Promoted item %s: MTM -> LTM", item_id)
 
     async def record_access(self, item_id: str) -> None:
         """Record an access event for a memory item and check for promotion.
@@ -417,19 +419,19 @@ class MemoryManager:
 
         await dest_store.write(item)
         logger.info(
-            "promote: item %s moved %s → %s", item_id, from_tier, to_tier
+            "promote: item %s moved %s -> %s", item_id, from_tier, to_tier
         )
         return True
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Consolidation
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def consolidate(self) -> dict:
         """Run periodic maintenance across all tiers.
 
         Currently delegates LTM consolidation (merge near-duplicates,
-        prune low-importance items).  STM and MTM use their own
+        prune low-importance items). STM and MTM use their own
         built-in eviction / TTL logic.
 
         Returns a summary dict with counts per tier.
@@ -447,14 +449,14 @@ class MemoryManager:
         logger.info("Memory consolidation complete: %s", results)
         return results
 
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Status / stats
-    # ───────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     def status(self) -> dict:
         """Return a summary of memory system status.
 
-        Alias for ``stats()`` — kept for backward compatibility.
+        Alias for stats() - kept for backward compatibility.
         """
         return self.stats()
 
