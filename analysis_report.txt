@@ -1,37 +1,32 @@
 ================================================================================
-DETAILED CODE ANALYSIS: model_harness/memory/system.py
+DETAILED CODE ANALYSIS: model_harness/memory/mtm.py
 ================================================================================
 Generated: 2026-07-05 09:21:49
 Workspace: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082
-Focus: SYNTAX_ERRORS
+Focus: IMPORT_ERRORS
 ================================================================================
 
 FILE INFORMATION
 --------------------------------------------------------------------------------
-File: model_harness/memory/system.py
-Total Lines: 189
-File Size: 7799 bytes (7.62 KB)
+File: model_harness/memory/mtm.py
+Total Lines: 347
+File Size: 657 bytes (0.64 KB)
 
 CODE METRICS
 --------------------------------------------------------------------------------
-Total Lines: 190
-Blank Lines: 33
-Code Lines: 142
-Comment Lines: 15
-Imports: 5
-Classes: 1
-Functions/Methods: 1
-Docstrings: 21
+Total Lines: 21
+Blank Lines: 4
+Code Lines: 17
+Comment Lines: 0
+Imports: 6
+Classes: 0
+Functions/Methods: 0
+Docstrings: 2
 TODOs/FIXMEs: 0
-Comment Ratio: 7.9%
+Comment Ratio: 0.0%
 
 CODE STRUCTURE
 --------------------------------------------------------------------------------
-Classes (1):
-  • MemorySystems:
-
-Functions (1):
-  • __init__()
 
 ISSUES DETECTED
 --------------------------------------------------------------------------------
