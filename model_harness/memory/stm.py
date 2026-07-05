@@ -9,7 +9,7 @@ Design:
   - OrderedDict for O(1) append + eviction
   - Token-aware eviction (AC-4.2): oldest items evicted to stay within budget
 from model_harness.memory.store_base import MemoryStore
-  - Case-insensitive text search (AC-4.5)
+  - Item-count eviction (AC-4.1): oldest evicted when max_items reached
   - get_context_window() for building prompt context (AC-4.3)
 """
 
@@ -19,7 +19,7 @@ import logging
 from collections import OrderedDict
 from typing import Optional
 
-from model_harness.memory.base import MemoryStore
+from model_harness.memory.store_base import MemoryStore
 from model_harness.memory.dtos import (
     MemoryItem,
     MemoryQuery,

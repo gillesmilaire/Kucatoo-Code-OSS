@@ -54,9 +54,14 @@ class MemorySystems:
         else:
             self.manager = MemoryManager(stm=stm, mtm=mtm, ltm=ltm)
 
-    # ──────────────────────────────────────────────────────────────
+    @property
+    def module_name(self) -> str:
+        """Module name for harness registration."""
+        return "memory_systems"
+
+    # ───────────────────────────────────────────────────────────────────
     # Primary API (used by agents and workflows)
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     async def store(
         self,
@@ -115,25 +120,25 @@ class MemorySystems:
         """
         return await self.manager.summarize_context(max_tokens=max_tokens)
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Lifecycle operations
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     async def forget(self, item_id: str) -> bool:
         """Delete a memory item from all tiers."""
         return await self.manager.forget(item_id)
 
-    async def clear_session(self, session_id: str):
+    async def clear_session(self, session_id: str) -> None:
         """Clear all memories for a specific session."""
         await self.manager.clear_session(session_id)
 
-    async def consolidate(self):
+    async def consolidate(self) -> dict:
         """Run periodic maintenance (prune low-importance, consolidate LTM)."""
         return await self.manager.consolidate()
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Advanced operations
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     async def promote(
         self,
@@ -163,19 +168,15 @@ class MemorySystems:
         return await self.manager.search_tier(query, tier)
 
     async def stats(self) -> dict:
-        """Return memory statistics across all tiers."""
+        """Return a summary of memory system status."""
         return await self.manager.stats()
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Harness integration (ModelHarness protocol compatibility)
-    # ──────────────────────────────────────────────────────────────
-
-    @property
-    def name(self) -> str:
-        """Module name for harness registration."""
-        return "memory_systems"
+    # ───────────────────────────────────────────────────────────────────
 
     async def initialize(self) -> None:
+        """Initialize the memory systems (called by harness on startup)."""
         stats = await self.manager.stats()
         logger.info(
             "MemorySystems initialized: STM=%s, MTM=%s, LTM=%s",

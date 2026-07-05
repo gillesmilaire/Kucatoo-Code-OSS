@@ -568,5 +568,24 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-05T13:25:50.980804Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/memory/manager.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "d4ed8bee",
+    "original_line_count": 483,
+    "original_hash": "bc17542d6d10",
+    "diff_submitted": "--- a/model_harness/memory/manager.py\n+++ b/model_harness/memory/manager.py\n@@ -15,11 +15,9 @@ from __future__ import annotations\n import asyncio\n import logging\n-from typing import Optional\n+from typing import Any, Optional\n \n-from model_harness.memory.base import MemoryStore\n+from model_harness.memory.store_base import MemoryStore\n from model_harness.memory.dtos import MemoryItem, MemoryQuery, MemoryTier\n from model_harness.memory.ltm import LTMStore\n from model_harness.memory.mtm import MTMStore\n from model_harness.memory.stm import STMStore\n \n-from typing import Any, Optional\n \n # Mapping from MemoryTier enum to the store attribute name\n",
+    "diff_length": 649,
+    "patched_preview": "     265:         tier: MemoryTier = MemoryTier.AUTO,\n     266:     ) -> Optional[MemoryItem]:\n     267:         \"\"\"Retrieve a specific memory item from the specified tier.\n     268: \n>>>  269:         For AUTO, searches all tiers in order: STM → MTM → LTM.\n     270:         \"\"\"\n     271:         if tier == MemoryTier.STM:\n     272:             return await self.stm.read(item_id)\n     273:         elif tier == MemoryTier.MTM:\n     274:             return await self.mtm.read(item_id)",
+    "error_detail": "SyntaxError line 269: invalid character '→' (U+2192)",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]
