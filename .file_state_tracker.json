@@ -253,10 +253,10 @@
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\agents\\framework.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\agents\\framework.py",
-    "content_hash": "2300fa875d28310ca08778035b233db945bbff746cb80c3a66390d241d11bd8d",
-    "last_modified": "2026-07-04T16:03:17.491688",
-    "write_count": 2,
-    "previous_hash": "ead7265051efaa349ef6cd8312610ab03104fcf114c4994343887b95e312e6ab"
+    "content_hash": "76237114862f9383146a3f8b22b836bd221540e55235bd134877a22b1aec21af",
+    "last_modified": "2026-07-04T21:09:03.506450",
+    "write_count": 3,
+    "previous_hash": "2300fa875d28310ca08778035b233db945bbff746cb80c3a66390d241d11bd8d"
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\agents\\planning.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\agents\\planning.py",
@@ -311,6 +311,76 @@
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\_debug_reflective.py",
     "content_hash": "a6f3f4e616d03c2c08fb19d0964c34d78d0c2e1efe03184b271cc0b0946f2c24",
     "last_modified": "2026-07-04T20:55:12.032218",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\dtos.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\dtos.py",
+    "content_hash": "c8b9d07bfcd515ace88a95e2cf9e76a780c98de01b16c2c55a6d6bf862c28bbc",
+    "last_modified": "2026-07-05T08:31:12.921228",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\embedding.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\embedding.py",
+    "content_hash": "6df73e87ef1e70088f9f0553bee07231579fc06f3353deab1baf2b457b51bc87",
+    "last_modified": "2026-07-05T08:31:44.961118",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\stm.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\stm.py",
+    "content_hash": "eef950b5e93e3ff7287955700b62ed55e01c9bd140eae91ff436eda217170435",
+    "last_modified": "2026-07-05T08:32:09.912376",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\store_base.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\store_base.py",
+    "content_hash": "a94c4c9460f7ab206b609e88c5e6cc0f0253712473e7dff9a2cc442d73a20d81",
+    "last_modified": "2026-07-05T08:32:19.912568",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\mtm.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\mtm.py",
+    "content_hash": "8a901e12bf848e13fc4727c29ea0ee271033b7bc656ae8609af104fd2a6b3dd0",
+    "last_modified": "2026-07-05T08:33:17.340573",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\ltm.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\ltm.py",
+    "content_hash": "bc9db2b63eceb9460b46d2e5414cbd7d44831fb40abf7db370e440e0daabd983",
+    "last_modified": "2026-07-05T08:34:31.038801",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\__init__.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\__init__.py",
+    "content_hash": "ceef6912fcf815c27a9406b2c67395c486c5965fea7df10c77ee97d2ecb32dc0",
+    "last_modified": "2026-07-05T08:34:38.447691",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\base.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\base.py",
+    "content_hash": "e9a907d66f38f30b85c3948ee90fc6684bf1dfdbc2676726b7abb075439b5ea1",
+    "last_modified": "2026-07-05T08:35:02.928217",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\manager.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\manager.py",
+    "content_hash": "aeca621fca22863a380bbb1c8f232a77fedf2d22104112aa2e88816e998cf09c",
+    "last_modified": "2026-07-05T08:35:29.637294",
+    "write_count": 1,
+    "previous_hash": null
+  },
+  "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\embeddings.py": {
+    "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\embeddings.py",
+    "content_hash": "cb23113d5121544b29fd2a833b1e56fe78532ddecde8e81f0f0b8677591f41a7",
+    "last_modified": "2026-07-05T08:35:41.788113",
     "write_count": 1,
     "previous_hash": null
   }

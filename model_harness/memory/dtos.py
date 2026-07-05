@@ -1,0 +1,174 @@
+"""
+Data Transfer Objects for the Memory Systems (Phase 4).
+
+Defines the core data structures used across all memory tiers:
+  - MemoryTier: Enum for the three tiers (STM, MTM, LTM)
+  - MemoryItem: A single memory entry with metadata
+  - MemoryQuery: Query parameters for memory retrieval
+  - cosine_similarity: Pure-Python vector similarity (no numpy dependency)
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import Enum
+from typing import Any, Optional
+
+
+# ================================================================
+# Enums
+# ================================================================
+
+class MemoryTier(str, Enum):
+    """The three memory tiers modeled on human cognition."""
+
+    STM = "stm"  # Short-Term Memory (in-memory ring buffer)
+    MTM = "mtm"  # Medium-Term Memory (SQLite + embeddings)
+    LTM = "ltm"  # Long-Term Memory (vector DB + summarization)
+
+
+# ================================================================
+# DTOs
+# ================================================================
+
+@dataclass
+class MemoryItem:
+    """A single memory entry with metadata.
+
+    Attributes:
+        id:          Unique identifier (auto-generated).
+        content:     The memory content text.
+        metadata:    Free-form metadata dict.
+        timestamp:   When the memory was created.
+        importance:  0.0 (trivial) to 1.0 (critical).
+        embedding:   Pre-computed embedding vector (optional).
+        agent_id:    Agent that created this memory.
+        session_id:  Session scope.
+        user_id:     User scope.
+        access_count: Number of times this item has been retrieved.
+    """
+
+    id: str = field(
+        default_factory=lambda: f"mem_{uuid.uuid4().hex[:12]}"
+    )
+    content: str = ""
+    metadata: dict = field(default_factory=dict)
+    timestamp: datetime = field(default_factory=datetime.now)
+    importance: float = 0.5
+    embedding: Optional[list[float]] = None
+    agent_id: str = ""
+    session_id: str = ""
+    user_id: str = ""
+    access_count: int = 0
+
+    def to_dict(self) -> dict:
+        """Serialize to JSON-compatible dict."""
+        return {
+            "id": self.id,
+            "content": self.content,
+            "metadata": dict(self.metadata),
+            "timestamp": self.timestamp.isoformat(),
+            "importance": self.importance,
+            "agent_id": self.agent_id,
+            "session_id": self.session_id,
+            "user_id": self.user_id,
+            "access_count": self.access_count,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> MemoryItem:
+        """Deserialize from dict."""
+        ts = d.get("timestamp")
+        if isinstance(ts, str):
+            try:
+                ts = datetime.fromisoformat(ts)
+            except (ValueError, TypeError):
+                ts = datetime.now()
+        elif not isinstance(ts, datetime):
+            ts = datetime.now()
+
+        return cls(
+            id=d.get("id", f"mem_{uuid.uuid4().hex[:12]}"),
+            content=d.get("content", ""),
+            metadata=d.get("metadata", {}),
+            timestamp=ts,
+            importance=d.get("importance", 0.5),
+            agent_id=d.get("agent_id", ""),
+            session_id=d.get("session_id", ""),
+            user_id=d.get("user_id", ""),
+            access_count=d.get("access_count", 0),
+        )
+
+
+@dataclass
+class MemoryQuery:
+    """Query parameters for memory retrieval.
+
+    Attributes:
+        text:           Semantic search text (empty = return recent/important).
+        top_k:          Maximum results to return.
+        min_importance: Filter out items below this importance.
+        agent_id:       Filter by agent.
+        session_id:     Filter by session.
+        user_id:        Filter by user.
+        start_time:     Filter items after this time.
+        end_time:       Filter items before this time.
+        tags:           Filter by metadata tags.
+    """
+
+    text: str = ""
+    top_k: int = 5
+    min_importance: float = 0.0
+    agent_id: Optional[str] = None
+    session_id: Optional[str] = None
+    user_id: Optional[str] = None
+    start_time: Optional[datetime] = None
+    end_time: Optional[datetime] = None
+    tags: Optional[list[str]] = None
+
+
+# ================================================================
+# Utility Functions
+# ================================================================
+
+def cosine_similarity(a: list[float], b: list[float]) -> float:
+    """Compute cosine similarity between two vectors (pure Python).
+
+    Uses no external dependencies (numpy-free) for portability.
+    Sufficient performance for 384–1536 dimensional vectors.
+    """
+    if not a or not b or len(a) != len(b):
+        return 0.0
+
+    dot = 0.0
+    norm_a = 0.0
+    norm_b = 0.0
+    for x, y in zip(a, b):
+        dot += x * y
+        norm_a += x * x
+        norm_b += y * y
+
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+
+    return dot / (norm_a ** 0.5 * norm_b ** 0.5)
+
+
+def estimate_tokens(text: str) -> int:
+    """Rough token estimate: ~4 characters per token."""
+    return max(1, len(text) // 4)
+
+
+# ================================================================
+# Forward reference for MemoryStore (defined in store_base.py)
+# ================================================================
+# MemoryStore is imported from store_base.py by the individual tier
+# implementations. This avoids a circular import: dtos.py is the
+# foundation, store_base.py imports from it, and tier stores import
+# both. We re-export here for convenience.
+
+# NOTE: Do NOT import MemoryStore at module level here — it would
+# create a circular dependency. Import from store_base where needed.

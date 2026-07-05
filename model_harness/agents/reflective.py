@@ -327,8 +327,6 @@ class ReflectiveAgent(BaseAgent):
 
                     # Reset loop detector on retry
                     self._loop_detector.reset()
-
-                # Handle change_plan
                     
                     # Feed revised approach to model so the next _think()
                     # generates different arguments (AC-3.11 fix)
@@ -337,6 +335,8 @@ class ReflectiveAgent(BaseAgent):
                             "role": "user",
                             "content": f"Previous attempt failed. Revised approach: {revised}"
                         })
+
+                # Handle change_plan
                 if next_action == "change_plan":
                     step.thought += f"\n[Change of plan: {revised}]"
                     messages.append({

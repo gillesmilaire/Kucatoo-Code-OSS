@@ -75,9 +75,9 @@ class AgentFramework:
             self.registry.list_types(),
         )
 
-    # ──────────────────────────────────────────────────────────────
+    # ────────────────────────────────────────────────────────────
     # Agent creation
-    # ──────────────────────────────────────────────────────────────
+    # ────────────────────────────────────────────────────────────
 
     def create_agent(
         self,
@@ -142,9 +142,9 @@ class AgentFramework:
         """Return all registered agent types."""
         return self.registry.list_types()
 
-    # ──────────────────────────────────────────────────────────────
+    # ────────────────────────────────────────────────────────────
     # Agent execution
-    # ──────────────────────────────────────────────────────────────
+    # ────────────────────────────────────────────────────────────
 
     async def run_agent(
         self,
@@ -155,37 +155,37 @@ class AgentFramework:
         """Run an agent and collect all steps into a result.
 
         This consumes the async iterator and builds an AgentRunResult.
-        import copy
 
         Args:
             agent: The agent to run.
+            goal: The goal/task description.
+            **kwargs: Additional arguments passed to agent.run().
+
+        Returns:
+            AgentRunResult with all steps collected.
+        """
+        import time
+        import copy
+
+        steps: list[AgentStep] = []
+        start = time.time()
+
+        async for step in agent.run(goal, **kwargs):
             # Shallow-copy: agent may yield the same step object multiple
             # times with different statuses (e.g. ACTING then OBSERVING).
             # Without a copy, all references would show the final status.
             steps.append(copy.copy(step))
-            **kwargs: Additional arguments passed to agent.run().
 
-        
+        elapsed_ms = (time.time() - start) * 1000
+
         # Deduplicate: keep last occurrence per step_number (the one
         # with the final status — OBSERVING or COMPLETED).
         seen: dict[int, AgentStep] = {}
         for s in steps:
             seen[s.step_number] = s
         deduped = sorted(seen.values(), key=lambda s: s.step_number)
-        Returns:
+
         result = agent._build_run_result(deduped, elapsed_ms, agent.model_id)
-        """
-        import time
-
-        steps: list[AgentStep] = []
-        start = time.time()
-
-        async for step in agent.run(goal, **kwargs):
-            steps.append(step)
-
-        elapsed_ms = (time.time() - start) * 1000
-
-        result = agent._build_run_result(steps, elapsed_ms, agent.model_id)
 
         # Track active agent
         if agent.state:
@@ -225,9 +225,9 @@ class AgentFramework:
         async for step in agent.run(goal, **kwargs):
             yield step
 
-    # ──────────────────────────────────────────────────────────────
+    # ────────────────────────────────────────────────────────────
     # State persistence (AC-3.8, AC-3.9, AC-3.10)
-    # ──────────────────────────────────────────────────────────────
+    # ────────────────────────────────────────────────────────────
 
     def save_state(self, agent: BaseAgent) -> Optional[str]:
         """Serialize agent state to JSON (AC-3.8).
@@ -324,9 +324,9 @@ class AgentFramework:
                 f"Start a new agent run."
             ) from e
 
-    # ──────────────────────────────────────────────────────────────
+    # ────────────────────────────────────────────────────────────
     # Configuration
-    # ──────────────────────────────────────────────────────────────
+    # ────────────────────────────────────────────────────────────
 
     def load_config(self, config_path: str) -> None:
         """Load agent configuration from a YAML file (Section 4.1).
@@ -375,9 +375,9 @@ class AgentFramework:
             self.default_agent_type,
         )
 
-    # ──────────────────────────────────────────────────────────────
+    # ────────────────────────────────────────────────────────────
     # Status helpers
-    # ──────────────────────────────────────────────────────────────
+    # ────────────────────────────────────────────────────────────
 
     def get_active_agents(self) -> dict[str, BaseAgent]:
         """Return dict of currently tracked active agents."""

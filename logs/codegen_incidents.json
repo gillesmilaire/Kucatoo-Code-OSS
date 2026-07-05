@@ -454,5 +454,43 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-05T12:35:37.913055Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/memory/manager.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "ed79fa61",
+    "original_line_count": 362,
+    "original_hash": "717d9da7442b",
+    "diff_submitted": "@@ -309,12 +309,12 @@\n     async def search_tier(\n         self, query: MemoryQuery, tier: MemoryTier\n     ) -> list[MemoryItem]:\n         \"\"\"Search directly in a specific tier.\"\"\"\n         tier_map = {\n-            Memory_tier_map(tier)\n+            MemoryTier.STM: self.stm,\n+            MemoryTier.MTM: self.mtm,\n+            MemoryTier.LTM: self.ltm,\n         }\n         store = tier_map.get(tier)\n         if not store:\n             raise ValueError(f\"Unknown tier: {tier}\")\n         return await store.search(query)\n",
+    "diff_length": 522,
+    "patched_preview": "     310:         agent_id: Optional[str] = None,\n     311:         session_id: Optional[str] = None,\n     312:     ) -> None:\n     313:         try:\n>>>  314:             MemoryTier.STM: self.stm,\n     315:             MemoryTier.MTM: self.mtm,\n     316:             MemoryTier.LTM: self.ltm,\n     317:         except Exception as e:\n     318:             logger.warning(\"Clear failed on %s: %s\", type(store).__name__, e)\n     319: ",
+    "error_detail": "SyntaxError line 314: invalid syntax",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-05T12:36:00.945705Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/memory/manager.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "ed79fa61",
+    "original_line_count": 362,
+    "original_hash": "717d9da7442b",
+    "diff_submitted": "@@ -274,7 +274,9 @@\n         \"\"\"Search directly in a specific tier.\"\"\"\n         tier_map = {\n-            Memory_tier_map(tier)\n+            MemoryTier.STM: self.stm,\n+            MemoryTier.MTM: self.mtm,\n+            MemoryTier.LTM: self.ltm,\n         }\n         store = tier_map.get(tier)\n         if not store:\n             raise ValueError(f\"Unknown tier: {tier}\")\n         return await store.search(query)\n",
+    "diff_length": 412,
+    "patched_preview": "     272: \n     273:     async def search_tier(\n     274:         self, query: MemoryQuery, tier: MemoryTier\n     275:     ) -> list[MemoryItem]:\n>>>  276:             MemoryTier.STM: self.stm,\n     277:             MemoryTier.MTM: self.mtm,\n     278:             MemoryTier.LTM: self.ltm,\n     279:         tier_map = {\n     280:             Memory_tier_map(tier)\n     281:         }",
+    "error_detail": "SyntaxError line 276: invalid syntax",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]
