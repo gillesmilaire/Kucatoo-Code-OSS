@@ -74,6 +74,7 @@ class MemoryItem:
             "importance": self.importance,
             "agent_id": self.agent_id,
             "session_id": self.session_id,
+            "embedding": self.embedding,
             "user_id": self.user_id,
             "access_count": self.access_count,
         }
@@ -91,6 +92,7 @@ class MemoryItem:
             ts = datetime.now()
 
         return cls(
+            embedding=d.get("embedding"),
             id=d.get("id", f"mem_{uuid.uuid4().hex[:12]}"),
             content=d.get("content", ""),
             metadata=d.get("metadata", {}),
