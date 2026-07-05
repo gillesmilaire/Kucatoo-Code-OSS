@@ -1,5 +1,5 @@
 """
-Short-Term Memory (STM) — In-memory ring buffer (Phase 4).
+Short-Term Memory (STM) - In-memory ring buffer (Phase 4).
 
 Keeps the most recent N memories. Oldest items are evicted when the buffer
 is full (by item count or token budget). Used for active conversation
@@ -8,8 +8,7 @@ context within a single agent run.
 Design:
   - OrderedDict for O(1) append + eviction
   - Token-aware eviction (AC-4.2): oldest items evicted to stay within budget
-from model_harness.memory.store_base import MemoryStore
-  - Item-count eviction (AC-4.1): oldest evicted when max_items reached
+  - Case-insensitive text search (AC-4.5)
   - get_context_window() for building prompt context (AC-4.3)
 """
 
@@ -47,9 +46,9 @@ class STMStore(MemoryStore):
         self._buffer: OrderedDict[str, MemoryItem] = OrderedDict()
         self._token_count: int = 0
 
-    # ──────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # Core interface
-    # ──────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def write(self, item: MemoryItem) -> str:
         """Store a memory item, evicting oldest if necessary.
@@ -123,7 +122,7 @@ class STMStore(MemoryStore):
             return False
         item = self._buffer[item_id]
 
-        # Handle content change — need to adjust token count
+        # Handle content change - need to adjust token count
         if "content" in updates:
             old_tokens = estimate_tokens(item.content)
             new_tokens = estimate_tokens(updates["content"])
@@ -161,16 +160,16 @@ class STMStore(MemoryStore):
             old_item = self._buffer.pop(k)
             self._token_count -= estimate_tokens(old_item.content)
 
-    # ──────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
     # STM-specific helpers
-    # ──────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------ #
 
     async def get_context_window(self, max_tokens: int = 4000) -> str:
         """Build a context string from recent memories, token-aware.
 
         Returns the most recent items whose combined estimated tokens
         do not exceed max_tokens, joined by newlines in chronological
-        order (oldest → newest). (AC-4.3)
+        order (oldest -> newest). (AC-4.3)
         """
         items = list(self._buffer.values())
         context_parts: list[str] = []
