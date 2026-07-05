@@ -11,14 +11,14 @@ Design:
   - Agent isolation (AC-4.9: agent_id filtering)
   - Fallback to LIKE-based text search if embeddings fail
 """
+
 from __future__ import annotations
 
-from model_harness.memory.store_base import MemoryStore
 import json
 import logging
 import sqlite3
 from datetime import datetime
-from model_harness.memory.embedding import EmbeddingProvider
+from pathlib import Path
 from typing import Optional
 
 from model_harness.memory.base import MemoryStore
@@ -92,9 +92,9 @@ class MTMStore(MemoryStore):
         conn.row_factory = sqlite3.Row
         return conn
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Core interface
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     async def write(self, item: MemoryItem) -> str:
         """Store a memory item with embedding.
@@ -307,13 +307,14 @@ class MTMStore(MemoryStore):
         conn.close()
         return row["c"] if row else 0
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Helpers
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     def _row_to_item(self, row: sqlite3.Row) -> MemoryItem:
         """Convert a database row to a MemoryItem."""
-        embedding_raw = row["embedding"] if "embedding" in row.keys() else None
+        keys = row.keys()
+        embedding_raw = row["embedding"] if "embedding" in keys else None
         embedding = None
         if embedding_raw:
             try:
@@ -327,7 +328,7 @@ class MTMStore(MemoryStore):
         except (ValueError, TypeError):
             timestamp = datetime.now()
 
-        metadata_raw = row["metadata"] if "metadata" in row.keys() else "{}"
+        metadata_raw = row["metadata"] if "metadata" in keys else "{}"
         try:
             metadata = json.loads(metadata_raw) if metadata_raw else {}
         except (json.JSONDecodeError, TypeError):
@@ -343,5 +344,5 @@ class MTMStore(MemoryStore):
             agent_id=row["agent_id"],
             session_id=row["session_id"],
             user_id=row["user_id"],
-            access_count=row["access_count"] if "access_count" in row.keys() else 0,
+            access_count=row["access_count"] if "access_count" in keys else 0,
         )
