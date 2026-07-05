@@ -549,5 +549,24 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-05T13:15:52.433858Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/memory/ltm.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "4923a702",
+    "original_line_count": 356,
+    "original_hash": "2b00a4c5e896",
+    "diff_submitted": "@@ -15,13 +15,9 @@\n Persistence:\n   Each item is stored as a JSON file under storage_path/{item_id}.json\n-from model_harness.memory.store_base import MemoryStore\n \"\"\"\n \n from __future__ import annotations\n \n-import json\n-import logging\n-from model_harness.memory.embedding import EmbeddingProvider\n-from pathlib import Path\n-from typing import Any, Optional\n-\n-from model_harness.memory.base import MemoryStore\n-from model_harness.memory.dtos import (\n+import json\n+import logging\n+from datetime import datetime, timedelta\n+from pathlib import Path\n+from typing import Any, Optional\n+\n+from model_harness.memory.base import MemoryStore\n+from model_harness.memory.dtos import (\n",
+    "diff_length": 677,
+    "patched_preview": "     345:     # Persistence\n     346:     # ──────────────────────────────────────────────────────────────\n     347: \n     348:     def _persist(self, item: MemoryItem) -> None:\n>>>  349:         \"\"\"Write a single item to disk as JSON.\"\"\"\n     350:         filepath = self.storage_path / f\"{item.id}.json\"\n     351:         data = item.to_dict()\n     352:         # Store embedding separately to avoid huge JSON files\n     353:         if item.embedding:\n     354:             data[\"embedding\"] = item.embedding",
+    "error_detail": "SyntaxError line 349: unterminated triple-quoted string literal (detected at line 355)",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]

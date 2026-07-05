@@ -1,0 +1,52 @@
+================================================================================
+DETAILED CODE ANALYSIS: model_harness/memory/system.py
+================================================================================
+Generated: 2026-07-05 09:21:49
+Workspace: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082
+Focus: SYNTAX_ERRORS
+================================================================================
+
+FILE INFORMATION
+--------------------------------------------------------------------------------
+File: model_harness/memory/system.py
+Total Lines: 189
+File Size: 7799 bytes (7.62 KB)
+
+CODE METRICS
+--------------------------------------------------------------------------------
+Total Lines: 190
+Blank Lines: 33
+Code Lines: 142
+Comment Lines: 15
+Imports: 5
+Classes: 1
+Functions/Methods: 1
+Docstrings: 21
+TODOs/FIXMEs: 0
+Comment Ratio: 7.9%
+
+CODE STRUCTURE
+--------------------------------------------------------------------------------
+Classes (1):
+  • MemorySystems:
+
+Functions (1):
+  • __init__()
+
+ISSUES DETECTED
+--------------------------------------------------------------------------------
+Total Issues: 0
+  🔴 Critical: 0
+  🟠 High: 0
+  🟡 Medium: 0
+  ℹ️  Info/TODOs: 0
+
+✅ No issues detected!
+
+RECOMMENDATIONS
+--------------------------------------------------------------------------------
+📝 Consider adding more comments to improve code maintainability
+
+================================================================================
+END OF ANALYSIS - Report saved to: analysis_report.txt
+================================================================================
