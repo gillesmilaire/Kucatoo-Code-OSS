@@ -1,10 +1,11 @@
 """
-Base module for Memory Systems (Phase 4).
+Backwards-compatibility shim — re-exports from store_base.py.
 
-This is the canonical import path for the MemoryStore ABC.
-Re-exports from store_base.py for backward compatibility.
+Canonical MemoryStore ABC is in store_base.py.
+This file exists so existing imports `from model_harness.memory.base import ...`
+continue to work.
 """
 
-from model_harness.memory.store_base import MemoryStore
+from model_harness.memory.store_base import MemoryStore  # noqa: F401
 
 __all__ = ["MemoryStore"]
