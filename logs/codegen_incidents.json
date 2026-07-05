@@ -359,5 +359,43 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-04T20:20:37.683169Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/agents/reflective.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "c3cb4f44",
+    "original_line_count": 429,
+    "original_hash": "1b4142bd6f41",
+    "diff_submitted": "--- a/model_harness/agents/reflective.py\n+++ b/model_harness/agents/reflective.py\n@@ -112,21 +112,22 @@ class ReflectiveAgent(BaseAgent):\n         reflection_msg = REFLECTION_PROMPT.format(\n             goal=goal,\n             step_number=step_num,\n             action=action or \"(none)\",\n             observation=observation[:500],  # Truncate to avoid token bloat\n         )\n \n+        raw = \"\"  # BUGFIX: Initialize before try so except block can safely reference\n         try:\n             think_result = await self._think(\n                 messages=[{\"role\": \"user\", \"content\": reflection_msg}],\n                 tools=[],\n             )\n             raw = think_result.get(\"content\", \"\")\n \n             # Try to parse JSON\n             # Extract JSON from response\n             text = raw.strip()\n             if \"{\" in text and \"}\" in text:\n                 start = text.index(\"{\")\n                 end = text.rindex(\"}\") + 1\n                 text = text[start:end]\n \n             reflection = json.loads(text)\n             return reflection\n         except (json.JSONDecodeError, ValueError) as e:\n             logger.debug(\"Reflection JSON parse failed: %s\", e)\n             return {\n                 \"assessment\": \"unknown\",\n-                \"reasoning\": raw[:200] if \"raw\" in dir() else \"Could not parse reflection\",\n+                \"reasoning\": raw[:200] if raw else \"Could not parse reflection\",\n                 \"next_action\": \"continue\",\n                 \"revised_approach\": \"\",\n             }\n",
+    "diff_length": 1510,
+    "patched_preview": "     137:                 text = text[start:end]\n     138: \n     139:             reflection = json.loads(text)\n     140:             return reflection\n>>>  141:                 \"reasoning\": raw[:200] if raw else \"Could not parse reflection\",\n     142:             logger.debug(\"Reflection JSON parse failed: %s\", e)\n     143:             return {\n     144:                 \"assessment\": \"unknown\",\n     145:                 \"reasoning\": raw[:200] if raw else \"Could not parse reflection\",\n     146:                 \"next_action\": \"continue\",",
+    "error_detail": "SyntaxError line 141: unexpected indent",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-04T20:27:27.110164Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/agents/reflective.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "c3cb4f44",
+    "original_line_count": 429,
+    "original_hash": "1b4142bd6f41",
+    "diff_submitted": "--- a/model_harness/agents/reflective.py\n+++ b/model_harness/agents/reflective.py\n@@ -76,22 +76,22 @@ REFLECTION_PROMPT = \\\"\\\"\\\"\\\n         )\n \n         try:\n+            raw = \"\"  # Ensure 'raw' is always defined for except blocks\n             think_result = await self._think(\n                 messages=[{\"role\": \"user\", \"content\": reflection_msg}],\n                 tools=[],\n             )\n-            raw = think_result.get(\"content\", \"\")\n+            raw = think_result.get(\"content\", \"\")\n \n             # Try to parse JSON\n             # Extract JSON from response\n             text = raw.strip()\n             if \"{\" in text and \"}\" in text:\n-                start = text.index(\"{\")\n-                end = text.rindex(\"}\") + 1\n+                start = text.index(\"{\")\n+                end = text.rindex(\"}\") + 1\n                 text = text[start:end]\n \n             reflection = json.loads(text)\n             return reflection\n         except (json.JSONDecodeError, ValueError) as e:\n             logger.debug(\"Reflection JSON parse failed: %s\", e)\n             return {\n                 \"assessment\": \"unknown\",\n-                \"reasoning\": raw[:200] if \"raw\" in dir() else \"Could not parse reflection\",\n+                \"reasoning\": raw[:200] if raw else \"Could not parse reflection\",\n                 \"next_action\": \"continue\",\n                 \"revised_approach\": \"\",\n             }\n",
+    "diff_length": 1396,
+    "patched_preview": "      75: }}\n      76: \"\"\"\n      77: \n      78: \n>>>   79:             raw = \"\"  # Ensure 'raw' is always defined for except blocks\n      80: class ReflectiveAgent(BaseAgent):\n      81:     \"\"\"ReAct agent with self-reflection after each step.\n      82: \n      83:     Usage:\n      84:             raw = think_result.get(\"content\", \"\")",
+    "error_detail": "SyntaxError line 79: unexpected indent",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]

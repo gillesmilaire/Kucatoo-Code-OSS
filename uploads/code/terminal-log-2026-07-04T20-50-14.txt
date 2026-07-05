@@ -1,0 +1,623 @@
+# AI Coding Session Report
+
+**Generated:** 2026-07-05T00:50:14.817Z
+**Duration:** 5m 26s
+**Total Log Lines:** 291
+
+## 📊 Session Statistics
+
+| Metric | Count |
+|--------|-------|
+| Tool Executions | 94 |
+| Errors | 3 |
+| Warnings | 3 |
+| Iterations | 9 |
+| DMD/Loop Events | 11 |
+| Files Created | 2 |
+
+## 🔧 Tool Usage Analysis
+
+*No tool usage detected in this session.*
+
+## 📁 Files Tracked
+
+| File | Path | Written | Tested | Passed |
+|------|------|---------|--------|--------|
+| Phase-3-Test.md | `F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\tests\Phase-3-Test.md` | ✅ | ❌ | ❌ |
+| Phase-3-Test-Result.md | `F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\tests\Phase-3-Test-Result.md` | ✅ | ❌ | ❌ |
+
+## ⚠️ Error Analysis
+
+**Total Errors:** 3
+
+### Error Breakdown:
+
+1. **[20:47:40]** [ContextCompactor] [refs] live refs (218): ['API', 'AgentFramework', 'AgentRunResult', 'AgentState', 'AgentStep', 'AssertionError']...
+2. **[20:47:49]** [Billing] Warning: Credit deduction failed: Insufficient credits
+3. **[20:50:14]** [LLM Routes] ⚠️ Failed to log agent usage: cannot access local variable 'agent_config' where it is not associated with a value
+
+## 🚨 Tool Deficits & Missing Capabilities
+
+**Potential Missing Tools Detected:**
+
+- [LLM Routes] ⚠️ Failed to log agent usage: cannot access local variable 'agent_config' where it is not associated with a value
+
+## 🔁 Loop Detection (DMD)
+
+**Loop Events:** 11
+
+- **[20:45:01]** [execute_tool_immediate] ℹ️  Convergence check: File 'tests/test_phase3.py' already read 3 times in this session (continuing - not a loop pattern)
+- **[20:45:01]** [execute_tool_immediate] ℹ️  Convergence check: File 'tests/test_phase3.py' already read 4 times in this session (continuing - not a loop pattern)
+- **[20:45:01]** [execute_tool_immediate] ℹ️  Convergence check: File 'tests/test_phase3.py' already read 5 times in this session (continuing - not a loop pattern)
+- **[20:45:12]** [execute_tool_immediate] ℹ️  Convergence check: File 'tests/test_phase3.py' read 5 times - use cached knowledge instead (continuing - not a loop pattern)
+- **[20:45:15]** ⚠️  DMD check skipped: Not enough varied data (steps=10)
+- **[20:45:20]** ============================= test session starts =============================
+platform win32 -- Python 3.13.5, pytest-9.1.1, pluggy-1.6.0 -- F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082
+plugins: anyio-4.14.1, asyncio-1.4.0, tornasync-0.6.0.post2, trio-0.8.0, twisted-1.14.3
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 72 items
+
+tests/test_phase3.py::TestAgentStateSerialization::test_ac_3_8_step_round_trip PASSED [  1%]
+tests/test_phase3.py::TestAgentStateSerialization::test_ac_3_8_state_round_trip_all_fields PASSED [  2%]
+tests/test_phase3.py::TestAgentStateSerialization::test_ac_3_8_datetime_preserved PASSED [  4%]
+tests/test_phase3.py::TestStateRestoreCorruption::test_ac_3_9_restore_from_saved_state PASSED [  5%]
+tests/test_phase3.py::TestStateRestoreCorruption::test_ac_3_10_corrupted_json_raises_value_error PASSED [  6%]
+tests/test_phase3.py::TestStateRestoreCorruption::test_ac_3_10_missing_fields_uses_defaults PASSED [  8%]
+tests/test_phase3.py::TestStateRestoreCorruption::test_ac_3_10_framework_load_corrupted PASSED [  9%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_idle_to_thinking PASSED [ 11%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_thinking_to_acting PASSED [ 12%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_acting_to_observing PASSED [ 13%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_observing_to_thinking PASSED [ 15%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_thinking_to_completed PASSED [ 16%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_completed_is_terminal PASSED [ 18%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_failed_is_terminal PASSED [ 19%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_reflecting_transitions PASSED [ 20%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_invalid_idle_to_acting PASSED [ 22%]
+tests/test_phase3.py::TestLoopDetector::test_ac_3_12_detects_loop_at_threshold PASSED [ 23%]
+tests/test_phase3.py::TestLoopDetector::test_ac_3_12_different_actions_no_loop PASSED [ 25%]
+tests/test_phase3.py::TestLoopDetector::test_ac_3_12_different_args_no_loop PASSED [ 26%]
+tests/test_phase3.py::TestLoopDetector::test_ac_3_12_reset_clears_history PASSED [ 27%]
+tests/test_phase3.py::TestReActAgent::test_ac_3_1_weather_task_completes PASSED [ 29%]
+tests/test_phase3.py::TestReActAgent::test_ac_3_2_no_tools_final_answer PASSED [ 30%]
+tests/test_phase3.py::TestReActAgent::test_ac_3_3_calculator_correct_result PASSED [ 31%]
+tests/test_phase3.py::TestReActAgent::test_ac_3_4_max_steps_failed PASSED [ 33%]
+tests/test_phase3.py::TestReActAgent::test_react_no_tool_call_prompts_retry PASSED [ 34%]
+tests/test_phase3.py::TestPlanningAgent::test_ac_3_5_generates_plan_with_steps FAILED [ 36%]
+tests/test_phase3.py::TestPlanningAgent::test_ac_3_6_original_plan_preserved FAILED [ 37%]
+tests/test_phase3.py::TestPlanningAgent::test_ac_3_7_plan_executed_matches_steps FAILED [ 38%]
+tests/test_phase3.py::TestReflectiveAgent::test_ac_3_11_retries_on_failure FAILED [ 40%]
+tests/test_phase3.py::TestReflectiveAgent::test_ac_3_11_max_retries_exhausted PASSED [ 41%]
+tests/test_phase3.py::TestReflectiveAgent::test_ac_3_13_invalid_json_self_corrects PASSED [ 43%]
+tests/test_phase3.py::TestReflectiveAgent::test_reflect_final_answer_completes PASSED [ 44%]
+tests/test_phase3.py::TestReflectBugFix::test_reflect_handles_think_exception PASSED [ 45%]
+tests/test_phase3.py::TestReflectBugFix::test_reflect_handles_json_decode_error PASSED [ 47%]
+tests/test_phase3.py::TestReflectBugFix::test_reflect_parses_valid_json PASSED [ 48%]
+tests/test_phase3.py::TestReflectBugFix::test_reflect_extracts_json_from_text PASSED [ 50%]
+tests/test_phase3.py::TestAdapterBugFix::test_close_method_exists_and_cleans_up PASSED [ 51%]
+tests/test_phase3.py::TestAdapterBugFix::test_close_handles_none_client PASSED [ 52%]
+tests/test_phase3.py::TestAdapterBugFix::test_close_handles_async_close_method PASSED [ 54%]
+tests/test_phase3.py::TestAdapterBugFix::test_chat_complete_does_not_clear_client FAILED [ 55%]
+tests/test_phase3.py::TestTokenBudget::test_ac_3_17_budget_exceeded_stops_agent PASSED [ 56%]
+tests/test_phase3.py::TestTokenBudget::test_ac_3_17_no_budget_unlimited PASSED [ 58%]
+tests/test_phase3.py::TestCostTracking::test_ac_3_19_cost_estimation PASSED [ 59%]
+tests/test_phase3.py::TestCostTracking::test_ac_3_19_zero_tokens_zero_cost PASSED [ 61%]
+tests/test_phase3.py::TestAgentLifecycle::test_ac_3_14_run_returns_async_iterator PASSED [ 62%]
+tests/test_phase3.py::TestAgentLifecycle::test_ac_3_16_registry_list_types PASSED [ 63%]
+tests/test_phase3.py::TestAgentLifecycle::test_ac_3_16_registry_create_reflective PASSED [ 65%]
+tests/test_phase3.py::TestAgentLifecycle::test_ac_3_16_registry_create_react PASSED [ 66%]
+tests/test_phase3.py::TestAgentLifecycle::test_ac_3_16_registry_unknown_type_raises PASSED [ 68%]
+tests/test_phase3.py::TestAgentLifecycle::test_ac_3_16_registry_is_registered PASSED [ 69%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_create_agent PASSED [ 70%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_list_types PASSED [ 72%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_register_custom_type PASSED [ 73%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_save_load_state PASSED [ 75%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_save_load_state_file PASSED [ 76%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_run_agent PASSED [ 77%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_run_agent_streaming PASSED [ 79%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_load_config_yaml PASSED [ 80%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_get_active_agents PASSED [ 81%]
+tests/test_phase3.py::TestIntegration::test_ac_3_20_tool_system_injected PASSED [ 83%]
+tests/test_phase3.py::TestIntegration::test_ac_3_20_no_tool_system_works PASSED [ 84%]
+tests/test_phase3.py::TestIntegration::test_ac_3_21_memory_manager_none PASSED [ 86%]
+tests/test_phase3.py::TestIntegration::test_ac_3_20_mockable_for_unit_tests PASSED [ 87%]
+tests/test_phase3.py::TestIntegrationSmoke::test_smoke_react_full_cycle PASSED [ 88%]
+tests/test_phase3.py::TestIntegrationSmoke::test_smoke_reflective_with_reflection PASSED [ 90%]
+tests/test_phase3.py::TestIntegrationSmoke::test_smoke_framework_e2e PASSED [ 91%]
+tests/test_phase3.py::TestIntegrationSmoke::test_smoke_state_persistence_e2e FAILED [ 93%]
+tests/test_phase3.py::TestProviderConfig::test_kimi_base_url PASSED      [ 94%]
+tests/test_phase3.py::TestProviderConfig::test_glm_base_url PASSED       [ 95%]
+tests/test_phase3.py::TestProviderConfig::test_deepseek_base_url PASSED  [ 97%]
+tests/test_phase3.py::TestProviderConfig::test_qwen_base_url PASSED      [ 98%]
+tests/test_phase3.py::TestProviderConfig::test_minimax_base_url PASSED   [100%]
+
+================================== FAILURES ===================================
+___________ TestPlanningAgent.test_ac_3_5_generates_plan_with_steps ___________
+tests\test_phase3.py:799: in test_ac_3_5_generates_plan_with_steps
+    assert agent.state.plan is not None
+E   assert None is not None
+E    +  where None = AgentState(agent_id='agent_72ab51562055', goal='Write and test a Fibonacci function', agent_type='planner', created_at=datetime.datetime(2026, 7, 4, 20, 45, 19, 920971), updated_at=datetime.datetime(2026, 7, 4, 20, 45, 19, 921016), status=<AgentStatus.FAILED: 'failed'>, steps=[AgentStep(step_number=0, thought='Creating plan for: Write and test a Fibonacci function', action=None, action_input=None, observation='Error: \'"step"\'', output=None, status=<AgentStatus.FAILED: 'failed'>, duration_ms=0.0, token_usage={}, error='Plan generation failed: \'"step"\'')], plan=None, context={}, memory=[], total_tokens=0, budget_exceeded=False, last_completed_step=0).plan
+E    +    where AgentState(agent_id='agent_72ab51562055', goal='Write and test a Fibonacci function', agent_type='planner', created_at=datetime.datetime(2026, 7, 4, 20, 45, 19, 920971), updated_at=datetime.datetime(2026, 7, 4, 20, 45, 19, 921016), status=<AgentStatus.FAILED: 'failed'>, steps=[AgentStep(step_number=0, thought='Creating plan for: Write and test a Fibonacci function', action=None, action_input=None, observation='Error: \'"step"\'', output=None, status=<AgentStatus.FAILED: 'failed'>, duration_ms=0.0, token_usage={}, error='Plan generation failed: \'"step"\'')], plan=None, context={}, memory=[], total_tokens=0, budget_exceeded=False, last_completed_step=0) = <model_harness.agents.planning.PlanningAgent object at 0x00000182A5F43B60>.state
+____________ TestPlanningAgent.test_ac_3_6_original_plan_preserved ____________
+tests\test_phase3.py:830: in test_ac_3_6_original_plan_preserved
+    assert agent.state.plan is not None
+E   assert None is not None
+E    +  where None = AgentState(agent_id='agent_160d6954c3a2', goal='Multi-step task', agent_type='planner', created_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 130919), updated_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 130975), status=<AgentStatus.FAILED: 'failed'>, steps=[AgentStep(step_number=0, thought='Creating plan for: Multi-step task', action=None, action_input=None, observation='Error: \'"step"\'', output=None, status=<AgentStatus.FAILED: 'failed'>, duration_ms=0.0, token_usage={}, error='Plan generation failed: \'"step"\'')], plan=None, context={}, memory=[], total_tokens=0, budget_exceeded=False, last_completed_step=0).plan
+E    +    where AgentState(agent_id='agent_160d6954c3a2', goal='Multi-step task', agent_type='planner', created_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 130919), updated_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 130975), status=<AgentStatus.FAILED: 'failed'>, steps=[AgentStep(step_number=0, thought='Creating plan for: Multi-step task', action=None, action_input=None, observation='Error: \'"step"\'', output=None, status=<AgentStatus.FAILED: 'failed'>, duration_ms=0.0, token_usage={}, error='Plan generation failed: \'"step"\'')], plan=None, context={}, memory=[], total_tokens=0, budget_exceeded=False, last_completed_step=0) = <model_harness.agents.planning.PlanningAgent object at 0x00000182A5FE65D0>.state
+__________ TestPlanningAgent.test_ac_3_7_plan_executed_matches_steps __________
+tests\test_phase3.py:859: in test_ac_3_7_plan_executed_matches_steps
+    assert len(agent.state.plan) == 2
+           ^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: object of type 'NoneType' has no len()
+_____________ TestReflectiveAgent.test_ac_3_11_retries_on_failure _____________
+tests\test_phase3.py:945: in test_ac_3_11_retries_on_failure
+    assert tool_steps[0].action_input.get("city") != tool_steps[1].action_input.get("city")
+E   AssertionError: assert 'A' != 'A'
+E    +  where 'A' = <built-in method get of dict object at 0x00000182A74B34C0>('city')
+E    +    where <built-in method get of dict object at 0x00000182A74B34C0> = {'city': 'A'}.get
+E    +      where {'city': 'A'} = AgentStep(step_number=1, thought='Let me try city A.\n\n[Reflection: failure]\n[Reasoning: Connection error on first attempt]\n[Retry 1/3]', action='flaky', action_input={'city': 'A'}, observation='Error: Connection error', output=None, status=<AgentStatus.REFLECTING: 'reflecting'>, duration_ms=0.5705356597900391, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error='Connection error').action_input
+E    +  and   'A' = <built-in method get of dict object at 0x00000182A74B34C0>('city')
+E    +    where <built-in method get of dict object at 0x00000182A74B34C0> = {'city': 'A'}.get
+E    +      where {'city': 'A'} = AgentStep(step_number=1, thought='Let me try city A.\n\n[Reflection: failure]\n[Reasoning: Connection error on first attempt]\n[Retry 1/3]', action='flaky', action_input={'city': 'A'}, observation='Error: Connection error', output=None, status=<AgentStatus.REFLECTING: 'reflecting'>, duration_ms=0.5705356597900391, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error='Connection error').action_input
+_________ TestAdapterBugFix.test_chat_complete_does_not_clear_client __________
+tests\test_phase3.py:1361: in test_chat_complete_does_not_clear_client
+    pytest.fail(
+E   Failed: Dead code found after return in chat_complete():             "content": content,
+____________ TestIntegrationSmoke.test_smoke_state_persistence_e2e ____________
+tests\test_phase3.py:1892: in test_smoke_state_persistence_e2e
+    assert len(restored.steps) == len(result.steps)
+E   AssertionError: assert 3 == 4
+E    +  where 3 = len([AgentStep(step_number=0, thought='Goal: What is 1+1?\nStarting ReAct loop...', action=None, action_input=None, observation=None, output=None, status=<AgentStatus.THINKING: 'thinking'>, duration_ms=0.0, token_usage={}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=2, thought='FINAL_ANSWER: 2', action=None, action_input=None, observation=None, output='2', status=<AgentStatus.COMPLETED: 'completed'>, duration_ms=0.04029273986816406, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None)])
+E    +    where [AgentStep(step_number=0, thought='Goal: What is 1+1?\nStarting ReAct loop...', action=None, action_input=None, observation=None, output=None, status=<AgentStatus.THINKING: 'thinking'>, duration_ms=0.0, token_usage={}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=2, thought='FINAL_ANSWER: 2', action=None, action_input=None, observation=None, output='2', status=<AgentStatus.COMPLETED: 'completed'>, duration_ms=0.04029273986816406, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None)] = AgentState(agent_id='agent_3f473de4cff1', goal='What is 1+1?', agent_type='react', created_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 405639), updated_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 407542), status=<AgentStatus.COMPLETED: 'completed'>, steps=[AgentStep(step_number=0, thought='Goal: What is 1+1?\nStarting ReAct loop...', action=None, action_input=None, observation=None, output=None, status=<AgentStatus.THINKING: 'thinking'>, duration_ms=0.0, token_usage={}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=2, thought='FINAL_ANSWER: 2', action=None, action_input=None, observation=None, output='2', status=<AgentStatus.COMPLETED: 'completed'>, duration_ms=0.04029273986816406, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None)], plan=None, context={}, memory=[], total_tokens=160, budget_exceeded=False, last_completed_step=2).steps
+E    +  and   4 = len([AgentStep(step_number=0, thought='Goal: What is 1+1?\nStarting ReAct loop...', action=None, action_input=None, observation=None, output=None, status=<AgentStatus.THINKING: 'thinking'>, duration_ms=0.0, token_usage={}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=2, thought='FINAL_ANSWER: 2', action=None, action_input=None, observation=None, output='2', status=<AgentStatus.COMPLETED: 'completed'>, duration_ms=0.04029273986816406, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None)])
+E    +    where [AgentStep(step_number=0, thought='Goal: What is 1+1?\nStarting ReAct loop...', action=None, action_input=None, observation=None, output=None, status=<AgentStatus.THINKING: 'thinking'>, duration_ms=0.0, token_usage={}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=2, thought='FINAL_ANSWER: 2', action=None, action_input=None, observation=None, output='2', status=<AgentStatus.COMPLETED: 'completed'>, duration_ms=0.04029273986816406, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None)] = AgentRunResult(agent_id='agent_3f473de4cff1', goal='What is 1+1?', output='2', status=<AgentStatus.COMPLETED: 'completed'>, steps=[AgentStep(step_number=0, thought='Goal: What is 1+1?\nStarting ReAct loop...', action=None, action_input=None, observation=None, output=None, status=<AgentStatus.THINKING: 'thinking'>, duration_ms=0.0, token_usage={}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=2, thought='FINAL_ANSWER: 2', action=None, action_input=None, observation=None, output='2', status=<AgentStatus.COMPLETED: 'completed'>, duration_ms=0.04029273986816406, token_usage={'prompt_tokens': 50, ...tion': '2'}], state=AgentState(agent_id='agent_3f473de4cff1', goal='What is 1+1?', agent_type='react', created_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 405639), updated_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 407542), status=<AgentStatus.COMPLETED: 'completed'>, steps=[AgentStep(step_number=0, thought='Goal: What is 1+1?\nStarting ReAct loop...', action=None, action_input=None, observation=None, output=None, status=<AgentStatus.THINKING: 'thinking'>, duration_ms=0.0, token_usage={}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=2, thought='FINAL_ANSWER: 2', action=None, action_input=None, observation=None, output='2', status=<AgentStatus.COMPLETED: 'completed'>, duration_ms=0.04029273986816406, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None)], plan=None, context={}, memory=[], total_tokens=160, budget_exceeded=False, last_completed_step=2)).steps
+=========================== short test summary info ===========================
+FAILED tests/test_phase3.py::TestPlanningAgent::test_ac_3_5_generates_plan_with_steps
+FAILED tests/test_phase3.py::TestPlanningAgent::test_ac_3_6_original_plan_preserved
+FAILED tests/test_phase3.py::TestPlanningAgent::test_ac_3_7_plan_executed_matches_steps
+FAILED tests/test_phase3.py::TestReflectiveAgent::test_ac_3_11_retries_on_failure
+FAILED tests/test_phase3.py::TestAdapterBugFix::test_chat_complete_does_not_clear_client
+FAILED tests/test_phase3.py::TestIntegrationSmoke::test_smoke_state_persistence_e2e
+======================== 6 failed, 66 passed in 0.77s =========================
+- **[20:45:20]** ⚠️  DMD check skipped: Not enough varied data (steps=11)
+- **[20:46:43]** ⚠️  DMD check skipped: Not enough varied data (steps=12)
+- **[20:47:40]** ⚠️  DMD check skipped: Not enough varied data (steps=13)
+- **[20:50:14]** [STREAM-DEBUG] Calling generate_stream with provider=deepseek, enable_tools=True, params_keys=['messages', 'temperature', 'enable_search', 'enable_thinking', 'enable_tools', 'max_iterations', 'endpoint', 'dmd_sensitivity', 'reasoning_effort', 'model', 'confirm_each_checkpoint']
+- **[20:50:14]** [DeepSeek-Stream] 🔍 DMD initialized (sensitivity: normal)
+
+## 💡 Recommendations
+
+1. **Loops detected.** Consider improving prompt clarity or tool guidance to prevent repetitive behavior.
+2. **2 files created but not fully tested.** Consider adding automated testing workflows.
+
+---
+
+## 📋 Full Log
+
+```
+[20:44:48] [SYSTEM] Terminal stream connected
+[20:44:55] [STDOUT] ============================================================
+[20:44:55] [Console Log Endpoint] [Console Log Endpoint] Request received
+[20:44:55] [Console Log] [Console Log] Data received: True
+[20:44:55] [Console Log] [Console Log] Number of logs: 26
+[20:44:55] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[20:44:55] [Console Log] [Console Log] ✅ Successfully inserted 26 logs
+[20:44:55] [STDOUT] ============================================================
+[20:44:58] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_file_tree
+[20:44:58] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=380
+[20:44:58] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=3492661b
+[20:44:58] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[20:44:58] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_file_tree immediately
+[20:44:58] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_file_tree
+[20:44:58] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[20:44:58] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=380
+[20:44:58] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=3492661b
+[20:44:58] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[20:44:58] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[20:44:58] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[20:44:58] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\tests\test_phase3.py
+[20:44:58] [File Cache] [File Cache] 💾 Cached 'tests/test_phase3.py' (5837 bytes)
+[20:44:58] [LLM Routes] [LLM Routes] 📊 Periodic token update: iter=3, tokens=3981
+[20:44:58] [STDOUT] ============================================================
+[20:44:58] [Console Log Endpoint] [Console Log Endpoint] Request received
+[20:44:58] [Console Log] [Console Log] Data received: True
+[20:44:58] [Console Log] [Console Log] Number of logs: 4
+[20:44:58] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[20:44:58] [Console Log] [Console Log] ✅ Successfully inserted 4 logs
+[20:44:58] [STDOUT] ============================================================
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=380
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=3492661b
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[20:45:01] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[20:45:01] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[20:45:01] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\tests\test_phase3.py
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=380
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=3492661b
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[20:45:01] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[20:45:01] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[20:45:01] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\tests\test_phase3.py
+[20:45:01] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: File 'tests/test_phase3.py' already read 3 times in this session (continuing - not a loop pattern)
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=380
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=3492661b
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[20:45:01] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[20:45:01] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[20:45:01] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\tests\test_phase3.py
+[20:45:01] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: File 'tests/test_phase3.py' already read 4 times in this session (continuing - not a loop pattern)
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=380
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=3492661b
+[20:45:01] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[20:45:01] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[20:45:01] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[20:45:01] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\tests\test_phase3.py
+[20:45:01] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: File 'tests/test_phase3.py' already read 5 times in this session (continuing - not a loop pattern)
+[20:45:12] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[20:45:12] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=380
+[20:45:12] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=3492661b
+[20:45:12] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[20:45:12] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[20:45:12] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[20:45:12] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\tests\Phase-2-Test.md
+[20:45:12] [File Cache] [File Cache] 💾 Cached 'tests/Phase-2-Test.md' (4687 bytes)
+[20:45:12] [execute_tool_immediate] [execute_tool_immediate] ℹ️  Convergence check: File 'tests/test_phase3.py' read 5 times - use cached knowledge instead (continuing - not a loop pattern)
+[20:45:12] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[20:45:12] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=380
+[20:45:12] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=3492661b
+[20:45:12] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[20:45:12] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[20:45:12] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[20:45:12] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\guidance-library\Model-API.md
+[20:45:12] [File Cache] [File Cache] 💾 Cached 'guidance-library/Model-API.md' (5842 bytes)
+[20:45:12] [execute_tool] [execute_tool] 🔍 DEBUG: Called for repo_read_file
+[20:45:12] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=380
+[20:45:12] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=3492661b
+[20:45:12] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[20:45:12] [execute_tool] [execute_tool] ⚡ Force automation: executing repo_read_file immediately
+[20:45:12] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for repo_read_file
+[20:45:12] [repo_read_file] [repo_read_file] Resolved path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\requirements.txt
+[20:45:12] [File Cache] [File Cache] 💾 Cached 'requirements.txt' (455 bytes)
+[20:45:12] [LLM Routes] [LLM Routes] 📊 Periodic token update: iter=6, tokens=3981
+[20:45:12] [ContextCompactor] [ContextCompactor] Current tokens: ~67850, budget: 15000
+[20:45:12] [ContextCompactor] [ContextCompactor] Applying compaction strategies...
+[20:45:12] [ContextCompactor] [ContextCompactor] [refs] live refs (15): ['API', 'Model-API.md', 'Phase-2-Test.md', 'Phase-3-Test-Result.md', 'Phase-3-Test.md', 'guidance-library/Model-API.md']...
+[20:45:12] [ContextCompactor] [ContextCompactor] _aggressive_compact: kept 3 tool pairs, 1 user msgs, 0 plain assistant msgs
+[20:45:12] [ContextCompactor] [ContextCompactor] ✅ Compacted: ~67850 → ~67850 tokens (saved 0)
+[20:45:15] [execute_tool] [execute_tool] 🔍 DEBUG: Called for debugger_run_tests
+[20:45:15] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=380
+[20:45:15] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=3492661b
+[20:45:15] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[20:45:15] [execute_tool] [execute_tool] ⚡ Force automation: executing debugger_run_tests immediately
+[20:45:15] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for debugger_run_tests
+[20:45:15] [debugger_run_tests] [debugger_run_tests] Running: "F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\venv\Scripts\python.exe" -m pytest -v --tb=short tests/test_phase3.py
+[20:45:15] [STDOUT] ⚠️  DMD check skipped: Not enough varied data (steps=10)
+[20:45:15] [ContextCompactor] [ContextCompactor] Current tokens: ~67958, budget: 15000
+[20:45:15] [ContextCompactor] [ContextCompactor] Applying compaction strategies...
+[20:45:15] [ContextCompactor] [ContextCompactor] [refs] live refs (17): ['API', 'Model-API.md', 'Phase-2-Test.md', 'Phase-3-Test-Result.md', 'Phase-3-Test.md', 'guidance-library/Model-API.md']...
+[20:45:15] [ContextCompactor] [ContextCompactor] _aggressive_compact: kept 4 tool pairs, 1 user msgs, 0 plain assistant msgs
+[20:45:15] [ContextCompactor] [ContextCompactor] ✅ Compacted: ~67958 → ~67958 tokens (saved 0)
+[20:45:15] [LLM Routes] [LLM Routes] 📊 Periodic token update: iter=9, tokens=3981
+[20:45:18] [execute_tool] [execute_tool] 🔍 DEBUG: Called for executor_run_command
+[20:45:18] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=380
+[20:45:18] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=3492661b
+[20:45:18] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[20:45:18] [execute_tool] [execute_tool] ⚡ Force automation: executing executor_run_command immediately
+[20:45:18] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for executor_run_command
+[20:45:20] [STDOUT] ============================================================
+[20:45:20] [executor_run_command] [executor_run_command] Command: venv\Scripts\python.exe -m pytest tests/test_phase3.py -v --tb=short 2>&1
+[20:45:20] [executor_run_command] [executor_run_command] Working Directory: workspace root
+[20:45:20] [executor_run_command] [executor_run_command] Exit Code: 1
+[20:45:20] [executor_run_command] [executor_run_command] Duration: 2.41s
+[20:45:20] [executor_run_command] [executor_run_command] STDOUT:
+[20:45:20] [  1%] ============================= test session starts =============================
+platform win32 -- Python 3.13.5, pytest-9.1.1, pluggy-1.6.0 -- F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082
+plugins: anyio-4.14.1, asyncio-1.4.0, tornasync-0.6.0.post2, trio-0.8.0, twisted-1.14.3
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 72 items
+
+tests/test_phase3.py::TestAgentStateSerialization::test_ac_3_8_step_round_trip PASSED [  1%]
+tests/test_phase3.py::TestAgentStateSerialization::test_ac_3_8_state_round_trip_all_fields PASSED [  2%]
+tests/test_phase3.py::TestAgentStateSerialization::test_ac_3_8_datetime_preserved PASSED [  4%]
+tests/test_phase3.py::TestStateRestoreCorruption::test_ac_3_9_restore_from_saved_state PASSED [  5%]
+tests/test_phase3.py::TestStateRestoreCorruption::test_ac_3_10_corrupted_json_raises_value_error PASSED [  6%]
+tests/test_phase3.py::TestStateRestoreCorruption::test_ac_3_10_missing_fields_uses_defaults PASSED [  8%]
+tests/test_phase3.py::TestStateRestoreCorruption::test_ac_3_10_framework_load_corrupted PASSED [  9%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_idle_to_thinking PASSED [ 11%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_thinking_to_acting PASSED [ 12%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_acting_to_observing PASSED [ 13%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_observing_to_thinking PASSED [ 15%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_thinking_to_completed PASSED [ 16%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_completed_is_terminal PASSED [ 18%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_failed_is_terminal PASSED [ 19%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_reflecting_transitions PASSED [ 20%]
+tests/test_phase3.py::TestAgentStatusStateMachine::test_ac_3_15_invalid_idle_to_acting PASSED [ 22%]
+tests/test_phase3.py::TestLoopDetector::test_ac_3_12_detects_loop_at_threshold PASSED [ 23%]
+tests/test_phase3.py::TestLoopDetector::test_ac_3_12_different_actions_no_loop PASSED [ 25%]
+tests/test_phase3.py::TestLoopDetector::test_ac_3_12_different_args_no_loop PASSED [ 26%]
+tests/test_phase3.py::TestLoopDetector::test_ac_3_12_reset_clears_history PASSED [ 27%]
+tests/test_phase3.py::TestReActAgent::test_ac_3_1_weather_task_completes PASSED [ 29%]
+tests/test_phase3.py::TestReActAgent::test_ac_3_2_no_tools_final_answer PASSED [ 30%]
+tests/test_phase3.py::TestReActAgent::test_ac_3_3_calculator_correct_result PASSED [ 31%]
+tests/test_phase3.py::TestReActAgent::test_ac_3_4_max_steps_failed PASSED [ 33%]
+tests/test_phase3.py::TestReActAgent::test_react_no_tool_call_prompts_retry PASSED [ 34%]
+tests/test_phase3.py::TestPlanningAgent::test_ac_3_5_generates_plan_with_steps FAILED [ 36%]
+tests/test_phase3.py::TestPlanningAgent::test_ac_3_6_original_plan_preserved FAILED [ 37%]
+tests/test_phase3.py::TestPlanningAgent::test_ac_3_7_plan_executed_matches_steps FAILED [ 38%]
+tests/test_phase3.py::TestReflectiveAgent::test_ac_3_11_retries_on_failure FAILED [ 40%]
+tests/test_phase3.py::TestReflectiveAgent::test_ac_3_11_max_retries_exhausted PASSED [ 41%]
+tests/test_phase3.py::TestReflectiveAgent::test_ac_3_13_invalid_json_self_corrects PASSED [ 43%]
+tests/test_phase3.py::TestReflectiveAgent::test_reflect_final_answer_completes PASSED [ 44%]
+tests/test_phase3.py::TestReflectBugFix::test_reflect_handles_think_exception PASSED [ 45%]
+tests/test_phase3.py::TestReflectBugFix::test_reflect_handles_json_decode_error PASSED [ 47%]
+tests/test_phase3.py::TestReflectBugFix::test_reflect_parses_valid_json PASSED [ 48%]
+tests/test_phase3.py::TestReflectBugFix::test_reflect_extracts_json_from_text PASSED [ 50%]
+tests/test_phase3.py::TestAdapterBugFix::test_close_method_exists_and_cleans_up PASSED [ 51%]
+tests/test_phase3.py::TestAdapterBugFix::test_close_handles_none_client PASSED [ 52%]
+tests/test_phase3.py::TestAdapterBugFix::test_close_handles_async_close_method PASSED [ 54%]
+tests/test_phase3.py::TestAdapterBugFix::test_chat_complete_does_not_clear_client FAILED [ 55%]
+tests/test_phase3.py::TestTokenBudget::test_ac_3_17_budget_exceeded_stops_agent PASSED [ 56%]
+tests/test_phase3.py::TestTokenBudget::test_ac_3_17_no_budget_unlimited PASSED [ 58%]
+tests/test_phase3.py::TestCostTracking::test_ac_3_19_cost_estimation PASSED [ 59%]
+tests/test_phase3.py::TestCostTracking::test_ac_3_19_zero_tokens_zero_cost PASSED [ 61%]
+tests/test_phase3.py::TestAgentLifecycle::test_ac_3_14_run_returns_async_iterator PASSED [ 62%]
+tests/test_phase3.py::TestAgentLifecycle::test_ac_3_16_registry_list_types PASSED [ 63%]
+tests/test_phase3.py::TestAgentLifecycle::test_ac_3_16_registry_create_reflective PASSED [ 65%]
+tests/test_phase3.py::TestAgentLifecycle::test_ac_3_16_registry_create_react PASSED [ 66%]
+tests/test_phase3.py::TestAgentLifecycle::test_ac_3_16_registry_unknown_type_raises PASSED [ 68%]
+tests/test_phase3.py::TestAgentLifecycle::test_ac_3_16_registry_is_registered PASSED [ 69%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_create_agent PASSED [ 70%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_list_types PASSED [ 72%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_register_custom_type PASSED [ 73%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_save_load_state PASSED [ 75%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_save_load_state_file PASSED [ 76%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_run_agent PASSED [ 77%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_run_agent_streaming PASSED [ 79%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_load_config_yaml PASSED [ 80%]
+tests/test_phase3.py::TestAgentFrameworkFacade::test_framework_get_active_agents PASSED [ 81%]
+tests/test_phase3.py::TestIntegration::test_ac_3_20_tool_system_injected PASSED [ 83%]
+tests/test_phase3.py::TestIntegration::test_ac_3_20_no_tool_system_works PASSED [ 84%]
+tests/test_phase3.py::TestIntegration::test_ac_3_21_memory_manager_none PASSED [ 86%]
+tests/test_phase3.py::TestIntegration::test_ac_3_20_mockable_for_unit_tests PASSED [ 87%]
+tests/test_phase3.py::TestIntegrationSmoke::test_smoke_react_full_cycle PASSED [ 88%]
+tests/test_phase3.py::TestIntegrationSmoke::test_smoke_reflective_with_reflection PASSED [ 90%]
+tests/test_phase3.py::TestIntegrationSmoke::test_smoke_framework_e2e PASSED [ 91%]
+tests/test_phase3.py::TestIntegrationSmoke::test_smoke_state_persistence_e2e FAILED [ 93%]
+tests/test_phase3.py::TestProviderConfig::test_kimi_base_url PASSED      [ 94%]
+tests/test_phase3.py::TestProviderConfig::test_glm_base_url PASSED       [ 95%]
+tests/test_phase3.py::TestProviderConfig::test_deepseek_base_url PASSED  [ 97%]
+tests/test_phase3.py::TestProviderConfig::test_qwen_base_url PASSED      [ 98%]
+tests/test_phase3.py::TestProviderConfig::test_minimax_base_url PASSED   [100%]
+
+================================== FAILURES ===================================
+___________ TestPlanningAgent.test_ac_3_5_generates_plan_with_steps ___________
+tests\test_phase3.py:799: in test_ac_3_5_generates_plan_with_steps
+    assert agent.state.plan is not None
+E   assert None is not None
+E    +  where None = AgentState(agent_id='agent_72ab51562055', goal='Write and test a Fibonacci function', agent_type='planner', created_at=datetime.datetime(2026, 7, 4, 20, 45, 19, 920971), updated_at=datetime.datetime(2026, 7, 4, 20, 45, 19, 921016), status=<AgentStatus.FAILED: 'failed'>, steps=[AgentStep(step_number=0, thought='Creating plan for: Write and test a Fibonacci function', action=None, action_input=None, observation='Error: \'"step"\'', output=None, status=<AgentStatus.FAILED: 'failed'>, duration_ms=0.0, token_usage={}, error='Plan generation failed: \'"step"\'')], plan=None, context={}, memory=[], total_tokens=0, budget_exceeded=False, last_completed_step=0).plan
+E    +    where AgentState(agent_id='agent_72ab51562055', goal='Write and test a Fibonacci function', agent_type='planner', created_at=datetime.datetime(2026, 7, 4, 20, 45, 19, 920971), updated_at=datetime.datetime(2026, 7, 4, 20, 45, 19, 921016), status=<AgentStatus.FAILED: 'failed'>, steps=[AgentStep(step_number=0, thought='Creating plan for: Write and test a Fibonacci function', action=None, action_input=None, observation='Error: \'"step"\'', output=None, status=<AgentStatus.FAILED: 'failed'>, duration_ms=0.0, token_usage={}, error='Plan generation failed: \'"step"\'')], plan=None, context={}, memory=[], total_tokens=0, budget_exceeded=False, last_completed_step=0) = <model_harness.agents.planning.PlanningAgent object at 0x00000182A5F43B60>.state
+____________ TestPlanningAgent.test_ac_3_6_original_plan_preserved ____________
+tests\test_phase3.py:830: in test_ac_3_6_original_plan_preserved
+    assert agent.state.plan is not None
+E   assert None is not None
+E    +  where None = AgentState(agent_id='agent_160d6954c3a2', goal='Multi-step task', agent_type='planner', created_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 130919), updated_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 130975), status=<AgentStatus.FAILED: 'failed'>, steps=[AgentStep(step_number=0, thought='Creating plan for: Multi-step task', action=None, action_input=None, observation='Error: \'"step"\'', output=None, status=<AgentStatus.FAILED: 'failed'>, duration_ms=0.0, token_usage={}, error='Plan generation failed: \'"step"\'')], plan=None, context={}, memory=[], total_tokens=0, budget_exceeded=False, last_completed_step=0).plan
+E    +    where AgentState(agent_id='agent_160d6954c3a2', goal='Multi-step task', agent_type='planner', created_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 130919), updated_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 130975), status=<AgentStatus.FAILED: 'failed'>, steps=[AgentStep(step_number=0, thought='Creating plan for: Multi-step task', action=None, action_input=None, observation='Error: \'"step"\'', output=None, status=<AgentStatus.FAILED: 'failed'>, duration_ms=0.0, token_usage={}, error='Plan generation failed: \'"step"\'')], plan=None, context={}, memory=[], total_tokens=0, budget_exceeded=False, last_completed_step=0) = <model_harness.agents.planning.PlanningAgent object at 0x00000182A5FE65D0>.state
+__________ TestPlanningAgent.test_ac_3_7_plan_executed_matches_steps __________
+tests\test_phase3.py:859: in test_ac_3_7_plan_executed_matches_steps
+    assert len(agent.state.plan) == 2
+           ^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: object of type 'NoneType' has no len()
+_____________ TestReflectiveAgent.test_ac_3_11_retries_on_failure _____________
+tests\test_phase3.py:945: in test_ac_3_11_retries_on_failure
+    assert tool_steps[0].action_input.get("city") != tool_steps[1].action_input.get("city")
+E   AssertionError: assert 'A' != 'A'
+E    +  where 'A' = <built-in method get of dict object at 0x00000182A74B34C0>('city')
+E    +    where <built-in method get of dict object at 0x00000182A74B34C0> = {'city': 'A'}.get
+E    +      where {'city': 'A'} = AgentStep(step_number=1, thought='Let me try city A.\n\n[Reflection: failure]\n[Reasoning: Connection error on first attempt]\n[Retry 1/3]', action='flaky', action_input={'city': 'A'}, observation='Error: Connection error', output=None, status=<AgentStatus.REFLECTING: 'reflecting'>, duration_ms=0.5705356597900391, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error='Connection error').action_input
+E    +  and   'A' = <built-in method get of dict object at 0x00000182A74B34C0>('city')
+E    +    where <built-in method get of dict object at 0x00000182A74B34C0> = {'city': 'A'}.get
+E    +      where {'city': 'A'} = AgentStep(step_number=1, thought='Let me try city A.\n\n[Reflection: failure]\n[Reasoning: Connection error on first attempt]\n[Retry 1/3]', action='flaky', action_input={'city': 'A'}, observation='Error: Connection error', output=None, status=<AgentStatus.REFLECTING: 'reflecting'>, duration_ms=0.5705356597900391, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error='Connection error').action_input
+_________ TestAdapterBugFix.test_chat_complete_does_not_clear_client __________
+tests\test_phase3.py:1361: in test_chat_complete_does_not_clear_client
+    pytest.fail(
+E   Failed: Dead code found after return in chat_complete():             "content": content,
+____________ TestIntegrationSmoke.test_smoke_state_persistence_e2e ____________
+tests\test_phase3.py:1892: in test_smoke_state_persistence_e2e
+    assert len(restored.steps) == len(result.steps)
+E   AssertionError: assert 3 == 4
+E    +  where 3 = len([AgentStep(step_number=0, thought='Goal: What is 1+1?\nStarting ReAct loop...', action=None, action_input=None, observation=None, output=None, status=<AgentStatus.THINKING: 'thinking'>, duration_ms=0.0, token_usage={}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=2, thought='FINAL_ANSWER: 2', action=None, action_input=None, observation=None, output='2', status=<AgentStatus.COMPLETED: 'completed'>, duration_ms=0.04029273986816406, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None)])
+E    +    where [AgentStep(step_number=0, thought='Goal: What is 1+1?\nStarting ReAct loop...', action=None, action_input=None, observation=None, output=None, status=<AgentStatus.THINKING: 'thinking'>, duration_ms=0.0, token_usage={}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=2, thought='FINAL_ANSWER: 2', action=None, action_input=None, observation=None, output='2', status=<AgentStatus.COMPLETED: 'completed'>, duration_ms=0.04029273986816406, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None)] = AgentState(agent_id='agent_3f473de4cff1', goal='What is 1+1?', agent_type='react', created_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 405639), updated_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 407542), status=<AgentStatus.COMPLETED: 'completed'>, steps=[AgentStep(step_number=0, thought='Goal: What is 1+1?\nStarting ReAct loop...', action=None, action_input=None, observation=None, output=None, status=<AgentStatus.THINKING: 'thinking'>, duration_ms=0.0, token_usage={}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=2, thought='FINAL_ANSWER: 2', action=None, action_input=None, observation=None, output='2', status=<AgentStatus.COMPLETED: 'completed'>, duration_ms=0.04029273986816406, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None)], plan=None, context={}, memory=[], total_tokens=160, budget_exceeded=False, last_completed_step=2).steps
+E    +  and   4 = len([AgentStep(step_number=0, thought='Goal: What is 1+1?\nStarting ReAct loop...', action=None, action_input=None, observation=None, output=None, status=<AgentStatus.THINKING: 'thinking'>, duration_ms=0.0, token_usage={}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=2, thought='FINAL_ANSWER: 2', action=None, action_input=None, observation=None, output='2', status=<AgentStatus.COMPLETED: 'completed'>, duration_ms=0.04029273986816406, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None)])
+E    +    where [AgentStep(step_number=0, thought='Goal: What is 1+1?\nStarting ReAct loop...', action=None, action_input=None, observation=None, output=None, status=<AgentStatus.THINKING: 'thinking'>, duration_ms=0.0, token_usage={}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=2, thought='FINAL_ANSWER: 2', action=None, action_input=None, observation=None, output='2', status=<AgentStatus.COMPLETED: 'completed'>, duration_ms=0.04029273986816406, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None)] = AgentRunResult(agent_id='agent_3f473de4cff1', goal='What is 1+1?', output='2', status=<AgentStatus.COMPLETED: 'completed'>, steps=[AgentStep(step_number=0, thought='Goal: What is 1+1?\nStarting ReAct loop...', action=None, action_input=None, observation=None, output=None, status=<AgentStatus.THINKING: 'thinking'>, duration_ms=0.0, token_usage={}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=2, thought='FINAL_ANSWER: 2', action=None, action_input=None, observation=None, output='2', status=<AgentStatus.COMPLETED: 'completed'>, duration_ms=0.04029273986816406, token_usage={'prompt_tokens': 50, ...tion': '2'}], state=AgentState(agent_id='agent_3f473de4cff1', goal='What is 1+1?', agent_type='react', created_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 405639), updated_at=datetime.datetime(2026, 7, 4, 20, 45, 20, 407542), status=<AgentStatus.COMPLETED: 'completed'>, steps=[AgentStep(step_number=0, thought='Goal: What is 1+1?\nStarting ReAct loop...', action=None, action_input=None, observation=None, output=None, status=<AgentStatus.THINKING: 'thinking'>, duration_ms=0.0, token_usage={}, error=None), AgentStep(step_number=1, thought='Thinking...', action='calculator', action_input={'expression': '1+1'}, observation='2', output=None, status=<AgentStatus.OBSERVING: 'observing'>, duration_ms=1.8353462219238281, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None), AgentStep(step_number=2, thought='FINAL_ANSWER: 2', action=None, action_input=None, observation=None, output='2', status=<AgentStatus.COMPLETED: 'completed'>, duration_ms=0.04029273986816406, token_usage={'prompt_tokens': 50, 'completion_tokens': 30, 'total_tokens': 80}, error=None)], plan=None, context={}, memory=[], total_tokens=160, budget_exceeded=False, last_completed_step=2)).steps
+=========================== short test summary info ===========================
+FAILED tests/test_phase3.py::TestPlanningAgent::test_ac_3_5_generates_plan_with_steps
+FAILED tests/test_phase3.py::TestPlanningAgent::test_ac_3_6_original_plan_preserved
+FAILED tests/test_phase3.py::TestPlanningAgent::test_ac_3_7_plan_executed_matches_steps
+FAILED tests/test_phase3.py::TestReflectiveAgent::test_ac_3_11_retries_on_failure
+FAILED tests/test_phase3.py::TestAdapterBugFix::test_chat_complete_does_not_clear_client
+FAILED tests/test_phase3.py::TestIntegrationSmoke::test_smoke_state_persistence_e2e
+======================== 6 failed, 66 passed in 0.77s =========================
+[20:45:20] [executor_run_command] [executor_run_command] ⚠️ WARNING: Command exited with code 1
+[20:45:20] [STDOUT] ============================================================
+[20:45:20] [STDOUT] ⚠️  DMD check skipped: Not enough varied data (steps=11)
+[20:45:20] [ContextCompactor] [ContextCompactor] Current tokens: ~74922, budget: 15000
+[20:45:20] [ContextCompactor] [ContextCompactor] Applying compaction strategies...
+[20:45:20] [ContextCompactor] [ContextCompactor] [refs] live refs (17): ['API', 'Model-API.md', 'Phase-2-Test.md', 'Phase-3-Test-Result.md', 'Phase-3-Test.md', 'guidance-library/Model-API.md']...
+[20:45:20] [ContextCompactor] [ContextCompactor] _aggressive_compact: kept 5 tool pairs, 1 user msgs, 0 plain assistant msgs
+[20:45:20] [ContextCompactor] [ContextCompactor] ✅ Compacted: ~74922 → ~74922 tokens (saved 0)
+[20:46:28] [Broadcast] [Broadcast] Checking broadcasts at 2026-07-05T00:46:28.823977 UTC
+[20:46:28] [Broadcast] [Broadcast] Found 0 broadcasts matching time window
+[20:46:28] [Broadcast] [Broadcast] Returning 0 broadcasts to display
+[20:46:29] [File Explorer] [File Explorer] Active workspace: <WorkspaceContext name='Plans v1_V1.02' id=56 path='F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082'>
+[20:46:29] [File Explorer] [File Explorer] Workspace root: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082
+[20:46:29] [Broadcast WebSocket] [Broadcast WebSocket] User 2 connected to room user_2
+[20:46:29] [Broadcast WebSocket] [Broadcast WebSocket] User 2 joined workspace room workspace_56
+[20:46:29] [File Explorer] [File Explorer] Tree built with 26 items
+[20:46:39] [STDOUT] ============================================================
+[20:46:39] [Console Log Endpoint] [Console Log Endpoint] Request received
+[20:46:39] [Console Log] [Console Log] Data received: True
+[20:46:39] [Console Log] [Console Log] Number of logs: 9
+[20:46:39] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[20:46:39] [Console Log] [Console Log] ✅ Successfully inserted 9 logs
+[20:46:39] [STDOUT] ============================================================
+[20:46:43] [execute_tool] [execute_tool] 🔍 DEBUG: Called for codegen_write_file
+[20:46:43] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=380
+[20:46:43] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=3492661b
+[20:46:43] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[20:46:43] [execute_tool] [execute_tool] ⚡ Force automation: executing codegen_write_file immediately
+[20:46:43] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for codegen_write_file
+[20:46:43] [codegen_write_file] [codegen_write_file] Workspace root: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082
+[20:46:43] [codegen_write_file] [codegen_write_file] Input filepath: tests/Phase-3-Test.md
+[20:46:43] [codegen_write_file] [codegen_write_file] Resolved absolute path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\tests\Phase-3-Test.md
+[20:46:43] [LLM Routes] [LLM Routes] 📊 Periodic token update: iter=12, tokens=3981
+[20:46:43] [codegen_write_file] [codegen_write_file] WRITE - New file (hash: 3e8cbef4...)
+[20:46:43] [File Lock] [File Lock] 🔒 Acquired: write:tests/Phase-3-Test.md
+[20:46:43] [File Lock] [File Lock] 🔓 Released: write:tests/Phase-3-Test.md
+[20:46:43] [codegen_write_file] [codegen_write_file] ✅ Successfully wrote to: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\tests\Phase-3-Test.md
+[20:46:43] [codegen_write_file] [codegen_write_file] 📊 Checking progress tracking: query_id=380
+[20:46:43] [codegen_write_file] [codegen_write_file] 📊 Attempting to track progress: query_id=380, file=tests\Phase-3-Test.md, lines=528
+[20:46:43] [codegen_write_file] [codegen_write_file] ⚠️ Progress tracking returned False: tests\Phase-3-Test.md
+[20:46:43] [STDOUT] ⚠️  DMD check skipped: Not enough varied data (steps=12)
+[20:46:43] [ContextCompactor] [ContextCompactor] Current tokens: ~75000, budget: 15000
+[20:46:43] [ContextCompactor] [ContextCompactor] Applying compaction strategies...
+[20:46:43] [ContextCompactor] [ContextCompactor] [refs] live refs (205): ['ACT', 'ACTING', 'API', 'AgentFramework', 'AgentRegistry', 'AgentRunResult']...
+[20:46:43] [ContextCompactor] [ContextCompactor] [refs] keeping 1 extra tool pair(s) due to live refs
+[20:46:43] [ContextCompactor] [ContextCompactor] _aggressive_compact: kept 6 tool pairs, 1 user msgs, 0 plain assistant msgs
+[20:46:43] [ContextCompactor] [ContextCompactor] ✅ Compacted: ~75000 → ~75000 tokens (saved 0)
+[20:47:03] [Broadcast WebSocket] [Broadcast WebSocket] User 2 disconnected
+[20:47:03] [Broadcast] [Broadcast] Checking broadcasts at 2026-07-05T00:47:03.805058 UTC
+[20:47:03] [Broadcast] [Broadcast] Found 0 broadcasts matching time window
+[20:47:03] [Broadcast] [Broadcast] Returning 0 broadcasts to display
+[20:47:04] [File Explorer] [File Explorer] Active workspace: <WorkspaceContext name='Plans v1_V1.02' id=56 path='F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082'>
+[20:47:04] [File Explorer] [File Explorer] Workspace root: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082
+[20:47:04] [Broadcast WebSocket] [Broadcast WebSocket] User 2 connected to room user_2
+[20:47:04] [Broadcast WebSocket] [Broadcast WebSocket] User 2 joined workspace room workspace_56
+[20:47:04] [File Explorer] [File Explorer] Tree built with 26 items
+[20:47:14] [STDOUT] ============================================================
+[20:47:14] [Console Log Endpoint] [Console Log Endpoint] Request received
+[20:47:14] [Console Log] [Console Log] Data received: True
+[20:47:14] [Console Log] [Console Log] Number of logs: 9
+[20:47:14] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[20:47:14] [Console Log] [Console Log] ✅ Successfully inserted 9 logs
+[20:47:14] [STDOUT] ============================================================
+[20:47:24] [STDOUT] ============================================================
+[20:47:24] [Console Log Endpoint] [Console Log Endpoint] Request received
+[20:47:24] [Console Log] [Console Log] Data received: True
+[20:47:24] [Console Log] [Console Log] Number of logs: 9
+[20:47:24] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[20:47:24] [Console Log] [Console Log] ✅ Successfully inserted 9 logs
+[20:47:24] [STDOUT] ============================================================
+[20:47:40] [execute_tool] [execute_tool] 🔍 DEBUG: Called for codegen_write_file
+[20:47:40] [execute_tool] [execute_tool] 🔍 DEBUG: Global query_id=380
+[20:47:40] [execute_tool] [execute_tool] 🔍 DEBUG: Global batch_id=3492661b
+[20:47:40] [execute_tool] [execute_tool] 🔍 DEBUG: Global user_id=2
+[20:47:40] [execute_tool] [execute_tool] ⚡ Force automation: executing codegen_write_file immediately
+[20:47:40] [execute_tool_immediate] [execute_tool_immediate] ✅ Validation passed for codegen_write_file
+[20:47:40] [codegen_write_file] [codegen_write_file] Workspace root: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082
+[20:47:40] [codegen_write_file] [codegen_write_file] Input filepath: tests/Phase-3-Test-Result.md
+[20:47:40] [codegen_write_file] [codegen_write_file] Resolved absolute path: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\tests\Phase-3-Test-Result.md
+[20:47:40] [codegen_write_file] [codegen_write_file] WRITE - New file (hash: b3e2af25...)
+[20:47:40] [File Lock] [File Lock] 🔒 Acquired: write:tests/Phase-3-Test-Result.md
+[20:47:40] [File Lock] [File Lock] 🔓 Released: write:tests/Phase-3-Test-Result.md
+[20:47:40] [codegen_write_file] [codegen_write_file] ✅ Successfully wrote to: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\tests\Phase-3-Test-Result.md
+[20:47:40] [codegen_write_file] [codegen_write_file] 📊 Checking progress tracking: query_id=380
+[20:47:40] [codegen_write_file] [codegen_write_file] 📊 Attempting to track progress: query_id=380, file=tests\Phase-3-Test-Result.md, lines=364
+[20:47:40] [codegen_write_file] [codegen_write_file] ⚠️ Progress tracking returned False: tests\Phase-3-Test-Result.md
+[20:47:40] [STDOUT] ⚠️  DMD check skipped: Not enough varied data (steps=13)
+[20:47:40] [ContextCompactor] [ContextCompactor] Current tokens: ~75059, budget: 15000
+[20:47:40] [ContextCompactor] [ContextCompactor] Applying compaction strategies...
+[20:47:40] [ContextCompactor] [ContextCompactor] [refs] live refs (218): ['API', 'AgentFramework', 'AgentRunResult', 'AgentState', 'AgentStep', 'AssertionError']...
+[20:47:40] [ContextCompactor] [ContextCompactor] [refs] keeping 2 extra tool pair(s) due to live refs
+[20:47:40] [ContextCompactor] [ContextCompactor] _aggressive_compact: kept 7 tool pairs, 1 user msgs, 0 plain assistant msgs
+[20:47:40] [ContextCompactor] [ContextCompactor] ✅ Compacted: ~75059 → ~75059 tokens (saved 0)
+[20:47:40] [LLM Routes] [LLM Routes] 📊 Periodic token update: iter=15, tokens=3981
+[20:47:49] [Guard Pipeline] [Guard Pipeline] Using factory provider 'groq' for workspace 56
+[20:47:49] [LLM Routes] [LLM Routes] ✅ QueryLog updated at END: id=380, model=deepseek-v4-pro, cumulative_tokens=429141, iterations=16
+[20:47:49] [Billing] [Billing] Warning: Credit deduction failed: Insufficient credits
+[20:47:49] [Security] [Security] Activity logged for user 2 (streaming)
+[20:47:54] [STDOUT] ============================================================
+[20:47:54] [Console Log Endpoint] [Console Log Endpoint] Request received
+[20:47:54] [Console Log] [Console Log] Data received: True
+[20:47:54] [Console Log] [Console Log] Number of logs: 18
+[20:47:54] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[20:47:54] [Console Log] [Console Log] ✅ Successfully inserted 18 logs
+[20:47:54] [STDOUT] ============================================================
+[20:47:54] [Broadcast WebSocket] [Broadcast WebSocket] User 2 disconnected
+[20:47:55] [Broadcast] [Broadcast] Checking broadcasts at 2026-07-05T00:47:55.004933 UTC
+[20:47:55] [Broadcast] [Broadcast] Found 0 broadcasts matching time window
+[20:47:55] [Broadcast] [Broadcast] Returning 0 broadcasts to display
+[20:47:55] [File Explorer] [File Explorer] Active workspace: <WorkspaceContext name='Plans v1_V1.02' id=56 path='F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082'>
+[20:47:55] [File Explorer] [File Explorer] Workspace root: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082
+[20:47:55] [STDOUT] ============================================================
+[20:47:55] [Console Log Endpoint] [Console Log Endpoint] Request received
+[20:47:55] [Console Log] [Console Log] Data received: True
+[20:47:55] [Console Log] [Console Log] Number of logs: 6
+[20:47:55] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[20:47:55] [Console Log] [Console Log] ✅ Successfully inserted 6 logs
+[20:47:55] [STDOUT] ============================================================
+[20:47:55] [Broadcast WebSocket] [Broadcast WebSocket] User 2 connected to room user_2
+[20:47:55] [Broadcast WebSocket] [Broadcast WebSocket] User 2 joined workspace room workspace_56
+[20:47:55] [File Explorer] [File Explorer] Tree built with 26 items
+[20:48:05] [STDOUT] ============================================================
+[20:48:05] [Console Log Endpoint] [Console Log Endpoint] Request received
+[20:48:05] [Console Log] [Console Log] Data received: True
+[20:48:05] [Console Log] [Console Log] Number of logs: 18
+[20:48:05] [Console Log] [Console Log] User authenticated: True, User ID: 2
+[20:48:05] [Console Log] [Console Log] ✅ Successfully inserted 18 logs
+[20:48:05] [STDOUT] ============================================================
+[20:50:14] [STDOUT] ============================================================
+[20:50:14] [STREAM-DEBUG] [STREAM-DEBUG] execute_query_stream CALLED
+[20:50:14] [STDOUT] ============================================================
+[20:50:14] [STDOUT] ============================================================
+[20:50:14] [LLM Routes] [LLM Routes] Streaming query endpoint called
+[20:50:14] [LLM Routes] [LLM Routes] Provider: deepseek
+[20:50:14] [LLM Routes] [LLM Routes] Selected Model: deepseek-v4-pro
+[20:50:14] [LLM Routes] [LLM Routes] Task Mode: default
+[20:50:14] [LLM Routes] [LLM Routes] Enable Tools: True
+[20:50:14] [LLM Routes] [LLM Routes] Enable Search: False
+[20:50:14] [LLM Routes] [LLM Routes] Enable Thinking: True
+[20:50:14] [LLM Routes] [LLM Routes] Debug Mode: False
+[20:50:14] [LLM Routes] [LLM Routes] Max Iterations: 100
+[20:50:14] [LLM Routes] [LLM Routes] User prompt: proceed with:
+## Failure Analysis & Recommended Fixes
+
+### Fix Priority: High
+
+| # | Issue | Files A...
+[20:50:14] [STDOUT] ============================================================
+[20:50:14] [LLM Routes] [LLM Routes] DEBUG: active_workspace found: True
+[20:50:14] [LLM Routes] [LLM Routes] DEBUG: workspace.display_name = 'Plans v1_V1.02'
+[20:50:14] [LLM Routes] [LLM Routes] DEBUG: workspace.full_path = 'F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082'
+[20:50:14] [LLM Routes] [LLM Routes] 🔵 Workspace: 'Plans v1_V1.02' at F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082
+[20:50:14] [set_workspace_root] [set_workspace_root] [OK] Workspace set to: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082
+[20:50:14] [LLM Routes] [LLM Routes] ✅ Workspace root set successfully: {'workspace_root': 'F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082'}
+[20:50:14] [set_tool_context] [set_tool_context] batch_id=2cad28af, query_id=None, user_id=2, enable_agent_tools=False, agent_tools_provider=None, force_automation=True
+[20:50:14] [set_tool_execution_mode] [set_tool_execution_mode] Mode set to: immediate
+[20:50:14] [Tool Approval] [Tool Approval] Context set: batch_id=2cad28af, user_id=2, query_id=None, mode=immediate, force_automation=True
+[20:50:14] [Tool Approval] [Tool Approval] LLM Settings: {'provider': 'deepseek', 'model': None, 'thinking': True, 'streaming': True, 'compact': False}
+[20:50:14] [LLM Routes] [LLM Routes] 🤖 Agent persona 'team-lead' activated
+[20:50:14] [LLM Routes] [LLM Routes] ⚠️ Failed to log agent usage: cannot access local variable 'agent_config' where it is not associated with a value
+[20:50:14] [LLM Routes] [LLM Routes] Using agent config: temp=0.4, max_iter=100 (from UI)
+[20:50:14] [Guard Pipeline] [Guard Pipeline] Using factory provider 'groq' for workspace 56
+[20:50:14] [LLM Routes] [LLM Routes] 📦 Captured batch_id for streaming response: 2cad28af
+[20:50:14] [LLM Routes] [LLM Routes] ✅ QueryLog created at START for live tracking: id=381
+[20:50:14] [Security] [Security] IP: 127.0.0.1, Session: DUhbIHuY4mBxv7caYXdv...
+[20:50:14] [set_tool_context] [set_tool_context] batch_id=2cad28af, query_id=381, user_id=2, enable_agent_tools=False, agent_tools_provider=None, force_automation=True
+[20:50:14] [LLM Routes] [LLM Routes] 📊 Tool context updated with query_log_id=381 for live progress
+[20:50:14] [STREAM-DEBUG] [STREAM-DEBUG] About to return Response with SSE generator
+[20:50:14] [STREAM-DEBUG] [STREAM-DEBUG] generate() ENTERED - generator starting
+[20:50:14] [LLM Routes] [LLM Routes] 📊 Seeded DB with prompt estimate: ~4199
+[20:50:14] [set_tool_context] [set_tool_context] batch_id=2cad28af, query_id=381, user_id=2, enable_agent_tools=False, agent_tools_provider=None, force_automation=True
+[20:50:14] [LLM Routes] [LLM Routes] 📊 Tool context set INSIDE generator: query_id=381
+[20:50:14] [LLM Routes] [LLM Routes] Passing model to DeepSeek: deepseek-v4-pro
+[20:50:14] [STREAM-DEBUG] [STREAM-DEBUG] Calling generate_stream with provider=deepseek, enable_tools=True, params_keys=['messages', 'temperature', 'enable_search', 'enable_thinking', 'enable_tools', 'max_iterations', 'endpoint', 'dmd_sensitivity', 'reasoning_effort', 'model', 'confirm_each_checkpoint']
+[20:50:14] [LLM Routes] [LLM Routes] 🕒 Stream idle timeout: 600s (provider=deepseek)
+[20:50:14] [DeepSeek-Stream] [DeepSeek-Stream] 🔍 DMD initialized (sensitivity: normal)
+[20:50:14] [DeepSeek Stream] [DeepSeek Stream] 🔁 Iteration caps: soft=100 hard=40
+```

@@ -156,7 +156,25 @@ class OpenAIAdapter:
         }
 
     async def close(self) -> None:
-        """Close the adapter and release any resources."""
+        """Close the adapter and release any resources.
+
+        --- BUGFIX: Previously this method body was empty (just the docstring).
+        The ``self._client = None`` assignment that belongs here was
+        incorrectly placed after the ``return`` statement in
+        ``chat_complete()``, making it unreachable dead code.
+        """
+        if self._client is not None:
+            # Close the underlying httpx client if it exists
+            close_method = getattr(self._client, "close", None)
+            if close_method:
+                try:
+                    result = close_method()
+                    # Handle both sync and async close methods
+                    if hasattr(result, "__await__"):
+                        await result
+                except Exception as e:
+                    logger.debug("Error closing client: %s", e)
+            self._client = None
 
     # ================================================================
     # Phase 3: Tool-calling support for Agent Framework
@@ -262,4 +280,5 @@ class OpenAIAdapter:
                 "total_tokens": total_tokens,
             },
         }
-        self._client = None
+        # --- BUGFIX REMOVED: ``self._client = None`` was dead code here
+        #     (unreachable after return).  Moved to close() method above.
