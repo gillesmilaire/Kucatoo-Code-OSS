@@ -365,10 +365,10 @@
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\base.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\base.py",
-    "content_hash": "e9a907d66f38f30b85c3948ee90fc6684bf1dfdbc2676726b7abb075439b5ea1",
-    "last_modified": "2026-07-05T08:35:02.928217",
-    "write_count": 1,
-    "previous_hash": null
+    "content_hash": "51a4471e015057f3fae9dc0790a0895637bb4839e2d12ef89707427d0ecb1271",
+    "last_modified": "2026-07-05T08:45:24.108140",
+    "write_count": 2,
+    "previous_hash": "e9a907d66f38f30b85c3948ee90fc6684bf1dfdbc2676726b7abb075439b5ea1"
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\manager.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\manager.py",
@@ -379,17 +379,17 @@
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\embeddings.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\embeddings.py",
-    "content_hash": "cb23113d5121544b29fd2a833b1e56fe78532ddecde8e81f0f0b8677591f41a7",
-    "last_modified": "2026-07-05T08:35:41.788113",
-    "write_count": 1,
-    "previous_hash": null
+    "content_hash": "967e35c2c8355b558930b1861d5557e0c38974b935ce8290c780630843b08b0b",
+    "last_modified": "2026-07-05T08:45:24.146959",
+    "write_count": 2,
+    "previous_hash": "cb23113d5121544b29fd2a833b1e56fe78532ddecde8e81f0f0b8677591f41a7"
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\system.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\system.py",
-    "content_hash": "93216ec3f82b7888f787e57a151845f8b5afb1da3807ab86140ba9affc545907",
-    "last_modified": "2026-07-05T08:42:11.937221",
-    "write_count": 3,
-    "previous_hash": "dac6e0ab71c16f7612832d4cf783b8992dd7ae6c2f079f991d21cfd2f671df9d"
+    "content_hash": "f40c7cf37124e8a49ed48aa546fe7dd68f07ba9b53dc763adbcbab39aa98236e",
+    "last_modified": "2026-07-05T08:44:08.458887",
+    "write_count": 4,
+    "previous_hash": "93216ec3f82b7888f787e57a151845f8b5afb1da3807ab86140ba9affc545907"
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\memory_agent.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\memory\\memory_agent.py",
