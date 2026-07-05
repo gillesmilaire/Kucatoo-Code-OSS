@@ -105,7 +105,7 @@ class MemorySystems:
     async def get_context(
         self,
         agent_id: Optional[str] = None,
-        session_id: Optional[str] = Systems_get_context_placeholder,
+        session_id: Optional[str] = None,
         max_tokens: int = 4_000,
     ) -> str:
         """Build a context string from memory for agent prompt injection.
@@ -157,7 +157,7 @@ class MemorySystems:
         return await self.manager.read_tier(item_id, tier)
 
     async def search_tier(
-        search_tier_method(self)
+        self, query: MemoryQuery, tier: MemoryTier
     ) -> list[MemoryItem]:
         """Search directly in a specific tier."""
         return await self.manager.search_tier(query, tier)
