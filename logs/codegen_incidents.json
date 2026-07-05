@@ -511,5 +511,24 @@
     "duplicates": [],
     "recovery_action": "auto_repair: dedented 1 orphan indented line(s) at line 24 (removed 4 leading spaces)",
     "recovery_success": true
+  },
+  {
+    "timestamp": "2026-07-05T13:06:50.862327Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/memory/__init__.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "4923a702",
+    "original_line_count": 69,
+    "original_hash": "98b3e801fa5d",
+    "diff_submitted": "--- a/model_harness/memory/__init__.py\n+++ b/model_harness/memory/__init__.py\n@@ -23,7 +23,7 @@ from model_harness.memory.dtos import (\n     cosine_similarity,\n     estimate_tokens,\n )\n-from model_harness.memory.embedding import (\n+from model_harness.memory.embeddings import (\n     EmbeddingProvider,\n     FallbackEmbeddingEngine,\n     LocalEmbeddingEngine,\n",
+    "diff_length": 359,
+    "patched_preview": "      22:     memory = MemorySystems()\n      23:     await memory.store(\"Hello world\", importance=0.8)\n      24:     results = await memory.retrieve(\"hello\")\n      25: \"\"\"\n>>>   26: from model_harness.memory.embeddings import (\n      27: # Canonical imports — embedding/embeddings and base/store_base are\n      28: # kept as shims for backward compatibility, but we import from the\n      29: # canonical modules here.\n      30: \n      31: from model_harness.memory.dtos import (",
+    "error_detail": "SyntaxError line 26: '(' was never closed",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]
