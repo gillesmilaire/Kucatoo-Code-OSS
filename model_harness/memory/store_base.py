@@ -1,12 +1,7 @@
 """
-Canonical MemoryStore ABC (Phase 4).
+Abstract base class for all memory storage backends (Phase 4).
 
-Abstract interface for all three memory storage backends (STM, MTM, LTM).
-Every concrete store (STMStore, MTMStore, LTMStore) must implement this.
-
-NOTE: ``base.py`` and ``store_base.py`` are both importable.
-Canonical source of the ABC is THIS file (``store_base.py``).
-``base.py`` is a backwards-compat shim that re-exports from here.
+Defines the MemoryStore ABC that STM, MTM, and LTM stores must implement.
 """
 
 from __future__ import annotations
@@ -20,33 +15,69 @@ from model_harness.memory.dtos import MemoryItem, MemoryQuery
 class MemoryStore(ABC):
     """Abstract interface for a memory storage backend.
 
-    All three tiers (STM, MTM, LTM) implement this interface.
-    The MemoryManager orchestrates them transparently.
+    All three tiers (STM, MTM, LTM) implement this interface so they can
+    be used interchangeably by the MemoryManager.
     """
 
     @abstractmethod
     async def write(self, item: MemoryItem) -> str:
-        """Store a memory item. Returns the item ID."""
+        """Store a memory item.
+
+        Args:
+            item: The MemoryItem to store.
+
+        Returns:
+            The item ID.
+        """
         ...
 
     @abstractmethod
     async def read(self, item_id: str) -> Optional[MemoryItem]:
-        """Retrieve a specific memory item by ID."""
+        """Retrieve a specific memory item by ID.
+
+        Args:
+            item_id: The unique identifier of the memory.
+
+        Returns:
+            The MemoryItem, or None if not found.
+        """
         ...
 
     @abstractmethod
     async def search(self, query: MemoryQuery) -> list[MemoryItem]:
-        """Search memory items matching the query."""
+        """Search memory items matching the query.
+
+        Args:
+            query: The search parameters.
+
+        Returns:
+            A list of matching MemoryItems, ranked by relevance.
+        """
         ...
 
     @abstractmethod
     async def update(self, item_id: str, updates: dict) -> bool:
-        """Update metadata or content of an existing memory item."""
+        """Update metadata or content of an existing memory item.
+
+        Args:
+            item_id: The item to update.
+            updates: Dict of field -> new_value.
+
+        Returns:
+            True if the item was found and updated.
+        """
         ...
 
     @abstractmethod
     async def delete(self, item_id: str) -> bool:
-        """Remove a memory item. Returns True if item existed."""
+        """Remove a memory item.
+
+        Args:
+            item_id: The item to delete.
+
+        Returns:
+            True if the item was found and deleted.
+        """
         ...
 
     @abstractmethod
@@ -57,7 +88,10 @@ class MemoryStore(ABC):
     ) -> None:
         """Clear memories matching criteria.
 
-        If both agent_id and session_id are None, clears ALL memories.
+        Args:
+            agent_id: If provided, only clear memories for this agent.
+            session_id: If provided, only clear memories for this session.
+                       If neither is provided, clear ALL memories.
         """
         ...
 
