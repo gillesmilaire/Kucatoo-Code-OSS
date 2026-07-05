@@ -13,14 +13,13 @@ Design:
 
 Persistence:
   Each item is stored as a JSON file under storage_path/{item_id}.json
-from model_harness.memory.store_base import MemoryStore
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from model_harness.memory.embedding import EmbeddingProvider
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
@@ -89,9 +88,9 @@ class LTMStore(MemoryStore):
         if loaded:
             logger.info("LTM loaded %d items from disk", loaded)
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Core interface
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     async def write(self, item: MemoryItem) -> str:
         """Store a memory item with optional summarization.
@@ -247,9 +246,9 @@ class LTMStore(MemoryStore):
         """Return total number of stored memories."""
         return len(self._store)
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Summarization
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     async def _summarize(self, content: str) -> str:
         """Use a model to summarize long content for LTM storage.
@@ -277,9 +276,9 @@ class LTMStore(MemoryStore):
         # Fallback: truncate
         return content[: self.context_summary_threshold * 4]
 
-    # ──────────────────────────────────────────────────────────────
-    # Consolidation (stub — Phase 6 scope per PRD)
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
+    # Consolidation (best-effort in-memory; full vector-DB is Phase 6)
+    # ───────────────────────────────────────────────────────────────────
 
     async def consolidate(
         self,
@@ -342,9 +341,9 @@ class LTMStore(MemoryStore):
         )
         return {"pruned": pruned, "merged": merged}
 
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
     # Persistence
-    # ──────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────────
 
     def _persist(self, item: MemoryItem) -> None:
         """Write a single item to disk as JSON."""
