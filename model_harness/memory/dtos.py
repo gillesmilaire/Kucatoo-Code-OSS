@@ -31,12 +31,12 @@ class MemoryTier(str, Enum):
     STM = "stm"   # Short-Term Memory (in-memory ring buffer)
     MTM = "mtm"   # Medium-Term Memory (SQLite + embeddings)
     LTM = "ltm"   # Long-Term Memory (vector DB + summarization)
-    LTM = "ltm"    # Long-Term Memory (vector DB + summarization)
     AUTO = "auto"  # Route to all relevant tiers based on importance
 
 # ================================================================
 # DTOs
 # ================================================================
+
 
 @dataclass
 class MemoryItem:
