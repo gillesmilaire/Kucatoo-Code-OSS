@@ -2,7 +2,7 @@
 Data Transfer Objects for the Memory Systems (Phase 4).
 
 Defines the core data structures used across all memory tiers:
-  - MemoryTier: Enum for the three tiers (STM, MTM, LTM)
+  - MemoryTier: Enum for the three tiers (STM, MTM, LTM, AUTO)
   - MemoryItem: A single memory entry with metadata
   - MemoryQuery: Query parameters for memory retrieval
   - cosine_similarity: Pure-Python vector similarity (no numpy dependency)
@@ -10,25 +10,24 @@ Defines the core data structures used across all memory tiers:
 
 from __future__ import annotations
 
-import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Optional
+from typing import Optional
 
 
 # ================================================================
 # Enums
 # ================================================================
-AUTO = "auto"  # Automatic tier routing (write-to-all / search-all)
 
 class MemoryTier(str, Enum):
-    """The three memory tiers modeled on human cognition."""
+    """The three memory tiers modeled on human cognition, plus AUTO routing."""
 
-    STM = "stm"  # Short-Term Memory (in-memory ring buffer)
-    MTM = "mtm"  # Medium-Term Memory (SQLite + embeddings)
-    LTM = "ltm"  # Long-Term Memory (vector DB + summarization)
+    STM = "stm"    # Short-Term Memory (in-memory ring buffer)
+    MTM = "mtm"    # Medium-Term Memory (SQLite + embeddings)
+    LTM = "ltm"    # Long-Term Memory (vector DB + summarization)
+    AUTO = "auto"  # Automatic tier routing (write-to-all / search-all)
 
 
 # ================================================================
@@ -40,15 +39,15 @@ class MemoryItem:
     """A single memory entry with metadata.
 
     Attributes:
-        id:          Unique identifier (auto-generated).
-        content:     The memory content text.
-        metadata:    Free-form metadata dict.
-        timestamp:   When the memory was created.
-        importance:  0.0 (trivial) to 1.0 (critical).
-        embedding:   Pre-computed embedding vector (optional).
-        agent_id:    Agent that created this memory.
-        session_id:  Session scope.
-        user_id:     User scope.
+        id:           Unique identifier (auto-generated).
+        content:      The memory content text.
+        metadata:     Free-form metadata dict.
+        timestamp:    When the memory was created.
+        importance:   0.0 (trivial) to 1.0 (critical).
+        embedding:    Pre-computed embedding vector (optional).
+        agent_id:     Agent that created this memory.
+        session_id:   Session scope.
+        user_id:      User scope.
         access_count: Number of times this item has been retrieved.
     """
 
@@ -75,7 +74,6 @@ class MemoryItem:
             "importance": self.importance,
             "agent_id": self.agent_id,
             "session_id": self.session_id,
-            "embedding": self.embedding,
             "user_id": self.user_id,
             "access_count": self.access_count,
         }
@@ -93,7 +91,6 @@ class MemoryItem:
             ts = datetime.now()
 
         return cls(
-            embedding=d.get("embedding"),
             id=d.get("id", f"mem_{uuid.uuid4().hex[:12]}"),
             content=d.get("content", ""),
             metadata=d.get("metadata", {}),
@@ -163,15 +160,3 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
 def estimate_tokens(text: str) -> int:
     """Rough token estimate: ~4 characters per token."""
     return max(1, len(text) // 4)
-
-
-# ================================================================
-# Forward reference for MemoryStore (defined in store_base.py)
-# ================================================================
-# MemoryStore is imported from store_base.py by the individual tier
-# implementations. This avoids a circular import: dtos.py is the
-# foundation, store_base.py imports from it, and tier stores import
-# both. We re-export here for convenience.
-
-# NOTE: Do NOT import MemoryStore at module level here — it would
-# create a circular dependency. Import from store_base where needed.
