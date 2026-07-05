@@ -1,119 +1,135 @@
 """
-LTM — Long-Term Memory Store (Phase 4).
+Long-Term Memory (LTM) — Vector store + summarization (Phase 4).
 
-Persistent vector storage with automatic summarization for long content.
-Stores embeddings for semantic search across sessions.
+Stores memories permanently with automatic summarization for long content.
+Uses cosine similarity on embeddings for semantic retrieval.
 
-The LTM uses a lightweight approach:
-  - In-memory dict + JSON-on-disk persistence (no external vector DB dependency)
-  - Cosine similarity for retrieval
-  - Optional summarization via the harness provider mesh (Phase 1)
-  - Periodic consolidation hooks
+Design:
+  - In-memory vector store with JSON-lines disk persistence
+  - Automatic summarization for long content (via model API)
+  - Importance-weighted ranking for empty queries
+  - Consolidation stub for future vector-DB migration
+  - Graceful degradation when no model is available for summarization
 
-Acceptance Criteria:
-  - AC-4.11: Write 100 items with embeddings, semantic search relevance@10 > 75%
-  - AC-4.12: Summarization pipeline compresses related items
-  - AC-4.13: Importance decay over time
-  - AC-4.14: Clear(agent_id) isolation
-  - AC-4.15: Embedding fallback chain (remote → local → hash)
+Persistence:
+  Each item is stored as a JSON file under storage_path/{item_id}.json
+  On startup, items are loaded back into memory.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import math
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
+from model_harness.memory.base import MemoryStore
 from model_harness.memory.dtos import (
     MemoryItem,
     MemoryQuery,
     cosine_similarity,
     estimate_tokens,
 )
-from model_harness.memory.embedding import EmbeddingProvider
-from model_harness.memory.store_base import MemoryStore
+from model_harness.memory.embeddings import EmbeddingProvider
 
 logger = logging.getLogger(__name__)
 
 
 class LTMStore(MemoryStore):
-    """Long-term memory: vector storage + summarization.
-
-    Persists to disk as JSON files (one per memory item) for durability.
-    Maintains an in-memory index for fast similarity search.
+    """Long-term memory: automatic summarization + vector storage.
 
     Args:
-        storage_path:         Directory for JSON persistence files.
-        embedding_provider:   EmbeddingProvider instance.
-        harness:              Optional ModelHarness for summarization (H1).
-        summarization_model:  Model ID to use for summarization.
-        context_summary_threshold: Token count above which content is summarized.
-        importance_decay_days: Days after which importance starts decaying.
-        importance_decay_rate: Exponential decay rate (higher = faster decay).
-        embedding_dim:        Fallback embedding dimensionality.
+        storage_path: Directory for persistent JSON storage.
+        embedding_provider: Optional pre-configured embedder.
+        summarization_model_id: Model to use for content summarization.
+        context_summary_threshold: Token count above which summarization triggers.
+        harness: Optional ModelHarness for model-based summarization.
+        embedding_dim: Dimension for fallback embeddings.
     """
 
     def __init__(
         self,
-        storage_path: str = "memory/ltm",
+        storage_path: str = "data/memory/ltm",
         embedding_provider: Optional[EmbeddingProvider] = None,
+        summarization_model_id: str = "glm-5.2-code",
+        context_summary_threshold: int = 5000,
         harness: Optional[Any] = None,
-        summarization_model: str = "glm-5.2-code",
-        context_summary_threshold: int = 5_000,
-        importance_decay_days: int = 30,
-        importance_decay_rate: float = 0.3,
         embedding_dim: int = 384,
     ):
         self.storage_path = Path(storage_path)
         self.storage_path.mkdir(parents=True, exist_ok=True)
-        self.embedder = embedding_provider or EmbeddingProvider()
-        self.harness = harness
-        self.summarization_model = summarization_model
+        self.summarization_model_id = summarization_model_id
         self.context_summary_threshold = context_summary_threshold
-        self.importance_decay_days = importance_decay_days
-        self.importance_decay_rate = importance_decay_rate
-        self.embedding_dim = embedding_dim
+        self.harness = harness
+        self._embedder = embedding_provider
+        self._fallback_dim = embedding_dim
 
-        # In-memory state
+        # In-memory store: id → MemoryItem
         self._store: dict[str, MemoryItem] = {}
-        self._indices: dict[str, list[float]] = {}  # id → embedding
+        # In-memory index: id → embedding vector
+        self._indices: dict[str, list[float]] = {}
 
         # Load existing items from disk
         self._load_from_disk()
 
-    # ──────────────────────────────────────────────────────────
-    # MemoryStore interface
-    # ──────────────────────────────────────────────────────────
+    def _load_from_disk(self) -> None:
+        """Load all persisted items from JSON files."""
+        loaded = 0
+        for filepath in self.storage_path.glob("*.json"):
+            try:
+                data = json.loads(filepath.read_text(encoding="utf-8"))
+                item = MemoryItem.from_dict(data)
+                self._store[item.id] = item
+                if item.embedding:
+                    self._indices[item.id] = item.embedding
+                loaded += 1
+            except Exception as e:
+                logger.warning("Failed to load LTM item from %s: %s", filepath, e)
+        if loaded:
+            logger.info("LTM loaded %d items from disk", loaded)
+
+    # ──────────────────────────────────────────────────────────────
+    # Core interface
+    # ──────────────────────────────────────────────────────────────
 
     async def write(self, item: MemoryItem) -> str:
-        """Store a memory item with embedding and optional summarization."""
-        # Summarize if content is very long and a harness is available
+        """Store a memory item with optional summarization.
+
+        If content exceeds context_summary_threshold and a harness is
+        available, the content is summarized before storage.
+        """
+        # Summarize long content if we have a model
+        content_tokens = estimate_tokens(item.content)
         if (
-            estimate_tokens(item.content) > self.context_summary_threshold
+            content_tokens > self.context_summary_threshold
             and self.harness is not None
         ):
             try:
                 summary = await self._summarize(item.content)
-                item.metadata["original_length"] = len(item.content)
+                item.metadata["original_tokens"] = content_tokens
                 item.metadata["summarized"] = True
                 item.content = summary
-                logger.debug("LTM: content summarized (%d → %d chars)",
-                             item.metadata["original_length"], len(summary))
+                logger.info(
+                    "LTM summarized item %s: %d → %d tokens",
+                    item.id,
+                    content_tokens,
+                    estimate_tokens(summary),
+                )
             except Exception as e:
-                logger.warning("LTM summarization failed: %s", e)
+                logger.warning("LTM summarization failed, storing raw: %s", e)
 
-        # Generate embedding
+        # Generate embedding if missing
         if not item.embedding:
-            try:
-                item.embedding = await self.embedder.embed(item.content)
-            except Exception as e:
-                logger.warning("LTM embedding failed: %s. Using zeros.", e)
-                item.embedding = [0.0] * self.embedding_dim
+            if self._embedder:
+                try:
+                    item.embedding = await self._embedder.embed(item.content)
+                except Exception as e:
+                    logger.warning("LTM embedding generation failed: %s", e)
+                    item.embedding = [0.0] * self._fallback_dim
+            else:
+                item.embedding = [0.0] * self._fallback_dim
 
-        # Store in memory
         self._store[item.id] = item
         self._indices[item.id] = item.embedding
 
@@ -122,100 +138,96 @@ class LTMStore(MemoryStore):
         return item.id
 
     async def read(self, item_id: str) -> Optional[MemoryItem]:
-        """Retrieve a specific memory item by ID."""
-        item = self._store.get(item_id)
-        if item is not None:
-            item.access_count += 1
-        return item
+        return self._store.get(item_id)
 
     async def search(self, query: MemoryQuery) -> list[MemoryItem]:
-        """Semantic search across long-term memories.
+        """Search LTM with embedding similarity or importance ranking.
 
-        - With text: embedding-based cosine similarity ranking.
-        - Without text: importance + recency ranking.
-        - Applies all filters (importance, agent_id, user_id, time range).
+        - With text + embeddings: semantic search via cosine similarity
+        - Without text: importance-weighted recent items
+        - Respects agent_id, user_id, session_id, min_importance filters
         """
+        # Collect candidates with filtering
+        candidates: list[MemoryItem] = []
+        for item in self._store.values():
+            if query.min_importance > 0 and item.importance < query.min_importance:
+                continue
+            if query.agent_id and item.agent_id != query.agent_id:
+                continue
+            if query.session_id and item.session_id != query.session_id:
+                continue
+            if query.user_id and item.user_id != query.user_id:
+                continue
+            if query.start_time and item.timestamp < query.start_time:
+                continue
+            if query.end_time and item.timestamp > query.end_time:
+                continue
+            candidates.append(item)
+
         if not query.text:
-            # Return items sorted by importance then timestamp (recent first)
-            items = sorted(
-                self._store.values(),
+            # Return most important + recent items
+            candidates.sort(
                 key=lambda x: (x.importance, x.timestamp),
                 reverse=True,
             )
-            return [
-                item for item in items[: query.top_k]
-                if self._passes_filters(item, query)
-            ]
+            return candidates[: query.top_k]
 
-        # Embedding-based semantic search
-        try:
-            query_emb = await self.embedder.embed(query.text)
+        # Semantic search with embeddings
+        if self._embedder:
+            try:
+                query_emb = await self._embedder.embed(query.text)
+                scored: list[tuple[float, MemoryItem]] = []
+                for item in candidates:
+                    emb = self._indices.get(item.id)
+                    if emb:
+                        sim = cosine_similarity(query_emb, emb)
+                        scored.append((sim, item))
 
-            scored: list[tuple[float, MemoryItem]] = []
-            for item_id, emb in self._indices.items():
-                item = self._store.get(item_id)
-                if not item:
-                    continue
-                if not self._passes_filters(item, query):
-                    continue
+                scored.sort(key=lambda x: x[0], reverse=True)
+                return [item for _, item in scored[: query.top_k]]
+            except Exception as e:
+                logger.warning("LTM semantic search failed: %s", e)
 
-                sim = cosine_similarity(query_emb, emb)
-                # Apply importance decay to score
-                decayed_importance = self._decay_importance(item)
-                score = sim * 0.7 + decayed_importance * 0.3
-                scored.append((score, item))
-
-            scored.sort(key=lambda x: x[0], reverse=True)
-            results = [item for _, item in scored[: query.top_k]]
-
-            # Track access counts
-            for item in results:
-                item.access_count += 1
-
-            return results
-
-        except Exception as e:
-            logger.warning("LTM semantic search failed: %s", e)
-            return []
+        # Fallback: keyword match
+        results = [
+            item
+            for item in candidates
+            if query.text.lower() in item.content.lower()
+        ]
+        return results[: query.top_k]
 
     async def update(self, item_id: str, updates: dict) -> bool:
-        """Update fields of an existing memory item."""
         if item_id not in self._store:
             return False
-
         item = self._store[item_id]
         for key, value in updates.items():
-            if hasattr(item, key) and key != "id":
+            if hasattr(item, key):
                 setattr(item, key, value)
-
-        # Update embedding index if content changed
-        if "content" in updates:
+        # If content changed, re-embed
+        if "content" in updates and self._embedder:
             try:
-                item.embedding = await self.embedder.embed(item.content)
+                item.embedding = await self._embedder.embed(item.content)
                 self._indices[item_id] = item.embedding
-            except Exception as e:
-                logger.warning("LTM embedding update failed: %s", e)
-
+            except Exception:
+                pass
         self._persist(item)
         return True
 
     async def delete(self, item_id: str) -> bool:
-        """Remove a memory item from memory and disk."""
-        if item_id in self._store:
-            del self._store[item_id]
-            self._indices.pop(item_id, None)
-            filepath = self.storage_path / f"{item_id}.json"
-            if filepath.exists():
-                filepath.unlink()
-            return True
-        return False
+        if item_id not in self._store:
+            return False
+        del self._store[item_id]
+        self._indices.pop(item_id, None)
+        filepath = self.storage_path / f"{item_id}.json"
+        if filepath.exists():
+            filepath.unlink()
+        return True
 
     async def clear(
         self,
         agent_id: Optional[str] = None,
         session_id: Optional[str] = None,
     ) -> None:
-        """Clear memories matching criteria."""
         if agent_id:
             to_remove = [
                 k for k, v in self._store.items() if v.agent_id == agent_id
@@ -230,90 +242,23 @@ class LTMStore(MemoryStore):
         for k in to_remove:
             await self.delete(k)
 
-    # ──────────────────────────────────────────────────────────
-    # LTM-specific methods
-    # ──────────────────────────────────────────────────────────
-
-    async def consolidate(self) -> int:
-        """Periodic consolidation: merge similar memories, prune low-importance.
-
-        Returns the number of items removed.
-        """
-        removed = 0
-
-        # 1. Prune items with importance below threshold and old age
-        items_to_prune = []
-        for item_id, item in list(self._store.items()):
-            decayed = self._decay_importance(item)
-            age_days = (datetime.now() - item.timestamp).days
-            if decayed < 0.1 and age_days > self.importance_decay_days:
-                items_to_prune.append(item_id)
-
-        for item_id in items_to_prune:
-            await self.delete(item_id)
-            removed += 1
-
-        if removed:
-            logger.info("LTM consolidation: pruned %d low-importance items", removed)
-
-        return removed
-
     @property
-    def size(self) -> int:
-        """Number of items currently stored."""
+    def count(self) -> int:
+        """Return total number of stored memories."""
         return len(self._store)
 
-    # ──────────────────────────────────────────────────────────
-    # Internal helpers
-    # ──────────────────────────────────────────────────────────
-
-    def _passes_filters(self, item: MemoryItem, query: MemoryQuery) -> bool:
-        """Check if an item passes all query filters."""
-        if query.min_importance > 0 and item.importance < query.min_importance:
-            return False
-        if query.agent_id and item.agent_id != query.agent_id:
-            return False
-        if query.user_id and item.user_id != query.user_id:
-            return False
-        if query.session_id and item.session_id != query.session_id:
-            return False
-        if query.start_time and item.timestamp < query.start_time:
-            return False
-        if query.end_time and item.timestamp > query.end_time:
-            return False
-        return True
-
-    def _decay_importance(self, item: MemoryItem) -> float:
-        """Compute time-decayed importance.
-
-        Uses exponential decay:
-          decayed = original * exp(-rate * days_since_decay_threshold)
-
-        Items younger than importance_decay_days keep full importance.
-        """
-        age_days = (datetime.now() - item.timestamp).days
-        if age_days <= self.importance_decay_days:
-            return item.importance
-
-        excess_days = age_days - self.importance_decay_days
-        decayed = item.importance * math.exp(
-            -self.importance_decay_rate * excess_days
-        )
-        return max(0.0, decayed)
+    # ──────────────────────────────────────────────────────────────
+    # Summarization
+    # ──────────────────────────────────────────────────────────────
 
     async def _summarize(self, content: str) -> str:
-        """Use the harness to summarize long content.
+        """Use a model to summarize long content for LTM storage.
 
-        Falls back to truncation if the harness is unavailable.
+        Falls back to truncation if the model is unavailable.
         """
-        if not self.harness:
-            # Fallback: truncate with a marker
-            return content[:2000] + "\n[...truncated for LTM storage...]"
-
         prompt = (
-            "Summarize the following conversation/context into a concise "
-            "representation that preserves all key facts, decisions, and "
-            "outcomes:\n\n"
+            "Summarize the following content into a concise representation "
+            "that preserves all key facts, decisions, and outcomes:\n\n"
             f"{content[:8000]}\n\n"
             "Summary:"
         )
@@ -321,49 +266,91 @@ class LTMStore(MemoryStore):
         try:
             response = await self.harness.query(
                 prompt=prompt,
-                model_id=self.summarization_model,
+                model_id=self.summarization_model_id,
                 temperature=0.3,
             )
             if response and response.message and response.message.content:
                 return response.message.content.strip()
         except Exception as e:
-            logger.warning("LTM model summarization failed: %s", e)
+            logger.warning("Model summarization failed: %s", e)
 
         # Fallback: truncate
-        return content[:2000] + "\n[...truncated for LTM storage...]"
+        return content[: self.context_summary_threshold * 4]
 
-    def _persist(self, item: MemoryItem):
+    # ──────────────────────────────────────────────────────────────
+    # Consolidation (stub — Phase 6 scope per PRD)
+    # ──────────────────────────────────────────────────────────────
+
+    async def consolidate(
+        self,
+        similarity_threshold: float = 0.85,
+        min_importance: float = 0.1,
+        max_age_days: int = 30,
+    ) -> dict:
+        """Periodic consolidation: merge similar memories, prune low-importance.
+
+        This is a best-effort implementation using in-memory vectors.
+        Full vector-DB-based consolidation is Phase 6 scope.
+
+        Returns a summary dict with counts.
+        """
+        pruned = 0
+        merged = 0
+
+        # 1. Prune low-importance, old items
+        cutoff_date = datetime.now() - timedelta(days=max_age_days)
+        to_prune = [
+            item_id
+            for item_id, item in self._store.items()
+            if item.importance < min_importance and item.timestamp < cutoff_date
+        ]
+        for item_id in to_prune:
+            await self.delete(item_id)
+            pruned += 1
+
+        # 2. Find and merge near-duplicates
+        if self._embedder:
+            item_ids = list(self._store.keys())
+            for i in range(len(item_ids)):
+                if item_ids[i] not in self._store:
+                    continue
+                item_a = self._store[item_ids[i]]
+                emb_a = self._indices.get(item_ids[i])
+                if not emb_a:
+                    continue
+
+                for j in range(i + 1, len(item_ids)):
+                    if item_ids[j] not in self._store:
+                        continue
+                    emb_b = self._indices.get(item_ids[j])
+                    if not emb_b:
+                        continue
+
+                    sim = cosine_similarity(emb_a, emb_b)
+                    if sim >= similarity_threshold:
+                        # Merge j into i: keep higher importance
+                        item_b = self._store[item_ids[j]]
+                        if item_b.importance > item_a.importance:
+                            item_a.importance = item_b.importance
+                        item_a.access_count += item_b.access_count
+                        self._persist(item_a)
+                        await self.delete(item_ids[j])
+                        merged += 1
+
+        logger.info(
+            "LTM consolidation complete: pruned=%d, merged=%d", pruned, merged
+        )
+        return {"pruned": pruned, "merged": merged}
+
+    # ──────────────────────────────────────────────────────────────
+    # Persistence
+    # ──────────────────────────────────────────────────────────────
+
+    def _persist(self, item: MemoryItem) -> None:
         """Write a single item to disk as JSON."""
         filepath = self.storage_path / f"{item.id}.json"
-        data = {
-            "id": item.id,
-            "content": item.content,
-            "metadata": item.metadata,
-            "timestamp": item.timestamp.isoformat(),
-            "importance": item.importance,
-            "agent_id": item.agent_id,
-            "session_id": item.session_id,
-            "user_id": item.user_id,
-            "access_count": item.access_count,
-        }
-        filepath.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-
-    def _load_from_disk(self):
-        """Load all items from disk into memory on startup."""
-        loaded = 0
-        for filepath in self.storage_path.glob("*.json"):
-            try:
-                data = json.loads(filepath.read_text(encoding="utf-8"))
-                item = MemoryItem.from_dict(data)
-                # Load embedding lazily (not persisted to save disk)
-                self._store[item.id] = item
-                loaded += 1
-            except Exception as e:
-                logger.warning("LTM: failed to load %s: %s", filepath, e)
-
-        if loaded:
-            logger.info("LTM: loaded %d items from disk", loaded)
-
-        # Regenerate embeddings in background (non-blocking)
-        if loaded and self._store:
-            logger.debug("LTM: embeddings will be regenerated on first search")
+        data = item.to_dict()
+        # Store embedding separately to avoid huge JSON files
+        if item.embedding:
+            data["embedding"] = item.embedding
+        filepath.write_text(json.dumps(data, ensure_ascii=False, default=str))
