@@ -37,6 +37,7 @@ class WFStepType(str, Enum):
     SLEEP = "sleep"              # Wait for a duration
 
 
+    SKILL = "skill"              # Execute a Phase 6 skill (AC-6.26)
 class WorkflowStatus(str, Enum):
     """Runtime status of a workflow execution."""
 
@@ -128,6 +129,10 @@ class WFStep:
     sleep_seconds: float = 0.0
 
     # Sub-workflow config
+    
+    # Skill config (AC-6.26)
+    skill_id: Optional[str] = None
+    skill_params: dict = field(default_factory=dict)
     sub_workflow_id: Optional[str] = None
 
     # Output mapping: {context_key: "$path"} or {context_key: literal_value}

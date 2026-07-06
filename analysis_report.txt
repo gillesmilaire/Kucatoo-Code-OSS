@@ -1,40 +1,39 @@
 ================================================================================
-DETAILED CODE ANALYSIS: model_harness/memory/stm.py
+DETAILED CODE ANALYSIS: model_harness/agents/planning.py
 ================================================================================
-Generated: 2026-07-05 09:21:50
+Generated: 2026-07-06 11:30:02
 Workspace: F:\customers\gilles_milaire_b65c4b16\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082
-Focus: SYNTAX_ERRORS
+Focus: PLAN PARSING LOGIC
 ================================================================================
 
 FILE INFORMATION
 --------------------------------------------------------------------------------
-File: model_harness/memory/stm.py
-Total Lines: 209
-File Size: 7096 bytes (6.93 KB)
+File: model_harness/agents/planning.py
+Total Lines: 376
+File Size: 13863 bytes (13.54 KB)
 
 CODE METRICS
 --------------------------------------------------------------------------------
-Total Lines: 201
-Blank Lines: 39
-Code Lines: 147
-Comment Lines: 15
-Imports: 7
+Total Lines: 377
+Blank Lines: 62
+Code Lines: 298
+Comment Lines: 17
+Imports: 8
 Classes: 1
-Functions/Methods: 4
-Docstrings: 13
+Functions/Methods: 3
+Docstrings: 12
 TODOs/FIXMEs: 0
-Comment Ratio: 7.5%
+Comment Ratio: 4.5%
 
 CODE STRUCTURE
 --------------------------------------------------------------------------------
 Classes (1):
-  • STMStore
+  • PlanningAgent
 
-Functions (4):
+Functions (3):
   • __init__()
-  • size()
-  • token_count()
-  • _evict_oldest()
+  • _default_system_prompt()
+  • _parse_plan()
 
 ISSUES DETECTED
 --------------------------------------------------------------------------------
