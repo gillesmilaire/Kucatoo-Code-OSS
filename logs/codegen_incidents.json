@@ -758,5 +758,43 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-06T14:52:20.143145Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/workflow/executor.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "86107ddf",
+    "original_line_count": 748,
+    "original_hash": "7b00507a6bbb",
+    "diff_submitted": "--- a/model_harness/workflow/executor.py\n+++ b/model_harness/workflow/executor.py\n@@ -17,13 +17,11 @@\n import asyncio\n-import json\n import logging\n import time\n from datetime import datetime, timedelta\n from typing import Any, Optional\n \n from model_harness.core.interfaces import (\n     IAgentFramework,\n     IMemoryManager,\n     IToolSystem,\n )\n-from model_harness.workflow.dag import DAGBuilder, DAGError\n+from model_harness.workflow.dag import DAGBuilder\n from model_harness.workflow.dtos import (\n     ErrorHandling,\n-    Schedule,\n-    TriggerType,\n     WFStep,\n     WFStepType,\n     WorkflowContext,\n     WorkflowDefinition5,\n     WorkflowStatus,\n )",
+    "diff_length": 656,
+    "patched_preview": "      34:     WFStepType,\n      35:     WorkflowContext,\n      36:     WorkflowDefinition5,\n      37:     WorkflowStatus,\n>>>   38: )\n      39: \n      40: logger = logging.getLogger(__name__)\n      41: \n      42: \n      43: class WorkflowExecutor:",
+    "error_detail": "SyntaxError line 38: unmatched ')'",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-06T14:52:29.661053Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/workflow/executor.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "86107ddf",
+    "original_line_count": 747,
+    "original_hash": "17212d888cb4",
+    "diff_submitted": "--- a/model_harness/workflow/executor.py\n+++ b/model_harness/workflow/executor.py\n@@ -30,12 +30,10 @@\n     IToolSystem,\n )\n-from model_harness.workflow.dag import DAGBuilder, DAGError\n+from model_harness.workflow.dag import DAGBuilder\n from model_harness.workflow.dtos import (\n     ErrorHandling,\n-    Schedule,\n-    TriggerType,\n     WFStep,",
+    "diff_length": 343,
+    "patched_preview": "      28:     IToolSystem,\n      29: )\n      30: from model_harness.workflow.dag import DAGBuilder, DAGError\n      31: from model_harness.workflow.dtos import (\n>>>   32: from model_harness.workflow.dag import DAGBuilder\n      33:     Schedule,\n      34:     TriggerType,\n      35:     WorkflowContext,\n      36:     WorkflowDefinition5,\n      37:     WorkflowStatus,",
+    "error_detail": "SyntaxError line 32: invalid syntax",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]
