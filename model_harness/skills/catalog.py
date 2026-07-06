@@ -16,7 +16,6 @@ Built-in skills (AC-6.23):
 from __future__ import annotations
 
 import logging
-from typing import Optional
 
 from model_harness.skills.dtos import (
     CompositionLogic,

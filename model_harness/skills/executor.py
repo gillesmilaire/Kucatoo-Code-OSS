@@ -24,12 +24,12 @@ from typing import Any, Optional
 
 from model_harness.skills.dtos import (
     CompositionDepthExceededError,
+    CircularDependencyError,
     SkillDefinition,
     SkillError,
     SkillExecutionError,
-    SkillNotFoundError,
     SkillResult,
-    SkillTimeoutError,
+    SkillNotFoundError,
     SkillType,
     SkillValidationError,
 )
