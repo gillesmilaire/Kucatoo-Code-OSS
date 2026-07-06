@@ -16,7 +16,7 @@ Dependencies injected via constructor (Protocol interfaces from Phase 0):
 - harness (optional, for sub-workflow lookups)
 """
 
-import json
+import asyncio
 import logging
 import time
 from datetime import datetime, timedelta
@@ -27,11 +27,9 @@ from model_harness.core.interfaces import (
     IMemoryManager,
     IToolSystem,
 )
-from model_harness.workflow.dag import DAGBuilder, DAGError
+from model_harness.workflow.dag import DAGBuilder
 from model_harness.workflow.dtos import (
     ErrorHandling,
-    Schedule,
-    TriggerType,
     WFStep,
     WFStepType,
     WorkflowContext,
