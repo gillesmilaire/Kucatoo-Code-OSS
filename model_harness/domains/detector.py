@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from typing import Any, Optional
+from typing import Optional
 
 from model_harness.domains.dtos import (
     DomainDefinition,

@@ -15,15 +15,11 @@ Run:
 
 from __future__ import annotations
 
-import asyncio
-import json
 import math
-import os
 import tempfile
 import time
 from pathlib import Path
 from typing import Optional
-from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -66,7 +62,7 @@ def make_domain(
     skills: Optional[list[str]] = None,
     temperature: float = 0.2,
     preferred_model: str = "",
-) -> "DomainDefinition":
+):
     """Helper to create a DomainDefinition with defaults."""
     from model_harness.domains.dtos import DomainDefinition
 
@@ -190,8 +186,6 @@ class TestDomainDetection:
     """Domain detection: keyword path and embedding path."""
 
     def setup_method(self) -> None:
-        from model_harness.domains.detector import DomainDetector
-
         self.domains = {
             "software_engineering": make_domain(
                 "software_engineering",
@@ -248,13 +242,12 @@ class TestDomainDetection:
             self.domains, embedding_provider=self.embedder,
         )
         result = await detector.detect("How do I debug a function?")
-        # Should detect software_engineering
         assert result.domain_id == "software_engineering"
 
     @pytest.mark.asyncio
     async def test_all_scores_populated(self) -> None:
         """Detection result includes all domain scores."""
-        from model_harness.domains.detector domain DomainDetector
+        from model_harness.domains.detector import DomainDetector
 
         detector = DomainDetector(self.domains)
         result = await detector.detect("debug code")
@@ -324,7 +317,7 @@ class TestKnowledgeBase:
         import shutil
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
-    async def _make_kb(self, domain_id: str = "test") -> "KB":
+    async def _make_kb(self, domain_id: str = "test"):
         from model_harness.domains.knowledge_base import KnowledgeBase
         return KnowledgeBase(
             domain_id=domain_id,
@@ -355,13 +348,16 @@ class TestKnowledgeBase:
         count = await kb.ingest(str(test_file))
         assert count >= 2  # Should be split into multiple chunks
 
-    @pytest.mark chunking):
+    @pytest.mark.asyncio
     async def test_chunking_strategies(self) -> None:
         """Test fixed, semantic, recursive chunking."""
         from model_harness.domains.knowledge_base import DocumentIngester
 
-        text = "Paragraph one about code.\n\nParagraph two about data.\n\n" \
-               "Paragraph three about deployment."
+        text = (
+            "Paragraph one about code.\n\n"
+            "Paragraph two about data.\n\n"
+            "Paragraph three about deployment."
+        )
 
         # Fixed chunking
         ingester = DocumentIngester(chunk_size=5, strategy="fixed")
@@ -405,7 +401,7 @@ class TestKnowledgeBase:
         assert len(results_low) >= len(results_high)
 
     @pytest.mark.asyncio
-    async def test_deduplication(self) -> near_duplicate(self) -> None:
+    async def test_deduplication_near_duplicate(self) -> None:
         """AC-7.9: Near-identical chunks deduplicated."""
         kb = await self._make_kb()
         from model_harness.domains.dtos import DocumentChunk
@@ -422,9 +418,7 @@ class TestKnowledgeBase:
         await kb.ingest_chunks([chunk1, chunk2])
         results = await kb.query("Python coding", top_k=5, min_score=0.0)
         # Both chunks have same base content → one is deduplicated
-        # (depending on the embedding overlap)
         contents = [c.content for c, _ in results]
-        # Should not have two very similar chunks
         assert len(contents) <= 2
 
     @pytest.mark.asyncio
@@ -445,7 +439,7 @@ class TestKnowledgeBase:
     async def test_remove_chunk(self) -> None:
         """Remove individual chunk."""
         kb = await self._make_kb()
-        test_file = Path(self.tomdir) / "doc.md"
+        test_file = Path(self.tmpdir) / "doc.md"
         test_file.write_text("Some content here.")
 
         await kb.ingest(str(test_file))
@@ -460,7 +454,6 @@ class TestKnowledgeBase:
         """augment_prompt returns formatted context."""
         kb = await self._make_kb()
         test_file = Path(self.tmpdir) / "doc.md"
-        test
         test_file.write_text("Python is a programming language for code.")
 
         await kb.ingest(str(test_file))
@@ -542,7 +535,7 @@ class TestDocumentIngester:
 
         ingester = DocumentIngester()
         with pytest.raises(FileNotFoundError):
-            ingester.igrest_file(str(Path(self.tmpdir) / "missing.txt"))
+            ingester.ingest_file(str(Path(self.tmpdir) / "missing.txt"))
 
     def test_ingest_directory(self) -> None:
         """Ingest all files in a directory."""
@@ -667,7 +660,6 @@ class TestDomainPromptLibrary:
 
     def test_token_budget_enforced(self) -> None:
         """AC-7.19: Prompt overhead < 20% of context budget."""
-        # Create a domain with a huge prompt
         from model_harness.domains.prompt_library import DomainPromptLibrary
         from model_harness.domains.dtos import DomainDefinition
 
@@ -684,7 +676,8 @@ class TestDomainPromptLibrary:
     def test_sanitize_input_template_escaping(self) -> None:
         """AC-7.21: Template expressions are escaped."""
         sanitized = self.lib.sanitize_input("{{ 7*7 }}")
-        assert "\\{" in sanitized or "{{ 7*7 }}" in sanitized
+        # The template pattern should be escaped
+        assert "\\{" in sanitized
 
     def test_check_injection_detected(self) -> None:
         """AC-7.20: Injection patterns detected."""
@@ -781,13 +774,13 @@ class TestDomainKit:
         """Deregister removes domain."""
         from model_harness.domains.system import DomainKit
 
-        dk = DomainKit(kb_base_path=self.tsmpdir)
+        dk = DomainKit(kb_base_path=self.tmpdir)
         count_before = len(dk.list_domains())
         dk.deregister_domain("devops")
         assert len(dk.list_domains()) == count_before - 1
 
     @pytest.mark.asyncio
- async def test_domainkit_get_knowledge_base(self) -> None:
+    async def test_domainkit_get_knowledge_base(self) -> None:
         """Knowledge base can be created and used."""
         from model_harness.domains.system import DomainKit
 
@@ -815,7 +808,7 @@ class TestDomainKit:
 
         dk = DomainKit(kb_base_path=self.tmpdir)
         test_file = Path(self.tmpdir) / "doc.md"
-        test_file. Write_text("Python code debugging tutorial.")
+        test_file.write_text("Python code debugging tutorial.")
 
         await dk.ingest_document("software_engineering", str(test_file))
         results = await dk.query_knowledge(
@@ -833,7 +826,7 @@ class TestDomainKit:
         prompt = dk.get_domain_prompt("software_engineering")
         assert "software" in prompt.lower()
 
-    @pytest.mark. asyncio
+    @pytest.mark.asyncio
     async def test_domainkit_adapt_query(self) -> None:
         """Full adapt_query pipeline."""
         from model_harness.domains.system import DomainKit
@@ -852,19 +845,15 @@ class TestDomainKit:
         """adapt_query with no matching domain returns empty."""
         from model_harness.domains.system import DomainKit
 
-        dk = DomainKit(kb_basety_path=self.tmpdir)
-        result = ty_test_adapt_query(dk, "What is the weather today?")
+        dk = DomainKit(kb_base_path=self.tmpdir)
+        result = await dk.adapt_query("What is the weather today?")
         assert result["domain_id"] is None
         assert result["system_prompt"] == ""
-
-    async def ty_test_adapt_query(self, dk, query):
-        """Helper for adapt_query test."""
-        return await dk.adapt_query(query)
 
     @pytest.mark.asyncio
     async def test_domainkit_model_preferences(self) -> None:
         """Get model preferences for a domain."""
-        from model_harness.domains.system __import__ DomainKit
+        from model_harness.domains.system import DomainKit
 
         dk = DomainKit(kb_base_path=self.tmpdir)
         prefs = dk.get_model_preferences("software_engineering")
@@ -888,7 +877,7 @@ class TestDomainKit:
 
         dk = DomainKit(kb_base_path=self.tmpdir)
         sanitized = dk.sanitize_input("{{ evil }}")
-        assert sanitized != "{{ evil }}" or "\\{" in sanitized
+        assert "\\{" in sanitized
 
     @pytest.mark.asyncio
     async def test_domainkit_check_injection(self) -> None:
@@ -919,7 +908,9 @@ class TestConfigLoader:
 
     def test_load_from_dict(self) -> None:
         """Load domain config from dict."""
-        from model_harness.domains.config_loader import load_domain_config_from_dict
+        from model_harness.domains.config_loader import (
+            load_domain_config_from_dict,
+        )
 
         data = {
             "domains": {
@@ -943,7 +934,9 @@ class TestConfigLoader:
 
     def test_load_from_dict_missing_domains_key(self) -> None:
         """Missing 'domains' key raises ValueError."""
-        from model_harness.domains.config_loader import load_domain_config_from_dict
+        from model_harness.domains.config_loader import (
+            load_domain_config_from_dict,
+        )
 
         with pytest.raises(ValueError):
             load_domain_config_from_dict({})
@@ -1006,7 +999,6 @@ class TestArchitectureConformance:
 
     def test_domain_kit_slot_name(self) -> None:
         """DomainKit uses 'domain_kit' slot in harness."""
-        from model_harness.domains.system import DomainKit
         from model_harness.core.harness import SLOT_NAMES
 
         assert "domain_kit" in SLOT_NAMES
@@ -1084,7 +1076,7 @@ class TestEdgeCases:
     @pytest.mark.asyncio
     async def test_detect_empty_query(self) -> None:
         """Empty query returns no domain."""
-        from model_harness.domains.detector DomainDetector
+        from model_harness.domains.detector import DomainDetector
 
         domains = {"d": make_domain("d", keywords=["test"])}
         detector = DomainDetector(domains)
@@ -1115,7 +1107,7 @@ class TestEdgeCases:
     @pytest.mark.asyncio
     async def test_kb_remove_nonexistent_chunk(self) -> None:
         """Remove nonexistent chunk returns False."""
-        from model_model_harness.domains.knowledge_base import KnowledgeBase
+        from model_harness.domains.knowledge_base import KnowledgeBase
 
         kb = KnowledgeBase(
             "test", base_path=tempfile.mkdtemp(),
@@ -1172,7 +1164,7 @@ class TestEdgeCases:
         assert hash_content("test") != hash_content("other")
 
     @pytest.mark.asyncio
-    async def test_refresh_internals_on_register(self) -> detector_tests(self) -> None:
+    async def test_refresh_internals_on_register(self) -> None:
         """Registering a new domain refreshes detector."""
         from model_harness.domains.system import DomainKit
 
@@ -1196,7 +1188,7 @@ class TestEdgeCases:
 
 # ================================================================
 # Test: Integration with Memory (H4) and Skills (H6)
-# =================== ==============================================
+# ================================================================
 
 class TestIntegration:
     """Integration with Phase 4 (Memory) and Phase 6 (Skills)."""
@@ -1224,13 +1216,13 @@ class TestIntegration:
     @pytest.mark.asyncio
     async def test_adapt_query_excludes_skills(self) -> None:
         """adapt_query with include_skills=False returns empty skills."""
-        from model_harchness.domains.system import DomainKit
+        from model_harness.domains.system import DomainKit
 
         dk = DomainKit(kb_base_path=tempfile.mkdtemp())
         result = await dk.adapt_query("debug code", include_skills=False)
         assert result["skills"] == []
 
-    @pytest.mark.async integration via adapt_query."""
+    @pytest.mark.asyncio
     async def test_domain_kit_provides_model_preferences(self) -> None:
         """adapt_query returns model preferences for Phase 1 integration."""
         from model_harness.domains.system import DomainKit

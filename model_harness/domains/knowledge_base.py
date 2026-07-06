@@ -13,12 +13,12 @@ Implements:
 
 from __future__ import annotations
 
+import math
 import hashlib
 import json
 import logging
 from pathlib import Path
 from typing import Any, Callable, Optional
-
 from model_harness.domains.dtos import (
     DocumentChunk,
     KnowledgeBaseError,

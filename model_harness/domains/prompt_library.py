@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Optional
+from typing import Optional
 
 from model_harness.domains.dtos import DomainDefinition
 
@@ -281,7 +281,6 @@ class DomainPromptLibrary:
             Formatted context block.
         """
         # Sanitize user query (AC-7.21)
-        safe_query = self.sanitize_input(query)
 
         domain = self.domains.get(domain_id)
         domain_name = domain.name if domain else domain_id
