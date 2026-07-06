@@ -1,5 +1,5 @@
 """
-Skill Executor — Executes skills, resolving dependencies and composing results.
+Skill Executor - Executes skills, resolving dependencies and composing results.
 
 Supports four skill types:
   - TOOL:      Wraps a Phase 2 tool call with rendered parameters
@@ -36,11 +36,16 @@ from model_harness.skills.dtos import (
 
 logger = logging.getLogger(__name__)
 
+# Unicode private-use area markers to temporarily hide Jinja2 delimiters
+# in user-supplied parameter values so they are not evaluated (AC-6.17).
+_OPEN_MARKER = "\uE000"
+_CLOSE_MARKER = "\uE001"
+
 
 def _render_template(template_str: str, params: dict) -> str:
     """Render a Jinja2 template string safely.
 
-    AC-6.17: User input is escaped — ``{{ 7*7 }}`` in parameter values
+    AC-6.17: User input is escaped - ``{{ 7*7 }}`` in parameter values
     is rendered literally, not evaluated as a Jinja2 expression.
 
     Uses Jinja2 SandboxedEnvironment if available; falls back to
@@ -50,38 +55,36 @@ def _render_template(template_str: str, params: dict) -> str:
         return ""
 
     try:
-        from jinja2 import ChoiceLoader, DictLoader, Environment
         from jinja2.sandbox import SandboxedEnvironment
 
-        # Use sandboxed environment to prevent code injection
-        env = SandboxedEnvironment(
-            autoescape=False,
-            variable_start_string="\\{\\{",
-            variable_end_string="\\}\\}",
-        )
+        # Sandboxed environment with standard delimiters {{ }}
+        env = SandboxedEnvironment(autoescape=False)
 
-        # Pre-escape all parameter values so user input like "{{ 7*7 }}"
-        # is rendered literally, not evaluated (AC-6.17)
+        # Pre-sanitise parameter values: replace ``{{`` and ``}}`` in user data
+        # so Jinja2 treats them as literal text, not template expressions.
+        # We use Unicode private-use-area chars as temporary placeholders.
         safe_params = {}
         for key, val in params.items():
             if isinstance(val, str):
-                # Escape Jinja2 delimiters in user-provided values
-                safe_params[key] = val.replace("\\{\\{", "&lbrace;&lbrace;").replace("\\}\\}", "&rbrace;&rbrace;")
+                safe_params[key] = (
+                    val.replace("{{", _OPEN_MARKER)
+                       .replace("}}", _CLOSE_MARKER)
+                )
             else:
                 safe_params[key] = val
 
         template = env.from_string(template_str)
         result = template.render(**safe_params)
 
-        # Restore escaped content
-        result = result.replace("&lbrace;&lbrace;", "\\{\\{").replace("&rbrace;&rbrace;", "\\}\\}")
+        # Restore the literal delimiters that were hidden from Jinja2
+        result = result.replace(_OPEN_MARKER, "{{").replace(_CLOSE_MARKER, "}}")
         return result
 
     except ImportError:
-        # No Jinja2 available — use safe string substitution
+        # No Jinja2 available - use safe string substitution
         result = template_str
         for key, val in params.items():
-            placeholder = "\\{\\{" + key + "\\}\\}"
+            placeholder = "{{" + key + "}}"
             result = result.replace(placeholder, str(val))
         return result
 
@@ -114,9 +117,9 @@ class SkillExecutor:
         self.memory = memory_manager
         self.max_depth = max_depth
 
-    # ──────────────────────────────────────────────────────────────────
+    # ==================================================================
     # Public API
-    # ──────────────────────────────────────────────────────────────────
+    # ==================================================================
 
     async def execute(
         self,
@@ -146,15 +149,15 @@ class SkillExecutor:
         context = context or {}
         start = time.monotonic()
 
-        # ── Resolve skill ──
+        # -- Resolve skill --
         skill = self.registry.get(skill_id, version)
         if not skill:
             raise SkillNotFoundError(skill_id)
 
-        # ── Verify signature if signed (AC-6.18) ──
+        # -- Verify signature if signed (AC-6.18) --
         self.registry.verify_signature(skill)
 
-        # ── Validate parameters (AC-6.20) ──
+        # -- Validate parameters (AC-6.20) --
         try:
             self._validate_params(skill, params)
         except SkillValidationError as e:
@@ -166,14 +169,14 @@ class SkillExecutor:
                 duration_ms=0,
             )
 
-        # ── Merge context ──
+        # -- Merge context --
         resolved_params = {**params, **context}
 
-        # ── Check composition depth (AC-6.11) ──
+        # -- Check composition depth (AC-6.11) --
         if depth > self.max_depth:
             raise CompositionDepthExceededError(depth, self.max_depth)
 
-        # ── Dispatch by skill type ──
+        # -- Dispatch by skill type --
         try:
             if skill.skill_type == SkillType.TOOL:
                 result = await self._execute_with_timeout(
@@ -227,16 +230,16 @@ class SkillExecutor:
                 duration_ms=elapsed,
             )
 
-    # ──────────────────────────────────────────────────────────────────
+    # ==================================================================
     # TOOL Skill Execution (AC-6.5)
-    # ──────────────────────────────────────────────────────────────────
+    # ==================================================================
 
     async def _execute_tool_skill(
         self, skill: SkillDefinition, params: dict
     ) -> SkillResult:
         """Execute a TOOL skill: wrap a single Phase 2 tool call.
 
-        AC-6.5: TOOL skill wraps Phase 2 tool → calls tool correctly
+        AC-6.5: TOOL skill wraps Phase 2 tool -> calls tool correctly
         with rendered parameters.
         """
         if not self.tool_system:
@@ -269,9 +272,9 @@ class SkillExecutor:
             skill_id=skill.id,
         )
 
-    # ──────────────────────────────────────────────────────────────────
+    # ==================================================================
     # AGENT Skill Execution (AC-6.6)
-    # ──────────────────────────────────────────────────────────────────
+    # ==================================================================
 
     async def _execute_agent_skill(
         self, skill: SkillDefinition, params: dict
@@ -297,7 +300,7 @@ class SkillExecutor:
         input_text = params.get("input", params.get("text", ""))
         if not input_text:
             # Build from parameters
-            input_text = "\\n".join(
+            input_text = "\n".join(
                 f"{p.name}: {params.get(p.name, p.default)}"
                 for p in skill.parameters
             )
@@ -305,13 +308,13 @@ class SkillExecutor:
         # Format few-shot examples
         prompt = input_text
         if skill.examples:
-            few_shot_parts = ["Here are examples of how this skill works:\\n"]
+            few_shot_parts = ["Here are examples of how this skill works:\n"]
             for ex in skill.examples[:3]:
                 few_shot_parts.append(
-                    f"Example:\\nInput: {ex.get('input', '')}\\nOutput: {ex.get('output', '')}\\n"
+                    f"Example:\nInput: {ex.get('input', '')}\nOutput: {ex.get('output', '')}\n"
                 )
-            few_shot_parts.append(f"\\nNow process this input:\\n{input_text}")
-            prompt = "\\n".join(few_shot_parts)
+            few_shot_parts.append(f"\nNow process this input:\n{input_text}")
+            prompt = "\n".join(few_shot_parts)
 
         # Create and run the agent
         agent = self.agent_framework.create_agent(
@@ -333,9 +336,9 @@ class SkillExecutor:
             sub_results={"steps": steps_count},
         )
 
-    # ──────────────────────────────────────────────────────────────────
+    # ==================================================================
     # COMPOSITE Skill Execution (AC-6.7, AC-6.8)
-    # ──────────────────────────────────────────────────────────────────
+    # ==================================================================
 
     async def _execute_composite_skill(
         self,
@@ -345,17 +348,17 @@ class SkillExecutor:
     ) -> SkillResult:
         """Execute a COMPOSITE skill: chain sub-skills.
 
-        AC-6.7: Sequential composition — output of each sub-skill
+        AC-6.7: Sequential composition - output of each sub-skill
         becomes input to the next.
-        AC-6.8: Parallel composition — sub-skills run concurrently;
-        total time ≈ max(sub_skill_times).
+        AC-6.8: Parallel composition - sub-skills run concurrently;
+        total time is approximately max(sub_skill_times).
         """
         from model_harness.skills.dtos import CompositionLogic
 
         sub_results: dict[str, Any] = {}
 
         if skill.composition_logic == CompositionLogic.SEQUENTIAL:
-            # ── Sequential: pass output forward ──
+            # -- Sequential: pass output forward --
             current_params = dict(params)
             last_output = None
 
@@ -377,7 +380,7 @@ class SkillExecutor:
             )
 
         elif skill.composition_logic == CompositionLogic.PARALLEL:
-            # ── Parallel: run all concurrently ──
+            # -- Parallel: run all concurrently --
             tasks = [
                 self.execute(sub_id, dict(params), depth=depth + 1)
                 for sub_id in skill.sub_skills
@@ -410,9 +413,9 @@ class SkillExecutor:
                 skill, params, depth
             )
 
-    # ──────────────────────────────────────────────────────────────────
+    # ==================================================================
     # MEMORY Skill Execution (AC-6.9)
-    # ──────────────────────────────────────────────────────────────────
+    # ==================================================================
 
     async def _execute_memory_skill(
         self, skill: SkillDefinition, params: dict
@@ -459,9 +462,9 @@ class SkillExecutor:
             sub_results={"count": len(memories)},
         )
 
-    # ──────────────────────────────────────────────────────────────────
+    # ==================================================================
     # Helpers
-    # ──────────────────────────────────────────────────────────────────
+    # ==================================================================
 
     async def _execute_with_timeout(
         self,
