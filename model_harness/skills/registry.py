@@ -1,5 +1,5 @@
 """
-Skill Registry — Central catalog for all available skills.
+Skill Registry - Central catalog for all available skills.
 
 Supports:
   - YAML file persistence (load/save per skill)
@@ -64,9 +64,9 @@ class SkillRegistry:
         # id -> {version_str -> SkillDefinition}
         self._skills: dict[str, dict[str, SkillDefinition]] = {}
 
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
     # Registration (AC-6.1, AC-6.2)
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
 
     def register(self, skill: SkillDefinition, *, persist: bool = True) -> str:
         """Register a skill definition.
@@ -131,9 +131,9 @@ class SkillRegistry:
             logger.debug("Deregistered skill '%s' (all versions)", skill_id)
             return True
 
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
     # Lookup (AC-6.2, AC-6.14)
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
 
     def get(
         self,
@@ -164,7 +164,7 @@ class SkillRegistry:
             (v, s) for v, s in versions.items() if not s.deprecated
         ]
         if not candidates:
-            # All deprecated — return the latest deprecated
+            # All deprecated - return the latest deprecated
             candidates = list(versions.items())
 
         candidates.sort(key=lambda x: _semver_key(x[0]), reverse=True)
@@ -185,9 +185,9 @@ class SkillRegistry:
         """Return all registered versions for a skill."""
         return list(self._skills.get(skill_id, {}).keys())
 
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
     # Search & Discovery (AC-6.3, AC-6.22)
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
 
     def search(
         self,
@@ -206,6 +206,9 @@ class SkillRegistry:
           +10  query matches name
           +5   query matches description
           +3   query matches a tag
+
+        When a query is provided, only skills with score > 0 are returned.
+        When no query is provided, all skills passing tag/type filters are returned.
 
         Args:
             query: Text to search in name, description, and tags.
@@ -246,6 +249,10 @@ class SkillRegistry:
                         if ql in tag.lower():
                             score += 3
 
+                # When a query is provided, exclude non-matching skills (score=0)
+                if query and score == 0:
+                    continue
+
                 results.append((score, skill))
 
         # Sort by score desc, then version desc
@@ -274,7 +281,7 @@ class SkillRegistry:
         for skill_id in self._skills:
             skill = self.get(skill_id)  # Latest non-deprecated
             if skill is None and include_deprecated:
-                # All deprecated — get latest deprecated
+                # All deprecated - get latest deprecated
                 versions = self._skills[skill_id]
                 best = max(versions.values(), key=lambda s: _semver_key(s.version))
                 skill = best
@@ -298,9 +305,9 @@ class SkillRegistry:
         """List all skills as dicts (for ISkillLibrary.list_skills)."""
         return [s.to_dict() for s in self.list_skills()]
 
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
     # Deprecation & Rollback (AC-6.14, AC-6.15)
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
 
     def deprecate(self, skill_id: str, version: str) -> bool:
         """Mark a skill version as deprecated (AC-6.14).
@@ -345,14 +352,14 @@ class SkillRegistry:
         self._persist(latest_skill)
 
         logger.info(
-            "Rolled back skill '%s': %s → %s",
+            "Rolled back skill '%s': %s -> %s",
             skill_id, latest_version, prev_version,
         )
         return prev_version
 
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
     # Dependency Resolution (AC-6.11, AC-6.12)
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
 
     def get_dependencies(
         self,
@@ -421,15 +428,15 @@ class SkillRegistry:
         except CircularDependencyError:
             return True
 
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
     # Signature Verification (AC-6.18)
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
 
     def verify_signature(self, skill: SkillDefinition) -> bool:
         """Verify a code-signed skill's SHA256 hash.
 
         AC-6.18: If the skill has a signature and it doesn't match the
-        computed hash, the skill is tampered — reject.
+        computed hash, the skill is tampered - reject.
 
         Args:
             skill: The skill to verify.
@@ -441,16 +448,16 @@ class SkillRegistry:
             SkillSignatureError: If signature is present but doesn't match.
         """
         if not skill.signature:
-            return True  # No signature — unsigned, skip verification
+            return True  # No signature - unsigned, skip verification
 
         computed = skill.compute_signature()
         if computed != skill.signature:
             raise SkillSignatureError(skill.id, skill.signature, computed)
         return True
 
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
     # YAML Persistence (AC-6.1)
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
 
     def load_catalog(self) -> int:
         """Load all YAML skill files from the storage directory.
@@ -513,9 +520,9 @@ class SkillRegistry:
                 encoding="utf-8",
             )
 
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
     # Introspection
-    # ──────────────────────────────────────────────────────────────────
+    # ------------------------------------------------------------------
 
     def count(self) -> int:
         """Return total number of unique skill IDs."""

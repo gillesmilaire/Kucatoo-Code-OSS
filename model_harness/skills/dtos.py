@@ -239,7 +239,11 @@ class SkillDefinition:
             "model_preference": self.model_preference,
             "max_steps": self.max_steps,
             "sub_skills": list(self.sub_skills),
-            "composition_logic": self.composition_logic.value if isinstance(self.composition_logic, CompositionLogic) else str(self.composition_logic),
+            "composition_logic": (
+                self.composition_logic.value
+                if isinstance(self.composition_logic, CompositionLogic)
+                else str(self.composition_logic)
+            ),
             "memory_query_template": self.memory_query_template,
             "memory_importance_threshold": self.memory_importance_threshold,
             "estimated_tokens": self.estimated_tokens,

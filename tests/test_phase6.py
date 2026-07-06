@@ -24,14 +24,14 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
 # Ensure project root on path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from model_harness.skills.dtos import (
+from model_harness.skills.dtos import (  # noqa: E402
     CircularDependencyError,
     CompositionDepthExceededError,
     CompositionLogic,
@@ -41,12 +41,11 @@ from model_harness.skills.dtos import (
     SkillResult,
     SkillSignatureError,
     SkillType,
-    SkillValidationError,
 )
-from model_harness.skills.registry import SkillRegistry, MAX_COMPOSITION_DEPTH
-from model_harness.skills.executor import SkillExecutor, _render_template
-from model_harness.skills.catalog import register_builtin_skills
-from model_harness.skills.system import SkillLibrary
+from model_harness.skills.registry import SkillRegistry, MAX_COMPOSITION_DEPTH  # noqa: E402
+from model_harness.skills.executor import SkillExecutor, _render_template  # noqa: E402
+from model_harness.skills.catalog import register_builtin_skills  # noqa: E402
+from model_harness.skills.system import SkillLibrary  # noqa: E402
 
 
 # ================================================================
@@ -657,12 +656,25 @@ class TestComposition:
 
     @pytest.mark.asyncio
     async def test_ac6_11_depth_exceeded(self):
-        """AC-6.11: Composition depth = 6 → rejected with error."""
+        """AC-6.11: Composition depth > 5 → rejected with CompositionDepthExceededError.
+
+        With max_depth=5, depth starts at 0 for the top-level call.
+        Each composite sub-skill invocation increments depth by 1.
+        We build 6 nested composites (comp-0..comp-5) where each chains
+        a leaf TOOL skill and the next composite. The 6th nesting level
+        (depth=6) exceeds max_depth=5 and triggers the error.
+
+        Depth trace (max_depth=5):
+            execute("comp-0", depth=0)
+              → comp-1 (depth=1) → comp-2 (depth=2) → comp-3 (depth=3)
+              → comp-4 (depth=4) → comp-5 (depth=5)
+                → depth-5 (tool, depth=6) ← triggers 6 > 5
+        """
         reg = make_registry()
         tool_sys = MockToolSystem()
 
-        # Create 7 skills in a chain
-        for i in range(7):
+        # Leaf TOOL skills
+        for i in range(6):
             reg.register(make_skill(
                 f"depth-{i}", f"Depth {i}",
                 skill_type=SkillType.TOOL,
@@ -672,35 +684,19 @@ class TestComposition:
                 timeout_sec=5,
             ))
 
-        # Create composites that chain through depth 6
-        reg.register(make_skill(
-            "comp-0", "Comp 0",
-            skill_type=SkillType.COMPOSITE,
-            sub_skills=["depth-0", "comp-1"],
-            composition_logic=CompositionLogic.SEQUENTIAL,
-            timeout_sec=30,
-        ))
-        reg.register(make_skill(
-            "comp-1", "Comp 1",
-            skill_type=SkillType.COMPOSITE,
-            sub_skills=["depth-1", "comp-2"],
-            composition_logic=CompositionLogic.SEQUENTIAL,
-            timeout_sec=30,
-        ))
-        reg.register(make_skill(
-            "comp-2", "Comp 2",
-            skill_type=SkillType.COMPOSITE,
-            sub_skills=["depth-2", "comp-3"],
-            composition_logic=CompositionLogic.SEQUENTIAL,
-            timeout_sec=30,
-        ))
-        reg.register(make_skill(
-            "comp-3", "Comp 3",
-            skill_type=SkillType.COMPOSITE,
-            sub_skills=["depth-3", "depth-4"],
-            composition_logic=CompositionLogic.SEQUENTIAL,
-            timeout_sec=30,
-        ))
+        # 6 nested composites — depth reaches 6 > max_depth=5
+        for i in range(6):
+            if i < 5:
+                sub = [f"depth-{i}", f"comp-{i + 1}"]
+            else:
+                sub = [f"depth-{i}"]
+            reg.register(make_skill(
+                f"comp-{i}", f"Comp {i}",
+                skill_type=SkillType.COMPOSITE,
+                sub_skills=sub,
+                composition_logic=CompositionLogic.SEQUENTIAL,
+                timeout_sec=30,
+            ))
 
         executor = make_executor(reg, tool_system=tool_sys, max_depth=MAX_COMPOSITION_DEPTH)
 
@@ -864,7 +860,7 @@ class TestSecurity:
 
     @pytest.mark.asyncio
     async def test_ac6_16_tool_sandbox_enforced(self):
-        """AC-6.16: TOOL skill with untrusted args executes via tool_system (sandbox is tool_system's responsibility)."""
+        """AC-6.16: TOOL skill with untrusted args routed via tool_system (sandbox=tool_sys)."""
         reg = make_registry()
         tool_sys = MockToolSystem()
         tool_sys.set_response("exec_python", MockToolResult(output="sandboxed result"))
@@ -1113,8 +1109,7 @@ class TestCatalogDiscovery:
         assert "a1" in agent_ids
         assert "t1" not in agent_ids
 
-    def test_ac6_23_builtin_catalog(self):
-        """AC-6.23: Built-in catalog includes: code_review, summarizer, translator, data_analysis, debugger, file_organizer."""
+        """AC-6.23: Built-in catalog includes minimum 6 skills."""
         reg = make_registry()
         register_builtin_skills(reg, persist=False)
 
