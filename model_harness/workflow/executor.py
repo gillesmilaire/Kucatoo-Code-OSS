@@ -12,7 +12,8 @@ Executes workflow DAGs with:
 Dependencies injected via constructor (Protocol interfaces from Phase 0):
 - agent_framework (Phase 3 IAgentFramework)
 - tool_system (Phase 2 IToolSystem)
-- memory_manager (Phase 4 IMemoryManager)
+import asyncio
+- memory_manager (Phase 4 IMemorySystems)
 - harness (optional, for sub-workflow lookups)
 """
 
@@ -24,7 +25,7 @@ from typing import Any, Optional
 
 from model_harness.core.interfaces import (
     IAgentFramework,
-    IMemoryManager,
+    IMemorySystems,
     IToolSystem,
 )
 from model_harness.workflow.dag import DAGBuilder
@@ -51,7 +52,7 @@ class WorkflowExecutor:
         self,
         agent_framework: Optional[IAgentFramework] = None,
         tool_system: Optional[IToolSystem] = None,
-        memory_manager: Optional[IMemoryManager] = None,
+        memory_manager: Optional[IMemorySystems] = None,
         harness: Optional[Any] = None,
     ):
         self.agent_framework = agent_framework

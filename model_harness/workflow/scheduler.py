@@ -13,8 +13,7 @@ Dependencies:
   - WorkflowRegistry (optional): looks up workflow definitions by ID
 """
 
-from __future__ import annotations
-import hashlib
+import asyncio
 import json
 import logging
 from datetime import datetime, timedelta
@@ -51,8 +50,8 @@ class WorkflowSchedulerEngine:
         self._schedules: dict[str, Schedule] = {}
         self._running = False
         self._webhook_routes: dict[str, str] = {}  # path -> schedule_id
-        self._event_listeners: dict[str, list[str]] = {}  # event_type -> [schedule_ids]
-        self._workflows: dict[str, WorkflowDefinition5] = {}  # workflow_id -> definition
+        self._event_listeners: dict[str, list[str]] = {}  # event_type -> [sids]
+        self._workflows: dict[str, WorkflowDefinition5] = {}  # wf_id -> def
 
     # ------------------------------------------------------------------ #
     # Workflow Registration
@@ -149,7 +148,9 @@ class WorkflowSchedulerEngine:
         """Start the scheduler loop (runs until stop() is called)."""
         self._running = True
         self._load_schedules()
-        logger.info("Scheduler started with %d schedules", len(self._schedules))
+        logger.info(
+            "Scheduler started with %d schedules", len(self._schedules)
+        )
 
         while self._running:
             now = datetime.now()
@@ -160,7 +161,9 @@ class WorkflowSchedulerEngine:
                     schedule.last_run = now
                     schedule.next_run = self._compute_next_run(schedule)
                     self._persist_schedule(schedule)
-                    asyncio.create_task(self._trigger_workflow(schedule))
+                    asyncio.create_task(
+                        self._trigger_workflow(schedule)
+                    )
             await asyncio.sleep(1)  # Check every second (AC-5.17: <1s drift)
 
     async def stop(self) -> None:
@@ -196,11 +199,11 @@ class WorkflowSchedulerEngine:
 
         Uses croniter if available, otherwise falls back to simple matching.
         """
+        if schedule.last_run is None:
+            return True
+
         try:
             from croniter import croniter
-
-            if schedule.last_run is None:
-                return True
 
             base = croniter(schedule.cron_expr, schedule.last_run)
             next_time = base.get_next(datetime)
@@ -208,7 +211,8 @@ class WorkflowSchedulerEngine:
 
         except ImportError:
             logger.warning(
-                "croniter not installed; cron schedule '%s' will use simple matching",
+                "croniter not installed; cron schedule '%s' "
+                "will use simple matching",
                 schedule.id,
             )
             return self._simple_cron_match(schedule, now)
@@ -375,7 +379,9 @@ class WorkflowSchedulerEngine:
                 self._schedules[schedule.id] = schedule
 
                 if schedule.webhook_path:
-                    self._webhook_routes[schedule.webhook_path] = schedule.id
+                    self._webhook_routes[schedule.webhook_path] = (
+                        schedule.id
+                    )
                 if schedule.event_type:
                     self._event_listeners.setdefault(
                         schedule.event_type, []
