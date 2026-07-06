@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from typing import Optional
+from typing import Any, Optional
 
 from model_harness.domains.dtos import (
     DomainDefinition,
@@ -107,13 +107,13 @@ class DomainDetector:
 
         scores: dict[str, float] = {}
 
-        # ── Phase 1: Keyword Matching (fast path) ──────────────────
+        # ── Phase 1: Keyword Matching (fast path) ───────────────────
         keyword_scores: dict[str, float] = {}
         for domain_id, domain in self.domains.items():
             ks = self._keyword_match(full_text, domain.keywords)
             keyword_scores[domain_id] = ks
 
-        # ── Phase 2: Embedding Similarity (semantic path) ──────────
+        # ── Phase 2: Embedding Similarity (semantic path) ───────────
         embedding_scores: dict[str, float] = {}
         if self._embedder is not None:
             try:
@@ -127,7 +127,7 @@ class DomainDetector:
             except Exception as e:
                 logger.debug("Embedding detection failed: %s", e)
 
-        # ── Phase 3: Combine Scores ────────────────────────────────
+        # ── Phase 3: Combine Scores ─────────────────────────────────
         for domain_id in self.domains:
             kw = keyword_scores.get(domain_id, 0.0)
             emb = embedding_scores.get(domain_id, 0.0)
@@ -144,7 +144,7 @@ class DomainDetector:
 
             scores[domain_id] = combined
 
-        # ── Phase 4: Select Best Match ─────────────────────────────
+        # ── Phase 4: Select Best Match ──────────────────────────────
         if not scores or max(scores.values()) == 0:
             return DomainDetectionResult(all_scores=scores)
 
@@ -157,9 +157,7 @@ class DomainDetector:
             query[:80], best_domain_id, confidence, elapsed_ms,
         )
 
-        # Threshold check
-        domain = self.domains[best_domain_id]
-        threshold = domain.embedding_threshold
+        # Threshold check — return domain only if confidence clears
         if confidence < self.fallback_threshold:
             return DomainDetectionResult(
                 all_scores=scores,
@@ -168,7 +166,7 @@ class DomainDetector:
 
         return DomainDetectionResult(
             domain_id=best_domain_id,
-            domain=domain,
+            domain=self.domains[best_domain_id],
             confidence=confidence,
             all_scores=scores,
         )
@@ -249,7 +247,7 @@ class DomainDetector:
             norm_a += a[i] * a[i]
             norm_b += b[i] * b[i]
 
-        if norm_a == 0.0 or norm_b == 0.0:
+        if norm_a == 0.0 or  norm_b == 0.0:
             return 0.0
 
         return dot / (math.sqrt(norm_a) * math.sqrt(norm_b))

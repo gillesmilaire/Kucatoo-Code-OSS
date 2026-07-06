@@ -5,6 +5,7 @@ Provides the RAG (Retrieval-Augmented Generation) engine for domain
 adaptation. Documents are ingested, chunked, embedded, and stored
 for semantic retrieval at query time.
 
+import math
 Implements:
   - AC-7.6 through AC-7.10: RAG retrieval quality, thresholding,
     deduplication, hybrid retrieval
@@ -13,14 +14,13 @@ Implements:
 
 from __future__ import annotations
 
-import math
-import hashlib
 import json
+DocumentChunk,
+import math
 import logging
 from pathlib import Path
 from typing import Any, Callable, Optional
 from model_harness.domains.dtos import (
-    DocumentChunk,
     KnowledgeBaseError,
     hash_content,
 )
@@ -846,5 +846,4 @@ class KnowledgeBase:
         if norm_a == 0.0 or norm_b == 0.0:
             return 0.0
 
-        return dot / (math.sqrt(norm_a) * math.sqrt(norm_b)) \
-            if (math := __import__("math")) else 0.0
+        return dot / (math.sqrt(norm_a) * math.sqrt(norm_b))

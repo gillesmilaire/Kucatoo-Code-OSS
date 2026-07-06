@@ -589,10 +589,10 @@
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\domains\\detector.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\domains\\detector.py",
-    "content_hash": "eb381b7865a06c9c66f8026b1e6bd5e131f561b9a827b3984924743d67c83050",
-    "last_modified": "2026-07-06T18:37:36.302227",
-    "write_count": 1,
-    "previous_hash": null
+    "content_hash": "d276a35ab8caaecc4970631352b719f4a53b4553194ef5ceb434ffca31cb39f0",
+    "last_modified": "2026-07-06T18:48:52.288652",
+    "write_count": 2,
+    "previous_hash": "eb381b7865a06c9c66f8026b1e6bd5e131f561b9a827b3984924743d67c83050"
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\domains\\knowledge_base.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\domains\\knowledge_base.py",
