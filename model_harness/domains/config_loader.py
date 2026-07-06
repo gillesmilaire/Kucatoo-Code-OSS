@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from model_harness.domains.dtos import (
     DomainConfig,
@@ -127,7 +127,7 @@ def save_domain_config(
     try:
         import yaml
     except ImportError:
-        raise ImportError("PyYAML required for saving domain config")
+               raise ImportError("PyYAML required for saving domain config")
 
     raw: dict[str, Any] = {"domains": {}}
     for domain_id, domain in domains.items():
