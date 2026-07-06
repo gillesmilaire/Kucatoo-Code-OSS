@@ -10,15 +10,15 @@ Usage:
 
 from __future__ import annotations
 
-import json
+import asyncio
 import os
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+
 from model_harness.memory import (
-    EmbeddingProvider,
     FallbackEmbeddingEngine,
     LTMStore,
     MemoryItem,
