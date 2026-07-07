@@ -23,7 +23,6 @@ Slots used in harness:
 
 Dependencies (optional, injected via harness):
   - H4: ``memory_systems`` (for LTM boost on domain-relevant memories)
-  - H6: ``skill_library`` (for domain skill auto-loading)
 """
 
 from __future__ import annotations
@@ -34,9 +33,9 @@ from typing import Any, Optional
 from model_harness.domains.detector import DomainDetector
 from model_harness.domains.dtos import (
     DomainDefinition,
+    DomainDetectionResult,
     DomainError,
     DomainNotFoundError,
-    KnowledgeBase,
 )
 from model_harness.domains.knowledge_base import KnowledgeBase as KB
 from model_harness.domains.prompt_library import DomainPromptLibrary

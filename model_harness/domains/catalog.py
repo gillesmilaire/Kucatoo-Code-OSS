@@ -181,7 +181,6 @@ def _frontend_domain() -> DomainDefinition:
             "User interface development, React, Vue, Angular, CSS, "
             "TypeScript, accessibility, and web performance."
         ),
-        hooks=None,
         keywords=[
             "react", "vue", "angular", "css", "html", "javascript",
             "typescript", "dom", "component", "state",

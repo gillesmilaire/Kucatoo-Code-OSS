@@ -147,7 +147,7 @@ class ModelHarness:
         IUserProfiles: "user_profiles",
     }
 
-    def use(self, module: Any) -> None:
+    def use(self, module: Any) -> bool:
         """Plug a module into the harness.
 
         The slot is auto-detected based on the module's type. The module
@@ -155,6 +155,9 @@ class ModelHarness:
 
         Args:
             module: The module instance to plug in.
+
+        Returns:
+            True once the module is plugged into its slot.
 
         Raises:
             HarnessError: If the module type is not recognized.
@@ -187,6 +190,7 @@ class ModelHarness:
             )
 
         setattr(self, slot_name, module)
+        return True
 
     def remove(self, slot_name: str) -> bool:
         """Remove a module from a slot.

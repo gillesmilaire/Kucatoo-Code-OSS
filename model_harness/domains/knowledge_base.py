@@ -58,6 +58,13 @@ class DocumentIngester:
         self.chunk_size = chunk_size
         self.chunk_overlap = chunk_overlap
         self.strategy = strategy
+        # Guard: overlap must be < chunk_size // 2 to guarantee forward
+        # progress in sliding-window chunkers (otherwise the window can
+        # fail to advance on pathological input, hanging indefinitely).
+        # This also covers the overlap >= chunk_size case.
+        max_overlap = max(0, (self.chunk_size - 1) // 2)
+        if self.chunk_overlap > max_overlap:
+            self.chunk_overlap = max_overlap
 
     def ingest_file(self, filepath: str) -> list[DocumentChunk]:
         """Ingest a single file and return chunks.
@@ -150,7 +157,7 @@ class DocumentIngester:
         words = content.split()
 
         if len(words) <= self.chunk_size:
-            cid = hash_content(content)
+            cid = hash_content(f"{source}:0:{content}")
             return [DocumentChunk(
                 id=cid,
                 content=content,
@@ -164,7 +171,7 @@ class DocumentIngester:
         while start < len(words):
             end = min(start + self.chunk_size, len(words))
             chunk_text = " ".join(words[start:end])
-            cid = hash_content(chunk_text)
+            cid = hash_content(f"{source}:{index}:{chunk_text}")
             chunks.append(DocumentChunk(
                 id=cid,
                 content=chunk_text,
@@ -202,11 +209,22 @@ class DocumentIngester:
 
         for para in paragraphs:
             para_words = para.split()
+            # If a single paragraph exceeds chunk_size, fall back to fixed
+            # chunking for that paragraph to keep all sub-chunks sequential
+            if len(para_words) > self.chunk_size:
+                fixed = self._chunk_fixed(para, source)
+                for fc in fixed:
+                    fc.chunk_index = index
+                    fc.metadata = {**fc.metadata, "source": source, "chunk": index}
+                    index += 1
+                chunks.extend(fixed)
+                continue
+
 
             if len(current_words) + len(para_words) > self.chunk_size and current_words:
                 # Flush current buffer
                 chunk_text = " ".join(current_words)
-                cid = hash_content(chunk_text)
+                cid = hash_content(f"{source}:{index}:{chunk_text}")
                 chunks.append(DocumentChunk(
                     id=cid,
                     content=chunk_text,
@@ -226,7 +244,7 @@ class DocumentIngester:
         # Flush remaining
         if current_words:
             chunk_text = " ".join(current_words)
-            cid = hash_content(chunk_text)
+            cid = hash_content(f"{source}:{index}:{chunk_text}")
             chunks.append(DocumentChunk(
                 id=cid,
                 content=chunk_text,
@@ -250,18 +268,20 @@ class DocumentIngester:
             content, target_chars, ["\n\n", "\n", ". ", " "]
         )
         result: list[DocumentChunk] = []
+        index = 0
         for i, text in enumerate(chunks_text):
             text = text.strip()
             if not text:
                 continue
-            cid = hash_content(text)
+            cid = hash_content(f"{source}:{index}:{text}")
             result.append(DocumentChunk(
                 id=cid,
                 content=text,
-                metadata={"source": source, "chunk": i},
+                metadata={"source": source, "chunk": index},
                 source_file=source,
-                chunk_index=i,
+                chunk_index=index,
             ))
+            index += 1
         return result
 
     def _recursive_split(
