@@ -44,6 +44,19 @@ CONFIDENCE_BOOST = 0.05
 # Maximum confidence cap
 MAX_CONFIDENCE = 0.95
 
+# Model temperature tiers (from Model-API.md)
+_HIGH_TEMP_MODELS = {"kimi-k2.7-code", "kimi-k2.7-highspeed"}
+_LOW_TEMP_MODELS = {
+    "glm-5.2-code", "GLM-5.2", "deepseek-v4-pro",
+    "deepseek-v4-flash", "MiniMax-M3", "qwen3.7-max",
+}
+
+# Positive feedback types for weighting
+_POSITIVE_FEEDBACK = (
+    FeedbackType.THUMBS_UP,
+    FeedbackType.EXPLICIT_POSITIVE,
+)
+
 
 class PreferenceLearner:
     """Infers user preferences from interaction history.
@@ -276,34 +289,7 @@ class PreferenceLearner:
         if "temperature" in explicit:
             return []
 
-        # High-temperature models (from config: kimi = 1.0)
-        high_temp_models = {"kimi-k2.7-code", "kimi-k2.7-highspeed"}
-        low_temp_models = {
-            "glm-5.2-code", "GLM-5.2", "deepseek-v4-pro",
-            "deepseek-v4-flash", "MiniMax-M3", "qwen3.7-max",
-        }
-
-        high_count = 0
-        low_count = 0
-
-        for rec in records:
-            if rec.model_used in high_temp_models:
-                # Weight by feedback
-                if rec.feedback in (
-                    FeedbackType.THUMBS_UP,
-                    FeedbackType.EXPLICIT_POSITIVE,
-                ):
-                    high_count += 2
-                else:
-                    high_count += 1
-            elif rec.model_used in low_temp_models:
-                if rec.feedback in (
-                    FeedbackType.THUMBS_UP,
-                    FeedbackType.EXPLICIT_POSITIVE,
-                ):
-                    low_count += 2
-                else:
-                    low_count += 1
+        high_count, low_count = self._tally_model_temp(records)
 
         if high_count == 0 and low_count == 0:
             return []
@@ -333,6 +319,26 @@ class PreferenceLearner:
                 evidence_count=evidence,
             )
         ]
+
+    def _tally_model_temp(
+        self,
+        records: list[InteractionRecord],
+    ) -> tuple[int, int]:
+        """Tally model usage counts weighted by feedback.
+
+        Returns:
+            (high_count, low_count) — each interaction counts 1,
+            or 2 if the user gave positive feedback.
+        """
+        high_count = 0
+        low_count = 0
+        for rec in records:
+            weight = 2 if rec.feedback in _POSITIVE_FEEDBACK else 1
+            if rec.model_used in _HIGH_TEMP_MODELS:
+                high_count += weight
+            elif rec.model_used in _LOW_TEMP_MODELS:
+                low_count += weight
+        return high_count, low_count
 
     # ------------------------------------------------------------------ #
     # Helpers

@@ -1348,11 +1348,9 @@ class TestBulkAndPerformance:
         self.profiles.set_preference("u1", "model_preference", "deepseek-v4-pro")
 
         start = time.perf_counter()
-        import asyncio
         await self.profiles.get_system_prompt_context("u1")
         elapsed_ms = (time.perf_counter() - start) * 1000
-        assert elapsed_ms < 50, f"Context gen took {elapsed_ms:.1f}ms"
-
+        assert elapsed_ms < 50, f"Context generation took {elapsed_ms:.2f}ms"
 
 # ================================================================
 # Test: Harness Integration

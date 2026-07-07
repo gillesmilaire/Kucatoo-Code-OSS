@@ -21,9 +21,7 @@ from typing import Any, Optional
 from typing import Any
 from model_harness.core.interfaces import HarnessError
 
-
 # ================================================================
-# Enums
 # ================================================================
 
 class FeedbackType(str, Enum):

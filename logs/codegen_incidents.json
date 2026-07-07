@@ -1290,5 +1290,24 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-07T14:15:14.853186Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "tests/test_phase8.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "964b7e27",
+    "original_line_count": 1421,
+    "original_hash": "fd2fe34e1e8d",
+    "diff_submitted": "--- a/tests/test_phase8.py\n+++ b/tests/test_phase8.py\n@@ -1342,9 +1342,8 @@\n     async def test_context_generation_latency(self) -> None:\n         \"\"\"AC: Context generation is fast (<50ms).\"\"\"\n         await self.profiles.create_profile(\"u1\", display_name=\"Test\")\n-        self.profiles.set_preference(\"u1\", \"model_preference\", \"deepseek-v4-pro\")\n+        self.profiles.set_preference(\"u1\", \"model_preference\", \"deepseek-v4-pro\")  # noqa: E501\n \n         start = time.perf_counter()\n-        import asyncio\n-        elapsed_ms = (time.perf_counter() - start) * 1000\n         await self.profiles.get_system_prompt_context(\"u1\")\n         elapsed_ms = (time.perf_counter() - start) * 1000\n+        assert elapsed_ms < 50, f\"Context generation took {elapsed_ms:.2f}ms\"",
+    "diff_length": 764,
+    "patched_preview": "    1341:         per_lookup = elapsed_ms / 100\n    1342:         assert per_lookup < 10, f\"Lookup took {per_lookup:.2f}ms per call\"\n    1343: \n    1344:     @pytest.mark.asyncio\n>>> 1345:         self.profiles.set_preference(\"u1\", \"model_preference\", \"deepseek-v4-pro\")  # noqa: E501\n    1346:         \"\"\"AC: Context generation is fast (<50ms).\"\"\"\n    1347:         await self.profiles.create_profile(\"u1\", display_name=\"Test\")\n    1348:         start = time.perf_counter()\n    1349:         import asyncio\n    1350:         assert elapsed_ms < 50, f\"Context generation took {elapsed_ms:.2f}ms\"        elapsed_ms = (time.perf_counter() - start) * 1000",
+    "error_detail": "SyntaxError line 1345: unexpected indent",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]
