@@ -1,7 +1,7 @@
 """
 UserProfiles System — Phase 8 facade implementing IUserProfiles.
 
-This is the public-facing interface that plugs into ModelHarness
+This is the public-facing interface that plugs into ModelHarness.
 
 It composes:
   - ProfileStore (CRUD, persistence, search for UserProfile objects)
@@ -11,7 +11,6 @@ It composes:
 The facade provides both the IUserProfiles protocol methods (async)
 and an extended synchronous API for richer operations.
 
-    PreferenceValidationError,
 Architecture (from MCP-Arc.md):
   - Phase 8 is in-process core (NOT an MCP satellite).
   - Sits alongside H4 (Memory) and H2 (Tool System) in shared core services.
@@ -37,10 +36,9 @@ Usage::
 
 from __future__ import annotations
 
-    PreferenceValidationError,
+import logging
 from datetime import datetime
 from typing import Any, Optional
-
 from model_harness.core.interfaces import IUserProfiles
 from model_harness.user_profiles.dtos import (
     FeedbackType,

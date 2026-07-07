@@ -1214,5 +1214,24 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-07T13:58:40.242146Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/user_profiles/system.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "873822a3",
+    "original_line_count": 787,
+    "original_hash": "e4b5610c529e",
+    "diff_submitted": "--- model_harness/user_profiles/system.py\n+++ model_harness/user_profiles/system.py\n@@ -40,10 +40,9 @@\n from model_harness.user_profiles.dtos import (\n     FeedbackType,\n     InteractionRecord,\n-    ModelUsageStats,\n     PreferenceCategory,\n+    PreferenceValidationError,\n     PreferenceSnapshot,\n     PreferenceUpdate,\n     UserProfile,\n     UserProfileError,\n-    UserNotFoundError,\n )\n",
+    "diff_length": 389,
+    "patched_preview": "      39: import logging\n      40: from datetime import datetime\n      41: from typing import Any, Optional\n      42: from model_harness.core.interfaces import IUserProfiles\n>>>   43:     FeedbackType,\n      44:     PreferenceValidationError,\n      45:     InteractionRecord,\n      46:     ModelUsageStats,\n      47:     PreferenceCategory,\n      48:     PreferenceSnapshot,",
+    "error_detail": "SyntaxError line 43: unexpected indent",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]
