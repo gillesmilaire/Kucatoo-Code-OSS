@@ -1,27 +1,18 @@
 """
-UserProfiles System — Phase 8 facade implementing IUserProfiles.
+Model Harness — Phase 8: User Personalization
 
-This is the public-facing interface that plugs into ModelHarness.
+UserProfiles facade — the top-level entry point for all user-profile and
+preference-management operations.
 
-It composes:
-  - ProfileStore (CRUD, persistence, search for UserProfile objects)
-  - InteractionHistory (per-user interaction tracking, feedback aggregation)
-  - PreferenceLearner (infers preferences from interaction patterns)
+This module composes ProfileStore, InteractionHistory, and
+PreferenceLearner into a single cohesive interface that implements the
+IUserProfiles protocol defined in ``model_harness.core.interfaces``.
 
-The facade provides both the IUserProfiles protocol methods (async)
-and an extended synchronous API for richer operations.
+Quick start::
 
-Architecture (from MCP-Arc.md):
-  - Phase 8 is in-process core (NOT an MCP satellite).
-  - Sits alongside H4 (Memory) and H2 (Tool System) in shared core services.
-  - Async protocol methods wrap synchronous sub-components.
-
-Usage::
-
-    from model_harness.user_profiles import UserProfiles
+    from model_harness.user_profiles.system import UserProfiles
 
     profiles = UserProfiles()
-    harness.use(profiles)
 
     # Protocol methods (async)
     await profiles.create_profile("user_1", display_name="Alice")
@@ -39,17 +30,17 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from typing import Any, Optional
+
 from model_harness.core.interfaces import IUserProfiles
 from model_harness.user_profiles.dtos import (
     FeedbackType,
     InteractionRecord,
-    ModelUsageStats,
     PreferenceCategory,
+    PreferenceValidationError,
     PreferenceSnapshot,
     PreferenceUpdate,
     UserProfile,
     UserProfileError,
-    UserNotFoundError,
 )
 from model_harness.user_profiles.interaction_history import InteractionHistory
 from model_harness.user_profiles.preference_learner import PreferenceLearner

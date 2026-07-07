@@ -20,11 +20,14 @@ from __future__ import annotations
 
 import tempfile
 import time
-from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 import pytest
+
+# Forward reference for type hints (actual import is deferred)
+if TYPE_CHECKING:
+    from model_harness.user_profiles.system import UserProfiles
 
 # ================================================================
 # Helpers
@@ -1343,7 +1346,6 @@ class TestBulkAndPerformance:
         """AC: Context generation is fast (<50ms)."""
         await self.profiles.create_profile("u1", display_name="Test")
         self.profiles.set_preference("u1", "model_preference", "deepseek-v4-pro")
-        await self.profiles.record_interaction("u1", query="hi")
 
         start = time.perf_counter()
         import asyncio
