@@ -596,10 +596,10 @@
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\domains\\knowledge_base.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\domains\\knowledge_base.py",
-    "content_hash": "51aff4ea3e61def9093e6f6ac4590cac99295cd5fad07c9a90b5f8dcdc1b7e84",
-    "last_modified": "2026-07-06T18:38:33.990785",
-    "write_count": 1,
-    "previous_hash": null
+    "content_hash": "aece6477e103782dec261f915a022dd1b8c90bb271b601a4579ef9177cfb2a30",
+    "last_modified": "2026-07-07T07:50:18.624823",
+    "write_count": 2,
+    "previous_hash": "51aff4ea3e61def9093e6f6ac4590cac99295cd5fad07c9a90b5f8dcdc1b7e84"
   },
   "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\domains\\prompt_library.py": {
     "filepath": "F:\\customers\\gilles_milaire_b65c4b16\\Plans v1_V1.02_619b80ac-570b-4991-8809-1b47d5f68082\\model_harness\\domains\\prompt_library.py",
