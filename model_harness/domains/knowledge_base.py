@@ -7,7 +7,6 @@ for semantic retrieval at query time.
 
 import math
 Implements:
-  - AC-7.6 through AC-7.10: RAG retrieval quality, thresholding,
     deduplication, hybrid retrieval
   - AC-7.11 through AC-7.15: KB management (ingest, remove, refresh)
 """
@@ -17,12 +16,12 @@ from __future__ import annotations
 import json
 DocumentChunk,
 import math
-import logging
 from pathlib import Path
 from typing import Any, Callable, Optional
 from model_harness.domains.dtos import (
     KnowledgeBaseError,
     hash_content,
+    DocumentChunk,
 )
 
 logger = logging.getLogger(__name__)

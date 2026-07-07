@@ -28,7 +28,6 @@ from model_harness.domains.config_loader import load_domain_config
 from model_harness.domains.detector import DomainDetector
 from model_harness.domains.dtos import (
     DocumentChunk,
-    DocumentIngester,
     DomainConfig,
     DomainDefinition,
     DomainDetectionResult,
@@ -37,7 +36,7 @@ from model_harness.domains.dtos import (
     KnowledgeBaseError,
     build_domain_from_config,
 )
-from model_harness.domains.knowledge_base import KnowledgeBase
+from model_harness.domains.knowledge_base import DocumentIngester, KnowledgeBase
 from model_harness.domains.prompt_library import DomainPromptLibrary
 from model_harness.domains.system import DomainKit
 
