@@ -34,7 +34,6 @@ from typing import Any, Optional
 from model_harness.domains.detector import DomainDetector
 from model_harness.domains.dtos import (
     DomainDefinition,
-    DomainDetectionResult,
     DomainError,
     DomainNotFoundError,
     KnowledgeBase,
