@@ -17,12 +17,14 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Optional
 from typing import Any
+
 from model_harness.core.interfaces import HarnessError
 
 # ================================================================
+# Enums
 # ================================================================
+
 
 class FeedbackType(str, Enum):
     """Types of feedback a user can provide."""
@@ -56,6 +58,7 @@ class PreferenceCategory(str, Enum):
 # ================================================================
 # Error Hierarchy
 # ================================================================
+
 
 class UserProfileError(HarnessError):
     """Base error for user-profile exceptions."""
@@ -91,6 +94,7 @@ class PreferenceValidationError(UserProfileError):
 # ================================================================
 # Core DTOs
 # ================================================================
+
 
 @dataclass
 class UserProfile:
