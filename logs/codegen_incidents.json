@@ -1176,5 +1176,43 @@
     "duplicates": [],
     "recovery_action": "auto_repair_attempted",
     "recovery_success": false
+  },
+  {
+    "timestamp": "2026-07-07T13:50:28.506484Z",
+    "event": "diff_auto_repaired",
+    "guard_type": "auto_repair",
+    "context": "normal_workflow",
+    "filepath": "model_harness/user_profiles/system.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "873822a3",
+    "original_line_count": 789,
+    "original_hash": "b19e5bdf4b14",
+    "diff_submitted": "--- a/model_harness/user_profiles/system.py\n+++ b/model_harness/user_profiles/system.py\n@@ -38,6 +38,7 @@\n     PreferenceCategory,\n     PreferenceSnapshot,\n     PreferenceUpdate,\n+    PreferenceValidationError,\n     UserProfile,\n     UserProfileError,\n     UserNotFoundError,\n",
+    "diff_length": 276,
+    "patched_preview": "      37: \n      38: from __future__ import annotations\n      39: \n      40: import logging\n>>>   41: PreferenceValidationError,\n      42: from datetime import datetime\n      43: from typing import Any, Optional\n      44: \n      45: from model_harness.core.interfaces import IUserProfiles\n      46: from model_harness.user_profiles.dtos import (",
+    "error_detail": "SyntaxError line 41: unexpected indent → REPAIRED",
+    "duplicates": [],
+    "recovery_action": "auto_repair: dedented 1 orphan indented line(s) at line 41 (removed 4 leading spaces)",
+    "recovery_success": true
+  },
+  {
+    "timestamp": "2026-07-07T13:53:37.195539Z",
+    "event": "diff_rejected_syntax_error",
+    "guard_type": "syntax",
+    "context": "normal_workflow",
+    "filepath": "model_harness/user_profiles/system.py",
+    "provider": "glm",
+    "model": "unknown",
+    "task_id": "873822a3",
+    "original_line_count": 789,
+    "original_hash": "d076a1adf865",
+    "diff_submitted": "--- a/model_harness/user_profiles/system.py\n+++ b/model_harness/user_profiles/system.py\n@@ -3,8 +3,6 @@\n This is the public-facing interface that plugs into ModelHarness\n\n It composes:\n-\n-  - ProfileStore (CRUD, persistence, search for UserProfile objects)\n+  - ProfileStore (CRUD, persistence, search for UserProfile objects)\n   - InteractionHistory (per-user interaction tracking, feedback aggregation)\n   - PreferenceLearner (infers preferences from interaction patterns)\n \n The facade provides both the IUserProfiles protocol methods (async)\n and an extended synchronous API for richer operations.\n \n-    PreferenceValidationError,\n Architecture (from MCP-Arc.md):\n   - Phase 8 is in-process core (NOT an MCP satellite).\n   - Sits alongside H4 (Memory) and H2 (Tool System) in shared core services.\n   - Async protocol methods wrap synchronous sub-components.\n \n Usage::\n \n     from model_harness.user_profiles import UserProfiles\n@@ -43,3 +41,3 @@\n \n from __future__ import annotations\n \n-    PreferenceValidationError,\n+import logging\n from datetime import datetime\n from typing import Any, Optional\n \n from model_harness.core.interfaces import IUserProfiles\n from model_harness.user_profiles.dtos import (\n     FeedbackType,\n     InteractionRecord,\n     ModelUsageStats,\n     PreferenceCategory,\n+    PreferenceValidationError,\n     PreferenceSnapshot,\n     PreferenceUpdate,\n     UserProfile,\n     UserProfileError,\n     UserNotFoundError,\n )\n",
+    "diff_length": 1451,
+    "patched_preview": "      34: \"\"\"\n      35: \n      36: from __future__ import annotations\n      37: \n>>>   38:     PreferenceValidationError,\n      39: from datetime import datetime\n      40: from typing import Any, Optional\n      41: \n      42: from model_harness.core.interfaces import IUserProfiles\n      43: from model_harness.user_profiles.dtos import (",
+    "error_detail": "SyntaxError line 38: unexpected indent",
+    "duplicates": [],
+    "recovery_action": "auto_repair_attempted",
+    "recovery_success": false
   }
 ]

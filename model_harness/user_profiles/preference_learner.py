@@ -22,7 +22,7 @@ Design:
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Optional
 
 from model_harness.user_profiles.dtos import (
     FeedbackType,
@@ -88,22 +88,10 @@ class PreferenceLearner:
         proposals: list[PreferenceUpdate] = []
 
         # Run each learning strategy
-        proposals.extend(
-            self._learn_model_preference(
-                records, explicit_preferences,
-            )
-        )
-        proposals.extend(
-            self._learn_response_style(records, explicit_preferences)
-        )
-        proposals.extend(
-            self._learn_domain_preference(
-                records, explicit_preferences,
-            )
-        )
-        proposals.extend(
-            self._learn_temperature(records, explicit_preferences)
-        )
+        proposals.extend(self._learn_model_preference(records, explicit_preferences))
+        proposals.extend(self._learn_response_style(records, explicit_preferences))
+        proposals.extend(self._learn_domain_preference(records, explicit_preferences))
+        proposals.extend(self._learn_temperature(records, explicit_preferences))
 
         # Filter by minimum confidence
         proposals = [
@@ -169,9 +157,7 @@ class PreferenceLearner:
             return []
 
         # Best model by weighted score
-        best_model = max(
-            model_scores, key=lambda k: model_scores[k],
-        )
+        best_model = max(model_scores, key=lambda k: model_scores[k])
         best_score = model_scores[best_model]
         best_count = model_counts[best_model]
 
@@ -199,9 +185,9 @@ class PreferenceLearner:
 
         Strategy:
           - Calculate average response character length
-          - < 200 chars → concise
-          - 200-800 chars → balanced
-          - > 800 chars → verbose
+          - < 200 chars -> concise
+          - 200-800 chars -> balanced
+          - > 800 chars -> verbose
         """
         if "response_style" in explicit:
             return []
@@ -240,7 +226,7 @@ class PreferenceLearner:
         self,
         records: list[InteractionRecord],
         explicit: dict,
-    ) -> list[PreferencePreference if False else PreferenceUpdate]:
+    ) -> list[PreferenceUpdate]:
         """Learn preferred domain from interaction topics."""
         if "domain" in explicit:
             return []
