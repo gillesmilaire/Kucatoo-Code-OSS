@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 
 # ==================================================================
@@ -76,8 +76,30 @@ class ProviderConfig:
         max_context_window: Max input context tokens
         supports_tools:     Whether this model supports function calling
         supports_vision:    Whether this model supports image input
+        supports_reasoning_effort: Whether this model accepts a top-level
+                            ``reasoning_effort`` parameter (thinking effort)
+        reasoning_efforts:  Allowed ``reasoning_effort`` values (empty when
+                            unsupported)
+        supports_thinking_toggle: Whether this model accepts a
+                            ``thinking: {"type": "enabled"|"disabled"}``
+                            parameter (Kimi K2.x-style thinking toggle)
         priority:           Routing priority (lower = preferred)
         tags:               Free-form tags for categorization
+        extra_headers:      Extra HTTP headers to send on every request to
+                            this provider. Values beginning with "$" are
+                            resolved from the named environment variable at
+                            call time (e.g. {"GroupId": "$MINIMAX_GROUP_ID"}),
+                            so secrets stay out of the config. Used for
+                            providers like MiniMax that require non-standard
+                            auth headers on every request.
+        api_key_env_fallback: Secondary env var for the API key, checked
+                            after api_key_env (e.g. MOONSHOT_API_KEY for Kimi,
+                            ZAI_API_KEY for GLM).
+        top_p:              Pinned top_p sent on every request when set
+                            (Kimi presets pin top_p=0.95).
+        extra_body:         Provider-specific body keys merged into every
+                            request's extra_body (e.g. MiniMax M3 needs
+                            {"reasoning_split": True}).
     """
     model_id: str
     provider: str
@@ -94,8 +116,20 @@ class ProviderConfig:
     max_context_window: int = 128_000
     supports_tools: bool = True
     supports_vision: bool = False
+    supports_reasoning_effort: bool = False
+    reasoning_efforts: list[str] = field(default_factory=list)
+    supports_thinking_toggle: bool = False
     priority: int = 5
     tags: list[str] = field(default_factory=list)
+    extra_headers: dict = field(default_factory=dict)
+    # Secondary env var tried when api_key_env is unset (e.g. Kucatoo uses
+    # MOONSHOT_API_KEY for Kimi, ZAI_API_KEY for GLM).
+    api_key_env_fallback: str = ""
+    # Pinned top_p sent on every request when set (Kimi pins top_p=0.95).
+    top_p: Optional[float] = None
+    # Provider-specific body keys merged into every request's extra_body
+    # (e.g. MiniMax M3 needs {"reasoning_split": True}).
+    extra_body: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if not self.api_base:
@@ -117,11 +151,15 @@ class ProviderConfig:
         )
 
     def get_api_key(self) -> Optional[str]:
-        """Resolve the API key -- direct key takes priority, then env var."""
+        """Resolve the API key -- direct key, then primary env var, then fallback."""
         if self.api_key:
             return self.api_key
         if self.api_key_env:
-            return os.environ.get(self.api_key_env)
+            key = os.environ.get(self.api_key_env)
+            if key:
+                return key
+        if self.api_key_env_fallback:
+            return os.environ.get(self.api_key_env_fallback)
         return None
 
     def has_api_key(self) -> bool:
@@ -143,10 +181,39 @@ class ProviderConfig:
             "max_context_window": self.max_context_window,
             "supports_tools": self.supports_tools,
             "supports_vision": self.supports_vision,
+            "supports_reasoning_effort": self.supports_reasoning_effort,
+            "reasoning_efforts": list(self.reasoning_efforts),
+            "supports_thinking_toggle": self.supports_thinking_toggle,
             "priority": self.priority,
             "tags": list(self.tags),
+            "extra_headers": dict(self.extra_headers),
+            "api_key_env_fallback": self.api_key_env_fallback,
+            "top_p": self.top_p,
+            "extra_body": dict(self.extra_body),
             "has_api_key": self.has_api_key(),
         }
+
+    def resolve_extra_headers(self) -> dict[str, str]:
+        """Resolve ``extra_headers`` to actual values for an API call.
+
+        Values beginning with ``"$"`` are read from the named environment
+        variable (e.g. ``"$MINIMAX_GROUP_ID"`` → the value of that env var).
+        This keeps secrets/IDs out of the config while still letting the
+        adapter send provider-specific headers like MiniMax's ``GroupId``.
+        Unresolved env vars are dropped (the header is omitted rather than
+        sent literally).
+        """
+        resolved: dict[str, str] = {}
+        for header, value in self.extra_headers.items():
+            if isinstance(value, str) and value.startswith("$"):
+                env_name = value[1:]
+                env_value = os.environ.get(env_name)
+                if env_value:
+                    resolved[header] = env_value
+                # else: env var unset -> drop the header silently
+            else:
+                resolved[header] = str(value)
+        return resolved
 
 
 # Alias for clarity -- PRD refers to "ModelConfig" in some contexts
@@ -162,33 +229,66 @@ KIMI_K27_CODE = ProviderConfig(
     provider="kimi",
     api_base="https://api.moonshot.ai/v1",
     api_key_env="KIMI_API_KEY",
+    api_key_env_fallback="MOONSHOT_API_KEY",
     label="kimi-k2.7-code",
     description="Moonshot Kimi K2.7 - 128K context, code-optimized",
     temperature=1.0,
+    top_p=0.95,
     cost_per_1k_input=0.001,
     cost_per_1k_output=0.002,
     max_context_window=128_000,
     supports_tools=True,
     supports_vision=False,
+    # Kimi K2.x controls thinking via thinking={"type": "enabled"|"disabled"}
+    # (platform.kimi.ai/docs/api/chat), NOT reasoning_effort.
+    supports_thinking_toggle=True,
     priority=1,
     tags=["kimi", "moonshot", "code", "reasoning"],
 )
 
 KIMI_K27_HIGHSPEED = ProviderConfig(
-    model_id="kimi-k2.7-highspeed",
+    model_id="kimi-k2.7-code-highspeed",
     provider="kimi",
     api_base="https://api.moonshot.ai/v1",
     api_key_env="KIMI_API_KEY",
+    api_key_env_fallback="MOONSHOT_API_KEY",
     label="Kimi K2.7 Highspeed",
-    description="Moonshot Kimi K2.7 - low-latency variant for fast responses",
+    description="Moonshot Kimi K2.7 - low-latency code variant for fast responses",
     temperature=1.0,
+    top_p=0.95,
     cost_per_1k_input=0.0005,
     cost_per_1k_output=0.001,
     max_context_window=128_000,
     supports_tools=True,
     supports_vision=False,
+    # Kimi K2.x controls thinking via thinking={"type": "enabled"|"disabled"}
+    # (platform.kimi.ai/docs/api/chat), NOT reasoning_effort.
+    supports_thinking_toggle=True,
     priority=2,
     tags=["kimi", "moonshot", "highspeed", "fast"],
+)
+
+KIMI_K3 = ProviderConfig(
+    model_id="kimi-k3",
+    provider="kimi",
+    api_base="https://api.moonshot.ai/v1",
+    api_key_env="KIMI_API_KEY",
+    api_key_env_fallback="MOONSHOT_API_KEY",
+    label="Kimi K3",
+    description="Moonshot Kimi K3 - 1M context, flagship open-weight MoE, vision + reasoning",
+    temperature=1.0,
+    top_p=0.95,
+    cost_per_1k_input=0.003,
+    cost_per_1k_output=0.015,
+    max_context_window=1_000_000,
+    supports_tools=True,
+    supports_vision=True,
+    # Kimi K3 always reasons; reasoning_effort currently accepts only "max"
+    # (low/high announced for later) — platform.kimi.ai/docs/api/chat.
+    supports_reasoning_effort=True,
+    reasoning_efforts=["max"],
+    priority=1,
+    tags=["kimi", "moonshot", "code", "reasoning", "multimodal", "flagship"],
 )
 
 DEEPSEEK_V4_PRO = ProviderConfig(
@@ -204,6 +304,10 @@ DEEPSEEK_V4_PRO = ProviderConfig(
     max_context_window=128_000,
     supports_tools=True,
     supports_vision=True,
+    # DeepSeek V4 accepts top-level reasoning_effort: low/medium/high/max
+    # (api-docs.deepseek.com/guides/thinking_mode).
+    supports_reasoning_effort=True,
+    reasoning_efforts=["low", "medium", "high", "max"],
     priority=3,
     tags=["deepseek", "pro", "reasoning", "multimodal"],
 )
@@ -221,15 +325,20 @@ DEEPSEEK_V4_FLASH = ProviderConfig(
     max_context_window=128_000,
     supports_tools=True,
     supports_vision=True,
+    # DeepSeek V4 accepts top-level reasoning_effort: low/medium/high/max
+    # (api-docs.deepseek.com/guides/thinking_mode).
+    supports_reasoning_effort=True,
+    reasoning_efforts=["low", "medium", "high", "max"],
     priority=4,
     tags=["deepseek", "flash", "fast", "cheap"],
 )
 
 GLM_52_CODE = ProviderConfig(
-    model_id="glm-5.2-code",
+    model_id="glm-5.2",
     provider="glm",
     api_base="https://api.z.ai/api/coding/paas/v4",
     api_key_env="GLM_API_KEY",
+    api_key_env_fallback="ZAI_API_KEY",
     label="GLM 5.2 Code",
     description="Zhipu GLM 5.2 - optimized for code generation",
     temperature=0.2,
@@ -238,6 +347,7 @@ GLM_52_CODE = ProviderConfig(
     max_context_window=128_000,
     supports_tools=True,
     supports_vision=True,
+    supports_thinking_toggle=True,
     priority=3,
     tags=["glm", "zhipu", "code", "multimodal"],
 )
@@ -257,13 +367,18 @@ MINIMAX_M3 = ProviderConfig(
     supports_vision=True,
     priority=5,
     tags=["minimax", "multimodal"],
+    # MiniMax requires a GroupId header on every request. Resolved from the
+    # MINIMAX_GROUP_ID env var at call time (see resolve_extra_headers).
+    extra_headers={"GroupId": "$MINIMAX_GROUP_ID"},
+    # M3 needs reasoning_split so reasoning_details are returned separately.
+    extra_body={"reasoning_split": True},
 )
 
 QWEN_37_MAX = ProviderConfig(
     model_id="qwen3.7-max",
     provider="qwen",
     api_base="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-    api_key_env="QWEN_API_KEY",
+    api_key_env="DASHSCOPE_API_KEY",
     label="Qwen 3.7 Max",
     description="Alibaba Qwen 3.7 Max - multimodal model",
     temperature=0.2,
@@ -281,11 +396,14 @@ QWEN_37_MAX = ProviderConfig(
 DEFAULT_PROVIDER = KIMI_K27_CODE
 
 DEFAULT_PROVIDERS: list[ProviderConfig] = [
+    KIMI_K3,
     KIMI_K27_CODE,
     KIMI_K27_HIGHSPEED,
     DEEPSEEK_V4_PRO,
     DEEPSEEK_V4_FLASH,
     GLM_52_CODE,
+    QWEN_37_MAX,
+    MINIMAX_M3,
 ]
 
 

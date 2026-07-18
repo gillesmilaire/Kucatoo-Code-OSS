@@ -14,12 +14,14 @@ Design:
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from model_harness.memory.store_base import MemoryStore
 from model_harness.memory.dtos import (
@@ -55,41 +57,71 @@ class MTMStore(MemoryStore):
 
     def _init_db(self) -> None:
         """Initialize the SQLite schema."""
-        conn = sqlite3.connect(str(self.db_path))
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS memories (
-                id            TEXT PRIMARY KEY,
-                content       TEXT NOT NULL,
-                metadata      TEXT DEFAULT '{}',
-                timestamp     TEXT NOT NULL,
-                importance    REAL DEFAULT 0.5,
-                embedding     TEXT,
-                agent_id      TEXT DEFAULT '',
-                session_id    TEXT DEFAULT '',
-                user_id       TEXT DEFAULT '',
-                access_count  INTEGER DEFAULT 0
+        with contextlib.closing(sqlite3.connect(str(self.db_path))) as conn:
+            # WAL journal + a busy timeout make concurrent reads safe and
+            # avoid "database is locked" under modest parallelism.
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=5000")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS memories (
+                    id            TEXT PRIMARY KEY,
+                    content       TEXT NOT NULL,
+                    metadata      TEXT DEFAULT '{}',
+                    timestamp     TEXT NOT NULL,
+                    importance    REAL DEFAULT 0.5,
+                    embedding     TEXT,
+                    agent_id      TEXT DEFAULT '',
+                    session_id    TEXT DEFAULT '',
+                    user_id       TEXT DEFAULT '',
+                    access_count  INTEGER DEFAULT 0
+                )
+                """
             )
-            """
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_mtm_agent ON memories(agent_id)"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_mtm_session ON memories(session_id)"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_mtm_timestamp ON memories(timestamp)"
-        )
-        conn.commit()
-        conn.close()
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_mtm_agent ON memories(agent_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_mtm_session ON memories(session_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_mtm_timestamp ON memories(timestamp)"
+            )
+            conn.commit()
         logger.info("MTMStore initialized at %s", self.db_path)
 
     def _get_conn(self) -> sqlite3.Connection:
-        """Get a fresh SQLite connection."""
+        """Get a fresh SQLite connection.
+
+        Callers are responsible for closing it; prefer :meth:`_conn` (a
+        context manager) for new code. Retained for compatibility.
+        """
         conn = sqlite3.connect(str(self.db_path))
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000")
         return conn
+
+    @contextlib.contextmanager
+    def _conn(self):
+        """Context-managed SQLite connection (always closes on exit).
+
+        Use as ``with self._conn() as conn: ...`` to guarantee the
+        connection is released even if an exception occurs (H6).
+        """
+        conn = self._get_conn()
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    async def _run_sync(self, func, /, *args: Any, **kwargs: Any) -> Any:
+        """Run a blocking DB operation off the event loop (H6).
+
+        SQLite calls are synchronous; running them directly inside an
+        ``async def`` method blocks the entire event loop. This helper
+        offloads them to a worker thread via :func:`asyncio.to_thread`.
+        """
+        return await asyncio.to_thread(func, *args, **kwargs)
 
     # ------------------------------------------------------------------ #
     # Core interface
@@ -112,41 +144,45 @@ class MTMStore(MemoryStore):
             json.dumps(item.embedding) if item.embedding else None
         )
 
-        conn = self._get_conn()
-        conn.execute(
-            """
-            INSERT OR REPLACE INTO memories
-                (id, content, metadata, timestamp, importance,
-                 embedding, agent_id, session_id, user_id, access_count)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                item.id,
-                item.content,
-                json.dumps(item.metadata),
-                item.timestamp.isoformat(),
-                item.importance,
-                embedding_json,
-                item.agent_id,
-                item.session_id,
-                item.user_id,
-                item.access_count,
-            ),
-        )
-        conn.commit()
-        conn.close()
-        return item.id
+        def _write() -> str:
+            with self._conn() as conn:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO memories
+                        (id, content, metadata, timestamp, importance,
+                         embedding, agent_id, session_id, user_id, access_count)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        item.id,
+                        item.content,
+                        json.dumps(item.metadata),
+                        item.timestamp.isoformat(),
+                        item.importance,
+                        embedding_json,
+                        item.agent_id,
+                        item.session_id,
+                        item.user_id,
+                        item.access_count,
+                    ),
+                )
+                conn.commit()
+            return item.id
+
+        return await self._run_sync(_write)
 
     async def read(self, item_id: str) -> Optional[MemoryItem]:
         """Retrieve a specific memory item by ID (AC-4.6)."""
-        conn = self._get_conn()
-        row = conn.execute(
-            "SELECT * FROM memories WHERE id = ?", (item_id,)
-        ).fetchone()
-        conn.close()
-        if not row:
-            return None
-        return self._row_to_item(row)
+        def _read() -> Optional[MemoryItem]:
+            with self._conn() as conn:
+                row = conn.execute(
+                    "SELECT * FROM memories WHERE id = ?", (item_id,)
+                ).fetchone()
+            if not row:
+                return None
+            return self._row_to_item(row)
+
+        return await self._run_sync(_read)
 
     async def search(self, query: MemoryQuery) -> list[MemoryItem]:
         """Search MTM with embedding similarity or text fallback.
@@ -183,16 +219,18 @@ class MTMStore(MemoryStore):
         if query.text and self.embedder:
             try:
                 query_emb = await self.embedder.embed(query.text)
-                conn = self._get_conn()
-                rows = conn.execute(
-                    f"SELECT * FROM memories WHERE {where_clause}",
-                    params,
-                ).fetchall()
-                conn.close()
 
+                def _fetch_semantic() -> list[MemoryItem]:
+                    with self._conn() as conn:
+                        rows = conn.execute(
+                            f"SELECT * FROM memories WHERE {where_clause}",
+                            params,
+                        ).fetchall()
+                    return [self._row_to_item(r) for r in rows]
+
+                items = await self._run_sync(_fetch_semantic)
                 scored: list[tuple[float, MemoryItem]] = []
-                for row in rows:
-                    item = self._row_to_item(row)
+                for item in items:
                     if item.embedding:
                         sim = cosine_similarity(query_emb, item.embedding)
                         scored.append((sim, item))
@@ -206,36 +244,46 @@ class MTMStore(MemoryStore):
                 )
 
         # Text search fallback (LIKE-based)
-        conn = self._get_conn()
-        if query.text:
-            cursor = conn.execute(
-                f"""
-                SELECT * FROM memories
-                WHERE {where_clause}
-                  AND content LIKE ?
-                ORDER BY timestamp DESC
-                LIMIT ?
-                """,
-                params + [f"%{query.text}%", query.top_k],
-            )
-        else:
-            cursor = conn.execute(
-                f"""
-                SELECT * FROM memories
-                WHERE {where_clause}
-                ORDER BY importance DESC, timestamp DESC
-                LIMIT ?
-                """,
-                params + [query.top_k],
-            )
-        rows = cursor.fetchall()
-        conn.close()
-        return [self._row_to_item(row) for row in rows]
+        text_filter = query.text
+
+        def _fetch_like() -> list[MemoryItem]:
+            with self._conn() as conn:
+                if text_filter:
+                    cursor = conn.execute(
+                        f"""
+                        SELECT * FROM memories
+                        WHERE {where_clause}
+                          AND content LIKE ?
+                        ORDER BY timestamp DESC
+                        LIMIT ?
+                        """,
+                        params + [f"%{text_filter}%", query.top_k],
+                    )
+                else:
+                    cursor = conn.execute(
+                        f"""
+                        SELECT * FROM memories
+                        WHERE {where_clause}
+                        ORDER BY importance DESC, timestamp DESC
+                        LIMIT ?
+                        """,
+                        params + [query.top_k],
+                    )
+                rows = cursor.fetchall()
+            return [self._row_to_item(row) for row in rows]
+
+        return await self._run_sync(_fetch_like)
 
     async def update(self, item_id: str, updates: dict) -> bool:
-        """Update a memory item's fields (AC-4.10: persists across restarts)."""
+        """Update a memory item's fields (AC-4.10: persists across restarts).
+
+        If ``content`` is updated and an embedder is configured, the
+        embedding is regenerated so semantic search returns fresh vectors
+        (M3: previously the stale embedding was kept).
+        """
         set_clauses: list[str] = []
         params: list = []
+        content_changed = False
 
         for key, value in updates.items():
             if key in (
@@ -248,6 +296,8 @@ class MTMStore(MemoryStore):
             ):
                 set_clauses.append(f"{key} = ?")
                 params.append(value)
+                if key == "content":
+                    content_changed = True
             elif key == "metadata":
                 set_clauses.append("metadata = ?")
                 params.append(json.dumps(value))
@@ -258,52 +308,69 @@ class MTMStore(MemoryStore):
         if not set_clauses:
             return False
 
+        # M3: regenerate the embedding when content changes and the caller
+        # did not explicitly supply a new embedding.
+        if content_changed and self.embedder and "embedding" not in updates:
+            try:
+                new_emb = await self.embedder.embed(str(updates["content"]))
+                set_clauses.append("embedding = ?")
+                params.append(json.dumps(new_emb))
+            except Exception as e:
+                logger.warning("MTM re-embed on update failed: %s", e)
+
         set_clause = ", ".join(set_clauses)
-        conn = self._get_conn()
-        cursor = conn.execute(
-            f"UPDATE memories SET {set_clause} WHERE id = ?",
-            params + [item_id],
-        )
-        conn.commit()
-        affected = cursor.rowcount > 0
-        conn.close()
-        return affected
+
+        def _update() -> bool:
+            with self._conn() as conn:
+                cursor = conn.execute(
+                    f"UPDATE memories SET {set_clause} WHERE id = ?",
+                    params + [item_id],
+                )
+                conn.commit()
+                return cursor.rowcount > 0
+
+        return await self._run_sync(_update)
 
     async def delete(self, item_id: str) -> bool:
-        conn = self._get_conn()
-        cursor = conn.execute(
-            "DELETE FROM memories WHERE id = ?", (item_id,)
-        )
-        conn.commit()
-        affected = cursor.rowcount > 0
-        conn.close()
-        return affected
+        def _delete() -> bool:
+            with self._conn() as conn:
+                cursor = conn.execute(
+                    "DELETE FROM memories WHERE id = ?", (item_id,)
+                )
+                conn.commit()
+                return cursor.rowcount > 0
+
+        return await self._run_sync(_delete)
 
     async def clear(
         self,
         agent_id: Optional[str] = None,
         session_id: Optional[str] = None,
     ) -> None:
-        conn = self._get_conn()
-        if agent_id:
-            conn.execute(
-                "DELETE FROM memories WHERE agent_id = ?", (agent_id,)
-            )
-        elif session_id:
-            conn.execute(
-                "DELETE FROM memories WHERE session_id = ?", (session_id,)
-            )
-        else:
-            conn.execute("DELETE FROM memories")
-        conn.commit()
-        conn.close()
+        def _clear() -> None:
+            with self._conn() as conn:
+                if agent_id:
+                    conn.execute(
+                        "DELETE FROM memories WHERE agent_id = ?", (agent_id,)
+                    )
+                elif session_id:
+                    conn.execute(
+                        "DELETE FROM memories WHERE session_id = ?",
+                        (session_id,),
+                    )
+                else:
+                    conn.execute("DELETE FROM memories")
+                conn.commit()
+
+        await self._run_sync(_clear)
 
     @property
     def count(self) -> int:
         """Return total number of stored memories."""
-        conn = self._get_conn()
-        row = conn.execute("SELECT COUNT(*) as c FROM memories").fetchone()
-        conn.close()
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) as c FROM memories"
+            ).fetchone()
         return row["c"] if row else 0
 
     # ------------------------------------------------------------------ #

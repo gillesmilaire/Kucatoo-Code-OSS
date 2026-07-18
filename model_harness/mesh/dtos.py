@@ -106,6 +106,14 @@ class MeshConfig:
     circuit_breaker_failure_threshold: int = 5
     circuit_breaker_recovery_timeout_sec: int = 30
     circuit_breaker_half_open_max_requests: int = 3
+    # Proactive health pings are OFF by default. The background loop pings
+    # every provider every `health_check_interval_sec`, which burns API
+    # quota while idle (~10K calls/day for 7 models at 60s). The circuit
+    # breaker still tracks health REACTIVELY from real query traffic
+    # (record_success/record_failure fire on every actual request), so
+    # health state stays accurate without idle pings. Set True only if you
+    # want proactive reachability checks (e.g. for a cold-start scenario).
+    enable_proactive_health_checks: bool = False
     health_check_interval_sec: int = 60
     daily_budgets: dict[str, float] = field(default_factory=dict)
     monthly_hard_cap: float = 500.0
@@ -146,6 +154,9 @@ class MeshConfig:
             circuit_breaker_failure_threshold=cb.get("failure_threshold", 5),
             circuit_breaker_recovery_timeout_sec=cb.get("recovery_timeout_sec", 30),
             circuit_breaker_half_open_max_requests=cb.get("half_open_max_requests", 3),
+            enable_proactive_health_checks=mesh_data.get(
+                "enable_proactive_health_checks", False
+            ),
             health_check_interval_sec=mesh_data.get("health_check_interval_sec", 60),
             daily_budgets=budgets,
             monthly_hard_cap=monthly_cap,

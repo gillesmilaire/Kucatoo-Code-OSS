@@ -13,9 +13,9 @@ AC coverage:
 from __future__ import annotations
 
 import logging
-from datetime import datetime
 from collections import defaultdict
 from datetime import datetime
+from typing import Optional
 
 from model_harness.mesh.dtos import UsageRecord
 

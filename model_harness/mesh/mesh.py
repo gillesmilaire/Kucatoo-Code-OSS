@@ -29,12 +29,12 @@ import time
 from typing import Any, AsyncIterator, Optional
 
 from model_harness.core.interfaces import (
-    IProviderMesh,
     QueryResponse,
     RoutingStrategy,
     Message,
     MessageRole,
 )
+from model_harness.memory.dtos import estimate_tokens
 from model_harness.mesh.adapter import OpenAIAdapter
 from model_harness.mesh.cost_tracker import CostTracker
 from model_harness.mesh.dtos import MeshConfig, QueryProfile, RoutingDecision
@@ -207,6 +207,44 @@ class ProviderMesh:
         """Return log of recent routing decisions for observability."""
         return list(self._decision_log)
 
+    async def start_health_checks(self) -> None:
+        """Start the background health-check loop (AC-1.23).
+
+        Opt-in: does nothing unless ``config.enable_proactive_health_checks``
+        is True (the default is False). The loop pings every provider every
+        ``health_check_interval_sec``, which costs API quota while idle
+        (~10K calls/day for 7 models at 60s). Health is still tracked
+        REACTIVELY from real query traffic (record_success/record_failure
+        fire on every actual request), so circuit-breaker state stays
+        accurate without the loop. Set the flag True only if you want
+        proactive reachability checks (e.g. for cold-start detection).
+
+        Safe to call multiple times — the HealthChecker is itself idempotent.
+        """
+        if not self.config.enable_proactive_health_checks:
+            return
+        await self.health_checker.start()
+
+    async def _ensure_health_checks_started(self) -> None:
+        """Lazily start the proactive health-check loop on first use.
+
+        Opt-in: does nothing unless ``config.enable_proactive_health_checks``
+        is True. The loop pings every provider periodically, which costs API
+        quota while idle. Health is still tracked REACTIVELY from real query
+        traffic (record_success/record_failure fire on every actual request)
+        regardless of this setting, so circuit-breaker state stays accurate
+        without the loop.
+        """
+        if not self.config.enable_proactive_health_checks:
+            return
+        if not getattr(self.health_checker, "_running", False):
+            try:
+                await self.health_checker.start()
+            except RuntimeError:
+                # No running loop yet (e.g. construction-time call);
+                # the loop will start on the first real query.
+                pass
+
     # ----------------------------------------------------------
     # Query Execution
     # ----------------------------------------------------------
@@ -228,12 +266,6 @@ class ProviderMesh:
         Streams text chunks. If the primary model fails, automatically
         falls through the fallback chain.
 
-        if not candidates:
-            raise ValueError(
-                "No candidate models available "
-                f"(strategy={strategy_name}, fallback={fallback_models})"
-            )
-
         Args:
             prompt: The user prompt.
             model_id: If set, bypass routing and use this model directly.
@@ -250,8 +282,22 @@ class ProviderMesh:
             ValueError: If an unknown strategy is specified.
             AllProvidersExhaustedError: If all models in the chain fail.
         """
+        # Start the proactive health-check loop on first use (H3).
+        await self._ensure_health_checks_started()
+
+        # Capability pre-flight: reject images / reasoning_effort / thinking
+        # for models that can't handle them BEFORE any tokens are spent (the
+        # adapter enforces the same guards per call as a second layer).
+        images = kwargs.get("images")
+        reasoning_effort = kwargs.get("reasoning_effort")
+        thinking = kwargs.get("thinking")
+
         # 1. Direct model bypass (AC-1.18 backward compat)
         if model_id and not strategy:
+            self._validate_capability_request(
+                self.harness.registry.get(model_id),
+                images, reasoning_effort, thinking,
+            )
             # Ensure profile is detected even in bypass path
             active_profile = profile or self._detect_profile(prompt, **kwargs)
             async for chunk in self._execute_with_fallback(
@@ -279,6 +325,38 @@ class ProviderMesh:
         candidates = list(self.harness.registry.values())
         if fallback_models:
             candidates = [m for m in candidates if m.model_id in fallback_models]
+
+        # 4b. Restrict candidates to models that can satisfy the request's
+        # capability requirements (image input / reasoning effort).
+        if images:
+            candidates = [
+                m for m in candidates if getattr(m, "supports_vision", False)
+            ]
+            if not candidates:
+                raise ValueError(
+                    "Image input requested but no vision-capable models are "
+                    "available in the harness registry."
+                )
+        if reasoning_effort:
+            candidates = [
+                m for m in candidates
+                if getattr(m, "supports_reasoning_effort", False)
+            ]
+            if not candidates:
+                raise ValueError(
+                    "reasoning_effort requested but no models supporting it "
+                    "are available in the harness registry."
+                )
+        if thinking is not None:
+            candidates = [
+                m for m in candidates
+                if getattr(m, "supports_thinking_toggle", False)
+            ]
+            if not candidates:
+                raise ValueError(
+                    "thinking toggle requested but no models supporting it "
+                    "are available in the harness registry."
+                )
 
         if not candidates:
             raise ValueError(
@@ -411,7 +489,7 @@ class ProviderMesh:
 
                     # Calculate actual tokens from output
                     full_text = "".join(full_text_parts)
-                    completion_tokens = max(1, len(full_text) // 4)
+                    completion_tokens = estimate_tokens(full_text)
                     active_profile = profile or self._detect_profile(prompt, **kwargs)
                     prompt_tokens = active_profile.estimated_tokens
 
@@ -483,6 +561,43 @@ class ProviderMesh:
         async for chunk in adapter.stream_completion(prompt, **kwargs):
             yield chunk
 
+    @staticmethod
+    def _validate_capability_request(
+        cfg: Any,
+        images: Optional[list[str]],
+        reasoning_effort: Optional[str],
+        thinking: Optional[bool] = None,
+    ) -> None:
+        """Reject capability mismatches before any tokens are spent.
+
+        Raises:
+            ValueError: If images were given for a non-vision model, or a
+                reasoning_effort / thinking toggle was given for a model
+                that doesn't support it (or doesn't allow that value).
+        """
+        model_id = getattr(cfg, "model_id", "?")
+        if images and not getattr(cfg, "supports_vision", False):
+            raise ValueError(
+                f"Model '{model_id}' does not support image input"
+            )
+        if reasoning_effort:
+            if not getattr(cfg, "supports_reasoning_effort", False):
+                raise ValueError(
+                    f"Model '{model_id}' does not support reasoning_effort"
+                )
+            allowed = getattr(cfg, "reasoning_efforts", None) or []
+            if allowed and reasoning_effort not in allowed:
+                raise ValueError(
+                    f"Invalid reasoning_effort '{reasoning_effort}' for "
+                    f"model '{model_id}'. Allowed values: {allowed}"
+                )
+        if thinking is not None and not getattr(
+            cfg, "supports_thinking_toggle", False
+        ):
+            raise ValueError(
+                f"Model '{model_id}' does not support the thinking toggle"
+            )
+
     def _get_adapter(self, model_id: str) -> OpenAIAdapter:
         """Get or create an adapter for a model."""
         if model_id not in self._adapters:
@@ -520,10 +635,10 @@ class ProviderMesh:
         AC-1.15: "call the weather API" → requires_tools=True
         AC-1.16: "hello" → simple, "explain quantum computing" → medium,
                  "design a distributed system for..." → complex
-        AC-1.17: token estimate within ±30% of tiktoken ground truth
+        AC-1.17: uses tiktoken (cl100k) when available via estimate_tokens,
+        falling back to ~4 chars/token otherwise.
         """
-        # Token estimation: ~4 chars per token
-        tokens = max(1, len(prompt) // 4)
+        tokens = estimate_tokens(prompt)
 
         # Tool detection
         has_tools_kw = bool(self._TOOL_KEYWORDS.search(prompt))

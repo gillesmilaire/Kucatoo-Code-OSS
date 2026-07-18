@@ -5,7 +5,7 @@ Provides:
   - ``read_file``   — Read file contents (path-traversal safe)
   - ``write_file``  — Write content to a file (confirmation required)
   - ``list_files``  — List files matching a glob pattern
-  - ``web_search``  — Web search stub (Phase 7)
+  - ``web_search``  — Web search via Tavily (requires TAVILY_API_KEY)
   - ``execute_python`` — Sandboxed Python execution with restricted builtins
 """
 
@@ -17,7 +17,7 @@ from io import StringIO
 from pathlib import Path
 from typing import Optional
 
-from model_harness.tools.dtos import PathTraversalError
+from model_harness.tools.dtos import PathTraversalError, ToolSpec
 from model_harness.tools.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -141,6 +141,49 @@ SAFE_GLOBALS_BASE = {
 
 
 # ================================================================
+# ask_user — special PLAN-mode tool (schema only)
+# ================================================================
+
+# ``ask_user`` is NOT registered into the ToolRegistry: it never executes
+# inside the sandbox. BaseAgent intercepts calls to it and routes them
+# through the agent's question handler (the web layer turns that into an
+# SSE ``question`` event + a PermissionManager wait). Only the schema is
+# defined here; agents in PLAN mode append it to their tool list.
+ASK_USER_TOOL_SPEC = ToolSpec(
+    name="ask_user",
+    description=(
+        "Ask the user a clarifying question. Use when multiple viable "
+        "approaches exist or the requirements are ambiguous. Provide "
+        "multiple-choice options via 'choices' when the alternatives are "
+        "enumerable (set multi=True to allow several selections), or omit "
+        "'choices' for an open-ended answer."
+    ),
+    parameters={
+        "question": {
+            "type": "string",
+            "description": "The question to ask the user.",
+        },
+        "choices": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Optional multiple-choice options.",
+        },
+        "multi": {
+            "type": "boolean",
+            "description": "If True, the user may select multiple choices.",
+        },
+    },
+    required=["question"],
+    read_only=True,
+)
+
+
+def get_ask_user_openai_tool() -> dict:
+    """Return the ``ask_user`` tool in OpenAI function-calling format."""
+    return ASK_USER_TOOL_SPEC.to_openai_tool()
+
+
+# ================================================================
 # Tool Implementations
 # ================================================================
 
@@ -169,6 +212,7 @@ def register_builtin_tools(
         ),
         tags=["filesystem", "core"],
         requires_confirmation=False,
+        read_only=True,
     )
     def read_file(filepath: str, max_lines: Optional[int] = None) -> str:
         """Read a file from the workspace."""
@@ -211,6 +255,7 @@ def register_builtin_tools(
             "Use recursive=True to search subdirectories."
         ),
         tags=["filesystem", "core"],
+        read_only=True,
     )
     def list_files(
         directory: str = ".",
@@ -245,20 +290,67 @@ def register_builtin_tools(
         name="web_search",
         description=(
             "Search the web for current information. "
-            "Returns top_k results."
+            "Returns top_k results with title, url, and a content snippet."
         ),
         tags=["search", "knowledge"],
-        timeout_sec=15.0,
+        timeout_sec=20.0,
+        read_only=True,
     )
     def web_search(query: str, top_k: int = 5) -> str:
-        """Perform a web search and return results.
+        """Search the web via the Tavily API and return formatted results.
 
-        Note: This is a stub. Full implementation in Phase 7.
+        Requires TAVILY_API_KEY in the environment. Each result includes a
+        title, URL, and a relevance-scored content snippet, formatted as
+        text the agent can read and cite.
         """
-        return (
-            f"Search results for '{query}' (top {top_k}):\n"
-            "[Implementation pending Phase 7]"
+        import json as _json
+        import os as _os
+        import urllib.request as _urlreq
+
+        api_key = _os.environ.get("TAVILY_API_KEY", "")
+        if not api_key:
+            return (
+                "web_search is unavailable: TAVILY_API_KEY is not set. "
+                "Add it to .env to enable web search."
+            )
+
+        max_results = max(1, min(top_k, 10))  # Tavily caps at 10
+        body = _json.dumps({
+            "query": query,
+            "max_results": max_results,
+            "include_answer": False,
+        }).encode("utf-8")
+
+        req = _urlreq.Request(
+            "https://api.tavily.com/search",
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + api_key,
+            },
+            method="POST",
         )
+
+        try:
+            with _urlreq.urlopen(req, timeout=15) as resp:
+                data = _json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:
+            return f"web_search failed: {type(exc).__name__}: {exc}"
+
+        results = data.get("results", [])
+        if not results:
+            return f"No results found for '{query}'."
+
+        lines = [f"Web search results for '{query}' ({len(results)} results):"]
+        for i, r in enumerate(results, 1):
+            title = r.get("title", "(untitled)")
+            url = r.get("url", "")
+            snippet = (r.get("content", "") or "").strip()
+            if len(snippet) > 400:
+                snippet = snippet[:397] + "..."
+            lines.append(f"\n[{i}] {title}\n    {url}\n    {snippet}")
+        return "\n".join(lines)
+
 
     # ── execute_python ───────────────────────────────────────────────
     @registry.register(

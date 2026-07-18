@@ -21,10 +21,8 @@ from typing import Any, AsyncIterator, Optional
 
 from model_harness.agents.base import BaseAgent
 from model_harness.agents.dtos import (
-    AgentState,
     AgentStatus,
     AgentStep,
-    LoopDetector,
 )
 
 logger = logging.getLogger(__name__)
@@ -38,11 +36,11 @@ For each step in the plan, specify:
 1. What action to take
 2. Which tool to use (if any)
 3. What information you expect to gain
+
+Respond as a JSON array of step objects, for example:
+[
     {{"step": 1, "action": "description", "tool": "tool_name", "expected_outcome": "..."}},
     {{"step": 2, "action": "description", "tool": "tool_name", "expected_outcome": "..."}}
-[
-    {"step": 1, "action": "description", "tool": "tool_name", "expected_outcome": "..."},
-    {"step": 2, "action": "description", "tool": "tool_name", "expected_outcome": "..."}
 ]
 
 Available tools:
@@ -78,6 +76,11 @@ class PlanningAgent(BaseAgent):
         enable_loop_detection: bool = True,
         loop_threshold: int = 3,
         sub_agent_max_steps: int = 5,
+        auto_confirm_tools: bool = False,
+        mode: Any = None,
+        images: Optional[list[str]] = None,
+        reasoning_effort: Optional[str] = None,
+        thinking: Optional[bool] = None,
     ):
         super().__init__(
             harness=harness,
@@ -89,6 +92,11 @@ class PlanningAgent(BaseAgent):
             system_prompt=system_prompt,
             enable_loop_detection=enable_loop_detection,
             loop_threshold=loop_threshold,
+            auto_confirm_tools=auto_confirm_tools,
+            mode=mode,
+            images=images,
+            reasoning_effort=reasoning_effort,
+            thinking=thinking,
         )
         self.plan_model = plan_model or model_id
         self.sub_agent_max_steps = sub_agent_max_steps
@@ -242,7 +250,16 @@ class PlanningAgent(BaseAgent):
             max_token_budget=self.max_token_budget,
             enable_loop_detection=self.enable_loop_detection,
             loop_threshold=self.loop_threshold,
+            auto_confirm_tools=self.auto_confirm_tools,
+            mode=self.mode,
+            images=self.images,
+            reasoning_effort=self.reasoning_effort,
+            thinking=self.thinking,
         )
+        # Propagate the interactive handlers (permission/question flow) so
+        # the execution sub-agent honors the same approval channel.
+        executor.confirmation_handler = self.confirmation_handler
+        executor.question_handler = self.question_handler
 
         global_step_num = 1
         original_plan = list(plan_actions)  # Preserve for audit (AC-3.6)

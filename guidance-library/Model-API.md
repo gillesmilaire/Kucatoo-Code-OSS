@@ -30,6 +30,7 @@ DEFAULT_MODEL = "kimi-k2.7-code"
 
 | model_id               | Display Label        | Provider   | Env Var (API Key)    | Temperature | Description                           |
 |------------------------|----------------------|------------|----------------------|-------------|---------------------------------------|
+| `kimi-k3`              | Kimi K3              | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi K3 1M context, flagship |
 | `kimi-k2.7-code`       | kimi-k2.7-code       | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi 128K context window     |
 | `kimi-k2.7-highspeed`  | Kimi K2.7 Highspeed  | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi K2.7 low-latency variant|
 | `GLM-5.2`              | GLM 5.2              | `glm`      | `GLM_API_KEY`        | `0.2`       | Zhipu GLM 5.2 multimodal model        |
@@ -116,7 +117,7 @@ Token counting: reads `chunk.usage.prompt_tokens/completion_tokens/total_tokens`
 
 | Env Variable        | Provider   | Models Unlocked                                       |
 |---------------------|------------|-------------------------------------------------------|
-| `MOONSHOT_API_KEY`  | kimi       | `kimi-k2.7-code`, `kimi-k2.7-highspeed`               |
+| `MOONSHOT_API_KEY`  | kimi       | `kimi-k3`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`     |
 | `GLM_API_KEY`       | glm        | `GLM-5.2`, `glm-5.2-code`                             |
 | `MINIMAX_API_KEY`   | minimax    | `MiniMax-M3`                                          |
 | `QWEN_API_KEY`      | qwen       | `qwen3.7-max`                                         |

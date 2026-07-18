@@ -120,6 +120,10 @@ class ToolSpec:
     description: str
     parameters: dict = field(default_factory=dict)  # JSON Schema properties
     required: list[str] = field(default_factory=list)
+    # True for tools with no side effects (read_file, list_files,
+    # web_search, ask_user). Read-only agent modes (EXPLORE, PLAN) only
+    # allow tools flagged read_only.
+    read_only: bool = False
 
     def to_openai_tool(self) -> dict:
         """Convert to OpenAI function-calling format."""

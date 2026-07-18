@@ -1341,20 +1341,22 @@ class TestAdapterBugFix:
 
         # If dead code existed, _client would be None after chat_complete.
         # But we can't call chat_complete without a real client.
-        # Instead, verify the source has no code after the return.
+        # Instead, verify the source has no executable code after the return.
         import inspect
         source = inspect.getsource(OpenAIAdapter.chat_complete)
-        # The last meaningful line before the comment should be the return
         lines = [l.rstrip() for l in source.split("\n") if l.strip()]
-        # Find the return statement
+        # Find the final return statement of the method. Accept any
+        # ``return`` that yields a value (``return result`` or ``return {``).
         return_idx = None
         for i, line in enumerate(lines):
-            if "return {" in line:
+            stripped = line.strip()
+            if stripped.startswith("return ") or stripped == "return":
                 return_idx = i
-                break
-        assert return_idx is not None, "chat_complete must have a return statement"
+        assert return_idx is not None, (
+            "chat_complete must have a return statement"
+        )
 
-        # Lines after return should only be comments or empty
+        # Lines after the final return must be comments only (no dead code).
         for line in lines[return_idx + 1:]:
             stripped = line.strip()
             if stripped and not stripped.startswith("#"):

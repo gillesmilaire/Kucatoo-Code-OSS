@@ -49,6 +49,7 @@ def test_hello_world():
 
 def test_provider_presets_exist():
     from model_harness.core.config import (
+        KIMI_K3,
         KIMI_K27_CODE,
         KIMI_K27_HIGHSPEED,
         DEEPSEEK_V4_PRO,
@@ -60,11 +61,12 @@ def test_provider_presets_exist():
         DEFAULT_PROVIDER,
     )
 
+    assert KIMI_K3.model_id == "kimi-k3"
     assert KIMI_K27_CODE.model_id == "kimi-k2.7-code"
-    assert KIMI_K27_HIGHSPEED.model_id == "kimi-k2.7-highspeed"
+    assert KIMI_K27_HIGHSPEED.model_id == "kimi-k2.7-code-highspeed"
     assert DEEPSEEK_V4_PRO.model_id == "deepseek-v4-pro"
     assert DEEPSEEK_V4_FLASH.model_id == "deepseek-v4-flash"
-    assert GLM_52_CODE.model_id == "glm-5.2-code"
+    assert GLM_52_CODE.model_id == "glm-5.2"
     assert MINIMAX_M3.model_id == "MiniMax-M3"
     assert QWEN_37_MAX.model_id == "qwen3.7-max"
     assert DEFAULT_PROVIDER.model_id == "kimi-k2.7-code"
@@ -187,9 +189,10 @@ def test_requirements_file_exists():
     assert req_path.exists()
     content = req_path.read_text()
     assert len(content) > 0
-    assert "openai" in content
-    assert "flask" in content
-    assert "pydantic" in content
+    lowered = content.lower()
+    assert "openai" in lowered
+    assert "flask" in lowered
+    assert "pydantic" in lowered
 
 
 # === Harness Status & Module Management ===

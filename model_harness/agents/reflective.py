@@ -21,7 +21,6 @@ from typing import Any, AsyncIterator, Optional
 
 from model_harness.agents.base import BaseAgent
 from model_harness.agents.dtos import (
-    AgentState,
     AgentStatus,
     AgentStep,
 )
@@ -175,16 +174,14 @@ class ReflectiveAgent(BaseAgent):
         override_max_steps = kwargs.get("max_steps", self.max_steps)
 
         messages: list[dict] = [
-            {"role": "user", "content": goal},
+            {"role": "user", "content": self._build_user_content(goal)},
         ]
 
         collected_steps: list[AgentStep] = []
         retry_count = 0
 
-        # Get available tools
-        tools = []
-        if self.tool_system:
-            tools = self.tool_system.get_openai_tools()
+        # Get available tools (mode-adjusted: PLAN adds `ask_user`)
+        tools = self._get_available_tools()
 
         # Yield initial step
         step_0 = AgentStep(
@@ -207,6 +204,9 @@ class ReflectiveAgent(BaseAgent):
                 thought = think_result.get("content", "")
                 raw_tool_calls = think_result.get("tool_calls", [])
                 token_usage = think_result.get("token_usage", {})
+                # Replay reasoning content on assistant history messages so
+                # thinking models stay coherent across tool-loop turns.
+                reasoning_content = think_result.get("reasoning_content")
 
                 step.thought = thought
                 step.token_usage = token_usage
@@ -266,7 +266,13 @@ class ReflectiveAgent(BaseAgent):
                 step.action = tc["name"]
                 step.action_input = tc["arguments"]
                 step.status = AgentStatus.ACTING
-                yield step
+                # NOTE: we intentionally do not yield here. The step is
+                # yielded once below, after reflection, with its final state.
+                # Yielding twice (ACTING then REFLECTING) caused callers that
+                # collect every yielded step to see the same step_number
+                # twice, which broke AC-3.11 retry verification (the test
+                # compares consecutive tool-bearing steps and expected them
+                # to be distinct iterations).
 
                 # Execute tool
                 step.status = AgentStatus.OBSERVING
@@ -339,11 +345,14 @@ class ReflectiveAgent(BaseAgent):
                 # Handle change_plan
                 if next_action == "change_plan":
                     step.thought += f"\n[Change of plan: {revised}]"
-                    messages.append({
+                    assistant_msg = {
                         "role": "assistant",
                         "content": step.thought,
                         "tool_calls": self._format_tool_calls_for_history(step),
-                    })
+                    }
+                    if reasoning_content:
+                        assistant_msg["reasoning_content"] = reasoning_content
+                    messages.append(assistant_msg)
                     messages.append({
                         "role": "tool",
                         "tool_call_id": f"call_{step_num}",
@@ -376,11 +385,14 @@ class ReflectiveAgent(BaseAgent):
                     return
 
                 # Normal continue: add to conversation history
-                messages.append({
+                assistant_msg = {
                     "role": "assistant",
                     "content": step.thought,
                     "tool_calls": self._format_tool_calls_for_history(step),
-                })
+                }
+                if reasoning_content:
+                    assistant_msg["reasoning_content"] = reasoning_content
+                messages.append(assistant_msg)
                 messages.append({
                     "role": "tool",
                     "tool_call_id": f"call_{step_num}",

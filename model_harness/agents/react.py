@@ -20,13 +20,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncIterator
 
 from model_harness.agents.base import BaseAgent
 from model_harness.agents.dtos import (
-    AgentRunResult,
-    AgentState,
     AgentStatus,
     AgentStep,
 )
@@ -47,9 +46,35 @@ CRITICAL RULES:
 - Always think before acting
 - Use tools to gather information, not to guess
 - If a tool fails, try a different approach
-- When the goal is complete, respond with: FINAL_ANSWER: [your final response]
 - Do NOT claim to have done something you haven't verified with a tool
 - If stuck after 3 attempts, explain what you know and what you're missing
+
+COMPLETING MULTI-PART TASKS (IMPORTANT):
+- Many goals have MORE THAN ONE deliverable (e.g. "build a website" means
+  several files; "refactor the module" means several edits). Do NOT stop
+  after producing only part of the requested output.
+- Before each FINAL_ANSWER, mentally enumerate EVERY part of the original
+  goal. Only emit FINAL_ANSWER once ALL parts are done and verified.
+- If you have produced one of several required files/edits, that is progress,
+  NOT completion — continue to the next part.
+- It is better to use many steps and finish the whole task than to stop early
+  with an incomplete result.
+
+TASKS WITH SIDE EFFECTS (files, edits, search results) — CRITICAL:
+- If the goal asks you to CREATE, WRITE, EDIT, or GENERATE a file, you MUST
+  actually call the write_file (or relevant) tool with the full content. Do
+  NOT just describe the file or print its contents in your answer and claim
+  it is created — the file does not exist until the tool returns success.
+- Never emit FINAL_ANSWER claiming a file was created unless you have, in
+  this same run, called the write tool AND seen its success observation.
+- After writing a file, VERIFY it (e.g. list_files or read_file) before
+  declaring the task complete, and quote the tool's confirmation in your
+  answer.
+- If asked for a path, give the actual path you wrote to, confirmed by the
+  tool — never invent or assume a path.
+
+When the ENTIRE goal is complete, respond with:
+FINAL_ANSWER: [your final response, summarizing everything you did]
 
 Available tools:
 {tool_descriptions}
@@ -75,6 +100,42 @@ class ReActAgent(BaseAgent):
             tool_descriptions=self._get_tool_descriptions()
         )
 
+    # ── File-action guard helpers ──────────────────────────────────
+    # These back the FINAL_ANSWER guard in run(): they let us refuse a
+    # premature "done" when the goal requires creating a file that hasn't
+    # actually been written yet.
+
+    # Keywords that signal the goal requires writing/creating a file.
+    _FILE_GOAL_KEYWORDS = re.compile(
+        r"\b(create|write|save|generate|store|export|output|build|make|"
+        r"produce|write_file|create_file)\b.*\b"
+        r"(file|files|directory|folder|website|site|app|script|"
+        r"\.txt|\.md|\.py|\.json|\.html|\.css|\.js|\.csv|\.yaml|\.yml|\.xml)\b",
+        re.IGNORECASE,
+    )
+    # Tool actions that produce a file as a side effect.
+    _WRITE_TOOL_ACTIONS = {"write_file", "create_file", "append_file"}
+
+    def _needs_file_action(self, goal: str) -> bool:
+        """True if the goal appears to require creating/writing a file."""
+        return bool(self._FILE_GOAL_KEYWORDS.search(goal or ""))
+
+    def _has_successful_write(self) -> bool:
+        """True if a write/create tool has succeeded in this run.
+
+        Inspects the accumulated agent state for any step whose action was a
+        write tool and which did not record an error (a failed write leaves
+        an error on the step and the loop continues, so a later
+        FINAL_ANSWER with a non-errored write step means it succeeded).
+        """
+        if not self.state or not self.state.steps:
+            return False
+        for s in self.state.steps:
+            if getattr(s, "action", None) in self._WRITE_TOOL_ACTIONS:
+                if not getattr(s, "error", None):
+                    return True
+        return False
+
     async def run(self, goal: str, **kwargs: Any) -> AsyncIterator[AgentStep]:
         """Execute the ReAct loop for a given goal.
 
@@ -95,18 +156,16 @@ class ReActAgent(BaseAgent):
         self.model_id = kwargs.get("model_id", self.model_id)
         override_max_steps = kwargs.get("max_steps", self.max_steps)
 
-        # Build conversation history
+        # Build conversation history (first user message carries any
+        # attached images as OpenAI content parts)
         messages: list[dict] = [
-            {"role": "user", "content": goal},
+            {"role": "user", "content": self._build_user_content(goal)},
         ]
 
         collected_steps: list[AgentStep] = []
-        total_start = time.time()
 
-        # Get available tools
-        tools = []
-        if self.tool_system:
-            tools = self.tool_system.get_openai_tools()
+        # Get available tools (mode-adjusted: PLAN adds `ask_user`)
+        tools = self._get_available_tools()
 
         # Yield initial planning step
         step_0 = AgentStep(
@@ -129,6 +188,10 @@ class ReActAgent(BaseAgent):
                 thought = think_result.get("content", "")
                 raw_tool_calls = think_result.get("tool_calls", [])
                 token_usage = think_result.get("token_usage", {})
+                # Thinking models (Kimi/DeepSeek/MiniMax) return reasoning
+                # content that must be replayed on the assistant history
+                # messages or later turns degrade (some APIs 400).
+                reasoning_content = think_result.get("reasoning_content")
 
                 step.thought = thought
                 step.token_usage = token_usage
@@ -153,10 +216,52 @@ class ReActAgent(BaseAgent):
                 parsed_tool_calls = self._parse_tool_calls(raw_tool_calls)
 
                 # ═══ Check for FINAL_ANSWER ═══
-                if "FINAL_ANSWER:" in thought:
-                    final = thought.split("FINAL_ANSWER:")[-1].strip()
+                # Require FINAL_ANSWER: at a line start (the documented
+                # format) so a long answer that merely contains the substring
+                # mid-paragraph doesn't trigger a premature exit.
+                if re.search(r"(?m)^\s*FINAL_ANSWER:", thought):
+                    final = re.split(r"(?m)^\s*FINAL_ANSWER:", thought)[-1].strip()
                     # Clean up any trailing quotes or brackets
                     final = final.strip("`'\"")
+
+                    # Guard against the model claiming a file-creation task
+                    # is done without ever calling the write tool. This is a
+                    # known honesty gap: the model sometimes prints the file
+                    # contents in its answer and claims "file saved at: ..."
+                    # without invoking write_file. If the goal asks to
+                    # create/write/save a file and no write tool has
+                    # succeeded yet, reject the FINAL_ANSWER and force the
+                    # agent to actually perform the action. This does not
+                    # affect pure Q&A goals (no file keywords) or goals
+                    # where a write tool already succeeded.
+                    if self._needs_file_action(goal) and not self._has_successful_write():
+                        step.observation = (
+                            "You claimed the task is done and a file was saved, "
+                            "but you have NOT actually called write_file yet this "
+                            "run. Printing the file's contents in your answer does "
+                            "NOT create it. You MUST call the write_file tool with "
+                            "the full content and the correct path before the task "
+                            "is complete. Do not emit FINAL_ANSWER until write_file "
+                            "has returned success."
+                        )
+                        step.status = AgentStatus.OBSERVING
+                        step.duration_ms = (time.time() - step_start) * 1000
+                        self.state.add_step(step)
+                        collected_steps.append(step)
+                        yield step
+                        assistant_msg = {
+                            "role": "assistant",
+                            "content": thought,
+                        }
+                        if reasoning_content:
+                            assistant_msg["reasoning_content"] = reasoning_content
+                        messages.append(assistant_msg)
+                        messages.append({
+                            "role": "user",
+                            "content": step.observation,
+                        })
+                        continue
+
                     step.output = final
                     step.status = AgentStatus.COMPLETED
                     step.duration_ms = (time.time() - step_start) * 1000
@@ -177,10 +282,13 @@ class ReActAgent(BaseAgent):
                     collected_steps.append(step)
                     yield step
 
-                    messages.append({
+                    assistant_msg = {
                         "role": "assistant",
                         "content": thought,
-                    })
+                    }
+                    if reasoning_content:
+                        assistant_msg["reasoning_content"] = reasoning_content
+                    messages.append(assistant_msg)
                     messages.append({
                         "role": "user",
                         "content": (
@@ -252,11 +360,14 @@ class ReActAgent(BaseAgent):
                     yield step
 
                     # Add to conversation history
-                    messages.append({
+                    assistant_msg = {
                         "role": "assistant",
                         "content": thought,
                         "tool_calls": self._format_tool_calls_for_history(step),
-                    })
+                    }
+                    if reasoning_content:
+                        assistant_msg["reasoning_content"] = reasoning_content
+                    messages.append(assistant_msg)
                     messages.append({
                         "role": "tool",
                         "tool_call_id": f"call_{step_num}",

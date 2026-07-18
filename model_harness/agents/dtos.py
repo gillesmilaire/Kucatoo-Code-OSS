@@ -19,7 +19,9 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Optional
+from typing import Optional
+
+from model_harness.agents.modes import AgentMode, parse_mode
 
 
 # ================================================================
@@ -266,6 +268,15 @@ class AgentConfig:
     tools: Optional[list[str]] = None
     enable_loop_detection: bool = True
     loop_threshold: int = 3
+    # When True, tools marked requires_confirmation (write_file,
+    # execute_python) are auto-approved during agent runs. Default False
+    # keeps the safety gate on for headless/production use; interactive
+    # callers (the web app, where the user is present) set this True.
+    auto_confirm_tools: bool = False
+    # Operating mode (explore / plan / write_test). Read-only modes are
+    # enforced by the ToolExecutor; the mode's prompt addendum is appended
+    # to the system prompt by BaseAgent. Default preserves full access.
+    mode: AgentMode = AgentMode.WRITE_TEST
 
     def to_dict(self) -> dict:
         return {
@@ -278,6 +289,8 @@ class AgentConfig:
             "tools": list(self.tools) if self.tools else None,
             "enable_loop_detection": self.enable_loop_detection,
             "loop_threshold": self.loop_threshold,
+            "auto_confirm_tools": self.auto_confirm_tools,
+            "mode": self.mode.value,
         }
 
     @classmethod
@@ -292,6 +305,10 @@ class AgentConfig:
             tools=d.get("tools"),
             enable_loop_detection=d.get("enable_loop_detection", True),
             loop_threshold=d.get("loop_threshold", 3),
+            auto_confirm_tools=d.get("auto_confirm_tools", False),
+            # Absent key keeps the safe full-access default; present-but-
+            # unrecognized values fall back to EXPLORE via parse_mode.
+            mode=parse_mode(d["mode"]) if d.get("mode") is not None else AgentMode.WRITE_TEST,
         )
 
 
@@ -351,7 +368,6 @@ class LoopDetector:
         """
         # Create a hashable signature
         try:
-            import hashlib
             sig_input = json.dumps(action_input, sort_keys=True)
         except (TypeError, ValueError):
             sig_input = str(action_input)

@@ -14,8 +14,11 @@ Dependencies:
 """
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
@@ -28,6 +31,24 @@ from model_harness.workflow.dtos import (
 from model_harness.workflow.executor import WorkflowExecutor
 
 logger = logging.getLogger(__name__)
+
+# Safe schedule IDs: letters, digits, underscore, hyphen only. Used to
+# prevent path traversal (H7) when persisting schedules to disk.
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _sanitize_id(schedule_id: str) -> str:
+    """Return a filename-safe form of a schedule id.
+
+    Rejects anything containing path separators or traversal segments.
+    Raises ValueError if the id is empty or contains unsafe characters.
+    """
+    if not schedule_id or not _SAFE_ID_RE.match(schedule_id):
+        raise ValueError(
+            f"Invalid schedule id {schedule_id!r}: must match "
+            f"^[A-Za-z0-9_-]+$ (no path separators or traversal)."
+        )
+    return schedule_id
 
 
 class WorkflowSchedulerEngine:
@@ -52,6 +73,9 @@ class WorkflowSchedulerEngine:
         self._webhook_routes: dict[str, str] = {}  # path -> schedule_id
         self._event_listeners: dict[str, list[str]] = {}  # event_type -> [sids]
         self._workflows: dict[str, WorkflowDefinition5] = {}  # wf_id -> def
+        # Strong references to background execution tasks so they are not
+        # garbage-collected before completing (M7). Cleared as tasks finish.
+        self._bg_tasks: set[asyncio.Task] = set()
 
     # ------------------------------------------------------------------ #
     # Workflow Registration
@@ -86,7 +110,11 @@ class WorkflowSchedulerEngine:
 
         Args:
             schedule: The schedule to register.
+
+        Raises:
+            ValueError: If the schedule id contains unsafe characters.
         """
+        _sanitize_id(schedule.id)  # H7: reject path-traversal ids
         self._schedules[schedule.id] = schedule
         self._persist_schedule(schedule)
 
@@ -121,7 +149,15 @@ class WorkflowSchedulerEngine:
                 listeners.remove(schedule_id)
 
         # Remove persisted file
-        filepath = self.storage_path / f"{schedule_id}.json"
+        try:
+            safe_id = _sanitize_id(schedule_id)
+        except ValueError:
+            # Unknown / unsafe id: nothing on disk to remove.
+            logger.warning(
+                "Refusing to remove schedule with unsafe id %r", schedule_id
+            )
+            return True
+        filepath = self.storage_path / f"{safe_id}.json"
         if filepath.exists():
             filepath.unlink()
 
@@ -154,6 +190,11 @@ class WorkflowSchedulerEngine:
 
         while self._running:
             now = datetime.now()
+            # Each registered schedule is evaluated every tick. Previously
+            # this block was dedented out of the for-loop, which left
+            # `schedule` unbound (NameError) when no schedules existed and
+            # caused only the last-iterated schedule to ever fire. The
+            # enabled-filter and the trigger both belong INSIDE the loop.
             for schedule in list(self._schedules.values()):
                 if not schedule.enabled:
                     continue
@@ -161,15 +202,61 @@ class WorkflowSchedulerEngine:
                     schedule.last_run = now
                     schedule.next_run = self._compute_next_run(schedule)
                     self._persist_schedule(schedule)
-                    asyncio.create_task(
+                    task = asyncio.create_task(
                         self._trigger_workflow(schedule)
                     )
+                    # Keep a strong reference so the task is not GC'd before
+                    # it completes, and surface otherwise-silent exceptions
+                    # (M7).
+                    self._bg_tasks.add(task)
+                    task.add_done_callback(self._bg_tasks.discard)
             await asyncio.sleep(1)  # Check every second (AC-5.17: <1s drift)
 
     async def stop(self) -> None:
-        """Stop the scheduler loop."""
+        """Stop the scheduler loop and await in-flight background tasks."""
         self._running = False
+        # Allow background workflow executions to finish (M7): without this
+        # their exceptions were silently dropped on interpreter shutdown.
+        if self._bg_tasks:
+            await asyncio.gather(*self._bg_tasks, return_exceptions=True)
         logger.info("Scheduler stopped")
+
+    # ------------------------------------------------------------------ #
+    # Webhook signature verification (C2)
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def compute_webhook_signature(secret: str, payload: dict) -> str:
+        """Compute the HMAC-SHA256 signature for a webhook payload.
+
+        Callers distribute the configured ``secret`` to webhook senders,
+        who must compute the same signature over the JSON-serialised
+        payload and pass it to :meth:`handle_webhook` as ``signature``.
+        """
+        body = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
+        return hmac.new(
+            secret.encode("utf-8"), body, hashlib.sha256
+        ).hexdigest()
+
+    def _verify_webhook_signature(
+        self, schedule: Schedule, payload: dict, signature: Optional[str]
+    ) -> bool:
+        """Return True if the webhook request is authenticated.
+
+        - If the schedule has no ``webhook_secret`` configured, the webhook
+          is accepted without a signature (backward-compatible; the operator
+          has not opted this route into authentication).
+        - If a secret IS configured, a matching ``signature`` is required.
+          Comparison is constant-time to resist timing attacks.
+        """
+        if not schedule.webhook_secret:
+            return True
+        if not signature:
+            return False
+        expected = self.compute_webhook_signature(
+            schedule.webhook_secret, payload
+        )
+        return hmac.compare_digest(expected, signature)
 
     # ------------------------------------------------------------------ #
     # Trigger Evaluation
@@ -285,11 +372,27 @@ class WorkflowSchedulerEngine:
         )
 
     async def handle_webhook(
-        self, path: str, payload: dict
+        self,
+        path: str,
+        payload: dict,
+        *,
+        signature: Optional[str] = None,
     ) -> Optional[Any]:
         """Handle an incoming webhook trigger.
 
         AC-5.19: Webhook triggers execution, returns execution context.
+
+        Args:
+            path: The webhook URL path.
+            payload: The incoming webhook payload.
+            signature: Optional HMAC-SHA256 hex digest of the payload,
+                computed with the schedule's ``webhook_secret``. Required
+                when (and only when) the schedule has a secret configured
+                (C2: unauthenticated webhook execution is rejected).
+
+        Returns:
+            The execution context, or ``None`` if the path is unknown or
+            authentication failed.
         """
         schedule_id = self._webhook_routes.get(path)
         if not schedule_id:
@@ -299,7 +402,18 @@ class WorkflowSchedulerEngine:
         if not schedule:
             return None
 
-        # Merge webhook payload into initial vars
+        # C2: authenticate the webhook when a secret is configured.
+        if not self._verify_webhook_signature(schedule, payload, signature):
+            logger.warning(
+                "Webhook on path %s rejected: missing or invalid signature",
+                path,
+            )
+            return None
+
+        # Merge webhook payload into initial vars. Note: caller-controlled
+        # keys override schedule defaults by design (callers are
+        # authenticated when a secret is set, and the workflow's own
+        # variables are not security-sensitive in the no-secret case).
         merged_vars = {**schedule.initial_vars, **payload}
 
         workflow_def = self._workflows.get(schedule.workflow_id)
@@ -349,8 +463,13 @@ class WorkflowSchedulerEngine:
     # ------------------------------------------------------------------ #
 
     def _persist_schedule(self, schedule: Schedule) -> None:
-        """Write schedule to disk for crash recovery."""
-        filepath = self.storage_path / f"{schedule.id}.json"
+        """Write schedule to disk for crash recovery.
+
+        The schedule id is validated (H7) so it cannot escape the storage
+        directory via path traversal.
+        """
+        safe_id = _sanitize_id(schedule.id)
+        filepath = self.storage_path / f"{safe_id}.json"
         filepath.write_text(
             json.dumps(schedule.to_dict(), ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -369,6 +488,7 @@ class WorkflowSchedulerEngine:
                     interval_seconds=data.get("interval_seconds", 0),
                     webhook_path=data.get("webhook_path", ""),
                     event_type=data.get("event_type", ""),
+                    webhook_secret=data.get("webhook_secret", ""),
                     initial_vars=data.get("initial_vars", {}),
                     enabled=data.get("enabled", True),
                     last_run=datetime.fromisoformat(data["last_run"])

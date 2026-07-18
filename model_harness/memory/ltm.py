@@ -12,6 +12,11 @@ Design:
   - Graceful degradation when no model is available for summarization
 
 Persistence:
+  Each memory item is serialized to a separate ``*.json`` file under the
+  storage path (one file per item, named ``<item_id>.json``). The store
+  loads all files on construction and writes additively on store/summarize.
+  This is adequate for prototype scale; a real vector database (ChromaDB)
+  is the planned Phase 6 backend.
 """
 
 from __future__ import annotations
@@ -50,7 +55,7 @@ class LTMStore(MemoryStore):
         self,
         storage_path: str = "data/memory/ltm",
         embedding_provider: Optional[EmbeddingProvider] = None,
-        summarization_model_id: str = "glm-5.2-code",
+        summarization_model_id: str = "glm-5.2",
         context_summary_threshold: int = 5000,
         harness: Optional[Any] = None,
         embedding_dim: int = 384,

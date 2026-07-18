@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from datetime import datetime
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional
@@ -368,6 +367,8 @@ class Schedule:
         interval_seconds: Interval in seconds for INTERVAL triggers.
         webhook_path: URL path for WEBHOOK triggers.
         event_type: Event name for EVENT triggers.
+        webhook_secret: Optional shared secret for HMAC webhook auth. When
+            set, incoming webhooks MUST supply a matching ``signature``.
         initial_vars: Variables passed to the workflow on trigger.
         enabled: Whether this schedule is active.
         last_run: When this schedule last triggered.
@@ -381,6 +382,7 @@ class Schedule:
     interval_seconds: int = 0
     webhook_path: str = ""
     event_type: str = ""
+    webhook_secret: str = ""
     initial_vars: dict = field(default_factory=dict)
     enabled: bool = True
     last_run: Optional[datetime] = None
@@ -400,6 +402,7 @@ class Schedule:
             "interval_seconds": self.interval_seconds,
             "webhook_path": self.webhook_path,
             "event_type": self.event_type,
+            "webhook_secret": self.webhook_secret,
             "initial_vars": dict(self.initial_vars),
             "enabled": self.enabled,
             "last_run": self.last_run.isoformat() if self.last_run else None,

@@ -8,13 +8,11 @@ plug-and-play architecture.
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any, Optional
 
 from model_harness.core.config import (
     HarnessConfig,
     ProviderConfig,
-    DEFAULT_PROVIDERS,
 )
 from model_harness.core.interfaces import (
     IProviderMesh,
@@ -26,10 +24,7 @@ from model_harness.core.interfaces import (
     IDomainKit,
     IUserProfiles,
     HarnessError,
-    QueryRequest,
     QueryResponse,
-    Message,
-    MessageRole,
 )
 
 

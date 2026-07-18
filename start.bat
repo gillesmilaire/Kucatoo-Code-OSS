@@ -1,37 +1,23 @@
 @echo off
-setlocal enabledelayedexpansion
+REM ============================================================
+REM  Model Harness — web app launcher (Windows)
+REM  Activates the project venv, then runs the Flask app.
+REM ============================================================
+setlocal
 
-echo ============================================
-echo   Apps-Pids — Development Process Monitor
-echo ============================================
-echo.
+REM Resolve the directory this script lives in, so it works no matter
+REM what the current working directory is when it's invoked.
+cd /d "%~dp0"
 
-REM Activate the virtual environment
+REM Activate the virtual environment (Windows layout: venv\Scripts\).
 if not exist "venv\Scripts\activate.bat" (
-    echo [ERROR] Virtual environment not found at venv\Scripts\activate.bat
-    echo Run create_venv.bat first to set up the environment.
-    pause
+    echo [start.bat] venv not found at "venv\Scripts\activate.bat".
+    echo             Create it first with: python -m venv venv
     exit /b 1
 )
-
-echo Activating virtual environment...
 call "venv\Scripts\activate.bat"
 
-REM Load .env (dotenv handles this, but explicit set for clarity)
-if exist ".env" (
-    for /f "usebackq tokens=1,2 delims==" %%A in (".env") do (
-        if not "%%A"=="" if not "%%A"=="REM" if not "%%A"=="# " (
-            set "%%A=%%B"
-        )
-    )
-)
-
-REM Start the app
-echo.
-echo Starting Apps-Pids on port %PORT% (default: 5050)...
-echo Press Ctrl+C to stop.
-echo.
-
-python app.py
+REM Launch the web app. PORT/HOST can be overridden from the environment.
+python run_webapp.py %*
 
 endlocal

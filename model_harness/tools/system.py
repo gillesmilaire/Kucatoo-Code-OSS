@@ -7,6 +7,8 @@ Composes:
   - ToolCallHandler (conversation injection)
   - ToolVersionManager (versioning + migration)
   - Built-in tools (read_file, write_file, list_files, web_search, execute_python)
+  - Ported tools (file ops, editing, git, execution, validation, search —
+    see ``model_harness.tools.ported``)
 
 This class plugs into the harness via ``harness.use(ToolSystem())``.
 """
@@ -17,6 +19,7 @@ import logging
 from pathlib import Path
 from typing import Any, Optional
 
+from model_harness.agents.modes import AgentMode
 from model_harness.core.interfaces import IToolSystem, MCPConnection, ToolDefinition
 from model_harness.tools.builtin import register_builtin_tools
 from model_harness.tools.dtos import Tool, ToolExecutionResult, ToolNotFoundError
@@ -33,7 +36,9 @@ class ToolSystem(IToolSystem):
 
     Implements the IToolSystem protocol, composing the registry,
     executor, handler, and version manager into a single interface
-    that plugs into ModelHarness.
+    that plugs into ModelHarness. An optional ``policy_hook`` (e.g. from
+    ``model_harness.guards.make_tool_policy_hook``) is forwarded to the
+    executor to veto non-compliant tool calls.
 
     Usage::
 
@@ -57,16 +62,28 @@ class ToolSystem(IToolSystem):
         max_workers: int = 4,
         max_memory_mb: int = 512,
         register_builtins: bool = True,
+        register_ported: Optional[bool] = None,
+        policy_hook: Optional[Any] = None,
     ) -> None:
         self.registry = ToolRegistry()
         self.executor = ToolExecutor(
-            max_workers=max_workers, max_memory_mb=max_memory_mb
+            max_workers=max_workers,
+            max_memory_mb=max_memory_mb,
+            policy_hook=policy_hook,
         )
         self.handler = ToolCallHandler(self.registry, self.executor)
         self.version_manager = ToolVersionManager(self.registry)
 
         if register_builtins:
             register_builtin_tools(self.registry, workspace_root=workspace_root)
+        # register_ported defaults to follow register_builtins: callers who
+        # ask for a bare registry (register_builtins=False) get no
+        # pre-registered tools at all unless they opt in explicitly.
+        if register_ported is None:
+            register_ported = register_builtins
+        if register_ported:
+            from model_harness.tools.ported import register_ported_tools
+            register_ported_tools(self.registry, workspace_root=workspace_root)
 
         logger.info("ToolSystem initialized with %d tools", len(self.registry))
 
@@ -84,6 +101,7 @@ class ToolSystem(IToolSystem):
         version: str = "1.0.0",
         timeout_sec: float = 30.0,
         requires_confirmation: bool = False,
+        read_only: bool = False,
     ) -> Any:
         """Register a function as an AI-callable tool.
 
@@ -105,6 +123,7 @@ class ToolSystem(IToolSystem):
             version=version,
             timeout_sec=timeout_sec,
             requires_confirmation=requires_confirmation,
+            read_only=read_only,
         )
 
     def list_tools(
@@ -120,27 +139,34 @@ class ToolSystem(IToolSystem):
         return self.registry.openai_tools(tags)
 
     async def execute_tool(
-        self, name: str, **kwargs: Any
+        self,
+        name: str,
+        *,
+        confirm: bool = False,
+        mode: Optional[AgentMode] = None,
+        **kwargs: Any,
     ) -> ToolExecutionResult:
         """Execute a registered tool by name.
 
         Args:
             name: Tool name.
+            confirm: If True, auto-confirm tools that declare
+                ``requires_confirmation`` (write_file, execute_python),
+                bypassing the confirmation gate. Default False.
+            mode: Active agent mode, if any. Read-only modes (EXPLORE,
+                PLAN) reject tools that are not flagged ``read_only``.
             **kwargs: Arguments passed to the tool function.
-                Pass ``confirm=True`` to auto-confirm tools requiring
-                confirmation.
 
         Returns:
             ToolExecutionResult with output or error details.
         """
-        # Extract special kwargs
-        confirm = kwargs.pop("confirm", False)
-
         tool = self.registry.get(name)
         if not tool:
             raise ToolNotFoundError(name)
 
-        return await self.executor.execute(tool, kwargs, confirm=confirm)
+        return await self.executor.execute(
+            tool, kwargs, confirm=confirm, mode=mode
+        )
 
     async def connect_mcp_server(self, connection: MCPConnection) -> None:
         """Connect to an MCP server for remote tool discovery.

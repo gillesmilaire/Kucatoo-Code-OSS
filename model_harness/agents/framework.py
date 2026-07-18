@@ -26,15 +26,49 @@ from model_harness.agents.dtos import (
     AgentConfig,
     AgentRunResult,
     AgentState,
-    AgentStatus,
     AgentStep,
 )
+from model_harness.core.interfaces import Message, MessageRole, QueryResponse
 from model_harness.agents.registry import (
     AgentRegistry,
     create_default_registry,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _agent_result_to_query_response(result: AgentRunResult) -> QueryResponse:
+    """Map an AgentRunResult to the Phase 0 QueryResponse contract.
+
+    The agent tracks only a cumulative ``total_tokens`` across its steps (no
+    prompt/completion split), so we decompose: completion tokens are
+    estimated from the final output text, and the remainder is attributed to
+    prompt. ``estimated=True`` flags this as an agent-side approximation so
+    the UI distinguishes it from a provider's authoritative usage.
+    """
+    from model_harness.memory.dtos import estimate_tokens
+
+    output = result.output or ""
+    completion_tokens = estimate_tokens(output)
+    total = result.total_tokens
+    prompt_tokens = max(0, total - completion_tokens)
+    # If the agent never accumulated real tokens, estimate from the goal too.
+    estimated = total == 0
+    if estimated:
+        prompt_tokens = estimate_tokens(result.goal or "")
+    return QueryResponse(
+        message=Message(role=MessageRole.ASSISTANT, content=output),
+        model_used=result.model_used or "",
+        cost_usd=result.cost_usd,
+        tokens={
+            "prompt": prompt_tokens,
+            "completion": completion_tokens,
+            "total": prompt_tokens + completion_tokens,
+        },
+        elapsed_sec=result.total_duration_ms / 1000.0,
+        tool_calls_made=list(result.tool_calls_made),
+        estimated=estimated,
+    )
 
 
 class AgentFramework:
@@ -68,6 +102,9 @@ class AgentFramework:
         self.registry = registry or create_default_registry()
         self._configs: dict[str, AgentConfig] = {}
         self._active_agents: dict[str, BaseAgent] = {}
+        # Default agent type used by run() when none is specified. May be
+        # overridden by load_config().
+        self.default_agent_type = "reflective"
 
         logger.info(
             "AgentFramework initialized with %d agent types: %s",
@@ -100,10 +137,15 @@ class AgentFramework:
         if config:
             if model_id is None:
                 model_id = config.model_id
-            for key in ("max_steps", "max_retries", "max_token_budget"):
+            for key in (
+                "max_steps", "max_retries", "max_token_budget",
+                "auto_confirm_tools", "mode",
+            ):
                 if key not in kwargs and hasattr(config, key):
                     val = getattr(config, key)
-                    if val:
+                    # auto_confirm_tools is a bool that may legitimately be
+                    # False; only skip None/empty for the numeric fields.
+                    if val is not None:
                         kwargs[key] = val
 
         agent = self.registry.create(
@@ -122,6 +164,46 @@ class AgentFramework:
             pass
 
         return agent
+
+    async def run(
+        self,
+        prompt: str,
+        *,
+        model_id: Optional[str] = None,
+        tools: Optional[list[str]] = None,
+        max_steps: int = 15,
+        agent_type: Optional[str] = None,
+        **kwargs: Any,
+    ) -> QueryResponse:
+        """Execute an agent reasoning loop and return a QueryResponse.
+
+        This satisfies the ``IAgentFramework`` Protocol (review finding H5),
+        so the framework can be used through ``harness.use(framework)`` and
+        ``harness.query(use_agent=True)`` — previously that path raised
+        ``AttributeError`` because the method was absent.
+
+        Args:
+            prompt: The user goal/prompt for the agent.
+            model_id: Override the model for this run.
+            tools: Optional tool filter (forwarded to the agent framework
+                if/when supported; currently informational).
+            max_steps: Max reasoning steps.
+            agent_type: Registered agent type to use (defaults to
+                ``self.default_agent_type``).
+
+        Returns:
+            A QueryResponse built from the agent's AgentRunResult.
+        """
+        chosen_type = agent_type or self.default_agent_type
+        agent = self.create_agent(
+            chosen_type,
+            model_id=model_id,
+            max_steps=max_steps,
+            **kwargs,
+        )
+        result = await self.run_agent(agent, prompt)
+
+        return _agent_result_to_query_response(result)
 
     def register_agent_type(
         self,
@@ -270,8 +352,6 @@ class AgentFramework:
             agent: The agent whose state to save.
             filepath: Path to the output file.
         """
-        import json
-
         state_json = self.save_state(agent)
         if state_json is None:
             raise ValueError("Agent has no state to save")

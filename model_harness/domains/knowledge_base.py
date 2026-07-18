@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from model_harness.domains.dtos import (
     DocumentChunk,
-    KnowledgeBaseError,
     hash_content,
 )
 
@@ -583,31 +582,55 @@ class KnowledgeBase:
         # If no source paths given, use existing sources
         check_paths = source_paths or list(self._source_map.keys())
 
+        # Load stored timestamps once (M9: previously meta.json was re-read
+        # per file and never written back, so changed files were re-ingested
+        # on every refresh call).
+        stored_meta = self.base_path / "meta.json"
+        timestamps: dict[str, str] = {}
+        if stored_meta.exists():
+            try:
+                timestamps = json.loads(
+                    stored_meta.read_text(encoding="utf-8")
+                ).get("timestamps", {})
+            except (json.JSONDecodeError, OSError) as e:
+                logger.warning("Could not read KB meta.json: %s", e)
+                timestamps = {}
+
+        meta_dirty = False  # whether we need to persist updated timestamps
+
         for src in check_paths:
             path = Path(src)
             if not path.exists():
                 logger.debug("Source %s no longer exists, removing", src)
                 result["reindexed"] += self.remove_source(src)
+                timestamps.pop(src, None)
+                meta_dirty = True
                 continue
 
             if path.is_file():
-                # Check modification time
-                stored_meta = self.base_path / "meta.json"
-                timestamps = {}
-                if stored_meta.exists():
-                    timestamps = json.loads(
-                        stored_meta.read_text()
-                    ).get("timestamps", {})
-
                 current_mtime = str(path.stat().st_mtime)
                 if timestamps.get(src, "") == current_mtime:
                     result["unchanged"] += 1
                     continue
 
-                # Re-ingest
+                # Re-ingest, then record the new mtime so the file is not
+                # re-ingested on the next refresh.
                 self.remove_source(src)
                 count = await self.ingest(src)
                 result["reindexed"] += count
+                timestamps[src] = current_mtime
+                meta_dirty = True
+
+        # Persist updated timestamps (M9).
+        if meta_dirty:
+            try:
+                stored_meta.parent.mkdir(parents=True, exist_ok=True)
+                stored_meta.write_text(
+                    json.dumps({"timestamps": timestamps}),
+                    encoding="utf-8",
+                )
+            except OSError as e:
+                logger.warning("Could not write KB meta.json: %s", e)
 
         return result
 

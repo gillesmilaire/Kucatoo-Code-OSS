@@ -106,6 +106,7 @@ class AgentRegistry:
                 "system_prompt": default_cfg.system_prompt,
                 "enable_loop_detection": default_cfg.enable_loop_detection,
                 "loop_threshold": default_cfg.loop_threshold,
+                "mode": default_cfg.mode,
             })
 
         # Override with explicit kwargs

@@ -19,12 +19,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any, Optional
 
 from model_harness.skills.dtos import (
     CompositionDepthExceededError,
-    CircularDependencyError,
     SkillDefinition,
     SkillError,
     SkillExecutionError,
@@ -49,44 +49,61 @@ def _render_template(template_str: str, params: dict) -> str:
     is rendered literally, not evaluated as a Jinja2 expression.
 
     Uses Jinja2 SandboxedEnvironment if available; falls back to
-    safe str.format-style substitution.
+    regex-based ``{{ var }}`` substitution that tolerates arbitrary
+    whitespace around the variable name.
     """
     if not template_str:
         return ""
 
+    # Pre-sanitise parameter values so any ``{{ }}`` / ``{% %}`` / ``{# #}``
+    # in user-supplied data is rendered as literal text rather than being
+    # evaluated by the template engine (AC-6.17). We hide the delimiters
+    # behind Unicode private-use-area markers and restore them afterwards.
+    def _hide(s: str) -> str:
+        return (
+            s.replace("{{", _OPEN_MARKER)
+             .replace("}}", _CLOSE_MARKER)
+             .replace("{%", "\uE002")
+             .replace("%}", "\uE003")
+             .replace("{#", "\uE004")
+             .replace("#}", "\uE005")
+        )
+
+    def _restore(s: str) -> str:
+        return (
+            s.replace(_OPEN_MARKER, "{{")
+             .replace(_CLOSE_MARKER, "}}")
+             .replace("\uE002", "{%")
+             .replace("\uE003", "%}")
+             .replace("\uE004", "{#")
+             .replace("\uE005", "#}")
+        )
+
+    safe_params = {
+        key: (_hide(val) if isinstance(val, str) else val)
+        for key, val in params.items()
+    }
+
     try:
         from jinja2.sandbox import SandboxedEnvironment
 
-        # Sandboxed environment with standard delimiters {{ }}
         env = SandboxedEnvironment(autoescape=False)
-
-        # Pre-sanitise parameter values: replace ``{{`` and ``}}`` in user data
-        # so Jinja2 treats them as literal text, not template expressions.
-        # We use Unicode private-use-area chars as temporary placeholders.
-        safe_params = {}
-        for key, val in params.items():
-            if isinstance(val, str):
-                safe_params[key] = (
-                    val.replace("{{", _OPEN_MARKER)
-                       .replace("}}", _CLOSE_MARKER)
-                )
-            else:
-                safe_params[key] = val
-
         template = env.from_string(template_str)
         result = template.render(**safe_params)
-
-        # Restore the literal delimiters that were hidden from Jinja2
-        result = result.replace(_OPEN_MARKER, "{{").replace(_CLOSE_MARKER, "}}")
-        return result
+        return _restore(result)
 
     except ImportError:
-        # No Jinja2 available - use safe string substitution
+        # No Jinja2 available — substitute ``{{ name }}`` (any whitespace)
+        # by hand. Statement/comment tags are left untouched, which is safe
+        # because we never evaluate them; user values had their delimiters
+        # hidden above so they cannot inject.
         result = template_str
-        for key, val in params.items():
-            placeholder = "{{" + key + "}}"
-            result = result.replace(placeholder, str(val))
-        return result
+        for key, val in safe_params.items():
+            pattern = re.compile(
+                r"\{\{\s*" + re.escape(key) + r"\s*\}\}"
+            )
+            result = pattern.sub(str(val), result)
+        return _restore(result)
 
 
 class SkillExecutor:
@@ -407,10 +424,33 @@ class SkillExecutor:
             )
 
         else:
-            # Conditional (future: branch on runtime condition)
-            # For now, default to sequential
-            return await self._execute_composite_skill(
-                skill, params, depth
+            # CONDITIONAL composition is not yet implemented. Previously
+            # this branch re-invoked _execute_composite_skill with identical
+            # arguments, causing unbounded recursion (review finding H2).
+            # Fail explicitly rather than spinning until RecursionError.
+            logger.warning(
+                "Skill '%s' uses unsupported composition logic '%s'; "
+                "defaulting to sequential.",
+                skill.id, skill.composition_logic,
+            )
+            # Fall through to sequential semantics so a misconfigured skill
+            # still produces a result instead of recursing forever.
+            current_params = dict(params)
+            last_output = None
+            for sub_id in skill.sub_skills:
+                result = await self.execute(
+                    sub_id, current_params, depth=depth + 1
+                )
+                sub_results[sub_id] = result.to_dict()
+                if result.success and result.output:
+                    last_output = result.output
+                    current_params["previous_output"] = result.output
+                    current_params["input"] = result.output
+            return SkillResult(
+                success=True,
+                output=last_output,
+                skill_id=skill.id,
+                sub_results=sub_results,
             )
 
     # ==================================================================

@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kucatoo-Code — Control Console</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ css_version }}">
+</head>
+<body class="theme-{{ theme }}">
+
+    <!-- ============================================================ HEADER -->
+    <header class="app-header" id="appHeader">
+        <div class="header-row">
+
+            <!-- Left: theme toggle + font size + mode toggle -->
+            <div class="header-section header-left">
+                <button type="button"
+                        id="themeToggle"
+                        class="btn btn-theme"
+                        aria-label="Toggle high-contrast theme"
+                        title="Toggle dark / light high-contrast mode">
+                    <span class="theme-icon-dark" aria-hidden="true">&#9788;</span>
+                    <span class="theme-icon-light" aria-hidden="true">&#9728;</span>
+                    <span class="theme-label" id="themeLabel">Dark</span>
+                </button>
+
+                <div class="font-size-group" role="group" aria-label="Adjust font size">
+                    <button type="button" id="fontDecrease"
+                            class="btn btn-font" aria-label="Decrease font size"
+                            title="Decrease font size">&minus;</button>
+                    <span class="font-size-value" id="fontSizeValue">16</span>
+                    <button type="button" id="fontIncrease"
+                            class="btn btn-font" aria-label="Increase font size"
+                            title="Increase font size">&plus;</button>
+                </div>
+
+                <!-- Mode toggle: Direct (mesh stream) vs Agent (reasoning loop) -->
+                <div class="mode-group" role="group" aria-label="Query mode">
+                    <button type="button" class="btn btn-mode active" id="modeDirect"
+                            data-mode="direct" title="Stream a direct model completion">Direct</button>
+                    <button type="button" class="btn btn-mode" id="modeAgent"
+                            data-mode="agent" title="Run the agent reasoning loop (react/planner/reflective)">Agent</button>
+                </div>
+
+                <!-- Agent mode selector: explore / plan / write&test (agent runs only) -->
+                <div class="mode-group agent-mode-group" id="agentModeGroup" role="group"
+                     aria-label="Agent mode"
+                     title="Agent mode: explore (read-only) / plan / write &amp; test">
+                    <button type="button" class="btn btn-mode" id="agentModeExplore"
+                            data-agent-mode="explore"
+                            title="Read-only investigation: review code, cite findings, never modify anything">Explore</button>
+                    <button type="button" class="btn btn-mode" id="agentModePlan"
+                            data-agent-mode="plan"
+                            title="Read-only planning: gather info, ask you clarifying questions, produce a structured plan">Plan</button>
+                    <button type="button" class="btn btn-mode" id="agentModeWrite"
+                            data-agent-mode="write_test"
+                            title="Full access: write and test code (each write asks for approval unless auto-approved)">Write &amp; Test</button>
+                </div>
+                <span class="agent-mode-badge" id="agentModeBadge"
+                      title="Active agent mode">explore</span>
+
+                <a href="/help" class="btn btn-mode" id="helpBtn"
+                   title="Open the help guide">Help</a>
+            </div>
+
+            <!-- Center: temperature slider -->
+            <div class="header-section header-center">
+                <label for="temperatureSlider" class="temperature-label">
+                    Temperature
+                    <span class="temperature-value" id="temperatureValue">1.00</span>
+                </label>
+                <input type="range"
+                       id="temperatureSlider"
+                       class="temperature-slider"
+                       min="0" max="2" step="0.05" value="1"
+                       aria-label="Model temperature">
+                <span class="temperature-hint" id="temperatureHint">
+                    sent with each query
+                </span>
+            </div>
+
+            <!-- Right: branding -->
+            <div class="header-section header-right">
+                <span class="logo-chip">
+                <img src="{{ url_for('static', filename='kucatoo_logo.png') }}"
+                     alt="Kucatoo-Code" class="header-logo">
+                </span>
+                <span class="header-title">Kucatoo-Code</span>
+            </div>
+
+        </div>
+    </header>
+
+    <!-- ======================================================== MAIN GRID -->
+    <main class="app-main" id="appMain">
+
+        <!-- ----- Column 1: Model selector ----- -->
+        <section class="app-col app-col-models" aria-label="Model selector">
+            <div class="card model-card" id="modelCard">
+                <div class="card-header">
+                    <h2 class="card-title">Model</h2>
+                    <span class="badge badge-default" id="modelBadge">default</span>
+                </div>
+                <div class="card-body model-list" id="modelList">
+                    <!-- Populated by app.js from /api/models -->
+                </div>
+                <div class="card-footer">
+                    <small class="text-muted" id="modelDescription">
+                        Choose a model to start chatting.
+                    </small>
+                </div>
+            </div>
+        </section>
+
+        <!-- ----- Column 2: Prompt ----- -->
+        <section class="app-col app-col-prompt" aria-label="Prompt">
+            <div class="card panel-card">
+                <div class="card-header panel-header">
+                    <h2 class="card-title">Prompt</h2>
+                    <div class="panel-actions">
+                        <button type="button"
+                                class="btn btn-icon"
+                                id="copyPromptBtn"
+                                aria-label="Copy prompt to clipboard"
+                                title="Copy prompt to clipboard">
+                            <span aria-hidden="true">&#9112;</span>
+                        </button>
+                        <button type="button"
+                                class="btn btn-icon"
+                                id="savePromptBtn"
+                                aria-label="Save prompt to /prompts"
+                                title="Save prompt to /prompts">
+                            <span aria-hidden="true">&#128190;</span>
+                        </button>
+                        <button type="button"
+                                class="btn btn-primary btn-run"
+                                id="runQueryBtn"
+                                title="Run query (Ctrl/Cmd+Enter)">
+                            <span class="run-label">Run</span>
+                            <span class="run-spinner" aria-hidden="true">&#9696;</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="card-body panel-body">
+                    <textarea id="promptInput"
+                              class="form-control panel-textarea"
+                              placeholder="Enter your prompt here…"
+                              aria-label="Prompt input"></textarea>
+
+                    <!-- Capability controls: visibility depends on the active model -->
+                    <div class="prompt-options" id="promptOptions">
+                        <button type="button"
+                                class="btn btn-icon attach-btn"
+                                id="attachImageBtn"
+                                aria-label="Attach images"
+                                title="Attach images (max 4, 10MB total)"
+                                hidden>&#128206;</button>
+                        <input type="file" id="imageFileInput"
+                               accept="image/*" multiple hidden>
+                        <select id="effortSelect" class="effort-select"
+                                title="Reasoning effort (sent as reasoning_effort)"
+                                hidden>
+                            <option value="">effort: default</option>
+                        </select>
+                        <label class="thinking-label" id="thinkingLabel"
+                               title="Thinking mode (sent as thinking)"
+                               hidden>
+                            <input type="checkbox" id="thinkingToggle"> thinking
+                        </label>
+                    </div>
+                    <div class="image-preview-strip" id="imagePreviewStrip" hidden></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ----- Column 3: Response + agent trace ----- -->
+        <section class="app-col app-col-response" aria-label="Response">
+            <div class="card panel-card">
+                <div class="card-header panel-header">
+                    <h2 class="card-title">Response</h2>
+                    <div class="panel-actions">
+                        <button type="button"
+                                class="btn btn-icon"
+                                id="copyResponseBtn"
+                                aria-label="Copy response to clipboard"
+                                title="Copy response to clipboard">
+                            <span aria-hidden="true">&#9112;</span>
+                        </button>
+                        <button type="button"
+                                class="btn btn-icon"
+                                id="saveResponseBtn"
+                                aria-label="Save response to /responses"
+                                title="Save response to /responses">
+                            <span aria-hidden="true">&#128190;</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="card-body panel-body">
+                    <textarea id="responseOutput"
+                              class="form-control panel-textarea"
+                              placeholder="Response will stream here…"
+                              aria-label="Response output"
+                              readonly></textarea>
+
+                    <!-- Inline permission cards + question forms (agent runs) -->
+                    <div class="interaction-area" id="interactionArea"></div>
+
+                    <!-- Agent trace feed (Agent mode only; hidden in Direct mode) -->
+                    <div class="agent-trace" id="agentTrace" hidden>
+                        <div class="agent-trace-header">
+                            <span class="agent-trace-title">Agent trace</span>
+                            <select id="agentTypeSelect" class="agent-type-select"
+                                    title="Agent strategy">
+                                <option value="reflective">reflective</option>
+                                <option value="react">react</option>
+                                <option value="planner">planner</option>
+                            </select>
+                            <label class="max-steps-label" title="Maximum reasoning steps before the agent stops">
+                                steps
+                                <input type="number" id="maxStepsInput" class="max-steps-input"
+                                       min="3" max="60" value="30">
+                            </label>
+                            <label class="auto-approve-label" id="autoApproveLabel"
+                                   title="Skip per-write approval prompts (write_file / execute_python run immediately)"
+                                   hidden>
+                                <input type="checkbox" id="autoApproveToggle">
+                                Auto-approve writes/tests
+                            </label>
+                            <button type="button" class="btn btn-icon" id="clearTraceBtn"
+                                    title="Clear trace">&times;</button>
+                        </div>
+                        <div class="agent-trace-body" id="agentTraceBody"></div>
+                    </div>
+
+                    <!-- Loading overlay: counter-rotating rainbow ellipses + timer -->
+                    <div class="loader-overlay" id="loaderOverlay" hidden>
+                        <div class="loader-stage">
+                            <svg class="loader-svg" viewBox="-90 -60 180 120"
+                                 preserveAspectRatio="xMidYMid meet"
+                                 aria-hidden="true">
+                                <defs>
+                                    <linearGradient id="rainbow" x1="0" y1="0"
+                                                    x2="1" y2="1">
+                                        <stop offset="0%"   stop-color="#ff0000"/>
+                                        <stop offset="14%"  stop-color="#ff7f00"/>
+                                        <stop offset="28%"  stop-color="#ffff00"/>
+                                        <stop offset="42%"  stop-color="#00ff00"/>
+                                        <stop offset="56%"  stop-color="#00ffff"/>
+                                        <stop offset="70%"  stop-color="#0066ff"/>
+                                        <stop offset="84%"  stop-color="#8b00ff"/>
+                                        <stop offset="100%" stop-color="#ff0000"/>
+                                    </linearGradient>
+                                </defs>
+                                <g class="spin-cw">
+                                    <ellipse cx="0" cy="0" rx="78" ry="44"
+                                             fill="none"
+                                             stroke="url(#rainbow)"
+                                             stroke-width="8"
+                                             stroke-linecap="round"/>
+                                </g>
+                                <g class="spin-ccw">
+                                    <ellipse cx="0" cy="0" rx="48" ry="26"
+                                             fill="none"
+                                             stroke="url(#rainbow)"
+                                             stroke-width="7"
+                                             stroke-linecap="round"
+                                             opacity="0.92"/>
+                                </g>
+                            </svg>
+                            <div class="loader-timer" id="loaderTimer">0.0s</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ----- Column 4: Capability console (tabbed) ----- -->
+        <section class="app-col app-col-console" aria-label="Capability console">
+            <div class="card console-card">
+                <div class="card-header">
+                    <nav class="console-tabs" role="tablist">
+                        <button class="tab active" data-tab="tools" role="tab">Tools</button>
+                        <button class="tab" data-tab="memory" role="tab">Memory</button>
+                        <button class="tab" data-tab="skills" role="tab">Skills</button>
+                        <button class="tab" data-tab="status" role="tab">Status</button>
+                    </nav>
+                </div>
+                <div class="card-body console-body">
+
+                    <!-- Tools panel -->
+                    <div class="tab-panel active" data-tab="tools">
+                        <p class="panel-hint">Select tools to enable for Agent runs, or execute one directly.</p>
+                        <div class="tool-list" id="toolList"></div>
+                        <div class="tool-runner">
+                            <input type="text" id="toolNameInput" class="form-control"
+                                   placeholder="tool name (e.g. read_file)" list="toolDatalist">
+                            <datalist id="toolDatalist"></datalist>
+                            <input type="text" id="toolArgsInput" class="form-control"
+                                   placeholder='args as JSON, e.g. {"path":"README.md"}'>
+                            <button type="button" class="btn btn-primary" id="runToolBtn">Run tool</button>
+                        </div>
+                        <pre class="tool-output" id="toolOutput"></pre>
+                    </div>
+
+                    <!-- Memory panel -->
+                    <div class="tab-panel" data-tab="memory">
+                        <p class="panel-hint">Recall from tiered memory (STM/MTM/LTM), or remember a new fact.</p>
+                        <div class="memory-search">
+                            <input type="text" id="memoryQueryInput" class="form-control"
+                                   placeholder="semantic query…">
+                            <button type="button" class="btn btn-primary" id="recallBtn">Recall</button>
+                        </div>
+                        <div class="memory-remember">
+                            <input type="text" id="memoryStoreInput" class="form-control"
+                                   placeholder="fact to remember…">
+                            <button type="button" class="btn" id="rememberBtn">Remember</button>
+                        </div>
+                        <div class="memory-results" id="memoryResults"></div>
+                    </div>
+
+                    <!-- Skills panel -->
+                    <div class="tab-panel" data-tab="skills">
+                        <p class="panel-hint">Browse installed skills and execute one with parameters.</p>
+                        <div class="skill-list" id="skillList"></div>
+                        <div class="skill-runner">
+                            <input type="text" id="skillIdInput" class="form-control"
+                                   placeholder="skill id (e.g. summarizer)" list="skillDatalist">
+                            <datalist id="skillDatalist"></datalist>
+                            <input type="text" id="skillParamsInput" class="form-control"
+                                   placeholder='params as JSON, e.g. {"text":"hello"}'>
+                            <button type="button" class="btn btn-primary" id="runSkillBtn">Run skill</button>
+                        </div>
+                        <pre class="tool-output" id="skillOutput"></pre>
+                    </div>
+
+                    <!-- Status panel -->
+                    <div class="tab-panel" data-tab="status">
+                        <p class="panel-hint">Live harness status: capabilities, provider health, cost.</p>
+                        <button type="button" class="btn btn-primary" id="refreshStatusBtn">Refresh</button>
+                        <pre class="tool-output" id="statusOutput"></pre>
+                    </div>
+
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- ============================================================ FOOTER -->
+    <footer class="app-footer" id="appFooter">
+        <div class="footer-row">
+            <span class="footer-stat">
+                <span class="footer-label">Last tokens</span>
+                <span class="footer-value" id="footerTokens">&mdash;</span>
+            </span>
+            <span class="footer-stat">
+                <span class="footer-label">Elapsed</span>
+                <span class="footer-value" id="footerElapsed">&mdash;</span>
+            </span>
+            <span class="footer-stat">
+                <span class="footer-label">Status</span>
+                <span class="footer-value" id="footerStatus">idle</span>
+            </span>
+            <span class="footer-stat footer-brand">
+                Kucatoo-Code &middot; port {{ port }}
+            </span>
+        </div>
+    </footer>
+
+    <!-- ================================================== TOAST / NOTICES -->
+    <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+    <script src="{{ url_for('static', filename='js/app.js') }}?v={{ js_version }}"></script>
+</body>
+</html>

@@ -45,9 +45,9 @@ CONFIDENCE_BOOST = 0.05
 MAX_CONFIDENCE = 0.95
 
 # Model temperature tiers (from Model-API.md)
-_HIGH_TEMP_MODELS = {"kimi-k2.7-code", "kimi-k2.7-highspeed"}
+_HIGH_TEMP_MODELS = {"kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed"}
 _LOW_TEMP_MODELS = {
-    "glm-5.2-code", "GLM-5.2", "deepseek-v4-pro",
+    "glm-5.2", "GLM-5.2", "deepseek-v4-pro",
     "deepseek-v4-flash", "MiniMax-M3", "qwen3.7-max",
 }
 

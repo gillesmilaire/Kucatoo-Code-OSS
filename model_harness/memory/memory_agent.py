@@ -148,6 +148,12 @@ class MemoryAwareAgent:
 
         return min(1.0, importance)
 
-    # Delegate attribute access to the wrapped agent
+    # Delegate attribute access to the wrapped agent.
+    # Guard against infinite recursion when ``self.agent`` itself is missing
+    # (e.g. during copy/pickle/repr before __init__ has run): without the
+    # guard, ``self.agent`` would re-enter ``__getattr__("agent")`` forever
+    # (M10).
     def __getattr__(self, name: str) -> Any:
+        if name == "agent":
+            raise AttributeError(name)
         return getattr(self.agent, name)

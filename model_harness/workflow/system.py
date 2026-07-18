@@ -283,7 +283,6 @@ class WorkflowScheduler(IWorkflowScheduler):
         schedule_id = kwargs.get(
             "schedule_id", f"sched_{uuid.uuid4().hex[:8]}"
         )
-        schedule = Schedule
         schedule = Schedule(
             id=schedule_id,
             workflow_id=workflow_id,

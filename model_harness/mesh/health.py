@@ -113,7 +113,6 @@ class CircuitBreaker:
         return False
 
     def _set_state(self, state: CircuitBreakerState) -> None:
-        old = self.state
         self.state = state
         if state == CircuitBreakerState.CLOSED:
             self.failure_count = 0
@@ -248,13 +247,19 @@ class HealthChecker:
             await asyncio.sleep(self.interval_sec)
 
     async def _ping(self, model_id: str) -> None:
-        """Send a minimal ping to verify provider responsiveness."""
+        """Send a minimal ping to verify provider responsiveness.
+
+        ``_raw_query`` is an *async generator* (it yields streamed chunks),
+        so we must iterate it — awaiting it directly is a TypeError and was
+        the cause of every ping recording a spurious failure.
+        """
         try:
-            await self.mesh._raw_query(
+            async for _chunk in self.mesh._raw_query(
                 model_id=model_id,
                 prompt="Respond with only the word 'ok'.",
                 max_tokens=5,
-            )
+            ):
+                pass  # we only care that the stream completes
             self.record_success(model_id)
         except Exception:
             self.record_failure(model_id)

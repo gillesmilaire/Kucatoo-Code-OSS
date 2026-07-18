@@ -162,5 +162,38 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
 
 
 def estimate_tokens(text: str) -> int:
-    """Rough token estimate: ~4 characters per token."""
+    """Estimate the token count of ``text``.
+
+    Uses ``tiktoken`` (cl100k_base encoding) when available for an accurate
+    count — the same tokenizer family most OpenAI-compatible providers use.
+    Falls back to a ~4-chars-per-token heuristic when tiktoken isn't
+    installed, so the app still functions in minimal environments.
+    """
+    if not text:
+        return 1
+    enc = _get_tiktoken()
+    if enc is not None:
+        try:
+            return max(1, len(enc.encode(text)))
+        except Exception:
+            pass  # fall through to heuristic
     return max(1, len(text) // 4)
+
+
+# Module-level cache so we only resolve the encoder once. ``None`` means
+# tiktoken is unavailable and we've settled on the heuristic permanently.
+_tiktoken_enc = None
+_tiktoken_resolved = False
+
+
+def _get_tiktoken():
+    """Return a cached tiktoken encoder, or None if tiktoken is unavailable."""
+    global _tiktoken_enc, _tiktoken_resolved
+    if not _tiktoken_resolved:
+        _tiktoken_resolved = True
+        try:
+            import tiktoken
+            _tiktoken_enc = tiktoken.get_encoding("cl100k_base")
+        except Exception:
+            _tiktoken_enc = None
+    return _tiktoken_enc

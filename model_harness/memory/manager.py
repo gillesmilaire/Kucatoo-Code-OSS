@@ -453,12 +453,16 @@ class MemoryManager:
     # Status / stats
     # ------------------------------------------------------------------ #
 
-    def status(self) -> dict:
+    async def status(self) -> dict:
         """Return a summary of memory system status.
 
         Alias for stats() - kept for backward compatibility.
+
+        Previously declared ``def`` (not ``async def``) while delegating to
+        the async ``stats()``, so callers received a coroutine instead of a
+        dict (review finding H8). Now correctly async.
         """
-        return self.stats()
+        return await self.stats()
 
     async def stats(self) -> dict:
         """Return a summary of memory system status (async version).

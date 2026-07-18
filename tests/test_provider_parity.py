@@ -1,0 +1,353 @@
+"""
+Provider parity tests — capabilities ported from Kucatoo's llms/ modules.
+
+Covers:
+  - ProviderConfig: api_key_env_fallback resolution order, top_p pin,
+    static extra_body, preset values (MOONSHOT/ZAI fallbacks, Kimi top_p,
+    MiniMax reasoning_split + GroupId header)
+  - OpenAIAdapter: top_p passthrough, config extra_body merged with the
+    thinking toggle, GroupId header resolution, reasoning_content captured
+    (Kimi/DeepSeek reasoning_content; MiniMax reasoning_details text join)
+  - ReActAgent: reasoning_content replayed on assistant history messages
+
+All tests run OFFLINE with fake clients/stubs. No API keys or network.
+
+Run with:
+    venv\\Scripts\\python.exe -m pytest tests/test_provider_parity.py -v
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any, Optional
+
+import pytest
+
+from model_harness.agents.react import ReActAgent
+from model_harness.core.config import (
+    GLM_52_CODE,
+    KIMI_K27_CODE,
+    KIMI_K27_HIGHSPEED,
+    KIMI_K3,
+    MINIMAX_M3,
+    ProviderConfig,
+)
+from model_harness.mesh.adapter import OpenAIAdapter
+
+
+# ================================================================
+# Fakes / stubs
+# ================================================================
+
+
+def _make_stream(text: str = "chunk"):
+    chunk = SimpleNamespace(
+        choices=[SimpleNamespace(delta=SimpleNamespace(content=text))]
+    )
+
+    class _Stream:
+        def __aiter__(self):
+            async def _gen():
+                yield chunk
+
+            return _gen()
+
+    return _Stream()
+
+
+def _make_complete_response(message: SimpleNamespace) -> SimpleNamespace:
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=message)],
+        usage=SimpleNamespace(prompt_tokens=3, completion_tokens=2),
+        model="test-model",
+    )
+
+
+class FakeCompletions:
+    """Captures create() kwargs and returns a canned response."""
+
+    def __init__(self, response: Optional[SimpleNamespace] = None) -> None:
+        self.calls: list[dict] = []
+        self._response = response or _make_complete_response(
+            SimpleNamespace(content="ok", tool_calls=None)
+        )
+
+    async def create(self, **kwargs: Any):
+        self.calls.append(kwargs)
+        if kwargs.get("stream"):
+            return _make_stream()
+        return self._response
+
+
+def _make_adapter(
+    cfg: ProviderConfig, response: Optional[SimpleNamespace] = None
+) -> tuple[OpenAIAdapter, FakeCompletions]:
+    """OpenAIAdapter with a pre-injected fake OpenAI client."""
+    adapter = OpenAIAdapter(cfg)
+    completions = FakeCompletions(response)
+    adapter._client = SimpleNamespace(
+        chat=SimpleNamespace(completions=completions)
+    )
+    return adapter, completions
+
+
+def _cfg(**overrides) -> ProviderConfig:
+    base = dict(
+        model_id="test-model",
+        provider="test",
+        api_key_env="PARITY_TEST_KEY",
+        api_key="test",
+    )
+    base.update(overrides)
+    return ProviderConfig(**base)
+
+
+# ================================================================
+# Config: env fallback / top_p / extra_body
+# ================================================================
+
+
+class TestApiKeyEnvFallback:
+    def test_fallback_used_when_primary_missing(self, monkeypatch):
+        monkeypatch.delenv("PARITY_PRIMARY", raising=False)
+        monkeypatch.setenv("PARITY_FALLBACK", "fallback-key")
+        cfg = _cfg(
+            api_key="",
+            api_key_env="PARITY_PRIMARY",
+            api_key_env_fallback="PARITY_FALLBACK",
+        )
+        assert cfg.get_api_key() == "fallback-key"
+
+    def test_primary_wins_over_fallback(self, monkeypatch):
+        monkeypatch.setenv("PARITY_PRIMARY", "primary-key")
+        monkeypatch.setenv("PARITY_FALLBACK", "fallback-key")
+        cfg = _cfg(
+            api_key="",
+            api_key_env="PARITY_PRIMARY",
+            api_key_env_fallback="PARITY_FALLBACK",
+        )
+        assert cfg.get_api_key() == "primary-key"
+
+    def test_direct_key_wins_over_env(self, monkeypatch):
+        monkeypatch.setenv("PARITY_PRIMARY", "primary-key")
+        cfg = _cfg(
+            api_key="direct-key",
+            api_key_env="PARITY_PRIMARY",
+            api_key_env_fallback="PARITY_FALLBACK",
+        )
+        assert cfg.get_api_key() == "direct-key"
+
+    def test_none_when_nothing_set(self, monkeypatch):
+        monkeypatch.delenv("PARITY_PRIMARY", raising=False)
+        monkeypatch.delenv("PARITY_FALLBACK", raising=False)
+        cfg = _cfg(
+            api_key="",
+            api_key_env="PARITY_PRIMARY",
+            api_key_env_fallback="PARITY_FALLBACK",
+        )
+        assert cfg.get_api_key() is None
+        assert cfg.has_api_key() is False
+
+    def test_kimi_presets_have_moonshot_fallback_and_top_p(self):
+        for cfg in (KIMI_K27_CODE, KIMI_K27_HIGHSPEED, KIMI_K3):
+            assert cfg.api_key_env_fallback == "MOONSHOT_API_KEY"
+            assert cfg.top_p == 0.95
+
+    def test_glm_preset_has_zai_fallback(self):
+        assert GLM_52_CODE.api_key_env_fallback == "ZAI_API_KEY"
+        # GLM deliberately has no pinned top_p.
+        assert GLM_52_CODE.top_p is None
+
+    def test_minimax_preset_reasoning_split_and_groupid(self):
+        assert MINIMAX_M3.extra_body == {"reasoning_split": True}
+        assert MINIMAX_M3.extra_headers == {"GroupId": "$MINIMAX_GROUP_ID"}
+
+    def test_defaults_are_empty(self):
+        cfg = ProviderConfig(model_id="m", provider="p", api_key="k")
+        assert cfg.api_key_env_fallback == ""
+        assert cfg.top_p is None
+        assert cfg.extra_body == {}
+
+    def test_to_dict_exposes_new_fields(self):
+        d = MINIMAX_M3.to_dict()
+        assert d["api_key_env_fallback"] == MINIMAX_M3.api_key_env_fallback
+        assert d["top_p"] is None
+        assert d["extra_body"] == {"reasoning_split": True}
+
+
+# ================================================================
+# Adapter: top_p / extra_body / GroupId header
+# ================================================================
+
+
+class TestAdapterKwargs:
+    async def test_top_p_sent_in_chat_complete(self):
+        adapter, completions = _make_adapter(_cfg(top_p=0.95))
+        await adapter.chat_complete(prompt="hi")
+        assert completions.calls[0]["top_p"] == 0.95
+
+    async def test_top_p_sent_in_stream(self):
+        adapter, completions = _make_adapter(_cfg(top_p=0.95))
+        async for _ in adapter.stream_completion("hi"):
+            pass
+        assert completions.calls[0]["top_p"] == 0.95
+
+    async def test_top_p_absent_by_default(self):
+        adapter, completions = _make_adapter(_cfg())
+        await adapter.chat_complete(prompt="hi")
+        assert "top_p" not in completions.calls[0]
+
+    async def test_config_extra_body_sent(self):
+        adapter, completions = _make_adapter(
+            _cfg(extra_body={"reasoning_split": True})
+        )
+        await adapter.chat_complete(prompt="hi")
+        assert completions.calls[0]["extra_body"] == {"reasoning_split": True}
+
+    async def test_config_extra_body_merged_with_thinking(self):
+        adapter, completions = _make_adapter(
+            _cfg(
+                supports_thinking_toggle=True,
+                extra_body={"reasoning_split": True},
+            )
+        )
+        await adapter.chat_complete(prompt="hi", thinking=True)
+        assert completions.calls[0]["extra_body"] == {
+            "reasoning_split": True,
+            "thinking": {"type": "enabled"},
+        }
+
+    async def test_groupid_header_resolved(self, monkeypatch):
+        monkeypatch.setenv("PARITY_GROUP_ID", "gid-123")
+        adapter, completions = _make_adapter(
+            _cfg(extra_headers={"GroupId": "$PARITY_GROUP_ID"})
+        )
+        await adapter.chat_complete(prompt="hi")
+        assert completions.calls[0]["extra_headers"] == {"GroupId": "gid-123"}
+
+
+# ================================================================
+# Adapter: reasoning_content capture
+# ================================================================
+
+
+class TestReasoningContentCapture:
+    async def test_reasoning_content_captured(self):
+        response = _make_complete_response(
+            SimpleNamespace(
+                content="answer",
+                tool_calls=None,
+                reasoning_content="deep thought",
+            )
+        )
+        adapter, _ = _make_adapter(_cfg(), response)
+        result = await adapter.chat_complete(prompt="hi")
+        assert result["reasoning_content"] == "deep thought"
+        assert result["content"] == "answer"
+
+    async def test_minimax_reasoning_details_joined(self):
+        response = _make_complete_response(
+            SimpleNamespace(
+                content="answer",
+                tool_calls=None,
+                reasoning_content=None,
+                reasoning_details=[
+                    {"type": "reasoning.text", "text": "part one. "},
+                    {"type": "reasoning.text", "text": "part two."},
+                ],
+            )
+        )
+        adapter, _ = _make_adapter(_cfg(), response)
+        result = await adapter.chat_complete(prompt="hi")
+        assert result["reasoning_content"] == "part one. part two."
+
+    async def test_reasoning_content_none_by_default(self):
+        adapter, _ = _make_adapter(_cfg())
+        result = await adapter.chat_complete(prompt="hi")
+        assert result["reasoning_content"] is None
+
+
+# ================================================================
+# Agent: reasoning_content replayed in history
+# ================================================================
+
+
+class StubReasoningAdapter:
+    """First call: tool call + reasoning_content. Second: FINAL_ANSWER."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    async def chat_complete(
+        self, messages: Optional[list[dict]] = None, **kwargs: Any
+    ) -> dict:
+        self.calls.append({"messages": messages, "kwargs": kwargs})
+        usage = {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+        if len(self.calls) == 1:
+            return {
+                "content": "I should look around first.",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "list_files", "arguments": "{}"},
+                    }
+                ],
+                "reasoning_content": "deep thought",
+                "token_usage": usage,
+            }
+        return {
+            "content": "FINAL_ANSWER: done",
+            "tool_calls": [],
+            "reasoning_content": None,
+            "token_usage": usage,
+        }
+
+
+def _agent_harness(model_id: str, cfg: ProviderConfig, adapter: Any):
+    return SimpleNamespace(
+        config=SimpleNamespace(default_model=model_id),
+        registry={model_id: cfg},
+        provider_mesh=SimpleNamespace(_adapters={model_id: adapter}),
+    )
+
+
+class TestAgentReasoningReplay:
+    async def test_reasoning_content_replayed_in_history(self):
+        adapter = StubReasoningAdapter()
+        cfg = _cfg(model_id="test-model")
+        agent = ReActAgent(
+            _agent_harness("test-model", cfg, adapter),
+            tool_system=None,
+            model_id="test-model",
+        )
+        async for _ in agent.run("do something"):
+            pass
+
+        assert len(adapter.calls) == 2
+        history = adapter.calls[1]["messages"]
+        assistant_msgs = [m for m in history if m["role"] == "assistant"]
+        assert assistant_msgs, "expected an assistant message in history"
+        assert assistant_msgs[0]["reasoning_content"] == "deep thought"
+        assert "tool_calls" in assistant_msgs[0]
+
+    async def test_reasoning_content_omitted_when_absent(self):
+        class _NoReasoning(StubReasoningAdapter):
+            async def chat_complete(self, messages=None, **kwargs):
+                result = await super().chat_complete(messages, **kwargs)
+                result["reasoning_content"] = None
+                return result
+
+        adapter = _NoReasoning()
+        cfg = _cfg(model_id="test-model")
+        agent = ReActAgent(
+            _agent_harness("test-model", cfg, adapter),
+            tool_system=None,
+            model_id="test-model",
+        )
+        async for _ in agent.run("do something"):
+            pass
+
+        history = adapter.calls[1]["messages"]
+        assistant_msgs = [m for m in history if m["role"] == "assistant"]
+        assert "reasoning_content" not in assistant_msgs[0]

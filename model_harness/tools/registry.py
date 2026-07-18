@@ -52,6 +52,7 @@ class ToolRegistry:
         timeout_sec: float = 30.0,
         rate_limit_rpm: int = 0,
         requires_confirmation: bool = False,
+        read_only: bool = False,
     ) -> Union[Tool, Callable]:
         """Register a function as a tool. Can be used as a decorator.
 
@@ -75,6 +76,8 @@ class ToolRegistry:
             timeout_sec: Execution timeout.
             rate_limit_rpm: Max calls per minute (0 = unlimited).
             requires_confirmation: If True, requires explicit confirm before exec.
+            read_only: If True, the tool has no side effects and is allowed
+                in read-only agent modes (EXPLORE, PLAN).
 
         Returns:
             Tool instance if called directly, or decorator function.
@@ -83,6 +86,7 @@ class ToolRegistry:
             tool_name = name or func.__name__
             tool_desc = description or inspect.getdoc(func) or f"Execute {tool_name}"
             schema = generate_tool_spec(func, tool_name, tool_desc)
+            schema.read_only = read_only
 
             tool = Tool(
                 spec=schema,

@@ -1,2 +1,25 @@
 # Added by kucatoo runtime_validator (key delivery: dotenv mode)
 .env
+
+# Secrets / TLS material — never commit private keys or certificates (C4).
+# Distribute these out-of-band and rotate any that were previously tracked.
+certs/*.pem
+certs/*.key
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Runtime data / state
+data/
+logs/
+uploads/
+schedules/
+.versions/
+.file_state_tracker.json
+
+# Virtual environments
+venv/
+.venv/

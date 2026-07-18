@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kucatoo-Code — Help</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ css_version }}">
+</head>
+<body class="theme-{{ theme }} help-page">
+
+    <header class="app-header help-head">
+        <div class="header-row">
+            <div class="header-section header-left">
+                <a href="/" class="btn btn-mode active" title="Back to the app">&larr; Back to app</a>
+            </div>
+            <div class="header-section header-right">
+                <span class="logo-chip">
+                    <img src="{{ url_for('static', filename='kucatoo_logo.png') }}"
+                         alt="Kucatoo-Code" class="header-logo">
+                </span>
+                <span class="header-title">Kucatoo-Code · Help</span>
+            </div>
+        </div>
+    </header>
+
+    <main class="help-main">
+
+        <h1>Using Kucatoo-Code</h1>
+        <p class="help-lede">
+            Kucatoo-Code is a front end for a multi-model AI harness. You pick a
+            model, type a prompt, and the response streams back. Beyond simple
+            chat, it can also run an <em>agent</em> that reasons in steps, call
+            <em>tools</em>, recall <em>memory</em>, run <em>skills</em>, and
+            show live <em>status</em>. This page explains each part.
+        </p>
+
+        <nav class="help-toc">
+            <h2>Contents</h2>
+            <ul>
+                <li><a href="#models">1. Choosing a model</a></li>
+                <li><a href="#prompt">2. The Prompt &amp; Response panels</a></li>
+                <li><a href="#mode">3. Direct vs Agent mode</a></li>
+                <li><a href="#tools">4. Tools &amp; "Run tool"</a></li>
+                <li><a href="#memory">5. Memory</a></li>
+                <li><a href="#skills">6. Skills</a></li>
+                <li><a href="#status">7. Status</a></li>
+                <li><a href="#tips">8. Tips &amp; shortcuts</a></li>
+            </ul>
+        </nav>
+
+        <!-- ========================================================= 1 -->
+        <section id="models">
+            <h2>1. Choosing a model</h2>
+            <p>
+                The left column lists every configured model (Kimi, GLM, DeepSeek,
+                Qwen, MiniMax). Click one to select it — it gets a green glow.
+                The temperature slider in the header snaps to that model's default.
+            </p>
+            <ul>
+                <li><strong>no key</strong> badge — the API key for that model isn't set in <code>.env</code>; the model is skipped until you add one.</li>
+                <li>The <strong>default</strong> badge marks the model used when none is selected.</li>
+            </ul>
+        </section>
+
+        <!-- ========================================================= 2 -->
+        <section id="prompt">
+            <h2>2. The Prompt &amp; Response panels</h2>
+            <p>
+                Type your request in the <strong>Prompt</strong> box (middle column).
+                Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> (or <kbd>Cmd</kbd>+<kbd>Enter</kbd>
+                on Mac) — or click <strong>Run</strong> — to send it. The answer
+                streams into the <strong>Response</strong> box on the right as it's
+                generated.
+            </p>
+            <ul>
+                <li><strong>Run</strong> turns into <strong>Stop</strong> while streaming; click it again to cancel.</li>
+                <li>The <span class="ic">&#9112;</span> (copy) and <span class="ic">&#128190;</span> (save) icons copy or save the prompt/response to disk.</li>
+                <li>The footer shows token usage and elapsed time after each run.</li>
+            </ul>
+        </section>
+
+        <!-- ========================================================= 3 -->
+        <section id="mode">
+            <h2>3. Direct vs Agent mode</h2>
+            <p>
+                The <strong>Direct</strong> / <strong>Agent</strong> toggle in the
+                header controls <em>how</em> your prompt is processed:
+            </p>
+
+            <h3>Direct mode <span class="tag">(default)</span></h3>
+            <p>
+                Your prompt is sent straight to the selected model and the answer
+                streams back token-by-token. Fast, single-shot, like a normal chat.
+                Best for most questions, writing, and code.
+            </p>
+
+            <h3>Agent mode</h3>
+            <p>
+                The prompt is handed to an <em>agent</em> that runs a reasoning loop
+                — it can think, call tools, observe results, and take several steps
+                before giving a final answer. Use this for multi-step tasks like
+                "read this file and summarize it" or "find the bug and fix it".
+            </p>
+            <ul>
+                <li>In Agent mode, an <strong>agent type</strong> dropdown appears: <code>react</code> (act-observe loop), <code>planner</code> (breaks the goal into a plan first), or <code>reflective</code> (self-corrects on failure).</li>
+                <li>An <strong>Agent trace</strong> panel appears under the Response box, showing each thought, tool call, and observation live as it runs.</li>
+                <li>The final answer still lands in the Response box.</li>
+            </ul>
+        </section>
+
+        <!-- ========================================================= 4 -->
+        <section id="tools">
+            <h2>4. Tools &amp; "Run tool"</h2>
+            <p>
+                Tools are actions the agent (or you) can invoke: <code>read_file</code>,
+                <code>write_file</code>, <code>list_files</code>, <code>web_search</code>,
+                and <code>execute_python</code>. They live in the <strong>Tools</strong>
+                tab of the right-hand console.
+            </p>
+
+            <h3>Enabling tools for an agent run</h3>
+            <p>
+                Tick the checkboxes next to the tools you want available. When you
+                next run in <strong>Agent mode</strong>, only the checked tools can
+                be used. (Direct mode ignores tools — it's a plain completion.)
+            </p>
+
+            <h3>"Run tool" — calling a tool directly</h3>
+            <p>
+                You don't need an agent to use a tool. At the bottom of the Tools
+                tab:
+            </p>
+            <ol>
+                <li>Type a <strong>tool name</strong> (e.g. <code>read_file</code>) — or pick one from the dropdown.</li>
+                <li>Enter its <strong>arguments as JSON</strong>, e.g. <code>{"path": "README.md"}</code>.</li>
+                <li>Click <strong>Run tool</strong>.</li>
+            </ol>
+            <p>
+                The result appears in the output box below. This is handy for
+                quick file reads or testing a tool before wiring it into an agent.
+            </p>
+            <p class="note">
+                <strong>Note:</strong> <code>write_file</code> and
+                <code>execute_python</code> are marked <span class="tag tag-warn">confirm</span>
+                — they modify disk or run code, so they require confirmation.
+            </p>
+        </section>
+
+        <!-- ========================================================= 5 -->
+        <section id="memory">
+            <h2>5. Memory</h2>
+            <p>
+                The harness remembers things across runs in a tiered store
+                (short / medium / long term). The <strong>Memory</strong> tab lets
+                you search and add to it.
+            </p>
+            <ul>
+                <li><strong>Recall</strong> — type a query and hit Recall (or Enter). It returns the most relevant stored memories by semantic similarity.</li>
+                <li><strong>Remember</strong> — type a fact (e.g. "the user prefers concise answers") and click Remember to store it for future runs.</li>
+            </ul>
+            <p>
+                In Agent mode, the agent automatically pulls relevant memories into
+                its context, so things you've remembered influence its answers.
+            </p>
+        </section>
+
+        <!-- ========================================================= 6 -->
+        <section id="skills">
+            <h2>6. Skills</h2>
+            <p>
+                Skills are higher-level, pre-built capabilities that combine a model
+                with a prompt and (optionally) tools — e.g. <code>code_review</code>,
+                <code>summarizer</code>, <code>translator</code>, <code>debugger</code>.
+                The <strong>Skills</strong> tab lists them.
+            </p>
+            <p>To run one:</p>
+            <ol>
+                <li>Enter a <strong>skill id</strong> (e.g. <code>summarizer</code>) — or pick from the dropdown.</li>
+                <li>Provide its <strong>parameters as JSON</strong> (each skill lists its required params).</li>
+                <li>Click <strong>Run skill</strong>.</li>
+            </ol>
+            <p>The skill's output appears below. Skills are a shortcut for common, well-structured tasks.</p>
+        </section>
+
+        <!-- ========================================================= 7 -->
+        <section id="status">
+            <h2>7. Status</h2>
+            <p>
+                The <strong>Status</strong> tab shows a live snapshot of the whole
+                harness — click <strong>Refresh</strong> to update it. You'll see:
+            </p>
+            <ul>
+                <li><strong>capabilities</strong> — which subsystems are wired (provider mesh, tools, agents, memory, workflows, skills, domains, profiles).</li>
+                <li><strong>health</strong> — per-model circuit-breaker state (<code>healthy</code> / <code>degraded</code> / <code>down</code>).</li>
+                <li><strong>cost</strong> — cumulative token spend, by model and total.</li>
+            </ul>
+            <p>Useful if a model is failing — check here whether it's marked down.</p>
+        </section>
+
+        <!-- ========================================================= 8 -->
+        <section id="tips">
+            <h2>8. Tips &amp; shortcuts</h2>
+            <ul>
+                <li><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Enter</kbd> in the prompt box = Run.</li>
+                <li>The <strong>temperature</strong> slider is sent with each query; higher = more creative, lower = more deterministic. (Kimi models require temperature 1.)</li>
+                <li>The <strong>theme</strong> toggle (☼) switches dark/light high-contrast and is remembered across reloads.</li>
+                <li>The <strong>A− / A+</strong> controls adjust font size.</li>
+                <li>If a model errors with <em>402 Insufficient Balance</em> or <em>no key</em>, it's an account/config issue — see the Status tab and your <code>.env</code>.</li>
+            </ul>
+        </section>
+
+        <p class="help-back"><a href="/">&larr; Back to the app</a></p>
+
+    </main>
+</body>
+</html>

@@ -45,8 +45,21 @@ class DAGBuilder:
         Returns a dict mapping each step id to its list of dependency step ids.
         Raises DAGError if a step references a non-existent dependency.
         """
-        # Collect all step ids
-        step_ids = {s.id for s in steps}
+        # Collect all step ids, detecting duplicates (M11): previously a
+        # duplicate id was silently deduped/overwritten, producing a graph
+        # with merged/wrong dependencies. Fail loudly instead.
+        seen_ids: set[str] = set()
+        for s in steps:
+            if s.id in seen_ids:
+                raise DAGError(
+                    code="DUPLICATE_STEP_ID",
+                    message=(
+                        f"Duplicate step id '{s.id}'. Step ids must be "
+                        f"unique within a workflow."
+                    ),
+                )
+            seen_ids.add(s.id)
+        step_ids = seen_ids
 
         dag: dict[str, list[str]] = {}
         for step in steps:

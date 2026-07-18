@@ -12,13 +12,14 @@ Executes workflow DAGs with:
 Dependencies injected via constructor (Protocol interfaces from Phase 0):
 - agent_framework (Phase 3 IAgentFramework)
 - tool_system (Phase 2 IToolSystem)
-import asyncio
 - memory_manager (Phase 4 IMemorySystems)
 - harness (optional, for sub-workflow lookups)
 """
 
+import ast
 import asyncio
 import logging
+import operator
 import time
 from datetime import datetime, timedelta
 from typing import Any, Optional
@@ -39,6 +40,14 @@ from model_harness.workflow.dtos import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class _SafeEvalError(Exception):
+    """Raised internally when an expression leaves the allow-listed AST set.
+
+    Caught by ``_safe_eval`` so that disallowed expressions fall back to the
+    literal string instead of being executed.
+    """
 
 
 class WorkflowExecutor:
@@ -62,6 +71,9 @@ class WorkflowExecutor:
         self._running_workflows: dict[str, WorkflowContext] = {}
         self._pending_approvals: dict[str, dict] = {}
         self._step_timings: dict[str, dict[str, float]] = {}
+        # Resume state for paused workflows (H9): execution_id ->
+        # {"workflow": ..., "levels": [...], "next_level": int}.
+        self._resume_state: dict[str, dict] = {}
 
     # ------------------------------------------------------------------ #
     # Main Execution Entry Point
@@ -102,24 +114,9 @@ class WorkflowExecutor:
             dag = DAGBuilder.build(workflow.steps)
             execution_levels = DAGBuilder.topological_sort(dag)
 
-            for level_idx, step_ids in enumerate(execution_levels):
-                if ctx.status == WorkflowStatus.PAUSED:
-                    logger.info(
-                        "Workflow '%s' paused at level %d",
-                        workflow.id, level_idx,
-                    )
-                    break
-
-                ready_steps = self._collect_ready_steps(
-                    step_ids, workflow, ctx
-                )
-                if not ready_steps:
-                    continue
-
-                await self._run_level(ready_steps, ctx, workflow)
-
-                if self._check_level_failures(step_ids, ctx, workflow):
-                    return ctx
+            await self._run_levels(
+                ctx, workflow, execution_levels, start_level=0
+            )
 
             if ctx.status not in (WorkflowStatus.PAUSED, WorkflowStatus.FAILED):
                 ctx.status = WorkflowStatus.COMPLETED
@@ -139,6 +136,45 @@ class WorkflowExecutor:
             )
 
         return ctx
+
+    async def _run_levels(
+        self,
+        ctx: WorkflowContext,
+        workflow: WorkflowDefinition5,
+        execution_levels: list,
+        start_level: int = 0,
+    ) -> None:
+        """Execute DAG levels from ``start_level`` until done or paused.
+
+        Shared by :meth:`execute` and :meth:`resume_workflow` (H9). When a
+        pause is detected, the resume point (next level) is recorded so the
+        workflow can be continued later.
+        """
+        for level_idx in range(start_level, len(execution_levels)):
+            step_ids = execution_levels[level_idx]
+            if ctx.status == WorkflowStatus.PAUSED:
+                logger.info(
+                    "Workflow '%s' paused at level %d (resumable)",
+                    workflow.id, level_idx,
+                )
+                # Record what remains so resume_workflow can continue.
+                self._resume_state[ctx.execution_id] = {
+                    "workflow": workflow,
+                    "levels": execution_levels,
+                    "next_level": level_idx,
+                }
+                return
+
+            ready_steps = self._collect_ready_steps(
+                step_ids, workflow, ctx
+            )
+            if not ready_steps:
+                continue
+
+            await self._run_level(ready_steps, ctx, workflow)
+
+            if self._check_level_failures(step_ids, ctx, workflow):
+                return
 
     # ------------------------------------------------------------------ #
     # Level-level helpers (extracted to keep execute() under complexity limit)
@@ -312,6 +348,17 @@ class WorkflowExecutor:
         }
         handler = handlers.get(step.type)
         if handler is None:
+            # SKILL is declared as a step type (Phase 6, AC-6.26) but its
+            # handler is not yet implemented — it's slated to route through
+            # the SkillLibrary / a SkillDAG MCP server. Fail with a clear,
+            # specific message rather than the generic "Unknown step type".
+            if step.type == WFStepType.SKILL:
+                raise NotImplementedError(
+                    "SKILL workflow steps are not yet implemented. The "
+                    "WFStepType.SKILL enum exists for forward compatibility "
+                    "(Phase 6, AC-6.26) but no executor handler is wired. "
+                    "Use an AGENT or TOOL step until skill steps are supported."
+                )
             raise ValueError(f"Unknown step type: {step.type}")
         return await handler()
 
@@ -599,31 +646,206 @@ class WorkflowExecutor:
         except Exception:
             return template
 
-    def _safe_eval(self, expr: str, context: dict) -> Any:
-        """Safely evaluate a Python expression.
+    # ------------------------------------------------------------------ #
+    # Safe expression evaluation (no eval/exec — AST-walked allow-list)
+    # ------------------------------------------------------------------ #
 
-        Uses a restricted namespace with no builtins.
+    # Binary/unary/comparison operators the evaluator permits.
+    _BINOPS = {
+        ast.Add: operator.add, ast.Sub: operator.sub,
+        ast.Mult: operator.mul, ast.Div: operator.truediv,
+        ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
+        ast.Pow: operator.pow,
+    }
+    _CMPOPS = {
+        ast.Eq: operator.eq, ast.NotEq: operator.ne,
+        ast.Lt: operator.lt, ast.LtE: operator.le,
+        ast.Gt: operator.gt, ast.GtE: operator.ge,
+    }
+    # Allow-listed builtin callables. Names not here are rejected.
+    _SAFE_FUNCS = {
+        "len": len, "str": str, "int": int, "float": float,
+        "bool": bool, "sum": sum, "abs": abs, "min": min, "max": max,
+        "round": round,
+    }
+    # Allow-listed type constructors used as bare names (list(), dict(), ...).
+    _SAFE_NAMES = {
+        "True": True, "False": False, "None": None,
+        "list": list, "dict": dict, "tuple": tuple, "set": set, "str": str,
+        "int": int, "float": float, "bool": bool,
+    }
+    # Allow-listed *read-only* methods, keyed by method name, then by the
+    # exact builtin type they may be called on. Exact-type matching (no
+    # subclasses) is what prevents ``''.__class__.__subclasses__()``-style
+    # escapes: dunders and unlisted methods are rejected, and a standalone
+    # ``ast.Attribute`` is never honoured as a value.
+    _SAFE_METHODS: dict[str, dict[type, Any]] = {
+        "get": {dict: dict.get},
+        "keys": {dict: dict.keys},
+        "values": {dict: dict.values},
+        "items": {dict: dict.items},
+        "lower": {str: str.lower},
+        "upper": {str: str.upper},
+        "strip": {str: str.strip},
+        "replace": {str: str.replace},
+    }
+
+    def _safe_eval(self, expr: str, context: dict) -> Any:
+        """Evaluate a Python expression without ``eval``/``exec``.
+
+        The expression is parsed to an AST and only an allow-listed set of
+        node types is honoured: literals, names, binary/unary/boolean ops,
+        comparisons, indexing, ``if/else`` expressions, and a small set of
+        builtin callables (``len``, ``str``, ``int``, ...). Attribute access
+        and arbitrary calls are **forbidden**, which closes the classic
+        sandbox-escape vectors (e.g. ``''.__class__.__mro__...``). Names are
+        resolved against ``context`` first, then the safe-names table.
         """
-        expr = expr.strip()
-        if expr.lower() == "true":
+        expr = (expr or "").strip()
+        if not expr:
+            return expr
+        # Fast paths for bare booleans/numbers keep prior behaviour.
+        low = expr.lower()
+        if low == "true":
             return True
-        if expr.lower() == "false":
+        if low == "false":
             return False
         try:
             return float(expr)
         except (ValueError, TypeError):
             pass
 
-        safe_builtins = {
-            "len": len, "str": str, "int": int, "float": float,
-            "bool": bool, "sum": sum, "abs": abs, "min": min, "max": max,
-            "sorted": sorted, "list": list, "dict": dict, "round": round,
-            "True": True, "False": False, "None": None,
-        }
         try:
-            return eval(expr, {"__builtins__": safe_builtins}, context)  # noqa: S307
-        except Exception:
+            tree = ast.parse(expr, mode="eval")
+        except SyntaxError:
             return expr
+        try:
+            return self._eval_node(tree.body, context)
+        except _SafeEvalError:
+            # Unauthorised or unsupported expression — fall back to the
+            # literal string rather than executing anything dangerous.
+            return expr
+
+    def _eval_node(self, node: ast.AST, context: dict) -> Any:
+        """Recursively evaluate an allow-listed AST node."""
+        # Literals
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.List):
+            return [self._eval_node(e, context) for e in node.elts]
+        if isinstance(node, ast.Tuple):
+            return tuple(self._eval_node(e, context) for e in node.elts)
+        if isinstance(node, ast.Set):
+            return {self._eval_node(e, context) for e in node.elts}
+        if isinstance(node, ast.Dict):
+            return {
+                self._eval_node(k, context): self._eval_node(v, context)
+                for k, v in zip(node.keys, node.values)
+            }
+        # Names — context wins, then the safe allow-list.
+        if isinstance(node, ast.Name):
+            if node.id in context:
+                return context[node.id]
+            if node.id in self._SAFE_NAMES:
+                return self._SAFE_NAMES[node.id]
+            raise _SafeEvalError(f"name '{node.id}' is not permitted")
+        # Boolean / unary operators.
+        if isinstance(node, ast.BoolOp):
+            values = [self._eval_node(v, context) for v in node.values]
+            if isinstance(node.op, ast.And):
+                result = True
+                for v in values:
+                    if not v:
+                        return v
+                    result = v
+                return result
+            if isinstance(node.op, ast.Or):
+                for v in values:
+                    if v:
+                        return v
+                return values[-1]
+        if isinstance(node, ast.UnaryOp):
+            operand = self._eval_node(node.operand, context)
+            if isinstance(node.op, ast.Not):
+                return not operand
+            if isinstance(node.op, ast.USub):
+                return -operand
+            if isinstance(node.op, ast.UAdd):
+                return +operand
+            raise _SafeEvalError("unary op not permitted")
+        # Binary arithmetic.
+        if isinstance(node, ast.BinOp):
+            op = self._BINOPS.get(type(node.op))
+            if op is None:
+                raise _SafeEvalError("binary op not permitted")
+            return op(
+                self._eval_node(node.left, context),
+                self._eval_node(node.right, context),
+            )
+        # Comparisons (supports chained: a < b < c).
+        if isinstance(node, ast.Compare):
+            left = self._eval_node(node.left, context)
+            for op, comparator in zip(node.ops, node.comparators):
+                cmp = self._CMPOPS.get(type(op))
+                if cmp is None:
+                    raise _SafeEvalError("comparison op not permitted")
+                right = self._eval_node(comparator, context)
+                if not cmp(left, right):
+                    return False
+                left = right
+            return True
+        # Ternary if/else expression.
+        if isinstance(node, ast.IfExp):
+            if self._eval_node(node.test, context):
+                return self._eval_node(node.body, context)
+            return self._eval_node(node.orelse, context)
+        # Indexing / slicing.
+        if isinstance(node, ast.Subscript):
+            value = self._eval_node(node.value, context)
+            slice_node = node.slice
+            if isinstance(slice_node, ast.Index):  # py<3.9 compatibility
+                key = self._eval_node(slice_node.value, context)
+            else:
+                key = self._eval_node(slice_node, context)
+            return value[key]
+        # Allow-listed function calls only (e.g. len(x), str(x)).
+        if isinstance(node, ast.Call):
+            if node.keywords:
+                raise _SafeEvalError("keyword arguments not supported")
+            args = [self._eval_node(a, context) for a in node.args]
+            # Direct call of an allow-listed builtin name: len(x), str(x), ...
+            if isinstance(node.func, ast.Name):
+                fn = self._SAFE_FUNCS.get(node.func.id)
+                if fn is None:
+                    raise _SafeEvalError(
+                        f"call to '{node.func.id}' is not permitted"
+                    )
+                return fn(*args)
+            # Method call on a value: e.g. ``ctx.get('k', '')`` or
+            # ``s.lower()``. We resolve the receiver through the restricted
+            # evaluator, then only dispatch to methods explicitly allow-listed
+            # for the *exact* builtin type of the receiver. This keeps the
+            # sandbox escape ``''.__class__.__subclasses__()`` blocked: dunder
+            # names are never in the allow-list, and arbitrary attribute nodes
+            # are never honoured as standalone expressions.
+            if isinstance(node.func, ast.Attribute):
+                receiver = self._eval_node(node.func.value, context)
+                method_name = node.func.attr
+                bound = self._SAFE_METHODS.get(method_name)
+                if (
+                    bound is not None
+                    and type(receiver) in bound  # exact type match only
+                ):
+                    return bound[type(receiver)](receiver, *args)
+                raise _SafeEvalError(
+                    f"method '{method_name}' on "
+                    f"{type(receiver).__name__} is not permitted"
+                )
+            raise _SafeEvalError("call form not permitted")
+        # Anything else (Attribute as a value, Lambda, comprehension, import,
+        # ...) is forbidden. Standalone attribute access in particular is the
+        # primary sandbox-escape vector and must remain blocked.
+        raise _SafeEvalError(f"node type {type(node).__name__} not permitted")
 
     def _apply_output_mapping(
         self, step: WFStep, result: dict, ctx: WorkflowContext,
@@ -667,15 +889,40 @@ class WorkflowExecutor:
         return False
 
     async def resume_workflow(self, execution_id: str) -> bool:
-        """Resume a paused workflow.
+        """Resume a paused workflow, continuing from where it paused.
 
-        Returns True if the workflow was paused and is now running.
+        Previously this only flipped ``ctx.status`` back to RUNNING, but the
+        execution loop had already returned on pause — so the workflow never
+        made further progress (review finding H9). Now it re-enters the
+        level loop from the recorded resume point.
+
+        Returns True if the workflow was paused and has been resumed.
         """
         ctx = self._running_workflows.get(execution_id)
-        if ctx and ctx.status == WorkflowStatus.PAUSED:
-            ctx.status = WorkflowStatus.RUNNING
+        if not ctx or ctx.status != WorkflowStatus.PAUSED:
+            return False
+
+        state = self._resume_state.get(execution_id)
+        if not state:
+            # No recorded resume point: nothing left to execute. Just mark
+            # the workflow complete.
+            ctx.status = WorkflowStatus.COMPLETED
+            ctx.completed_at = datetime.now()
             return True
-        return False
+
+        ctx.status = WorkflowStatus.RUNNING
+        workflow = state["workflow"]
+        levels = state["levels"]
+        next_level = state["next_level"]
+        # The recorded level is the one at which we paused; we have not
+        # executed it yet, so resume AT it (not after).
+        await self._run_levels(ctx, workflow, levels, start_level=next_level)
+
+        if ctx.status not in (WorkflowStatus.PAUSED, WorkflowStatus.FAILED):
+            ctx.status = WorkflowStatus.COMPLETED
+            ctx.completed_at = datetime.now()
+            self._resume_state.pop(execution_id, None)
+        return True
 
     async def approve_step(
         self,

@@ -1,31 +1,29 @@
 #!/usr/bin/env bash
+# ============================================================
+#  Model Harness — web app launcher (Git Bash / WSL / Linux / macOS)
+#  Activates the project venv, then runs the Flask app.
+# ============================================================
+set -e
 
-echo "============================================"
-echo "  Apps-Pids — Development Process Monitor"
-echo "============================================"
-echo ""
+# Resolve the directory this script lives in, so it works no matter what
+# the current working directory is when it's invoked.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 
-# Activate the virtual environment
-if [ ! -f "venv/bin/activate" ]; then
-    echo "[ERROR] Virtual environment not found at venv/bin/activate"
-    echo "Run: python3 -m venv venv && source venv/bin/activate && pip install -r requirements.txt"
+# Locate the venv activate script. This project was created on Windows
+# (venv\Scripts\), but a native Linux/macOS venv uses bin/ — handle both.
+if [ -f "venv/Scripts/activate" ]; then
+    # shellcheck disable=SC1091
+    source venv/Scripts/activate
+elif [ -f "venv/bin/activate" ]; then
+    # shellcheck disable=SC1091
+    source venv/bin/activate
+else
+    echo "[start.sh] venv not found (looked for venv/Scripts/activate and venv/bin/activate)."
+    echo "           Create it first with: python -m venv venv"
     exit 1
 fi
 
-echo "Activating virtual environment..."
-source venv/bin/activate
-
-# Load .env into shell (dotenv handles this in Python, but useful for banner)
-if [ -f ".env" ]; then
-    set -a
-    source .env
-    set +a
-fi
-
-# Start the app
-echo ""
-echo "Starting Apps-Pids on port ${PORT:-5050}..."
-echo "Press Ctrl+C to stop."
-echo ""
-
-python app.py
+# Launch the web app. PORT/HOST can be overridden from the environment,
+# e.g.: PORT=8080 ./start.sh
+python run_webapp.py "$@"

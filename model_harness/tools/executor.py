@@ -10,8 +10,9 @@ import logging
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from typing import Any, Optional
 
+from model_harness.agents.modes import AgentMode, POLICIES
 from model_harness.tools.dtos import (
     PathTraversalError,
     RateLimitState,
@@ -30,15 +31,20 @@ class ToolExecutor:
         max_workers: Thread-pool size for synchronous tool execution.
         max_memory_mb: Target memory ceiling (informational for now;
             subprocess-based enforcement planned for production).
+        policy_hook: Optional callable ``(tool, arguments) -> Optional[str]``
+            consulted after the mode gate and before the confirmation gate;
+            a non-empty return value vetoes the call. Exceptions fail open.
     """
 
     def __init__(
         self,
         max_workers: int = 4,
         max_memory_mb: int = 512,
+        policy_hook: Optional[Any] = None,
     ) -> None:
         self._thread_pool = ThreadPoolExecutor(max_workers=max_workers)
         self._max_memory_mb = max_memory_mb
+        self._policy_hook = policy_hook
         # tool_name → RateLimitState
         self._rate_limits: dict[str, RateLimitState] = {}
 
@@ -48,6 +54,7 @@ class ToolExecutor:
         arguments: dict,
         *,
         confirm: bool = False,
+        mode: Optional[AgentMode] = None,
     ) -> ToolExecutionResult:
         """Execute a tool with the given arguments.
 
@@ -55,6 +62,10 @@ class ToolExecutor:
             tool: The Tool to execute.
             arguments: Keyword arguments for the tool function.
             confirm: If True, auto-confirm tools requiring confirmation.
+            mode: Active agent mode, if any. In read-only modes (EXPLORE,
+                PLAN) tools whose spec is not ``read_only`` are rejected
+                with a structured error result. WRITE_TEST (and None, for
+                non-agent callers) applies no mode restriction.
 
         Returns:
             ToolExecutionResult with output or error details.
@@ -64,6 +75,36 @@ class ToolExecutor:
                 boundary — this is a **security error** that must propagate.
         """
         result = ToolExecutionResult(tool_name=tool.spec.name)
+
+        # ── Mode gate (read-only modes) ─────────────────────────
+        if mode is not None:
+            policy = POLICIES.get(mode)
+            if (
+                policy is not None
+                and policy.allowed_read_only_only
+                and not tool.spec.read_only
+            ):
+                result.error = (
+                    f"Tool '{tool.spec.name}' is not available in "
+                    f"{mode.value} mode (read-only)"
+                )
+                logger.info(
+                    "Tool '%s' blocked by %s mode (read-only).",
+                    tool.spec.name, mode.value,
+                )
+                return result
+
+        # ── Policy gate (content-compliance guards) ─────────────
+        if self._policy_hook is not None:
+            try:
+                veto = self._policy_hook(tool, arguments)
+            except Exception:
+                veto = None  # fail-open: a guard bug must never block work
+                logger.warning("policy hook raised; failing open", exc_info=True)
+            if veto:
+                result.error = f"Policy veto: {veto}"
+                logger.info("Tool '%s' vetoed by policy: %s", tool.spec.name, veto)
+                return result
 
         # ── Confirmation gate ───────────────────────────────────
         if tool.requires_confirmation and not confirm:

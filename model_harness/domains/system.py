@@ -34,8 +34,6 @@ from model_harness.domains.detector import DomainDetector
 from model_harness.domains.dtos import (
     DomainDefinition,
     DomainDetectionResult,
-    DomainError,
-    DomainNotFoundError,
 )
 from model_harness.domains.knowledge_base import KnowledgeBase as KB
 from model_harness.domains.prompt_library import DomainPromptLibrary

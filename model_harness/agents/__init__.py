@@ -14,6 +14,7 @@ from model_harness.agents.dtos import (
     LoopDetector,
 )
 from model_harness.agents.framework import AgentFramework
+from model_harness.agents.modes import AgentMode, ModePolicy, POLICIES, parse_mode
 from model_harness.agents.planning import PlanningAgent
 from model_harness.agents.react import ReActAgent
 from model_harness.agents.reflective import ReflectiveAgent
@@ -39,4 +40,9 @@ __all__ = [
     "AgentConfig",
     "AgentRunResult",
     "LoopDetector",
+    # Modes
+    "AgentMode",
+    "ModePolicy",
+    "POLICIES",
+    "parse_mode",
 ]
