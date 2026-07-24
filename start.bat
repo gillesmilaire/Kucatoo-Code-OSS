@@ -1,7 +1,10 @@
 @echo off
 REM ============================================================
 REM  Model Harness — web app launcher (Windows)
-REM  Activates the project venv, then runs the Flask app.
+REM  Activates the project venv, ensures the supervisor
+REM  (server_manager.py on :5001) is up, then asks it to start
+REM  the Flask app. Run "python run_webapp.py" directly if you
+REM  want the old foreground behaviour.
 REM ============================================================
 setlocal
 
@@ -17,7 +20,18 @@ if not exist "venv\Scripts\activate.bat" (
 )
 call "venv\Scripts\activate.bat"
 
-REM Launch the web app. PORT/HOST can be overridden from the environment.
-python run_webapp.py %*
+REM Ensure the supervisor is running (detached, minimized window).
+curl -s -m 2 http://127.0.0.1:5001/server/status >nul 2>&1
+if errorlevel 1 (
+    start /min "" "venv\Scripts\python.exe" server_manager.py
+    REM Give the manager a moment to bind :5001.
+    timeout /t 2 /nobreak >nul
+)
+
+REM Ask the supervisor to start the web server. PORT/HOST can be
+REM overridden from the environment for the server itself.
+curl -s -X POST http://127.0.0.1:5001/server/start
+echo.
+echo [start.bat] Web UI: http://127.0.0.1:5000  (manager: http://127.0.0.1:5001)
 
 endlocal

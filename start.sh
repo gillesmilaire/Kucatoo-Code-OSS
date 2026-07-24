@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # ============================================================
 #  Model Harness — web app launcher (Git Bash / WSL / Linux / macOS)
-#  Activates the project venv, then runs the Flask app.
+#  Activates the project venv, ensures the supervisor
+#  (server_manager.py on :5001) is up, then asks it to start
+#  the Flask app. Run "python run_webapp.py" directly if you
+#  want the old foreground behaviour.
 # ============================================================
 set -e
 
@@ -24,6 +27,15 @@ else
     exit 1
 fi
 
-# Launch the web app. PORT/HOST can be overridden from the environment,
-# e.g.: PORT=8080 ./start.sh
-python run_webapp.py "$@"
+# Ensure the supervisor is running (detached, silenced).
+if ! curl -s -m 2 http://127.0.0.1:5001/server/status >/dev/null 2>&1; then
+    nohup python server_manager.py >/dev/null 2>&1 &
+    # Give the manager a moment to bind :5001.
+    sleep 2
+fi
+
+# Ask the supervisor to start the web server. PORT/HOST can be overridden
+# from the environment for the server itself, e.g.: PORT=8080 ./start.sh
+curl -s -X POST http://127.0.0.1:5001/server/start
+echo
+echo "[start.sh] Web UI: http://127.0.0.1:5000  (manager: http://127.0.0.1:5001)"
