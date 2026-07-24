@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kucatoo-Code — Vision</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ css_version }}">
+    <style>
+        .vision-main { max-width: 3200px; width: 100%; margin: 0 auto; padding: 1.5rem 2rem 3rem; }
+        .vision-main h1 { font-size: 1.5rem; margin-bottom: .25rem; }
+        .vision-lede { opacity: .8; margin-bottom: 1.25rem; }
+        /* Two-column workspace: tools left, result right */
+        .vision-layout { display: grid; grid-template-columns: minmax(420px, 5fr) 7fr; gap: 1.25rem; align-items: start; }
+        @media (max-width: 992px) { .vision-layout { grid-template-columns: 1fr; } }
+        .vision-result-col { position: sticky; top: 1rem; }
+        .vision-result-placeholder { border: 2px dashed rgba(128,128,128,.4); border-radius: .5rem; padding: 4rem 1rem; text-align: center; opacity: .55; }
+        .vision-card { border: 1px solid rgba(128,128,128,.35); border-radius: .5rem; padding: 1rem 1.25rem; margin-bottom: 1.25rem; }
+        .vision-card h2 { font-size: 1.05rem; margin-bottom: .75rem; }
+        .vision-previews { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+        .vision-thumb { position: relative; width: 96px; height: 96px; border: 1px solid rgba(128,128,128,.4); border-radius: .35rem; overflow: hidden; }
+        .vision-thumb img { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
+        .vision-thumb button { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; line-height: 1; padding: 0; font-size: 12px; }
+        .vision-mode-badge { font-size: .85rem; padding: .15rem .6rem; border-radius: 1rem; border: 1px solid rgba(128,128,128,.5); }
+        .vision-spinner { display: inline-block; width: 1rem; height: 1rem; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: vision-spin .8s linear infinite; vertical-align: -2px; margin-right: .4rem; }
+        @keyframes vision-spin { to { transform: rotate(360deg); } }
+        .vision-result img { width: 100%; border-radius: .5rem; border: 1px solid rgba(128,128,128,.35); cursor: zoom-in; }
+        .vision-result { margin-bottom: 0; }
+        .vision-error { white-space: pre-wrap; }
+        .vision-meta { font-size: .85rem; opacity: .8; word-break: break-all; }
+
+        /* Drop zone */
+        .vision-dropzone { border: 2px dashed rgba(128,128,128,.5); border-radius: .5rem; padding: 1.25rem; text-align: center; opacity: .85; transition: border-color .15s, background-color .15s; }
+        .vision-dropzone.dragover { border-color: #0d6efd; background-color: rgba(13,110,253,.12); opacity: 1; }
+
+        /* Gallery modal */
+        .vision-modal { display: none; position: fixed; inset: 0; z-index: 1050; background: rgba(0,0,0,.65); overflow-y: auto; padding: 3vh 2vw; }
+        .vision-modal-inner { max-width: 1000px; margin: 0 auto; border-radius: .5rem; padding: 1rem 1.25rem; }
+        body.theme-dark .vision-modal-inner { background: #1c1f24; color: #e0e0e0; }
+        body.theme-light .vision-modal-inner { background: #ffffff; color: #111; }
+        .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .75rem; min-height: 200px; }
+        .gallery-item { border: 2px solid rgba(128,128,128,.4); border-radius: .5rem; overflow: hidden; cursor: pointer; position: relative; }
+        .gallery-item.selected { border-color: #0d6efd; }
+        .gallery-item img { width: 100%; height: 110px; object-fit: cover; display: block; }
+        .gallery-item .gallery-check { position: absolute; top: 4px; left: 4px; width: 18px; height: 18px; cursor: pointer; }
+        .gallery-item .gallery-zoom { position: absolute; top: 4px; right: 4px; border: none; border-radius: .25rem; font-size: 11px; padding: 1px 6px; }
+        .gallery-item .gallery-name { font-size: .72rem; padding: .25rem .4rem; word-break: break-all; opacity: .85; }
+
+        /* Lightbox */
+        .vision-lightbox { display: none; position: fixed; inset: 0; z-index: 1060; background: rgba(0,0,0,.9); cursor: zoom-out; text-align: center; }
+        .vision-lightbox img { max-width: 96vw; max-height: 92vh; margin-top: 3vh; border-radius: .35rem; }
+        .vision-lightbox .lightbox-caption { color: #ddd; font-size: .85rem; margin-top: .5rem; word-break: break-all; }
+    </style>
+</head>
+<body class="theme-{{ theme }} vision-page">
+
+    <header class="app-header help-head">
+        <div class="header-row">
+            <div class="header-section header-left">
+                <a href="/" class="btn btn-mode active" title="Back to the app">&larr; Back to app</a>
+            </div>
+            <div class="header-section header-right">
+                <span class="logo-chip">
+                    <img src="{{ url_for('static', filename='kucatoo_logo.png') }}"
+                         alt="Kucatoo-Code" class="header-logo">
+                </span>
+                <span class="header-title">Kucatoo-Code · Vision</span>
+            </div>
+        </div>
+    </header>
+
+    <main class="vision-main">
+
+        <h1>Vision — Qwen image generation &amp; editing</h1>
+        <p class="vision-lede">
+            Describe an image to create one from scratch, or attach up to 4
+            images to edit them. Requires <code>DASHSCOPE_API_KEY</code> in
+            <code>.env</code>.
+        </p>
+
+        <div class="vision-layout">
+        <div class="vision-tools-col">
+
+        <div class="vision-card">
+            <h2>Prompt <span id="modeBadge" class="vision-mode-badge">create · qwen-image-max</span></h2>
+            <textarea id="prompt" class="form-control" rows="3"
+                      placeholder="A custard pie on a windowsill, golden hour light…"></textarea>
+
+            <div class="mt-3">
+                <label class="form-label mb-1">
+                    Reference images (optional, max 4 — attaching images switches to edit mode)
+                </label>
+                <div id="dropZone" class="vision-dropzone">
+                    <p class="mb-2">Drag &amp; drop images here, or</p>
+                    <input type="file" id="imageInput" accept="image/*" multiple hidden>
+                    <label for="imageInput" class="btn btn-primary btn-sm mb-0" id="chooseFilesBtn">Choose Files</label>
+                    <button type="button" id="openGalleryBtn" class="btn btn-secondary btn-sm">Select from Gallery</button>
+                    <div class="mt-1" style="font-size:.8rem; opacity:.7;">No files selected — max 4 images</div>
+                </div>
+                <div id="previews" class="vision-previews"></div>
+            </div>
+        </div>
+
+        <div class="vision-card">
+            <h2>Advanced options</h2>
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label for="size" class="form-label">Size (create mode)</label>
+                    <select id="size" class="form-select">
+                        <option value="1328*1328" selected>1328*1328 (square)</option>
+                        <option value="1664*928">1664*928 (landscape)</option>
+                        <option value="1472*1140">1472*1140 (4:3)</option>
+                        <option value="1140*1472">1140*1472 (3:4)</option>
+                        <option value="928*1664">928*1664 (portrait)</option>
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label for="seed" class="form-label">Seed (optional)</label>
+                    <input type="number" id="seed" class="form-control" placeholder="random">
+                </div>
+                <div class="col-md-4 d-flex align-items-end gap-3 pb-1">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="promptExtend" checked>
+                        <label class="form-check-label" for="promptExtend">Prompt extend</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="watermark">
+                        <label class="form-check-label" for="watermark">Watermark</label>
+                    </div>
+                </div>
+                <div class="col-12">
+                    <label for="negativePrompt" class="form-label">Negative prompt (optional)</label>
+                    <input type="text" id="negativePrompt" class="form-control"
+                           placeholder="blurry, low quality, text…">
+                </div>
+            </div>
+        </div>
+
+        <button id="runBtn" class="btn btn-primary">Generate</button>
+        <span id="statusLine" class="ms-2"></span>
+
+        <div id="errorBox" class="alert alert-danger vision-error mt-3" style="display:none"></div>
+
+        </div><!-- /vision-tools-col -->
+
+        <div class="vision-result-col">
+            <div id="resultPlaceholder" class="vision-result-placeholder">
+                The generated image will appear here.
+            </div>
+            <div id="resultBox" class="vision-card vision-result" style="display:none">
+                <h2>Result</h2>
+                <img id="resultImg" alt="Generated image">
+                <p class="vision-meta mt-2 mb-0">
+                    <span id="resultModel"></span><br>
+                    Saved: <code id="resultPath"></code>
+                </p>
+            </div>
+        </div><!-- /vision-result-col -->
+
+        </div><!-- /vision-layout -->
+
+    </main>
+
+    <!-- ======================== Gallery modal ======================== -->
+    <div id="galleryModal" class="vision-modal">
+        <div class="vision-modal-inner">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h2 class="mb-0" style="font-size:1.15rem;">Select Images from Gallery</h2>
+                <div class="d-flex gap-2 align-items-center">
+                    <button id="copyGalleryListBtn" class="btn btn-secondary btn-sm"
+                            title="Copy image list to clipboard">Copy list</button>
+                    <button id="downloadGalleryListBtn" class="btn btn-secondary btn-sm"
+                            title="Download image list as text file">Download list</button>
+                    <button id="closeGalleryModal" class="btn btn-secondary btn-sm"
+                            title="Close">&times;</button>
+                </div>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+                <input type="text" id="gallerySearchInput" class="form-control form-control-sm"
+                       placeholder="Search by filename..." style="flex:1; min-width:180px;">
+                <select id="galleryPerPageSelect" class="form-select form-select-sm" style="width:auto;">
+                    <option value="10">10 / page</option>
+                    <option value="30" selected>30 / page</option>
+                    <option value="50">50 / page</option>
+                    <option value="100">100 / page</option>
+                </select>
+                <select id="gallerySortSelect" class="form-select form-select-sm" style="width:auto;">
+                    <option value="newest" selected>Newest first</option>
+                    <option value="oldest">Oldest first</option>
+                    <option value="name_asc">Name A→Z</option>
+                    <option value="name_desc">Name Z→A</option>
+                </select>
+                <div class="form-check mb-0">
+                    <input type="checkbox" id="gallerySelectAll" class="form-check-input">
+                    <label for="gallerySelectAll" class="form-check-label">Select all</label>
+                </div>
+            </div>
+
+            <div id="galleryPaginationTop" class="d-flex flex-wrap gap-2 align-items-center mb-2" style="display:none!important;">
+                <button class="btn btn-secondary btn-sm" data-gpage="first">First</button>
+                <button class="btn btn-secondary btn-sm" data-gpage="prev">Previous</button>
+                <span class="gallery-page-info"></span>
+                <button class="btn btn-secondary btn-sm" data-gpage="next">Next</button>
+                <button class="btn btn-secondary btn-sm" data-gpage="last">Last</button>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+                <button id="useSelectedBtn" class="btn btn-success btn-sm" disabled>
+                    Use Selected (<span id="gallerySelectedCount">0</span>)
+                </button>
+                <button id="downloadSelectedBtn" class="btn btn-secondary btn-sm" disabled>Download selected (.zip)</button>
+                <button id="deleteSelectedBtn" class="btn btn-danger btn-sm" disabled>Delete selected</button>
+            </div>
+
+            <div id="galleryContent" class="gallery-grid">
+                <div style="grid-column:1/-1; text-align:center; padding:2rem; opacity:.7;">
+                    <span class="vision-spinner"></span>Loading gallery…
+                </div>
+            </div>
+
+            <div id="galleryPaginationBottom" class="d-flex flex-wrap gap-2 align-items-center justify-content-center mt-3" style="display:none!important;">
+                <button class="btn btn-secondary btn-sm" data-gpage="first">First</button>
+                <button class="btn btn-secondary btn-sm" data-gpage="prev">Previous</button>
+                <span class="gallery-page-info"></span>
+                <button class="btn btn-secondary btn-sm" data-gpage="next">Next</button>
+                <button class="btn btn-secondary btn-sm" data-gpage="last">Last</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ======================== Lightbox ======================== -->
+    <div id="lightbox" class="vision-lightbox">
+        <img id="lightboxImg" alt="Full-size image">
+        <div id="lightboxCaption" class="lightbox-caption"></div>
+    </div>
+
+<script>
+(function () {
+    "use strict";
+
+    /* ---------------- API token auth (optional, mirrors app.js) ---------
+       When the server has API_TOKEN set, /api/* calls must carry the
+       token. It is entered on the main page (/) and shared via the same
+       localStorage key; appended as ?token= here. */
+    function apiUrl(url) {
+        var token = "";
+        try { token = localStorage.getItem("kucatoo_api_token") || ""; } catch (_) {}
+        if (!token) return url;
+        return url + (url.indexOf("?") === -1 ? "?" : "&") +
+            "token=" + encodeURIComponent(token);
+    }
+
+    var MAX_IMAGES = 4;
+    var MAX_BYTES = 10 * 1024 * 1024;  // matches the server-side cap
+    var images = [];  // base64 data URLs queued for editing
+
+    var promptEl = document.getElementById("prompt");
+    var imageInput = document.getElementById("imageInput");
+    var dropZone = document.getElementById("dropZone");
+    var previews = document.getElementById("previews");
+    var modeBadge = document.getElementById("modeBadge");
+    var runBtn = document.getElementById("runBtn");
+    var statusLine = document.getElementById("statusLine");
+    var errorBox = document.getElementById("errorBox");
+    var resultBox = document.getElementById("resultBox");
+
+    /* ---------------- size: persist selection across sessions ---------------- */
+
+    var sizeEl = document.getElementById("size");
+    var SIZE_KEY = "vision-size";
+    try {
+        var savedSize = localStorage.getItem(SIZE_KEY);
+        if (savedSize) {
+            for (var i = 0; i < sizeEl.options.length; i++) {
+                if (sizeEl.options[i].value === savedSize) {
+                    sizeEl.value = savedSize;
+                    break;
+                }
+            }
+        }
+    } catch (e) { /* localStorage unavailable — keep default */ }
+    sizeEl.addEventListener("change", function () {
+        try { localStorage.setItem(SIZE_KEY, sizeEl.value); } catch (e) {}
+    });
+
+    /* ---------------- edit upload list ---------------- */
+
+    function updateMode() {
+        if (images.length > 0) {
+            modeBadge.textContent = "edit · qwen-image-edit-plus";
+            runBtn.textContent = "Edit image";
+        } else {
+            modeBadge.textContent = "create · qwen-image-max";
+            runBtn.textContent = "Generate";
+        }
+    }
+
+    function renderPreviews() {
+        previews.innerHTML = "";
+        images.forEach(function (dataUrl, idx) {
+            var thumb = document.createElement("div");
+            thumb.className = "vision-thumb";
+            var img = document.createElement("img");
+            img.src = dataUrl;
+            img.title = "Click to view full size";
+            img.addEventListener("click", function () { openLightbox(dataUrl, "reference image " + (idx + 1)); });
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn btn-sm btn-danger";
+            btn.textContent = "×";
+            btn.title = "Remove";
+            btn.addEventListener("click", function () {
+                images.splice(idx, 1);
+                renderPreviews();
+                updateMode();
+            });
+            thumb.appendChild(img);
+            thumb.appendChild(btn);
+            previews.appendChild(thumb);
+        });
+    }
+
+    function addDataUrl(dataUrl) {
+        if (images.length >= MAX_IMAGES) {
+            showError("At most " + MAX_IMAGES + " images — extra was ignored.");
+            return false;
+        }
+        var total = images.reduce(function (n, s) { return n + s.length; }, 0) + dataUrl.length;
+        if (total > MAX_BYTES) {
+            showError("Image payload too large (over the 10 MB limit).");
+            return false;
+        }
+        images.push(dataUrl);
+        renderPreviews();
+        updateMode();
+        return true;
+    }
+
+    function addFiles(fileList) {
+        var files = Array.prototype.slice.call(fileList || [])
+            .filter(function (f) { return f.type.indexOf("image/") === 0; });
+        files.forEach(function (file) {
+            if (images.length >= MAX_IMAGES) {
+                showError("At most " + MAX_IMAGES + " images — extras were ignored.");
+                return;
+            }
+            var reader = new FileReader();
+            reader.onload = function () { addDataUrl(reader.result); };
+            reader.readAsDataURL(file);
+        });
+    }
+
+    imageInput.addEventListener("change", function () {
+        addFiles(imageInput.files);
+        imageInput.value = "";
+    });
+
+    /* Drag-and-drop */
+    ["dragenter", "dragover"].forEach(function (evt) {
+        dropZone.addEventListener(evt, function (e) {
+            e.preventDefault();
+            dropZone.classList.add("dragover");
+        });
+    });
+    ["dragleave", "drop"].forEach(function (evt) {
+        dropZone.addEventListener(evt, function (e) {
+            e.preventDefault();
+            dropZone.classList.remove("dragover");
+        });
+    });
+    dropZone.addEventListener("drop", function (e) {
+        if (e.dataTransfer && e.dataTransfer.files) {
+            addFiles(e.dataTransfer.files);
+        }
+    });
+
+    function showError(msg) {
+        errorBox.textContent = msg;
+        errorBox.style.display = "block";
+    }
+
+    function clearOutput() {
+        errorBox.style.display = "none";
+        resultBox.style.display = "none";
+        document.getElementById("resultPlaceholder").style.display = "block";
+    }
+
+    function setBusy(busy) {
+        runBtn.disabled = busy;
+        statusLine.innerHTML = busy
+            ? '<span class="vision-spinner"></span>Working — image generation can take 10–60 seconds…'
+            : "";
+    }
+
+    /* ---------------- lightbox ---------------- */
+
+    var lightbox = document.getElementById("lightbox");
+    function openLightbox(src, caption) {
+        document.getElementById("lightboxImg").src = src;
+        document.getElementById("lightboxCaption").textContent = caption || "";
+        lightbox.style.display = "block";
+    }
+    function closeLightbox() { lightbox.style.display = "none"; }
+    lightbox.addEventListener("click", closeLightbox);
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+            closeLightbox();
+            galleryModal.style.display = "none";
+        }
+    });
+
+    document.getElementById("resultImg").addEventListener("click", function () {
+        openLightbox(this.src, document.getElementById("resultPath").textContent);
+    });
+
+    /* ---------------- run ---------------- */
+
+    runBtn.addEventListener("click", function () {
+        var prompt = promptEl.value.trim();
+        clearOutput();
+        if (!prompt) {
+            showError("Please enter a prompt.");
+            return;
+        }
+        var seedRaw = document.getElementById("seed").value.trim();
+        var payload = {
+            prompt: prompt,
+            images: images.slice(),
+            size: document.getElementById("size").value,
+            negative_prompt: document.getElementById("negativePrompt").value.trim(),
+            prompt_extend: document.getElementById("promptExtend").checked,
+            watermark: document.getElementById("watermark").checked
+        };
+        if (seedRaw !== "") {
+            payload.seed = parseInt(seedRaw, 10);
+            if (isNaN(payload.seed)) {
+                showError("Seed must be an integer.");
+                return;
+            }
+        }
+
+        setBusy(true);
+        fetch(apiUrl("/api/vision/query"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        })
+            .then(function (resp) {
+                return resp.json().then(function (data) {
+                    return { status: resp.status, data: data };
+                });
+            })
+            .then(function (r) {
+                setBusy(false);
+                var data = r.data || {};
+                if (!data.ok) {
+                    showError(data.error || ("Request failed (HTTP " + r.status + ")"));
+                    return;
+                }
+                document.getElementById("resultImg").src = data.image_url;
+                document.getElementById("resultModel").textContent =
+                    "Model: " + data.model;
+                document.getElementById("resultPath").textContent =
+                    data.saved_path || data.message;
+                resultBox.style.display = "block";
+                document.getElementById("resultPlaceholder").style.display = "none";
+            })
+            .catch(function (err) {
+                setBusy(false);
+                showError("Request failed: " + err);
+            });
+    });
+
+    /* ---------------- gallery modal ---------------- */
+
+    var galleryModal = document.getElementById("galleryModal");
+    var galleryContent = document.getElementById("galleryContent");
+    var gallerySelectedCount = document.getElementById("gallerySelectedCount");
+    var gallerySelectAll = document.getElementById("gallerySelectAll");
+    var gallerySelected = new Set();          // filenames
+    var galleryPageImages = [];               // filenames on current page
+    var galleryAllImages = [];                // current page entries (for copy/download list)
+    var galleryPage = 1, galleryTotalPages = 0;
+
+    document.getElementById("openGalleryBtn").addEventListener("click", function () {
+        galleryPage = 1;
+        gallerySelected.clear();
+        gallerySelectAll.checked = false;
+        document.getElementById("gallerySearchInput").value = "";
+        galleryModal.style.display = "block";
+        loadGallery();
+    });
+    document.getElementById("closeGalleryModal").addEventListener("click", function () {
+        galleryModal.style.display = "none";
+    });
+    galleryModal.addEventListener("click", function (e) {
+        if (e.target === galleryModal) galleryModal.style.display = "none";
+    });
+
+    document.getElementById("gallerySearchInput").addEventListener("keypress", function (e) {
+        if (e.key === "Enter") { galleryPage = 1; loadGallery(); }
+    });
+    document.getElementById("galleryPerPageSelect").addEventListener("change", function () {
+        galleryPage = 1; loadGallery();
+    });
+    document.getElementById("gallerySortSelect").addEventListener("change", function () {
+        galleryPage = 1; loadGallery();
+    });
+
+    document.querySelectorAll("[data-gpage]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            var act = btn.getAttribute("data-gpage");
+            if (act === "first" && galleryPage > 1) galleryPage = 1;
+            else if (act === "prev" && galleryPage > 1) galleryPage--;
+            else if (act === "next" && galleryPage < galleryTotalPages) galleryPage++;
+            else if (act === "last" && galleryPage < galleryTotalPages) galleryPage = galleryTotalPages;
+            else return;
+            loadGallery();
+        });
+    });
+
+    gallerySelectAll.addEventListener("change", function () {
+        galleryPageImages.forEach(function (name) {
+            if (gallerySelectAll.checked) gallerySelected.add(name);
+            else gallerySelected.delete(name);
+        });
+        renderGallerySelection();
+    });
+
+    function loadGallery() {
+        galleryContent.innerHTML =
+            '<div style="grid-column:1/-1; text-align:center; padding:2rem; opacity:.7;">' +
+            '<span class="vision-spinner"></span>Loading gallery…</div>';
+        var url = "/api/vision/gallery?page=" + galleryPage +
+            "&per_page=" + document.getElementById("galleryPerPageSelect").value +
+            "&sort=" + document.getElementById("gallerySortSelect").value +
+            "&q=" + encodeURIComponent(document.getElementById("gallerySearchInput").value);
+        fetch(apiUrl(url))
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                if (data.error) {
+                    galleryContent.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:2rem; color:#dc3545;">Error loading gallery: ' +
+                        (data.message || "") + "</div>";
+                    return;
+                }
+                galleryPage = data.page;
+                galleryTotalPages = data.total_pages;
+                galleryAllImages = data.images;
+                galleryPageImages = data.images.map(function (i) { return i.filename; });
+
+                if (!data.images.length) {
+                    galleryContent.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:2rem; opacity:.7;">No images found.</div>';
+                } else {
+                    galleryContent.innerHTML = "";
+                    data.images.forEach(function (img) {
+                        var item = document.createElement("div");
+                        item.className = "gallery-item" + (gallerySelected.has(img.filename) ? " selected" : "");
+                        item.dataset.filename = img.filename;
+
+                        var pic = document.createElement("img");
+                        pic.src = img.url;
+                        pic.loading = "lazy";
+                        pic.alt = img.filename;
+
+                        var check = document.createElement("input");
+                        check.type = "checkbox";
+                        check.className = "gallery-check";
+                        check.checked = gallerySelected.has(img.filename);
+
+                        var zoom = document.createElement("button");
+                        zoom.type = "button";
+                        zoom.className = "btn btn-secondary gallery-zoom";
+                        zoom.textContent = "⤢";
+                        zoom.title = "View full size";
+
+                        var name = document.createElement("div");
+                        name.className = "gallery-name";
+                        name.textContent = img.filename +
+                            (img.width ? " (" + img.width + "×" + img.height + ")" : "") +
+                            " · " + img.size_formatted;
+
+                        item.appendChild(pic);
+                        item.appendChild(check);
+                        item.appendChild(zoom);
+                        item.appendChild(name);
+                        galleryContent.appendChild(item);
+
+                        function toggle() {
+                            if (gallerySelected.has(img.filename)) gallerySelected.delete(img.filename);
+                            else gallerySelected.add(img.filename);
+                            renderGallerySelection();
+                        }
+                        pic.addEventListener("click", toggle);
+                        check.addEventListener("click", function (e) { e.stopPropagation(); toggle(); });
+                        zoom.addEventListener("click", function (e) {
+                            e.stopPropagation();
+                            openLightbox(img.url, img.filename);
+                        });
+                    });
+                }
+                updateGalleryPagination();
+                renderGallerySelection();
+            })
+            .catch(function () {
+                galleryContent.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:2rem; color:#dc3545;">Error loading gallery</div>';
+            });
+    }
+
+    function updateGalleryPagination() {
+        var show = galleryTotalPages > 1;
+        ["galleryPaginationTop", "galleryPaginationBottom"].forEach(function (id) {
+            document.getElementById(id).style.setProperty("display", show ? "flex" : "none", "important");
+        });
+        var info = "Page " + galleryPage + " of " + galleryTotalPages;
+        document.querySelectorAll(".gallery-page-info").forEach(function (el) {
+            el.textContent = info;
+        });
+        document.querySelectorAll("[data-gpage]").forEach(function (btn) {
+            var act = btn.getAttribute("data-gpage");
+            btn.disabled = (act === "first" || act === "prev") ? galleryPage <= 1
+                : galleryPage >= galleryTotalPages;
+        });
+    }
+
+    function renderGallerySelection() {
+        // sync per-item highlight + checkboxes with the selection set
+        galleryContent.querySelectorAll(".gallery-item").forEach(function (item) {
+            var sel = gallerySelected.has(item.dataset.filename);
+            item.classList.toggle("selected", sel);
+            item.querySelector(".gallery-check").checked = sel;
+        });
+        gallerySelectedCount.textContent = gallerySelected.size;
+        var any = gallerySelected.size > 0;
+        document.getElementById("useSelectedBtn").disabled = !any;
+        document.getElementById("downloadSelectedBtn").disabled = !any;
+        document.getElementById("deleteSelectedBtn").disabled = !any;
+        // select-all tri-state
+        var onPage = galleryPageImages.filter(function (n) { return gallerySelected.has(n); }).length;
+        gallerySelectAll.checked = onPage > 0 && onPage === galleryPageImages.length;
+        gallerySelectAll.indeterminate = onPage > 0 && onPage < galleryPageImages.length;
+    }
+
+    /* Use selected → fetch each image, convert to data URL, queue for editing */
+    document.getElementById("useSelectedBtn").addEventListener("click", function () {
+        var names = Array.from(gallerySelected);
+        var added = 0;
+        var chain = Promise.resolve();
+        names.forEach(function (name) {
+            chain = chain.then(function () {
+                if (images.length >= MAX_IMAGES) return null;
+                return fetch("/images/" + encodeURIComponent(name))
+                    .then(function (r) { return r.blob(); })
+                    .then(function (blob) {
+                        return new Promise(function (resolve) {
+                            var reader = new FileReader();
+                            reader.onload = function () {
+                                if (addDataUrl(reader.result)) added++;
+                                resolve();
+                            };
+                            reader.readAsDataURL(blob);
+                        });
+                    });
+            });
+        });
+        chain.then(function () {
+            galleryModal.style.display = "none";
+            if (added > 0) {
+                errorBox.style.display = "none";
+            }
+            if (added < names.length) {
+                showError("Added " + added + " of " + names.length +
+                    " selected images (max " + MAX_IMAGES + " for editing).");
+            }
+        });
+    });
+
+    /* Delete selected */
+    document.getElementById("deleteSelectedBtn").addEventListener("click", function () {
+        var names = Array.from(gallerySelected);
+        if (!names.length) return;
+        if (!window.confirm("Delete " + names.length + " image(s) from the workspace?")) return;
+        fetch(apiUrl("/api/vision/gallery/delete"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ filenames: names })
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                if (data.error) {
+                    showError(data.message || "Delete failed.");
+                    return;
+                }
+                names.forEach(function (n) { gallerySelected.delete(n); });
+                if (data.warnings && data.warnings.length) {
+                    showError("Deleted " + data.deleted_count + " image(s). Warnings:\n" +
+                        data.warnings.join("\n"));
+                }
+                loadGallery();
+            })
+            .catch(function (err) { showError("Delete failed: " + err); });
+    });
+
+    /* Download selected as zip (POST → blob → save) */
+    document.getElementById("downloadSelectedBtn").addEventListener("click", function () {
+        var names = Array.from(gallerySelected);
+        if (!names.length) return;
+        fetch(apiUrl("/api/vision/gallery/download"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ filenames: names })
+        })
+            .then(function (r) {
+                if (!r.ok) {
+                    return r.json().then(function (d) { throw new Error(d.message || "Download failed"); });
+                }
+                return r.blob();
+            })
+            .then(function (blob) {
+                var a = document.createElement("a");
+                a.href = URL.createObjectURL(blob);
+                a.download = "selected_images.zip";
+                a.click();
+                URL.revokeObjectURL(a.href);
+            })
+            .catch(function (err) { showError(String(err)); });
+    });
+
+    /* Copy / download the current page's image list */
+    function galleryListText() {
+        return galleryAllImages.map(function (img) {
+            return img.filename + " | " + img.size_formatted + " | " + img.modified +
+                (img.width ? " | " + img.width + "×" + img.height : "") + " | " + img.url;
+        }).join("\n");
+    }
+    document.getElementById("copyGalleryListBtn").addEventListener("click", function () {
+        navigator.clipboard.writeText(galleryListText());
+    });
+    document.getElementById("downloadGalleryListBtn").addEventListener("click", function () {
+        var blob = new Blob([galleryListText()], { type: "text/plain" });
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "gallery-images-" + new Date().toISOString().replace(/[:.]/g, "-") + ".txt";
+        a.click();
+        URL.revokeObjectURL(a.href);
+    });
+
+    updateMode();
+})();
+</script>
+</body>
+</html>

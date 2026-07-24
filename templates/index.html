@@ -44,10 +44,10 @@
                             data-mode="agent" title="Run the agent reasoning loop (react/planner/reflective)">Agent</button>
                 </div>
 
-                <!-- Agent mode selector: explore / plan / write&test (agent runs only) -->
+                <!-- Agent mode selector: explore / plan / write&test / write (no test) (agent runs only) -->
                 <div class="mode-group agent-mode-group" id="agentModeGroup" role="group"
                      aria-label="Agent mode"
-                     title="Agent mode: explore (read-only) / plan / write &amp; test">
+                     title="Agent mode: explore (read-only) / plan / write &amp; test / write (no test)">
                     <button type="button" class="btn btn-mode" id="agentModeExplore"
                             data-agent-mode="explore"
                             title="Read-only investigation: review code, cite findings, never modify anything">Explore</button>
@@ -57,12 +57,19 @@
                     <button type="button" class="btn btn-mode" id="agentModeWrite"
                             data-agent-mode="write_test"
                             title="Full access: write and test code (each write asks for approval unless auto-approved)">Write &amp; Test</button>
+                    <button type="button" class="btn btn-mode" id="agentModeWriteNoTest"
+                            data-agent-mode="write_no_test"
+                            title="Full access: write code but never run tests or builds unless asked (each write asks for approval unless auto-approved)">Write (no test)</button>
                 </div>
                 <span class="agent-mode-badge" id="agentModeBadge"
                       title="Active agent mode">explore</span>
 
+                <a href="/vision" class="btn btn-mode" id="visionBtn"
+                   target="_blank" rel="noopener"
+                   title="Open the Vision page — Qwen image generation &amp; editing (new tab)">Vision</a>
                 <a href="/help" class="btn btn-mode" id="helpBtn"
-                   title="Open the help guide">Help</a>
+                   target="_blank" rel="noopener"
+                   title="Open the help guide (new tab)">Help</a>
             </div>
 
             <!-- Center: temperature slider -->
@@ -81,8 +88,31 @@
                 </span>
             </div>
 
-            <!-- Right: branding -->
+            <!-- Right: server controls + branding -->
             <div class="header-section header-right">
+                {% if auth_required %}
+                <!-- API token entry — shown only because this server has
+                     API_TOKEN set. Persisted in localStorage by app.js and
+                     appended to every /api/* call as ?token=. -->
+                <input type="password" id="apiTokenInput" class="api-token-input"
+                       placeholder="API token" autocomplete="off"
+                       title="This server requires an API token (API_TOKEN is set). Enter it here — it is stored in this browser's localStorage and sent with every API call.">
+                {% endif %}
+                <!-- Server controls: talk to server_manager.py on :5001,
+                     so they keep working (from a stale page) even when
+                     this Flask server is down. -->
+                <div class="mode-group server-control-group" id="serverControlGroup"
+                     role="group" aria-label="Server controls"
+                     title="Start / stop / restart the web server (via the supervisor on port 5001)">
+                    <button type="button" class="btn btn-mode" id="serverStartBtn"
+                            title="Start the web server">Start</button>
+                    <button type="button" class="btn btn-mode" id="serverStopBtn"
+                            title="Stop the web server">Stop</button>
+                    <button type="button" class="btn btn-mode" id="serverRestartBtn"
+                            title="Restart the web server">Restart</button>
+                </div>
+                <span class="server-status-dot" id="serverStatusDot"
+                      title="server status unknown"></span>
                 <span class="logo-chip">
                 <img src="{{ url_for('static', filename='kucatoo_logo.png') }}"
                      alt="Kucatoo-Code" class="header-logo">
@@ -110,6 +140,34 @@
                     <small class="text-muted" id="modelDescription">
                         Choose a model to start chatting.
                     </small>
+
+                    <!-- Capability controls: visibility depends on the active model -->
+                    <div class="prompt-options model-options" id="promptOptions" hidden>
+                        <small class="text-muted options-caption">Model options:</small>
+                        <button type="button"
+                                class="btn btn-icon attach-btn"
+                                id="attachImageBtn"
+                                aria-label="Attach images"
+                                title="Attach images (max 4, 10MB total)"
+                                hidden>&#128206;</button>
+                        <input type="file" id="imageFileInput"
+                               accept="image/*" multiple hidden>
+                        <select id="effortSelect" class="effort-select"
+                                title="Reasoning effort (sent as reasoning_effort)"
+                                hidden>
+                            <option value="">effort: default</option>
+                        </select>
+                        <label class="thinking-label" id="thinkingLabel"
+                               title="Thinking mode (sent as thinking)"
+                               hidden>
+                            <input type="checkbox" id="thinkingToggle"> thinking
+                        </label>
+                        <label class="thinking-label" id="visionLabel"
+                               title="This model supports vision, but you can disable it here (e.g. your API key lacks vision permission). Client-side setting, saved per model."
+                               hidden>
+                            <input type="checkbox" id="visionToggle" checked> vision
+                        </label>
+                    </div>
                 </div>
             </div>
         </section>
@@ -120,6 +178,18 @@
                 <div class="card-header panel-header">
                     <h2 class="card-title">Prompt</h2>
                     <div class="panel-actions">
+                        <button type="button"
+                                class="btn btn-icon"
+                                id="newSessionBtn"
+                                aria-label="Start a new session with a clean context"
+                                title="New session: clear response/trace and start with a clean context">
+                            <span aria-hidden="true">&#10010;</span>
+                        </button>
+                        <button type="button"
+                                class="btn"
+                                id="pauseQueryBtn"
+                                title="Pause the streaming response"
+                                disabled>Pause</button>
                         <button type="button"
                                 class="btn btn-icon"
                                 id="copyPromptBtn"
@@ -149,27 +219,6 @@
                               placeholder="Enter your prompt here…"
                               aria-label="Prompt input"></textarea>
 
-                    <!-- Capability controls: visibility depends on the active model -->
-                    <div class="prompt-options" id="promptOptions">
-                        <button type="button"
-                                class="btn btn-icon attach-btn"
-                                id="attachImageBtn"
-                                aria-label="Attach images"
-                                title="Attach images (max 4, 10MB total)"
-                                hidden>&#128206;</button>
-                        <input type="file" id="imageFileInput"
-                               accept="image/*" multiple hidden>
-                        <select id="effortSelect" class="effort-select"
-                                title="Reasoning effort (sent as reasoning_effort)"
-                                hidden>
-                            <option value="">effort: default</option>
-                        </select>
-                        <label class="thinking-label" id="thinkingLabel"
-                               title="Thinking mode (sent as thinking)"
-                               hidden>
-                            <input type="checkbox" id="thinkingToggle"> thinking
-                        </label>
-                    </div>
                     <div class="image-preview-strip" id="imagePreviewStrip" hidden></div>
                 </div>
             </div>
@@ -197,7 +246,22 @@
                         </button>
                     </div>
                 </div>
-                <div class="card-body panel-body">
+                <div class="card-body panel-body response-panel-body">
+                    <!-- Collapsible thinking/reasoning stream (direct mode;
+                         shown only when the model emits reasoning deltas) -->
+                    <div class="thinking-block" id="thinkingBlock" hidden>
+                        <button type="button"
+                                class="thinking-header"
+                                id="thinkingHeader"
+                                aria-expanded="true"
+                                title="Toggle thinking trace">
+                            <span class="thinking-indicator" id="thinkingIndicator" aria-hidden="true"></span>
+                            <span class="thinking-title">Thinking</span>
+                            <span class="thinking-chevron" aria-hidden="true">▾</span>
+                        </button>
+                        <div class="thinking-body" id="thinkingBody"
+                             aria-label="Model reasoning"></div>
+                    </div>
                     <textarea id="responseOutput"
                               class="form-control panel-textarea"
                               placeholder="Response will stream here…"
@@ -233,45 +297,6 @@
                         </div>
                         <div class="agent-trace-body" id="agentTraceBody"></div>
                     </div>
-
-                    <!-- Loading overlay: counter-rotating rainbow ellipses + timer -->
-                    <div class="loader-overlay" id="loaderOverlay" hidden>
-                        <div class="loader-stage">
-                            <svg class="loader-svg" viewBox="-90 -60 180 120"
-                                 preserveAspectRatio="xMidYMid meet"
-                                 aria-hidden="true">
-                                <defs>
-                                    <linearGradient id="rainbow" x1="0" y1="0"
-                                                    x2="1" y2="1">
-                                        <stop offset="0%"   stop-color="#ff0000"/>
-                                        <stop offset="14%"  stop-color="#ff7f00"/>
-                                        <stop offset="28%"  stop-color="#ffff00"/>
-                                        <stop offset="42%"  stop-color="#00ff00"/>
-                                        <stop offset="56%"  stop-color="#00ffff"/>
-                                        <stop offset="70%"  stop-color="#0066ff"/>
-                                        <stop offset="84%"  stop-color="#8b00ff"/>
-                                        <stop offset="100%" stop-color="#ff0000"/>
-                                    </linearGradient>
-                                </defs>
-                                <g class="spin-cw">
-                                    <ellipse cx="0" cy="0" rx="78" ry="44"
-                                             fill="none"
-                                             stroke="url(#rainbow)"
-                                             stroke-width="8"
-                                             stroke-linecap="round"/>
-                                </g>
-                                <g class="spin-ccw">
-                                    <ellipse cx="0" cy="0" rx="48" ry="26"
-                                             fill="none"
-                                             stroke="url(#rainbow)"
-                                             stroke-width="7"
-                                             stroke-linecap="round"
-                                             opacity="0.92"/>
-                                </g>
-                            </svg>
-                            <div class="loader-timer" id="loaderTimer">0.0s</div>
-                        </div>
-                    </div>
                 </div>
             </div>
         </section>
@@ -285,6 +310,7 @@
                         <button class="tab" data-tab="memory" role="tab">Memory</button>
                         <button class="tab" data-tab="skills" role="tab">Skills</button>
                         <button class="tab" data-tab="status" role="tab">Status</button>
+                        <button class="tab" data-tab="history" role="tab">History</button>
                     </nav>
                 </div>
                 <div class="card-body console-body">
@@ -294,11 +320,11 @@
                         <p class="panel-hint">Select tools to enable for Agent runs, or execute one directly.</p>
                         <div class="tool-list" id="toolList"></div>
                         <div class="tool-runner">
-                            <input type="text" id="toolNameInput" class="form-control"
-                                   placeholder="tool name (e.g. read_file)" list="toolDatalist">
+                            <textarea id="toolNameInput" class="form-control" rows="2"
+                                      placeholder="tool name (e.g. read_file)"></textarea>
                             <datalist id="toolDatalist"></datalist>
-                            <input type="text" id="toolArgsInput" class="form-control"
-                                   placeholder='args as JSON, e.g. {"path":"README.md"}'>
+                            <textarea id="toolArgsInput" class="form-control" rows="3"
+                                      placeholder='args as JSON, e.g. {"path":"README.md"}'></textarea>
                             <button type="button" class="btn btn-primary" id="runToolBtn">Run tool</button>
                         </div>
                         <pre class="tool-output" id="toolOutput"></pre>
@@ -339,9 +365,59 @@
                     <div class="tab-panel" data-tab="status">
                         <p class="panel-hint">Live harness status: capabilities, provider health, cost.</p>
                         <button type="button" class="btn btn-primary" id="refreshStatusBtn">Refresh</button>
+                        <p class="panel-hint" id="cacheStats" hidden></p>
                         <pre class="tool-output" id="statusOutput"></pre>
                     </div>
 
+                    <!-- History panel -->
+                    <div class="tab-panel" data-tab="history">
+                        <p class="panel-hint">Every completed run is recorded automatically. Click an entry to reload its prompt and response.</p>
+                        <button type="button" class="btn btn-primary" id="refreshHistoryBtn">Refresh</button>
+                        <div class="history-list" id="historyList"></div>
+                    </div>
+
+                </div>
+
+                <!-- Loading indicator: counter-rotating rainbow ellipses + timer.
+                     Compact badge pinned to the lower-right of this console
+                     column (CSS: pointer-events: none) so it never covers the
+                     Response column — Approve buttons stay clickable. -->
+                <div class="loader-overlay" id="loaderOverlay" hidden>
+                    <div class="loader-stage">
+                        <svg class="loader-svg" viewBox="-90 -60 180 120"
+                             preserveAspectRatio="xMidYMid meet"
+                             aria-hidden="true">
+                            <defs>
+                                <linearGradient id="rainbow" x1="0" y1="0"
+                                                x2="1" y2="1">
+                                    <stop offset="0%"   stop-color="#ff0000"/>
+                                    <stop offset="14%"  stop-color="#ff7f00"/>
+                                    <stop offset="28%"  stop-color="#ffff00"/>
+                                    <stop offset="42%"  stop-color="#00ff00"/>
+                                    <stop offset="56%"  stop-color="#00ffff"/>
+                                    <stop offset="70%"  stop-color="#0066ff"/>
+                                    <stop offset="84%"  stop-color="#8b00ff"/>
+                                    <stop offset="100%" stop-color="#ff0000"/>
+                                </linearGradient>
+                            </defs>
+                            <g class="spin-cw">
+                                <ellipse cx="0" cy="0" rx="78" ry="44"
+                                         fill="none"
+                                         stroke="url(#rainbow)"
+                                         stroke-width="8"
+                                         stroke-linecap="round"/>
+                            </g>
+                            <g class="spin-ccw">
+                                <ellipse cx="0" cy="0" rx="48" ry="26"
+                                         fill="none"
+                                         stroke="url(#rainbow)"
+                                         stroke-width="7"
+                                         stroke-linecap="round"
+                                         opacity="0.92"/>
+                            </g>
+                        </svg>
+                        <div class="loader-timer" id="loaderTimer">0.0s</div>
+                    </div>
                 </div>
             </div>
         </section>
@@ -372,6 +448,14 @@
     <!-- ================================================== TOAST / NOTICES -->
     <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
+    <!-- Token auth bootstrap: __API_TOKEN__ is set ONLY when this page
+         request already carried a valid token (e.g. /?token=...); app.js
+         persists it to localStorage. __AUTH_REQUIRED__ tells the JS the
+         server has API_TOKEN set. -->
+    <script>
+        window.__AUTH_REQUIRED__ = {{ (auth_required | default(false)) | tojson }};
+        window.__API_TOKEN__ = {{ (api_token | default(none)) | tojson }};
+    </script>
     <script src="{{ url_for('static', filename='js/app.js') }}?v={{ js_version }}"></script>
 </body>
 </html>

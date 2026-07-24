@@ -1,0 +1,162 @@
+"""
+Shared helpers for the per-domain route modules.
+
+Everything the blueprint modules need that is not a route itself lives
+here: runtime access, JSON/error helpers, filename sanitizing, the
+save-to-disk helper, and the query-history store.
+
+Import direction is strictly one-way to avoid cycles:
+
+    routes_common  <-  routes_<domain> modules  <-  routes (facade)
+
+The single exception is :func:`get_harness`, which resolves the harness
+*through the facade at call time* (lazy import inside the function).
+That indirection keeps the historical monkeypatch contract working:
+tests patch ``model_harness.web.routes.get_harness`` and every route
+module observes the patched value.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from pathlib import Path
+
+from flask import Response
+
+from model_harness.core.interfaces import HarnessError
+from model_harness.web.streaming import json_dumps
+
+logger = logging.getLogger(__name__)
+
+# Project root (the harness project dir, i.e. the parent of model_harness/).
+# Used only for the static favicon fallback and asset cache-busting; all
+# generated-file locations (prompts/responses/data/logs) are resolved from
+# env vars in app.py and read from app.config["STORAGE_PATHS"].
+BASE_DIR = Path(__file__).resolve().parents[2]
+
+
+def get_harness():
+    """Resolve the harness via the ``model_harness.web.routes`` facade.
+
+    The facade holds the canonical ``get_harness`` reference (imported
+    from :mod:`model_harness.web.runtime`); tests monkeypatch it there.
+    Looking it up through the facade at call time means every route
+    module sees the patched value without importing the facade at module
+    import time (which would be circular).
+    """
+    from model_harness.web import routes as facade
+    return facade.get_harness()
+
+
+def _safe_filename(text: str, default: str = "item") -> str:
+    """Reduce ``text`` to a filesystem-safe stub (alnum + underscore)."""
+    import re
+    cleaned = re.sub(r"[^A-Za-z0-9]+", "_", text).strip("_")
+    return cleaned[:48] or default
+
+
+def _error_response(exc: Exception, status: int = 500) -> Response:
+    """Map an exception to a JSON error response using the harness contract."""
+    if isinstance(exc, HarnessError):
+        # HarnessError.to_dict() -> {"error": {code, message, phase}}
+        return Response(
+            json_dumps(exc.to_dict()),
+            status=status,
+            mimetype="application/json",
+        )
+    # AllProvidersExhaustedError and anything else: best-effort.
+    payload = {"error": {"code": type(exc).__name__, "message": str(exc), "phase": "H0"}}
+    return Response(json_dumps(payload), status=status, mimetype="application/json")
+
+
+def _default_model_id(harness) -> str:
+    """The model the UI selects on first load."""
+    return getattr(harness.config, "default_model", None) or (
+        harness.list_models()[0] if harness.list_models() else "kimi-k2.7-code"
+    )
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Query history (append-only JSONL under DATA_DIR)
+# ──────────────────────────────────────────────────────────────────────
+
+# Set by register_routes from STORAGE_PATHS (see the /api/history endpoint).
+# Module-level because the SSE stream generators that record history run
+# outside a request context and cannot reach current_app.
+_HISTORY_DIR: Path | None = None
+
+
+def set_history_dir(data_dir: Path | None) -> None:
+    """Point the history store at ``<data_dir>/history`` (called once per app)."""
+    global _HISTORY_DIR
+    _HISTORY_DIR = (data_dir or (BASE_DIR / "data")) / "history"
+
+
+def _record_history(entry: dict) -> None:
+    """Append one query/response pair to the JSONL history log.
+
+    Fail-open by design: history is a convenience, never worth breaking
+    a query for.
+    """
+    if _HISTORY_DIR is None:
+        return
+    try:
+        _HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+        with (_HISTORY_DIR / "history.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json_dumps(entry) + "\n")
+    except Exception:
+        logger.warning("Failed to record query history", exc_info=True)
+
+
+def _read_history(limit: int = 100) -> list[dict]:
+    """Read up to ``limit`` most recent history entries, newest first."""
+    import json
+    if _HISTORY_DIR is None:
+        return []
+    path = _HISTORY_DIR / "history.jsonl"
+    if not path.exists():
+        return []
+    try:
+        entries = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                entries.append(json.loads(line))
+        return entries[-limit:][::-1]
+    except Exception:
+        logger.warning("Failed to read query history", exc_info=True)
+        return []
+
+
+def _save_text(req, target_dir: Path) -> Response:
+    body = req.get_json(silent=True) or {}
+    text = (body.get("text") or "").strip()
+    if not text:
+        return Response(
+            json_dumps({"ok": False, "error": "Empty content."}),
+            status=400, mimetype="application/json",
+        )
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    base = f"{stamp}_{_safe_filename(text[:60])}"
+    path = target_dir / f"{base}.txt"
+    path.write_text(text, encoding="utf-8")
+    result = {"ok": True, "filename": path.name, "path": str(path)}
+    # Optional companion file: the agent trace captured alongside a response.
+    # Saved as <same-name>.trace.txt so the two files sort together.
+    trace = (body.get("trace") or "").strip()
+    if trace:
+        tpath = target_dir / f"{base}.trace.txt"
+        tpath.write_text(trace, encoding="utf-8")
+        result["trace_filename"] = tpath.name
+        result["trace_path"] = str(tpath)
+    return Response(
+        json_dumps(result),
+        mimetype="application/json",
+    )
+
+
+__all__ = [
+    "BASE_DIR",
+    "get_harness",
+    "set_history_dir",
+]

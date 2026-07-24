@@ -154,8 +154,8 @@ class TestProviderConfigFields:
     def test_kimi_k3_preset(self):
         assert KIMI_K3.supports_vision is True
         assert KIMI_K3.supports_reasoning_effort is True
-        # Kimi docs: K3 accepts reasoning_effort, currently only "max".
-        assert KIMI_K3.reasoning_efforts == ["max"]
+        # Kimi docs: K3 accepts reasoning_effort low/high/max.
+        assert KIMI_K3.reasoning_efforts == ["low", "high", "max"]
 
     def test_deepseek_v4_presets(self):
         for cfg in (DEEPSEEK_V4_PRO, DEEPSEEK_V4_FLASH):
@@ -167,12 +167,17 @@ class TestProviderConfigFields:
         for cfg in (
             KIMI_K27_CODE,
             KIMI_K27_HIGHSPEED,
-            GLM_52_CODE,
             MINIMAX_M3,
             QWEN_37_MAX,
         ):
             assert cfg.supports_reasoning_effort is False
             assert cfg.reasoning_efforts == []
+
+    def test_glm_preset_supports_effort_levels(self):
+        # z.ai GLM 5.2: thinking toggle + effort levels (z.ai docs:
+        # thinking={"type": "enabled"} + reasoning_effort="high").
+        assert GLM_52_CODE.supports_reasoning_effort is True
+        assert GLM_52_CODE.reasoning_efforts == ["high", "max"]
 
 
 # ================================================================
@@ -250,12 +255,12 @@ class TestAdapterReasoningEffort:
         adapter, completions = _make_adapter(_vision_cfg())
         async for _ in adapter.stream_completion("hi", reasoning_effort="max"):
             pass
-        assert completions.calls[0]["reasoning_effort"] == "max"
+        assert completions.calls[0]["extra_body"] == {"reasoning_effort": "max"}
 
     async def test_reasoning_effort_passed_through_chat_complete(self):
         adapter, completions = _make_adapter(_vision_cfg())
         await adapter.chat_complete(prompt="hi", reasoning_effort="low")
-        assert completions.calls[0]["reasoning_effort"] == "low"
+        assert completions.calls[0]["extra_body"] == {"reasoning_effort": "low"}
 
     async def test_reasoning_effort_absent_by_default(self):
         adapter, completions = _make_adapter(_vision_cfg())
@@ -450,7 +455,7 @@ class TestModelsEndpoint:
         models = {m["id"]: m for m in resp.get_json()["models"]}
         k3 = models["kimi-k3"]
         assert k3["supports_reasoning_effort"] is True
-        assert k3["reasoning_efforts"] == ["max"]
+        assert k3["reasoning_efforts"] == ["low", "high", "max"]
         assert k3["supports_vision"] is True
         k27 = models["kimi-k2.7-code"]
         assert k27["supports_reasoning_effort"] is False
@@ -499,7 +504,7 @@ class TestQueryValidation:
         resp = client.post("/api/query", json={
             "prompt": "think",
             "model": "kimi-k3",
-            "reasoning_effort": "low",  # kimi-k3 allows only "max"
+            "reasoning_effort": "medium",  # kimi-k3 allows only low/high/max
         })
         assert resp.status_code == 400
         assert "invalid reasoning_effort" in resp.get_json()["error"]
@@ -666,3 +671,357 @@ class TestThinkingToggleWeb:
         })
         assert resp.status_code == 400
         assert "does not support the thinking toggle" in resp.get_json()["error"]
+
+
+# ================================================================
+# Streaming reasoning visibility (delta.reasoning_content → SSE)
+# ================================================================
+
+
+def _make_reasoning_stream(chunks: list[SimpleNamespace]):
+    """Build a fake streaming response from pre-built delta chunks."""
+
+    class _Stream:
+        def __aiter__(self):
+            async def _gen():
+                for c in chunks:
+                    yield c
+
+            return _gen()
+
+    return _Stream()
+
+
+def _delta_chunk(*, content=None, reasoning_content=None, reasoning_details=None):
+    return SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                delta=SimpleNamespace(
+                    content=content,
+                    reasoning_content=reasoning_content,
+                    reasoning_details=reasoning_details,
+                )
+            )
+        ]
+    )
+
+
+class _ReasoningCompletions(FakeCompletions):
+    """FakeCompletions whose stream yields scripted reasoning chunks."""
+
+    def __init__(self, chunks: list[SimpleNamespace]) -> None:
+        super().__init__()
+        self._chunks = chunks
+
+    async def create(self, **kwargs: Any):
+        self.calls.append(kwargs)
+        if kwargs.get("stream"):
+            return _make_reasoning_stream(self._chunks)
+        return _make_complete_response()
+
+
+class TestStreamingReasoningCapture:
+    async def test_reasoning_deltas_go_to_callback_content_stays_stream(self):
+        chunks = [
+            _delta_chunk(reasoning_content="let me "),
+            _delta_chunk(reasoning_content="think"),
+            _delta_chunk(content="answer"),
+        ]
+        cfg = _plain_cfg()
+        adapter = OpenAIAdapter(cfg)
+        completions = _ReasoningCompletions(chunks)
+        adapter._client = SimpleNamespace(
+            chat=SimpleNamespace(completions=completions)
+        )
+
+        reasoning: list[str] = []
+        content = [
+            c
+            async for c in adapter.stream_completion(
+                "hi", on_reasoning=reasoning.append
+            )
+        ]
+        assert reasoning == ["let me ", "think"]
+        assert content == ["answer"]
+
+    async def test_minimax_reasoning_details_delta_joined(self):
+        chunks = [
+            _delta_chunk(
+                reasoning_details=[
+                    {"type": "reasoning.text", "text": "part one. "},
+                    {"type": "reasoning.text", "text": "part two."},
+                ]
+            ),
+            _delta_chunk(content="done"),
+        ]
+        cfg = _plain_cfg()
+        adapter = OpenAIAdapter(cfg)
+        completions = _ReasoningCompletions(chunks)
+        adapter._client = SimpleNamespace(
+            chat=SimpleNamespace(completions=completions)
+        )
+
+        reasoning: list[str] = []
+        content = [
+            c
+            async for c in adapter.stream_completion(
+                "hi", on_reasoning=reasoning.append
+            )
+        ]
+        assert reasoning == ["part one. part two."]
+        assert content == ["done"]
+
+    async def test_no_callback_stream_unchanged(self):
+        chunks = [
+            _delta_chunk(reasoning_content="thinking"),
+            _delta_chunk(content="answer"),
+        ]
+        cfg = _plain_cfg()
+        adapter = OpenAIAdapter(cfg)
+        completions = _ReasoningCompletions(chunks)
+        adapter._client = SimpleNamespace(
+            chat=SimpleNamespace(completions=completions)
+        )
+
+        content = [c async for c in adapter.stream_completion("hi")]
+        assert content == ["answer"]
+
+
+class StubReasoningStreamHarness(StubStreamHarness):
+    """Direct-mode stub that fires on_reasoning before yielding content."""
+
+    async def query_stream(self, prompt: str, *, model_id=None, **kwargs):
+        self.calls.append({"prompt": prompt, "model_id": model_id, **kwargs})
+        on_reasoning = kwargs.get("on_reasoning")
+        if on_reasoning:
+            on_reasoning("thinking step one. ")
+            on_reasoning("step two.")
+        yield "final answer"
+
+
+class TestDirectStreamReasoningEvents:
+    async def test_reasoning_events_emitted_before_content(self):
+        harness = StubReasoningStreamHarness()
+        events = [
+            evt
+            async for evt in routes_module._direct_stream_async(
+                harness,
+                "think",
+                model_id="kimi-k2.7-code",
+                temperature=None,
+                session_id=None,
+            )
+        ]
+        reasoning_events = [e for e in events if '"reasoning"' in e]
+        content_events = [e for e in events if '"content"' in e]
+        assert len(reasoning_events) == 2
+        assert "thinking step one. " in reasoning_events[0]
+        assert "step two." in reasoning_events[1]
+        assert len(content_events) == 1
+        assert "final answer" in content_events[0]
+        # Reasoning precedes content in emission order.
+        assert events.index(reasoning_events[0]) < events.index(content_events[0])
+        assert events.index(reasoning_events[1]) < events.index(content_events[0])
+        assert any('"done"' in e for e in events)
+
+    async def test_on_reasoning_kwarg_threaded_to_query_stream(self):
+        harness = StubReasoningStreamHarness()
+        async for _ in routes_module._direct_stream_async(
+            harness,
+            "think",
+            model_id="kimi-k2.7-code",
+            temperature=None,
+            session_id=None,
+        ):
+            pass
+        assert callable(harness.calls[0]["on_reasoning"])
+
+    async def test_no_reasoning_no_events(self):
+        harness = StubStreamHarness()
+        events = [
+            evt
+            async for evt in routes_module._direct_stream_async(
+                harness,
+                "hi",
+                model_id="kimi-k3",
+                temperature=None,
+                session_id=None,
+            )
+        ]
+        assert not [e for e in events if '"reasoning"' in e]
+        assert any('"content"' in e for e in events)
+
+
+# ================================================================
+# Thinking auto-enable interplay + graceful capability-400 retry
+# ================================================================
+
+
+def _toggleable_effort_cfg(**overrides) -> ProviderConfig:
+    """GLM-like config: thinking toggle AND effort levels."""
+    base = dict(
+        model_id="glm-like",
+        provider="glm",
+        api_key_env="TEST_KEY",
+        api_key="test",
+        supports_thinking_toggle=True,
+        supports_reasoning_effort=True,
+        reasoning_efforts=["high", "max"],
+    )
+    base.update(overrides)
+    return ProviderConfig(**base)
+
+
+class TestThinkingAutoEnable:
+    async def test_effort_auto_enables_thinking_when_unset(self):
+        adapter, completions = _make_adapter(_toggleable_effort_cfg())
+        await adapter.chat_complete(prompt="hi", reasoning_effort="high")
+        assert completions.calls[0]["extra_body"] == {
+            "thinking": {"type": "enabled"},
+            "reasoning_effort": "high",
+        }
+
+    async def test_explicit_thinking_choice_wins(self):
+        adapter, completions = _make_adapter(_toggleable_effort_cfg())
+        await adapter.chat_complete(
+            prompt="hi", reasoning_effort="max", thinking=False
+        )
+        assert completions.calls[0]["extra_body"] == {
+            "thinking": {"type": "disabled"},
+            "reasoning_effort": "max",
+        }
+
+    async def test_no_auto_enable_without_toggle_support(self):
+        # DeepSeek-like: effort but no thinking toggle — no thinking key.
+        adapter, completions = _make_adapter(_vision_cfg())
+        await adapter.chat_complete(prompt="hi", reasoning_effort="max")
+        assert completions.calls[0]["extra_body"] == {"reasoning_effort": "max"}
+
+    async def test_no_effort_no_auto_thinking(self):
+        adapter, completions = _make_adapter(_toggleable_effort_cfg())
+        await adapter.chat_complete(prompt="hi")
+        assert "extra_body" not in completions.calls[0]
+
+    async def test_auto_enable_also_in_stream(self):
+        adapter, completions = _make_adapter(_toggleable_effort_cfg())
+        async for _ in adapter.stream_completion("hi", reasoning_effort="max"):
+            pass
+        assert completions.calls[0]["extra_body"] == {
+            "thinking": {"type": "enabled"},
+            "reasoning_effort": "max",
+        }
+
+
+class _Fake400(Exception):
+    """Duck-typed stand-in for openai.BadRequestError."""
+
+    status_code = 400
+
+
+class _FlakyCompletions(FakeCompletions):
+    """Fails create() with scripted errors, then succeeds."""
+
+    def __init__(self, fail_messages: list[str]) -> None:
+        super().__init__()
+        self._fail = list(fail_messages)
+
+    async def create(self, **kwargs: Any):
+        self.calls.append(kwargs)
+        if self._fail:
+            raise _Fake400(self._fail.pop(0))
+        if kwargs.get("stream"):
+            return _make_stream()
+        return _make_complete_response()
+
+
+def _make_flaky_adapter(cfg: ProviderConfig, fail_messages: list[str]):
+    adapter = OpenAIAdapter(cfg)
+    completions = _FlakyCompletions(fail_messages)
+    adapter._client = SimpleNamespace(
+        chat=SimpleNamespace(completions=completions)
+    )
+    return adapter, completions
+
+
+class TestGracefulCapabilityRetry:
+    async def test_params_400_retried_stripped_with_notice(self):
+        adapter, completions = _make_flaky_adapter(
+            _toggleable_effort_cfg(),
+            ["Error code: 400 - unknown parameter: 'reasoning_effort'"],
+        )
+        chunks = [
+            c
+            async for c in adapter.stream_completion(
+                "hi", reasoning_effort="high"
+            )
+        ]
+        assert len(completions.calls) == 2
+        assert "extra_body" in completions.calls[0]
+        assert "extra_body" not in completions.calls[1]
+        assert chunks[0].startswith("[note: model rejected capability")
+        assert chunks[1:] == ["chunk"]
+
+    async def test_image_400_retried_without_images(self):
+        adapter, completions = _make_flaky_adapter(
+            _vision_cfg(),
+            ["Error code: 400 - image input is not supported for this key"],
+        )
+        result = await adapter.chat_complete(
+            prompt="describe", images=[PNG_DATA_URL]
+        )
+        assert len(completions.calls) == 2
+        retry_messages = completions.calls[1]["messages"]
+        user_msg = retry_messages[-1]
+        assert user_msg["content"] == "describe"
+        assert result["degraded"].startswith("model rejected image input")
+        assert result["content"] == "ok"
+
+    async def test_chat_complete_degraded_key_on_params_retry(self):
+        adapter, completions = _make_flaky_adapter(
+            _toggleable_effort_cfg(),
+            ["400 - unsupported parameter 'thinking'"],
+        )
+        result = await adapter.chat_complete(prompt="hi", thinking=True)
+        assert len(completions.calls) == 2
+        assert result["degraded"].startswith(
+            "model rejected capability parameter(s)"
+        )
+
+    async def test_non_capability_400_reraises(self):
+        adapter, completions = _make_flaky_adapter(
+            _vision_cfg(),
+            ["Error code: 400 - invalid API key provided"],
+        )
+        with pytest.raises(_Fake400):
+            await adapter.chat_complete(prompt="hi")
+        assert len(completions.calls) == 1
+
+    async def test_non_400_error_reraises(self):
+        class _Fake500(Exception):
+            status_code = 500
+
+        class _Fail500(FakeCompletions):
+            async def create(self, **kwargs: Any):
+                self.calls.append(kwargs)
+                raise _Fake500("server error")
+
+        adapter = OpenAIAdapter(_vision_cfg())
+        completions = _Fail500()
+        adapter._client = SimpleNamespace(
+            chat=SimpleNamespace(completions=completions)
+        )
+        with pytest.raises(_Fake500):
+            await adapter.chat_complete(prompt="hi")
+        assert len(completions.calls) == 1
+
+    async def test_double_failure_raises_clean_error(self):
+        adapter, completions = _make_flaky_adapter(
+            _toggleable_effort_cfg(),
+            [
+                "Error code: 400 - unknown parameter: 'thinking'",
+                "Error code: 400 - still broken",
+            ],
+        )
+        with pytest.raises(RuntimeError, match="rejected the request"):
+            await adapter.chat_complete(prompt="hi", thinking=True)
+        assert len(completions.calls) == 2

@@ -12,6 +12,53 @@
 (function () {
     'use strict';
 
+    // ------------------------------------------------------------- API auth
+    // Optional bearer-token auth (server-side API_TOKEN env). When the
+    // server has a token configured, every /api/* call must carry it. The
+    // token lives in localStorage and is appended as ?token= — the
+    // query-param form works for header-less clients too (SSE EventSource
+    // can't set headers). When the page was opened with a valid token
+    // (/?token=...), the server injects it as window.__API_TOKEN__ and we
+    // persist it here. The same token is also sent to the :5001 server
+    // manager (set MANAGER_TOKEN to the same value to protect it).
+    const AUTH = (function () {
+        const LS_KEY = 'kucatoo_api_token';
+        let token = '';
+        try { token = localStorage.getItem(LS_KEY) || ''; } catch (_) {}
+        if (window.__API_TOKEN__) {
+            token = window.__API_TOKEN__;
+            try { localStorage.setItem(LS_KEY, token); } catch (_) {}
+        }
+        function apiUrl(url) {
+            if (!token) return url;
+            const sep = url.indexOf('?') === -1 ? '?' : '&';
+            return url + sep + 'token=' + encodeURIComponent(token);
+        }
+        function setToken(value) {
+            token = (value || '').trim();
+            try {
+                if (token) localStorage.setItem(LS_KEY, token);
+                else localStorage.removeItem(LS_KEY);
+            } catch (_) {}
+        }
+        return {
+            apiUrl: apiUrl,
+            setToken: setToken,
+            getToken: function () { return token; },
+        };
+    })();
+
+    // fetch wrapper: appends the token and surfaces 401s as a toast.
+    // Defined as a function declaration so it hoists above first use.
+    async function apiFetch(url, opts) {
+        const resp = await fetch(AUTH.apiUrl(url), opts);
+        if (resp.status === 401) {
+            toast('Unauthorized — enter the API token in the header field ' +
+                  '(top right), then retry', 'error');
+        }
+        return resp;
+    }
+
     // ------------------------------------------------------------- State
     const state = {
         models: {},            // model_id -> config
@@ -21,9 +68,15 @@
         fontSize: 16,          // px
         temperature: 1.0,
         mode: 'direct',        // 'direct' | 'agent'
-        agentMode: 'explore',  // 'explore' | 'plan' | 'write_test'
+        agentMode: 'explore',  // 'explore' | 'plan' | 'write_test' | 'write_no_test'
         images: [],            // [{name, dataUrl}] attached to the next query
         isStreaming: false,
+        isPaused: false,
+        pauseResolver: null,
+        // Identifies the conversation to the backend (memory scoping). A new
+        // id = a new session with clean context (see startNewSession).
+        sessionId: (window.crypto && crypto.randomUUID)
+            ? crypto.randomUUID() : String(Date.now()),
         loaderTimerId: null,
         loaderStartedAt: 0,
         abortController: null,
@@ -54,7 +107,13 @@
         modelDesc:      $('modelDescription'),
         promptInput:    $('promptInput'),
         responseOutput: $('responseOutput'),
+        thinkingBlock:    $('thinkingBlock'),
+        thinkingHeader:   $('thinkingHeader'),
+        thinkingIndicator:$('thinkingIndicator'),
+        thinkingBody:     $('thinkingBody'),
         runBtn:         $('runQueryBtn'),
+        pauseBtn:       $('pauseQueryBtn'),
+        newSessionBtn:  $('newSessionBtn'),
         copyPromptBtn:  $('copyPromptBtn'),
         copyRespBtn:    $('copyResponseBtn'),
         savePromptBtn:  $('savePromptBtn'),
@@ -79,12 +138,16 @@
         agentModeExplore: $('agentModeExplore'),
         agentModePlan:  $('agentModePlan'),
         agentModeWrite: $('agentModeWrite'),
+        agentModeWriteNoTest: $('agentModeWriteNoTest'),
         agentModeBadge: $('agentModeBadge'),
         // Prompt options (capabilities)
+        promptOptions: $('promptOptions'),
         attachImageBtn: $('attachImageBtn'),
         imageFileInput: $('imageFileInput'),
         effortSelect:   $('effortSelect'),
         thinkingLabel:  $('thinkingLabel'),
+        visionLabel:    $('visionLabel'),
+        visionToggle:   $('visionToggle'),
         thinkingToggle: $('thinkingToggle'),
         imagePreviewStrip: $('imagePreviewStrip'),
         // Permission / question interaction area
@@ -107,6 +170,9 @@
         memoryStoreInput:$('memoryStoreInput'),
         rememberBtn:    $('rememberBtn'),
         memoryResults:  $('memoryResults'),
+        // History
+        historyList:    $('historyList'),
+        refreshHistoryBtn: $('refreshHistoryBtn'),
         // Skills
         skillList:      $('skillList'),
         skillDatalist:  $('skillDatalist'),
@@ -117,6 +183,14 @@
         // Status
         refreshStatusBtn: $('refreshStatusBtn'),
         statusOutput:   $('statusOutput'),
+        cacheStats:     $('cacheStats'),
+        // Server controls (supervisor on :5001)
+        serverStartBtn:   $('serverStartBtn'),
+        serverStopBtn:    $('serverStopBtn'),
+        serverRestartBtn: $('serverRestartBtn'),
+        serverStatusDot:  $('serverStatusDot'),
+        // API token entry (rendered only when the server has API_TOKEN set)
+        apiTokenInput:    $('apiTokenInput'),
     };
 
     // ------------------------------------------------------------- Persistence
@@ -164,7 +238,7 @@
         const next = state.theme === 'dark' ? 'light' : 'dark';
         applyTheme(next);
         try {
-            await fetch('/api/theme', {
+            await apiFetch('/api/theme', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ theme: next }),
@@ -218,13 +292,13 @@
     }
 
     // ------------------------------------------------------------- Agent mode
-    const AGENT_MODES = ['explore', 'plan', 'write_test'];
-    const AGENT_MODE_LABELS = { explore: 'explore', plan: 'plan', write_test: 'write & test' };
+    const AGENT_MODES = ['explore', 'plan', 'write_test', 'write_no_test'];
+    const AGENT_MODE_LABELS = { explore: 'explore', plan: 'plan', write_test: 'write & test', write_no_test: 'write (no test)' };
 
     function setAgentMode(m) {
         if (AGENT_MODES.indexOf(m) === -1) m = 'explore';
         state.agentMode = m;
-        [els.agentModeExplore, els.agentModePlan, els.agentModeWrite].forEach((btn) => {
+        [els.agentModeExplore, els.agentModePlan, els.agentModeWrite, els.agentModeWriteNoTest].forEach((btn) => {
             if (btn) btn.classList.toggle('active', btn.dataset.agentMode === m);
         });
         if (els.agentModeBadge) els.agentModeBadge.textContent = AGENT_MODE_LABELS[m];
@@ -237,7 +311,7 @@
     function updateAgentModeAvailability() {
         // Modes only affect Agent runs; grey the selector out in Direct mode.
         const direct = state.mode !== 'agent';
-        [els.agentModeExplore, els.agentModePlan, els.agentModeWrite].forEach((btn) => {
+        [els.agentModeExplore, els.agentModePlan, els.agentModeWrite, els.agentModeWriteNoTest].forEach((btn) => {
             if (!btn) return;
             btn.disabled = direct;
             btn.title = direct ? 'modes apply to Agent runs' : '';
@@ -251,7 +325,8 @@
     function updateAutoApproveVisibility() {
         if (!els.autoApproveLabel) return;
         els.autoApproveLabel.hidden =
-            !(state.mode === 'agent' && state.agentMode === 'write_test');
+            !(state.mode === 'agent' &&
+              (state.agentMode === 'write_test' || state.agentMode === 'write_no_test'));
     }
 
     // ------------------------------------------------------------- Models
@@ -319,6 +394,8 @@
         }
         syncTemperatureToModel(id);
         updateCapabilityControls();
+        // Stale until the next status refresh re-evaluates the new model.
+        if (els.cacheStats) els.cacheStats.hidden = true;
         saveLocalPrefs(Object.assign(loadLocalPrefs(), { activeModel: id }));
     }
 
@@ -328,10 +405,22 @@
     function updateCapabilityControls() {
         const cfg = state.models[state.activeModel] || {};
 
-        // Image attach — vision models only.
+        // Image attach — vision models only, gated by a per-model
+        // client-side override (e.g. the API key lacks vision permission).
+        // supports_vision in the API stays true; this is purely a UI pref.
         const vision = cfg.supports_vision === true;
-        if (els.attachImageBtn) els.attachImageBtn.hidden = !vision;
-        if (!vision && state.images.length) clearImages();
+        const prefs = loadLocalPrefs();
+        const visionOff =
+            !!(prefs.visionOff && prefs.visionOff[state.activeModel] === true);
+        if (els.visionLabel) {
+            els.visionLabel.hidden = !vision;
+            if (vision && els.visionToggle) {
+                els.visionToggle.checked = !visionOff;
+            }
+        }
+        const visionEnabled = vision && !visionOff;
+        if (els.attachImageBtn) els.attachImageBtn.hidden = !visionEnabled;
+        if (!visionEnabled && state.images.length) clearImages();
 
         // Reasoning effort — models that expose an effort list.
         const efforts = (cfg.supports_reasoning_effort === true &&
@@ -355,6 +444,16 @@
         // Thinking toggle — Kimi K2.7-style models only.
         if (els.thinkingLabel) {
             els.thinkingLabel.hidden = cfg.supports_thinking_toggle !== true;
+        }
+
+        // Hide the whole strip (and its caption) when no control applies.
+        if (els.promptOptions) {
+            const anyVisible =
+                (els.attachImageBtn && !els.attachImageBtn.hidden) ||
+                (els.effortSelect && !els.effortSelect.hidden) ||
+                (els.thinkingLabel && !els.thinkingLabel.hidden) ||
+                (els.visionLabel && !els.visionLabel.hidden);
+            els.promptOptions.hidden = !anyVisible;
         }
     }
 
@@ -421,7 +520,7 @@
 
     async function loadModels() {
         try {
-            const resp = await fetch('/api/models');
+            const resp = await apiFetch('/api/models');
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             const data = await resp.json();
             state.models = {};
@@ -460,7 +559,7 @@
 
     async function saveToFile(endpoint, payload, okLabel) {
         try {
-            const resp = await fetch(endpoint, {
+            const resp = await apiFetch(endpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload),
@@ -469,7 +568,8 @@
             if (!resp.ok || data.ok === false) {
                 throw new Error(data.error || ('HTTP ' + resp.status));
             }
-            toast(okLabel + ' saved: ' + data.filename, 'ok');
+            toast(okLabel + ' saved: ' + data.filename +
+                  (data.trace_filename ? ' (+ trace: ' + data.trace_filename + ')' : ''), 'ok');
         } catch (err) {
             toast('Save failed: ' + err.message, 'error');
         }
@@ -515,6 +615,115 @@
         els.agentTraceBody.innerHTML = '';
     }
 
+    // ------------------------------------------------------------- Pause / resume
+    // Client-side backpressure: while paused we simply stop reading the SSE
+    // stream; the local server blocks on write until we resume.
+    function waitIfPaused() {
+        if (!state.isPaused) return Promise.resolve();
+        return new Promise((resolve) => { state.pauseResolver = resolve; });
+    }
+
+    function setPaused(paused) {
+        state.isPaused = paused;
+        els.pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+        els.pauseBtn.title = paused
+            ? 'Resume the streaming response'
+            : 'Pause the streaming response';
+        if (!paused && state.pauseResolver) {
+            state.pauseResolver();
+            state.pauseResolver = null;
+        }
+        if (state.isStreaming) {
+            setStatus(paused ? 'paused'
+                : (state.mode === 'agent' ? 'agent running…' : 'streaming…'));
+        }
+    }
+
+    // ------------------------------------------------------------- New session
+    function startNewSession() {
+        if (state.isStreaming && state.abortController) {
+            state.abortController.abort();
+        }
+        setPaused(false);
+        state.sessionId = (window.crypto && crypto.randomUUID)
+            ? crypto.randomUUID() : String(Date.now());
+        els.responseOutput.value = '';
+        resetThinking();
+        if (els.interactionArea) els.interactionArea.innerHTML = '';
+        clearTrace();
+        els.footerTokens.textContent = '—';
+        els.footerElapsed.textContent = '—';
+        setStatus('idle');
+        toast('New session started — context cleared', 'ok');
+    }
+
+    // ------------------------------------------------------------- Query history
+    async function loadHistory() {
+        if (!els.historyList) return;
+        try {
+            const resp = await apiFetch('/api/history?limit=100');
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            renderHistory(data.entries || []);
+        } catch (err) {
+            els.historyList.textContent = '';
+            const div = document.createElement('div');
+            div.className = 'history-empty';
+            div.textContent = 'Failed to load history: ' + err.message;
+            els.historyList.appendChild(div);
+        }
+    }
+
+    function renderHistory(entries) {
+        els.historyList.textContent = '';
+        if (!entries.length) {
+            const div = document.createElement('div');
+            div.className = 'history-empty';
+            div.textContent = 'No history yet — completed runs appear here.';
+            els.historyList.appendChild(div);
+            return;
+        }
+        entries.forEach((entry) => {
+            const item = document.createElement('div');
+            item.className = 'history-item';
+            item.title = 'Click to reload this prompt and response';
+
+            const promptDiv = document.createElement('div');
+            promptDiv.className = 'history-prompt';
+            promptDiv.textContent = entry.prompt || '';
+
+            const meta = document.createElement('div');
+            meta.className = 'history-meta';
+            const mode = document.createElement('span');
+            mode.className = 'history-mode';
+            mode.textContent = entry.mode +
+                (entry.agent_type ? ':' + entry.agent_type : '');
+            meta.appendChild(mode);
+            meta.appendChild(document.createTextNode(
+                '  ' + (entry.ts || '') + ' · ' + (entry.model || '?') +
+                (entry.elapsed != null ? ' · ' + entry.elapsed + 's' : '')));
+
+            item.appendChild(promptDiv);
+            item.appendChild(meta);
+            item.addEventListener('click', () => {
+                els.promptInput.value = entry.prompt || '';
+                els.responseOutput.value = entry.response || '';
+                toast('History entry loaded', 'ok');
+            });
+            els.historyList.appendChild(item);
+        });
+    }
+
+    // Flatten the current trace into "[kind] text" lines for saving.
+    function collectTraceText() {
+        return Array.from(els.agentTraceBody.children).map((row) => {
+            const kind = row.querySelector('.trace-kind');
+            const text = row.querySelector('.trace-text');
+            return '[' + (kind ? kind.textContent : '') + '] ' +
+                   (text ? text.textContent : '');
+        }).join('\n');
+    }
+
     // ------------------------------------------------------------- SSE streaming
     async function runQuery() {
         if (state.isStreaming) {
@@ -531,6 +740,7 @@
         }
 
         els.responseOutput.value = '';
+        resetThinking();
         if (els.interactionArea) els.interactionArea.innerHTML = '';
         if (state.mode === 'agent') clearTrace();
         els.footerTokens.textContent = '—';
@@ -549,6 +759,7 @@
             prompt: prompt,
             temperature: state.temperature,
             use_agent: state.mode === 'agent',
+            session_id: state.sessionId,
             // Agent operating mode is always sent; the backend ignores it
             // for direct queries.
             mode: state.agentMode,
@@ -572,16 +783,16 @@
             if (state.enabledTools.size > 0) {
                 reqBody.tools = Array.from(state.enabledTools);
             }
-            // write & test mode may auto-approve gated tool calls when the
-            // user opts in via the trace-header checkbox.
-            if (state.agentMode === 'write_test' &&
+            // write & test / write (no test) modes may auto-approve gated
+            // tool calls when the user opts in via the trace-header checkbox.
+            if ((state.agentMode === 'write_test' || state.agentMode === 'write_no_test') &&
                 els.autoApproveToggle && els.autoApproveToggle.checked) {
                 reqBody.auto_confirm = true;
             }
         }
 
         try {
-            const resp = await fetch('/api/query', {
+            const resp = await apiFetch('/api/query', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(reqBody),
@@ -601,6 +812,9 @@
             let buffer = '';
 
             while (true) {
+                // Pause gate: while paused, hold here without reading — the
+                // local server blocks on write (backpressure) until resumed.
+                await waitIfPaused();
                 const { value, done } = await reader.read();
                 if (done) break;
                 buffer += decoder.decode(value, { stream: true });
@@ -647,7 +861,11 @@
     function dispatch(payload) {
         switch (payload.event) {
             case 'content':
+                finalizeThinking();
                 appendResponse(payload.data || '');
+                break;
+            case 'reasoning':
+                appendThinking(payload.data || '');
                 break;
             case 'thought':
                 appendTrace('thought', payload.data || '');
@@ -673,6 +891,7 @@
                 break;
             }
             case 'done': {
+                finalizeThinking();
                 const t = payload.data || {};
                 const tokens = t.tokens || {};
                 els.footerTokens.textContent =
@@ -685,6 +904,7 @@
                 break;
             }
             case 'error':
+                finalizeThinking();
                 appendResponse('\n\n[error] ' + (payload.data || 'unknown'));
                 setStatus('error');
                 toast('Error: ' + (payload.data || 'unknown'), 'error');
@@ -699,15 +919,60 @@
         els.responseOutput.scrollTop = els.responseOutput.scrollHeight;
     }
 
+    // ------------------------------------------------------------- Thinking block
+    // Reasoning deltas (Kimi/DeepSeek reasoning_content, MiniMax
+    // reasoning_details) stream as 'reasoning' SSE events, rendered in a
+    // collapsible block above the response. The live indicator pulses
+    // while reasoning streams and settles once content starts.
+    function resetThinking() {
+        if (!els.thinkingBlock) return;
+        els.thinkingBlock.hidden = true;
+        els.thinkingBody.textContent = '';
+        els.thinkingIndicator.classList.remove('done');
+        setThinkingCollapsed(false);
+    }
+
+    function appendThinking(text) {
+        if (!els.thinkingBlock || !text) return;
+        els.thinkingBlock.hidden = false;
+        els.thinkingBody.textContent += text;
+        els.thinkingBody.scrollTop = els.thinkingBody.scrollHeight;
+    }
+
+    function finalizeThinking() {
+        if (!els.thinkingBlock || els.thinkingBlock.hidden) return;
+        els.thinkingIndicator.classList.add('done');
+    }
+
+    function setThinkingCollapsed(collapsed) {
+        if (!els.thinkingBlock) return;
+        els.thinkingBody.classList.toggle('collapsed', collapsed);
+        els.thinkingHeader.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        els.thinkingHeader.querySelector('.thinking-chevron').textContent =
+            collapsed ? '▸' : '▾';
+    }
+
+    if (els.thinkingHeader) {
+        els.thinkingHeader.addEventListener('click', function () {
+            setThinkingCollapsed(
+                els.thinkingHeader.getAttribute('aria-expanded') === 'true'
+            );
+        });
+    }
+
     function setRunning(running) {
         if (running) {
             els.runBtn.classList.add('running');
             els.runBtn.querySelector('.run-label').textContent = 'Stop';
             els.runBtn.title = 'Stop query';
+            setPaused(false);
+            els.pauseBtn.disabled = false;
         } else {
             els.runBtn.classList.remove('running');
             els.runBtn.querySelector('.run-label').textContent = 'Run';
             els.runBtn.title = 'Run query (Ctrl/Cmd+Enter)';
+            setPaused(false);
+            els.pauseBtn.disabled = true;
         }
     }
 
@@ -720,7 +985,7 @@
     // resumes once the backend gets the response.
     async function respondToRequest(requestId, payload) {
         try {
-            const resp = await fetch('/api/permissions/respond', {
+            const resp = await apiFetch('/api/permissions/respond', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(Object.assign({ request_id: requestId }, payload)),
@@ -882,7 +1147,7 @@
     // ------------------------------------------------------------- Tools panel
     async function loadTools() {
         try {
-            const resp = await fetch('/api/tools');
+            const resp = await apiFetch('/api/tools');
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             const data = await resp.json();
             state.tools = data.tools || [];
@@ -934,7 +1199,7 @@
         }
         els.toolOutput.textContent = 'running…';
         try {
-            let resp = await fetch('/api/tools/execute', {
+            let resp = await apiFetch('/api/tools/execute', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ name: name, args: args }),
@@ -945,7 +1210,7 @@
             // resend confirmed when the user agrees.
             if (resp.status === 409 && data.error === 'confirmation_required') {
                 if (window.confirm('Tool "' + name + '" requires confirmation. Run it?')) {
-                    resp = await fetch('/api/tools/execute', {
+                    resp = await apiFetch('/api/tools/execute', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ name: name, args: args, confirmed: true }),
@@ -970,7 +1235,7 @@
         if (!query) { toast('Enter a query', 'error'); return; }
         els.memoryResults.innerHTML = '<div class="model-meta">recalling…</div>';
         try {
-            const resp = await fetch('/api/memory?query=' + encodeURIComponent(query) + '&top_k=5');
+            const resp = await apiFetch('/api/memory?query=' + encodeURIComponent(query) + '&top_k=5');
             const data = await resp.json();
             renderMemory(data.items || []);
         } catch (err) {
@@ -996,7 +1261,7 @@
         const content = els.memoryStoreInput.value.trim();
         if (!content) { toast('Enter a fact to remember', 'error'); return; }
         try {
-            const resp = await fetch('/api/memory/remember', {
+            const resp = await apiFetch('/api/memory/remember', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ content: content, importance: 0.7 }),
@@ -1016,7 +1281,7 @@
     // ------------------------------------------------------------- Skills panel
     async function loadSkills() {
         try {
-            const resp = await fetch('/api/skills');
+            const resp = await apiFetch('/api/skills');
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             const data = await resp.json();
             state.skills = data.skills || [];
@@ -1053,7 +1318,7 @@
         }
         els.skillOutput.textContent = 'running…';
         try {
-            const resp = await fetch('/api/skills/execute', {
+            const resp = await apiFetch('/api/skills/execute', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ skill_id: id, params: params }),
@@ -1071,12 +1336,83 @@
     async function refreshStatus() {
         els.statusOutput.textContent = 'loading…';
         try {
-            const resp = await fetch('/api/status');
+            const resp = await apiFetch('/api/status');
             const data = await resp.json();
             els.statusOutput.textContent = JSON.stringify(data, null, 2);
+            updateCacheStats(data);
         } catch (err) {
             els.statusOutput.textContent = 'error: ' + err.message;
         }
+    }
+
+    // Prompt-cache summary — only meaningful for models whose provider does
+    // automatic server-side caching (supports_prompt_cache in /api/models).
+    function updateCacheStats(data) {
+        const el = els.cacheStats;
+        if (!el) return;
+        const cfg = state.models[state.activeModel] || {};
+        const cache = (data && data.cost && data.cost.cache) || null;
+        if (cfg.supports_prompt_cache === true && cache && cache.prompt_tokens > 0) {
+            const pct = (cache.cache_hit_rate * 100).toFixed(1);
+            el.textContent = 'Prompt cache: ' + pct + '% hit rate (' +
+                cache.cache_hit_tokens + ' of ' + cache.prompt_tokens +
+                ' prompt tokens served from cache)';
+            el.hidden = false;
+        } else {
+            el.hidden = true;
+        }
+    }
+
+    // ------------------------------------------------------------- Server controls
+    // The supervisor (server_manager.py) listens on :5001 and can start /
+    // stop / restart this Flask server even when :5000 is down — which is
+    // why these calls are cross-origin instead of plain /api routes.
+    const MANAGER_BASE = 'http://127.0.0.1:5001';
+    const SERVER_STATUS_POLL_MS = 10000;
+
+    function setServerDot(kind, tooltip) {
+        if (!els.serverStatusDot) return;
+        els.serverStatusDot.classList.toggle('running', kind === 'running');
+        els.serverStatusDot.classList.toggle('stopped', kind === 'stopped');
+        els.serverStatusDot.classList.toggle('unmanaged', kind === 'unmanaged');
+        els.serverStatusDot.title = tooltip;
+    }
+
+    async function pollServerStatus() {
+        try {
+            const resp = await apiFetch(MANAGER_BASE + '/server/status');
+            const data = await resp.json();
+            if (data.running && data.managed) {
+                setServerDot('running',
+                    `server running (pid ${data.pid}, port ${data.port})`);
+            } else if (data.running) {
+                setServerDot('unmanaged',
+                    `running (unmanaged, pid ${data.pid}) — click Restart to take ownership`);
+            } else {
+                setServerDot('stopped', 'server stopped');
+            }
+        } catch (err) {
+            setServerDot('offline', 'manager offline');
+        }
+    }
+
+    async function serverAction(action) {
+        if ((action === 'stop' || action === 'restart') &&
+                !confirm(`Really ${action} the web server?`)) {
+            return;
+        }
+        try {
+            const resp = await apiFetch(`${MANAGER_BASE}/server/${action}`,
+                { method: 'POST' });
+            const data = await resp.json();
+            toast(data.detail || action, data.ok ? 'ok' : 'error');
+            if (action === 'stop' && data.ok) {
+                toast('Server stopped — this page is now stale; use Start to bring it back.');
+            }
+        } catch (err) {
+            toast('manager offline: ' + err.message, 'error');
+        }
+        pollServerStatus();
     }
 
     // ------------------------------------------------------------- Tabs
@@ -1085,6 +1421,7 @@
             t.classList.toggle('active', t.dataset.tab === name));
         els.tabPanels.forEach((p) =>
             p.classList.toggle('active', p.dataset.tab === name));
+        if (name === 'history') loadHistory();
     }
 
     // ------------------------------------------------------------- Helpers
@@ -1113,7 +1450,7 @@
         els.clearTraceBtn.addEventListener('click', clearTrace);
 
         // Agent mode selector
-        [els.agentModeExplore, els.agentModePlan, els.agentModeWrite].forEach((btn) => {
+        [els.agentModeExplore, els.agentModePlan, els.agentModeWrite, els.agentModeWriteNoTest].forEach((btn) => {
             if (!btn) return;
             btn.addEventListener('click', () => setAgentMode(btn.dataset.agentMode));
         });
@@ -1127,7 +1464,24 @@
             });
         }
 
+        // Per-model vision on/off (client-side pref, persisted per model)
+        if (els.visionToggle) {
+            els.visionToggle.addEventListener('change', () => {
+                const prefs = loadLocalPrefs();
+                prefs.visionOff = prefs.visionOff || {};
+                if (els.visionToggle.checked) {
+                    delete prefs.visionOff[state.activeModel];
+                } else {
+                    prefs.visionOff[state.activeModel] = true;
+                }
+                saveLocalPrefs(prefs);
+                updateCapabilityControls();
+            });
+        }
+
         els.runBtn.addEventListener('click', runQuery);
+        els.pauseBtn.addEventListener('click', () => setPaused(!state.isPaused));
+        els.newSessionBtn.addEventListener('click', startNewSession);
 
         els.promptInput.addEventListener('keydown', (e) => {
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -1143,7 +1497,10 @@
         els.savePromptBtn.addEventListener('click', () =>
             saveToFile('/api/save/prompt', { text: els.promptInput.value }, 'Prompt'));
         els.saveRespBtn.addEventListener('click', () =>
-            saveToFile('/api/save/response', { text: els.responseOutput.value }, 'Response'));
+            saveToFile('/api/save/response', {
+                text: els.responseOutput.value,
+                trace: collectTraceText(),
+            }, 'Response'));
 
         // Console tabs
         els.consoleTabs.forEach((t) =>
@@ -1164,6 +1521,27 @@
 
         // Status
         els.refreshStatusBtn.addEventListener('click', refreshStatus);
+
+        // History
+        els.refreshHistoryBtn.addEventListener('click', loadHistory);
+
+        // Server controls
+        if (els.serverStartBtn) {
+            els.serverStartBtn.addEventListener('click', () => serverAction('start'));
+            els.serverStopBtn.addEventListener('click', () => serverAction('stop'));
+            els.serverRestartBtn.addEventListener('click', () => serverAction('restart'));
+        }
+
+        // API token entry (only present when the server requires a token)
+        if (els.apiTokenInput) {
+            els.apiTokenInput.value = AUTH.getToken();
+            els.apiTokenInput.addEventListener('change', (e) => {
+                AUTH.setToken(e.target.value);
+                toast(e.target.value.trim()
+                    ? 'API token saved — retry your action'
+                    : 'API token cleared', 'ok');
+            });
+        }
     }
 
     // ------------------------------------------------------------- Boot
@@ -1184,6 +1562,10 @@
         loadTools();
         loadSkills();
         setStatus('idle');
+
+        // Server status dot: check once now, then keep polling.
+        pollServerStatus();
+        setInterval(pollServerStatus, SERVER_STATUS_POLL_MS);
     }
 
     if (document.readyState === 'loading') {

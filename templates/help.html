@@ -42,11 +42,12 @@
                 <li><a href="#models">1. Choosing a model</a></li>
                 <li><a href="#prompt">2. The Prompt &amp; Response panels</a></li>
                 <li><a href="#mode">3. Direct vs Agent mode</a></li>
-                <li><a href="#tools">4. Tools &amp; "Run tool"</a></li>
-                <li><a href="#memory">5. Memory</a></li>
-                <li><a href="#skills">6. Skills</a></li>
-                <li><a href="#status">7. Status</a></li>
-                <li><a href="#tips">8. Tips &amp; shortcuts</a></li>
+                <li><a href="#agent-trace">4. The Agent trace</a></li>
+                <li><a href="#tools">5. Tools &amp; "Run tool"</a></li>
+                <li><a href="#memory">6. Memory</a></li>
+                <li><a href="#skills">7. Skills</a></li>
+                <li><a href="#status">8. Status</a></li>
+                <li><a href="#tips">9. Tips &amp; shortcuts</a></li>
             </ul>
         </nav>
 
@@ -79,6 +80,13 @@
                 <li>The <span class="ic">&#9112;</span> (copy) and <span class="ic">&#128190;</span> (save) icons copy or save the prompt/response to disk.</li>
                 <li>The footer shows token usage and elapsed time after each run.</li>
             </ul>
+
+            <h3>Run controls: Stop, Pause/Resume, New session</h3>
+            <ul>
+                <li><strong>Stop</strong> — while a query streams, <strong>Run</strong> turns into <strong>Stop</strong>; click it to cancel the run.</li>
+                <li><strong>Pause</strong> — freezes the stream display mid-run; the button becomes <strong>Resume</strong> and the footer shows <em>paused</em>. Click Resume to continue exactly where you left off. (Pause holds back the stream client-side; a few already-buffered tokens may appear instantly on resume.)</li>
+                <li><strong>✚ New session</strong> — clears the response, thinking block and agent trace, and starts a fresh conversation context (previous exchanges no longer influence the model). Any running query is cancelled.</li>
+            </ul>
         </section>
 
         <!-- ========================================================= 3 -->
@@ -105,14 +113,55 @@
             </p>
             <ul>
                 <li>In Agent mode, an <strong>agent type</strong> dropdown appears: <code>react</code> (act-observe loop), <code>planner</code> (breaks the goal into a plan first), or <code>reflective</code> (self-corrects on failure).</li>
+                <li>The <strong>mode buttons</strong> in the header pick what the agent may do: <strong>Explore</strong> (read-only investigation), <strong>Plan</strong> (read-only, asks you clarifying questions, then produces a structured plan), <strong>Write &amp; Test</strong> (full access, runs code/tests to verify its work), or <strong>Write (no test)</strong> (full write access, but never runs tests, validators, or builds unless you ask). Write modes ask for approval on each write unless you tick auto-approve.</li>
                 <li>An <strong>Agent trace</strong> panel appears under the Response box, showing each thought, tool call, and observation live as it runs.</li>
                 <li>The final answer still lands in the Response box.</li>
             </ul>
         </section>
 
         <!-- ========================================================= 4 -->
+        <section id="agent-trace">
+            <h2>4. The Agent trace</h2>
+            <p>
+                In <strong>Agent mode</strong>, an <strong>Agent trace</strong>
+                panel appears under the Response box. It shows the agent's
+                reasoning loop live, one row per event, auto-scrolling as it
+                runs. Each row has a coloured label on the left:
+            </p>
+            <ul>
+                <li><strong>thought</strong> (grey) — the agent's reasoning about what to do next.</li>
+                <li><strong>tool</strong> (orange) — a tool call, with its arguments as JSON, e.g. <code>write_file {"filepath": "recipes/pie.md", ...}</code>.</li>
+                <li><strong>obs</strong> (accent) — the observation: the result the tool returned, which the agent reads before its next thought.</li>
+                <li><strong>step</strong> — a step boundary/status marker in the reasoning loop.</li>
+                <li><strong>failed</strong> (red) — a step that failed; the agent typically self-corrects on the next step (especially with the <code>reflective</code> strategy).</li>
+            </ul>
+
+            <h3>Header controls</h3>
+            <ul>
+                <li><strong>Agent type</strong> dropdown — the reasoning strategy: <code>reflective</code> (self-corrects on failure), <code>react</code> (thought → act → observe loop), or <code>planner</code> (writes a plan first, then executes it).</li>
+                <li><strong>steps</strong> input — maximum reasoning steps (3&ndash;60, default 30) before the agent stops, as a guard against runaway loops.</li>
+                <li><strong>Auto-approve writes/tests</strong> checkbox — when ticked, tools that modify disk or run code (<code>write_file</code>, <code>execute_python</code>) run immediately without asking. When unticked, each such call pauses the run and shows an <strong>Approve / Deny</strong> card above the trace — the run waits until you answer.</li>
+                <li><strong>&times;</strong> button — clears the trace. The trace is also cleared automatically when you start a new run.</li>
+            </ul>
+
+            <h3>Saving the trace</h3>
+            <p>
+                The <span class="ic">&#128190;</span> (save) icon in the Response
+                header saves the response text to the responses directory
+                <em>and</em>, if a trace is present, writes a companion file with
+                the same name plus a <code>.trace.txt</code> suffix, so the two
+                files sort together and you can see exactly how the answer was
+                produced.
+            </p>
+            <p class="note">
+                <strong>Tip:</strong> the final answer always lands in the
+                Response box — the trace is the "working out", not the result.
+            </p>
+        </section>
+
+        <!-- ========================================================= 5 -->
         <section id="tools">
-            <h2>4. Tools &amp; "Run tool"</h2>
+            <h2>5. Tools &amp; "Run tool"</h2>
             <p>
                 Tools are actions the agent (or you) can invoke: <code>read_file</code>,
                 <code>write_file</code>, <code>list_files</code>, <code>web_search</code>,
@@ -133,13 +182,28 @@
                 tab:
             </p>
             <ol>
-                <li>Type a <strong>tool name</strong> (e.g. <code>read_file</code>) — or pick one from the dropdown.</li>
-                <li>Enter its <strong>arguments as JSON</strong>, e.g. <code>{"path": "README.md"}</code>.</li>
+                <li>Type a <strong>tool name</strong> (e.g. <code>read_file</code>). Both fields are multi-line — drag their lower edge to make them taller.</li>
+                <li>Enter its <strong>arguments as JSON</strong>, e.g. <code>{"filepath": "README.md"}</code>.</li>
                 <li>Click <strong>Run tool</strong>.</li>
             </ol>
             <p>
                 The result appears in the output box below. This is handy for
                 quick file reads or testing a tool before wiring it into an agent.
+            </p>
+
+            <h3>Examples</h3>
+            <ul>
+                <li><code>read_file</code> — <code>{"filepath": "notes/todo.md"}</code> returns the file's contents (add <code>"max_lines": 50</code> to cap it).</li>
+                <li><code>write_file</code> — <code>{"filepath": "recipes/pie.md", "content": "# Pie\n…"}</code> writes the file (asks for confirmation first).</li>
+                <li><code>list_files</code> — <code>{"pattern": "*.md"}</code> lists matching files in the workspace (add <code>"directory": "recipes", "recursive": true</code> to search a subfolder tree).</li>
+                <li><code>web_search</code> — <code>{"query": "kucatoo pie", "top_k": 3}</code> searches the web (needs <code>TAVILY_API_KEY</code>).</li>
+                <li><code>execute_python</code> — <code>{"code": "print(sum(range(10)))"}</code> runs sandboxed Python (no file/network access; asks for confirmation).</li>
+            </ul>
+            <p class="note">
+                <strong>Where files live:</strong> the file tools are sandboxed to
+                the agent workspace — the <code>WORKSPACE_DIR</code> setting in
+                <code>.env</code> (default: a <code>workspace</code> folder next to
+                the data directory). Paths outside it are refused.
             </p>
             <p class="note">
                 <strong>Note:</strong> <code>write_file</code> and
@@ -148,66 +212,81 @@
             </p>
         </section>
 
-        <!-- ========================================================= 5 -->
+        <!-- ========================================================= 6 -->
         <section id="memory">
-            <h2>5. Memory</h2>
+            <h2>6. Memory</h2>
             <p>
                 The harness remembers things across runs in a tiered store
                 (short / medium / long term). The <strong>Memory</strong> tab lets
                 you search and add to it.
             </p>
             <ul>
-                <li><strong>Recall</strong> — type a query and hit Recall (or Enter). It returns the most relevant stored memories by semantic similarity.</li>
-                <li><strong>Remember</strong> — type a fact (e.g. "the user prefers concise answers") and click Remember to store it for future runs.</li>
+                <li><strong>Recall</strong> — type a query and hit Recall (or Enter). It returns the most relevant stored memories by semantic similarity. Example: <code>pie recipes</code> finds "the user likes fruit pies" even though the words differ.</li>
+                <li><strong>Remember</strong> — type a fact (e.g. "the user prefers concise answers" or "workspace files go to D:/kucatoo-code/workspace") and click Remember to store it for future runs.</li>
             </ul>
             <p>
                 In Agent mode, the agent automatically pulls relevant memories into
                 its context, so things you've remembered influence its answers.
+                Example: after remembering "the user is allergic to nuts", a later
+                agent run asked for a cake recipe will avoid nuts without being told.
             </p>
         </section>
 
-        <!-- ========================================================= 6 -->
+        <!-- ========================================================= 7 -->
         <section id="skills">
-            <h2>6. Skills</h2>
+            <h2>7. Skills</h2>
             <p>
                 Skills are higher-level, pre-built capabilities that combine a model
                 with a prompt and (optionally) tools — e.g. <code>code_review</code>,
                 <code>summarizer</code>, <code>translator</code>, <code>debugger</code>.
                 The <strong>Skills</strong> tab lists them.
             </p>
-            <p>To run one:</p>
+            <p>To run one — example with <code>summarizer</code>:</p>
             <ol>
-                <li>Enter a <strong>skill id</strong> (e.g. <code>summarizer</code>) — or pick from the dropdown.</li>
-                <li>Provide its <strong>parameters as JSON</strong> (each skill lists its required params).</li>
+                <li>Enter the <strong>skill id</strong>: <code>summarizer</code>.</li>
+                <li>Provide its <strong>parameters as JSON</strong>, e.g. <code>{"text": "The long article text goes here…"}</code> (each skill lists its required params under its name).</li>
                 <li>Click <strong>Run skill</strong>.</li>
             </ol>
-            <p>The skill's output appears below. Skills are a shortcut for common, well-structured tasks.</p>
+            <p>
+                The skill's output appears below — for <code>summarizer</code>,
+                a condensed version of the text you passed. Other examples:
+                <code>translator</code> with <code>{"text": "Hello", "target_language": "French"}</code>,
+                or <code>code_review</code> with <code>{"filepath": "run_webapp.py"}</code>.
+                Skills are a shortcut for common, well-structured tasks.
+            </p>
         </section>
 
-        <!-- ========================================================= 7 -->
+        <!-- ========================================================= 8 -->
         <section id="status">
-            <h2>7. Status</h2>
+            <h2>8. Status</h2>
             <p>
                 The <strong>Status</strong> tab shows a live snapshot of the whole
                 harness — click <strong>Refresh</strong> to update it. You'll see:
             </p>
             <ul>
                 <li><strong>capabilities</strong> — which subsystems are wired (provider mesh, tools, agents, memory, workflows, skills, domains, profiles).</li>
-                <li><strong>health</strong> — per-model circuit-breaker state (<code>healthy</code> / <code>degraded</code> / <code>down</code>).</li>
-                <li><strong>cost</strong> — cumulative token spend, by model and total.</li>
+                <li><strong>health</strong> — per-model circuit-breaker state (<code>healthy</code> / <code>degraded</code> / <code>down</code>). Example: if Kimi returns errors, its entry flips to <code>degraded</code> and routing avoids it until it recovers.</li>
+                <li><strong>cost</strong> — cumulative token spend, by model and total. Example: <code>{"total_tokens": 15420, "cost_usd": 0.0123}</code>.</li>
             </ul>
-            <p>Useful if a model is failing — check here whether it's marked down.</p>
+            <p>
+                Useful if a model is failing — check here whether it's marked down.
+                Example workflow: a query fails with <em>402 Insufficient Balance</em>
+                &rarr; open Status &rarr; the model shows <code>down</code> &rarr; top
+                up that provider or pick another model.
+            </p>
         </section>
 
-        <!-- ========================================================= 8 -->
+        <!-- ========================================================= 9 -->
         <section id="tips">
-            <h2>8. Tips &amp; shortcuts</h2>
+            <h2>9. Tips &amp; shortcuts</h2>
             <ul>
                 <li><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Enter</kbd> in the prompt box = Run.</li>
                 <li>The <strong>temperature</strong> slider is sent with each query; higher = more creative, lower = more deterministic. (Kimi models require temperature 1.)</li>
                 <li>The <strong>theme</strong> toggle (☼) switches dark/light high-contrast and is remembered across reloads.</li>
                 <li>The <strong>A− / A+</strong> controls adjust font size.</li>
                 <li>If a model errors with <em>402 Insufficient Balance</em> or <em>no key</em>, it's an account/config issue — see the Status tab and your <code>.env</code>.</li>
+                <li>The <strong>History</strong> tab (console column) records every completed run automatically — prompt, response, model, elapsed time. Click an entry to reload it into the Prompt/Response boxes.</li>
+                <li>Help opens in a new browser tab, so you can keep it next to the app.</li>
             </ul>
         </section>
 

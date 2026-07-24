@@ -40,6 +40,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from flask import Flask
 
+from model_harness.web.auth import init_auth, warn_if_exposed
 from model_harness.web.runtime import runtime
 from model_harness.web.routes import register_routes
 
@@ -119,7 +120,7 @@ def create_app() -> Flask:
     app.secret_key = os.environ.get("FLASK_SECRET", os.urandom(32).hex())
 
     app.config["PORT"] = int(os.environ.get("PORT", "5000"))
-    app.config["HOST"] = os.environ.get("HOST", "0.0.0.0")
+    app.config["HOST"] = os.environ.get("HOST", "127.0.0.1")
 
     # Resolve and expose all generated-file locations. Routes read these
     # from app.config instead of hardcoding paths.
@@ -136,6 +137,18 @@ def create_app() -> Flask:
         paths["data_dir"], paths["prompts_dir"],
         paths["responses_dir"], paths["log_dir"],
     )
+
+    # Optional API token auth: when API_TOKEN is set, every /api/* route
+    # requires it (Bearer header or ?token=); unset = open (local default).
+    init_auth(app)
+
+    # Warn loudly when the bind address exposes an unauthenticated API.
+    # Not a hard failure — the user may be on a trusted network.
+    warning = warn_if_exposed(
+        app.config["HOST"], app.config.get("API_TOKEN")
+    )
+    if warning:
+        logger.warning(warning)
 
     # Register all routes (page + reused + new capability endpoints).
     register_routes(app)

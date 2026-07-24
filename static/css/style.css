@@ -140,6 +140,18 @@ body {
     white-space: nowrap;
 }
 
+/* Server control status dot (paired with the Start/Stop/Restart group) */
+.server-status-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--text-muted); /* gray: manager offline / unknown */
+    flex: none;
+}
+.server-status-dot.running { background: #2ecc40; }
+.server-status-dot.stopped { background: #ff4136; }
+.server-status-dot.unmanaged { background: #ff851b; }
+
 /* Footer */
 .app-footer {
     background: var(--bg-footer);
@@ -173,7 +185,7 @@ body {
    `min-height: 0` so the columns can scroll independently. */
 .app-main {
     display: grid;
-    grid-template-columns: 260px 1fr 1fr 320px;
+    grid-template-columns: 260px 1fr 1fr 416px;
     gap: 0.75rem;
     padding: 0.75rem;
     min-height: 0;
@@ -337,6 +349,81 @@ body.theme-light .panel-textarea {
     color: var(--text);
 }
 
+/* ------------------------------------------------------------- THINKING BLOCK
+   Collapsible reasoning stream shown above the response textarea while a
+   thinking model reasons (SSE 'reasoning' events, direct mode). */
+.response-panel-body {
+    display: flex;
+    flex-direction: column;
+}
+.response-panel-body .panel-textarea {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;
+}
+
+.thinking-block {
+    flex: 0 0 auto;
+    border-bottom: 1px solid var(--border-soft);
+    border-left: 3px solid var(--accent);
+    background: var(--bg-elev);
+}
+.thinking-header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0.35rem 0.75rem;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 0.85em;
+    cursor: pointer;
+    text-align: left;
+}
+.thinking-header:hover {
+    background: var(--bg-hover);
+}
+.thinking-title {
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+.thinking-chevron {
+    margin-left: auto;
+}
+.thinking-indicator {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: thinking-pulse 1.1s ease-in-out infinite;
+}
+.thinking-indicator.done {
+    animation: none;
+    opacity: 0.45;
+}
+@keyframes thinking-pulse {
+    0%, 100% { opacity: 1; box-shadow: 0 0 4px 1px var(--accent-glow); }
+    50%      { opacity: 0.35; box-shadow: none; }
+}
+.thinking-body {
+    max-height: 10rem;
+    overflow-y: auto;
+    padding: 0.25rem 0.75rem 0.6rem 0.9rem;
+    color: var(--text-muted);
+    font-style: italic;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.85em;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.thinking-body.collapsed {
+    display: none;
+}
+
 /* ------------------------------------------------------------- BUTTONS */
 .btn {
     border: 2px solid var(--border);
@@ -447,26 +534,37 @@ body.theme-light .theme-icon-light { display: none; }
 }
 
 /* ------------------------------------------------------------- LOADER — crisp rainbow counter-rotating ellipses */
+/* Compact badge pinned to the lower-right of the console column (column 4).
+   pointer-events: none so it can never block clicks — e.g. the Approve
+   button shown in the Response column during agent permission prompts. */
 .loader-overlay {
     position: absolute;
-    inset: 0;
+    right: 0.75rem;
+    /* 0.75rem (12px) default gap minus 15px = sits 3px over the card's
+       bottom edge, per user request to sit lower on the page. */
+    bottom: -3px;
     display: flex;
     align-items: center;
     justify-content: center;
     background: rgba(0, 0, 0, 0.55);
     backdrop-filter: blur(2px);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 0.35rem;
     z-index: 10;
+    pointer-events: none;
 }
 body.theme-light .loader-overlay {
     background: rgba(255, 255, 255, 0.65);
 }
 
 /* Stage holds the SVG and the centered timer. The timer is pulled up on
-   top of the SVG via absolute positioning so it sits in the middle. */
+   top of the SVG via absolute positioning so it sits in the middle.
+   Kept small — the loader is a corner badge, not a full-panel overlay. */
 .loader-stage {
     position: relative;
-    width: 200px;
-    height: 140px;
+    width: 110px;
+    height: 63px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -513,7 +611,7 @@ body.theme-light .loader-overlay {
     color: var(--text);
     font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
     font-weight: 700;
-    font-size: 1.05rem;
+    font-size: 0.8rem;
     line-height: 1;
     background: rgba(0, 0, 0, 0.6);
     padding: 0.2rem 0.6rem;
@@ -642,6 +740,15 @@ body.theme-light .loader-timer {
     padding: 0.15rem 0.3rem;
     font-size: 0.8rem;
 }
+.api-token-input {
+    width: 9em;
+    background: var(--bg-input);
+    color: var(--text);
+    border: 1px solid var(--border-soft);
+    border-radius: 4px;
+    padding: 0.15rem 0.3rem;
+    font-size: 0.78rem;
+}
 .max-steps-label {
     display: inline-flex;
     align-items: center;
@@ -695,7 +802,7 @@ body.theme-light .loader-timer {
 }
 
 /* ---- Capability console ---- */
-.console-card { display: flex; flex-direction: column; min-height: 0; }
+.console-card { display: flex; flex-direction: column; min-height: 0; position: relative; }
 .console-card .card-header { padding: 0; }
 .console-tabs {
     display: flex;
@@ -723,10 +830,50 @@ body.theme-light .loader-timer {
     flex: 1;
     overflow-y: auto;
     padding: 0.6rem;
+    /* Extra bottom clearance so scrolled content never hides behind the
+       loader badge pinned to the lower-right corner of this column. */
+    padding-bottom: 6rem;
     min-height: 0;
 }
 .tab-panel { display: none; }
-.tab-panel.active { display: block; }
+.tab-panel.active {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+/* Tools tab: the tool list gets all spare vertical space (~80% of the
+   console body); the runner + output below keep their natural height. */
+.tab-panel[data-tab="tools"] .tool-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+}
+.tab-panel[data-tab="tools"] .tool-output {
+    flex: 0 1 auto;
+    margin-bottom: 0;
+}
+/* Skills tab: same vertical fill for the skill list. */
+.tab-panel[data-tab="skills"] .skill-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+}
+/* Status tab: the output pre fills the remaining vertical space. */
+.tab-panel[data-tab="status"] .tool-output {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+}
+/* History tab: the entry list fills the remaining vertical space. */
+.tab-panel[data-tab="history"] .history-list {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+/* Tool runner fields are multi-line textareas the user can drag taller. */
+.tool-runner textarea.form-control {
+    resize: vertical;
+    line-height: 1.35;
+}
 
 .panel-hint {
     font-size: 0.78rem;
@@ -809,7 +956,9 @@ body.theme-light .loader-timer {
     display: flex;
     flex-direction: column;
     gap: 0.3rem;
-    max-height: 260px;
+    /* Fill the tab's remaining vertical space (was a fixed 260px cap). */
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
 }
 .memory-item {
@@ -828,6 +977,48 @@ body.theme-light .loader-timer {
     font-size: 0.68rem;
     color: var(--text-muted);
     margin-top: 0.15rem;
+}
+
+/* ---- History panel ---- */
+.history-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    overflow-y: auto;
+}
+.history-item {
+    border: 1px solid var(--border-soft);
+    border-left: 3px solid var(--accent);
+    border-radius: 3px;
+    padding: 0.35rem;
+    background: var(--bg-input);
+    cursor: pointer;
+}
+.history-item:hover { background: var(--bg-hover); }
+.history-prompt {
+    font-size: 0.78rem;
+    color: var(--text);
+    word-break: break-word;
+    /* Clamp long prompts to two lines in the list. */
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.history-meta {
+    font-size: 0.68rem;
+    color: var(--text-muted);
+    margin-top: 0.15rem;
+}
+.history-mode {
+    font-weight: 700;
+    text-transform: uppercase;
+    font-size: 0.62rem;
+    color: var(--accent);
+}
+.history-empty {
+    font-size: 0.78rem;
+    color: var(--text-muted);
 }
 
 /* ============================================================= */
@@ -863,6 +1054,14 @@ body.theme-light .loader-timer {
     margin-top: 0.4rem;
 }
 .prompt-options:empty { margin-top: 0; }
+.model-options { flex-wrap: wrap; }
+.model-options[hidden] { display: none !important; }
+.options-caption {
+    width: 100%;
+    font-size: 0.72rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
 .effort-select {
     background: var(--bg-input);
     color: var(--text);

@@ -1,0 +1,130 @@
+"""
+Structural tests for the web route layer.
+
+The monolithic ``model_harness/web/routes.py`` was split into per-domain
+blueprint modules (``routes_query.py``, ``routes_pages.py``, …) behind a
+thin facade. These tests pin the two contracts that must survive any
+such refactor:
+
+1. The URL map (paths + methods) is exactly the historical rule set.
+2. The facade's public import surface keeps working — including the
+   monkeypatch contract for ``get_harness``.
+"""
+
+from __future__ import annotations
+
+from flask import Flask
+
+from model_harness.web import routes as web_routes
+from model_harness.web.routes import register_routes
+
+
+# The complete historical rule set (excluding Flask's built-in /static).
+# (path, frozenset(methods)) — endpoint names are blueprint-prefixed
+# since the split and are intentionally NOT part of this contract.
+EXPECTED_RULES = {
+    ("/", frozenset({"GET"})),
+    ("/api/agents", frozenset({"GET"})),
+    ("/api/domains", frozenset({"GET"})),
+    ("/api/domains/detect", frozenset({"POST"})),
+    ("/api/guards", frozenset({"GET"})),
+    ("/api/history", frozenset({"GET"})),
+    ("/api/memory", frozenset({"GET"})),
+    ("/api/memory/remember", frozenset({"POST"})),
+    ("/api/models", frozenset({"GET"})),
+    ("/api/permissions/respond", frozenset({"POST"})),
+    ("/api/query", frozenset({"POST"})),
+    ("/api/save/prompt", frozenset({"POST"})),
+    ("/api/save/response", frozenset({"POST"})),
+    ("/api/server/stop", frozenset({"POST"})),
+    ("/api/skills", frozenset({"GET"})),
+    ("/api/skills/execute", frozenset({"POST"})),
+    ("/api/status", frozenset({"GET"})),
+    ("/api/theme", frozenset({"POST"})),
+    ("/api/tools", frozenset({"GET"})),
+    ("/api/tools/execute", frozenset({"POST"})),
+    ("/api/vision/gallery", frozenset({"GET"})),
+    ("/api/vision/gallery/delete", frozenset({"POST"})),
+    ("/api/vision/gallery/download", frozenset({"POST"})),
+    ("/api/vision/query", frozenset({"POST"})),
+    ("/api/workflows/approve", frozenset({"POST"})),
+    ("/api/workflows/executions", frozenset({"GET"})),
+    ("/favicon.ico", frozenset({"GET"})),
+    ("/help", frozenset({"GET"})),
+    ("/images/<path:filename>", frozenset({"GET"})),
+    ("/prompts/<path:filename>", frozenset({"GET"})),
+    ("/responses/<path:filename>", frozenset({"GET"})),
+    ("/vision", frozenset({"GET"})),
+}
+
+
+def _build_app(tmp_path) -> Flask:
+    app = Flask("test_routes_structure")
+    app.secret_key = "test"
+    app.config["STORAGE_PATHS"] = {
+        "data_dir": tmp_path / "data",
+        "prompts_dir": tmp_path / "prompts",
+        "responses_dir": tmp_path / "responses",
+        "log_dir": tmp_path / "logs",
+    }
+    register_routes(app)
+    return app
+
+
+def test_url_map_matches_historical_rule_set(tmp_path):
+    app = _build_app(tmp_path)
+    actual = {
+        (r.rule, frozenset(r.methods - {"HEAD", "OPTIONS"}))
+        for r in app.url_map.iter_rules()
+        if r.endpoint != "static"
+    }
+    assert actual == EXPECTED_RULES
+
+
+def test_no_duplicate_rules(tmp_path):
+    app = _build_app(tmp_path)
+    rules = [
+        (r.rule, frozenset(r.methods)) for r in app.url_map.iter_rules()
+    ]
+    assert len(rules) == len(set(rules))
+
+
+def test_register_routes_is_repeatable_across_apps(tmp_path):
+    """Each app gets its own history blueprint (per-app storage dirs)."""
+    app_a = _build_app(tmp_path / "a")
+    app_b = _build_app(tmp_path / "b")
+    assert {
+        r.rule for r in app_a.url_map.iter_rules()
+    } == {
+        r.rule for r in app_b.url_map.iter_rules()
+    }
+
+
+def test_facade_import_surface():
+    """Names other code imports from the facade must keep existing."""
+    for name in (
+        "register_routes",
+        "get_harness",
+        "_direct_stream_async",
+        "_agent_run_async",
+        "_query_stream",
+        "_validate_query_inputs",
+        "_error_response",
+        "_default_model_id",
+        "_record_history",
+        "_read_history",
+        "_save_text",
+        "_safe_filename",
+        "_HISTORY_DIR",
+        "BASE_DIR",
+    ):
+        assert getattr(web_routes, name, None) is not None, name
+
+
+def test_get_harness_monkeypatch_contract(monkeypatch, tmp_path):
+    """Route modules resolve get_harness through the facade at call time,
+    so monkeypatching the facade attribute still reaches the views."""
+    sentinel = object()
+    monkeypatch.setattr(web_routes, "get_harness", lambda: sentinel)
+    from model_harness.web import routes_common
+    assert routes_common.get_harness() is sentinel

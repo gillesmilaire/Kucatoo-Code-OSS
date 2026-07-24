@@ -8,6 +8,10 @@ existing ``app.js`` parser works unchanged):
 
 Event types:
     content   — data is a string text delta
+    reasoning — data is a string reasoning/thinking delta (Kimi/DeepSeek
+        reasoning_content, MiniMax reasoning_details), emitted in real time
+        as the model thinks, before/interleaved with content. Direct mode
+        only; the frontend renders it as a collapsible "Thinking" block.
     thought   — data is a string (agent reasoning)
     tool_call — data is a dict (tool name + args)
     step      — data is an AgentStep dict

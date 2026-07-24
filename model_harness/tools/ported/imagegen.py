@@ -89,6 +89,137 @@ def _get_api_key() -> str:
     return os.environ.get("DASHSCOPE_API_KEY", "").strip()
 
 
+def vision_query(
+    prompt: str,
+    images: Optional[list[str]] = None,
+    *,
+    size: str = "1328*1328",
+    negative_prompt: str = "",
+    seed: Optional[int] = None,
+    prompt_extend: bool = True,
+    watermark: bool = False,
+) -> dict:
+    """Web-Vision-page entry point: generate or edit an image.
+
+    Mode is derived from ``images``: none → text-to-image
+    (``qwen-image-max``), one or more base64 data-URL images → edit
+    (``qwen-image-edit-plus``). Returns a dict::
+
+        {"ok": bool, "model": str, "message": str,
+         "saved_path": str | None, "filename": str | None}
+
+    Never raises for API/network problems — failures come back as
+    ``ok=False`` with the "Error: ..." text in ``message``. Reuses the
+    same request/save helpers as the agent tools; their behavior is
+    unchanged.
+    """
+    api_key = _get_api_key()
+    if not api_key:
+        return {
+            "ok": False,
+            "model": "",
+            "message": "Error: DASHSCOPE_API_KEY environment variable is not set",
+            "saved_path": None,
+            "filename": None,
+        }
+
+    images = images or []
+    is_edit = bool(images)
+
+    parameters = {
+        "n": 1,
+        "negative_prompt": negative_prompt,
+        "prompt_extend": bool(prompt_extend),
+        "watermark": bool(watermark),
+    }
+    if seed is not None:
+        parameters["seed"] = int(seed)
+
+    if is_edit:
+        model = _EDIT_MODEL
+        content = [{"image": data_url} for data_url in images]
+        content.append({"text": prompt})
+        prefix = "edited"
+    else:
+        if not _SIZE_RE.match(size):
+            return {
+                "ok": False,
+                "model": _GENERATE_MODEL,
+                "message": (
+                    f"Error: invalid size '{size}' — expected WIDTH*HEIGHT "
+                    "(e.g. '1328*1328')"
+                ),
+                "saved_path": None,
+                "filename": None,
+            }
+        model = _GENERATE_MODEL
+        parameters["size"] = size
+        content = [{"text": prompt}]
+        prefix = "generated"
+
+    payload = {
+        "model": model,
+        "input": {"messages": [{"role": "user", "content": content}]},
+        "parameters": parameters,
+    }
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    try:
+        status, body = _post_json(_ENDPOINT, headers, payload)
+    except (urllib.error.URLError, socket.timeout, OSError) as exc:
+        return _vision_error(model, f"Error: request failed: {type(exc).__name__}: {exc}")
+
+    if status != 200:
+        return _vision_error(
+            model, f"Error: DashScope API returned HTTP {status}: {body[:500]}"
+        )
+
+    try:
+        result = json.loads(body)
+    except json.JSONDecodeError:
+        return _vision_error(model, f"Error: invalid JSON in API response: {body[:500]}")
+
+    if "code" in result:
+        return _vision_error(
+            model, f"Error: DashScope API error: {result.get('message', body[:500])}"
+        )
+
+    try:
+        image_url = _extract_image_url(result)
+    except (KeyError, IndexError, TypeError):
+        return _vision_error(model, f"Error: unexpected API response shape: {body[:500]}")
+
+    try:
+        image_bytes = _download(image_url)
+    except (urllib.error.URLError, socket.timeout, OSError) as exc:
+        return _vision_error(
+            model, f"Error: image download failed: {type(exc).__name__}: {exc}"
+        )
+
+    saved = _save_image(image_bytes, prefix)
+    return {
+        "ok": True,
+        "model": model,
+        "message": f"Image saved to {common.display_path(saved)}",
+        "saved_path": str(saved),
+        "filename": saved.name,
+    }
+
+
+def _vision_error(model: str, message: str) -> dict:
+    """Shape a vision_query failure result."""
+    return {
+        "ok": False,
+        "model": model,
+        "message": message,
+        "saved_path": None,
+        "filename": None,
+    }
+
+
 def register_imagegen_tools(
     registry: ToolRegistry,
     workspace_root: Optional[Path] = None,
