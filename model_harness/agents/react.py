@@ -195,6 +195,14 @@ class ReActAgent(BaseAgent):
 
                 step.thought = thought
                 step.token_usage = token_usage
+                # Phase D: surface a context-compaction notice on the step
+                # (step log / SSE) when _think compacted the history.
+                if think_result.get("compaction_notice"):
+                    step.notices.append(think_result["compaction_notice"])
+                # Episodic memory: surfaced once per run when recall
+                # injected memories into the system context.
+                if think_result.get("memory_notice"):
+                    step.notices.append(think_result["memory_notice"])
 
                 # Check budget (AC-3.17)
                 if self._check_budget(token_usage):
@@ -210,6 +218,7 @@ class ReActAgent(BaseAgent):
                     self.state.add_step(step)
                     collected_steps.append(step)
                     yield step
+                    await self._finalize_run_memory()
                     return
 
                 # Parse tool calls
@@ -269,6 +278,7 @@ class ReActAgent(BaseAgent):
                     self.state.status = AgentStatus.COMPLETED
                     collected_steps.append(step)
                     yield step
+                    await self._finalize_run_memory()
                     return
 
                 # ═══ Check for no tool calls ═══
@@ -424,3 +434,5 @@ class ReActAgent(BaseAgent):
             self.state.status = AgentStatus.FAILED
             collected_steps.append(final_step)
             yield final_step
+
+        await self._finalize_run_memory()

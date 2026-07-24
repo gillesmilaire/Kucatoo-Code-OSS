@@ -107,6 +107,13 @@ class AgentRegistry:
                 "enable_loop_detection": default_cfg.enable_loop_detection,
                 "loop_threshold": default_cfg.loop_threshold,
                 "mode": default_cfg.mode,
+                "compaction_enabled": default_cfg.compaction_enabled,
+                "compaction_threshold": default_cfg.compaction_threshold,
+                "compaction_keep_recent": default_cfg.compaction_keep_recent,
+                "compaction_model_id": default_cfg.compaction_model_id,
+                "memory_recall_enabled": default_cfg.memory_recall_enabled,
+                "memory_write_enabled": default_cfg.memory_write_enabled,
+                "memory_recall_top_k": default_cfg.memory_recall_top_k,
             })
 
         # Override with explicit kwargs

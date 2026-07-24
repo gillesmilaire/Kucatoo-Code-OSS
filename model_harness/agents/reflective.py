@@ -210,6 +210,14 @@ class ReflectiveAgent(BaseAgent):
 
                 step.thought = thought
                 step.token_usage = token_usage
+                # Phase D: surface a context-compaction notice on the step
+                # (step log / SSE) when _think compacted the history.
+                if think_result.get("compaction_notice"):
+                    step.notices.append(think_result["compaction_notice"])
+                # Episodic memory: surfaced once per run when recall
+                # injected memories into the system context.
+                if think_result.get("memory_notice"):
+                    step.notices.append(think_result["memory_notice"])
 
                 # Budget check (AC-3.17)
                 if self._check_budget(token_usage):
@@ -224,6 +232,7 @@ class ReflectiveAgent(BaseAgent):
                     self.state.add_step(step)
                     collected_steps.append(step)
                     yield step
+                    await self._finalize_run_memory()
                     return
 
                 # AC-3.13: Handle invalid JSON tool calls
@@ -240,6 +249,7 @@ class ReflectiveAgent(BaseAgent):
                     self.state.status = AgentStatus.COMPLETED
                     collected_steps.append(step)
                     yield step
+                    await self._finalize_run_memory()
                     return
 
                 # ═══ No tool calls ═══
@@ -327,6 +337,7 @@ class ReflectiveAgent(BaseAgent):
                         self.state.status = AgentStatus.FAILED
                         collected_steps.append(step)
                         yield step
+                        await self._finalize_run_memory()
                         return
 
                     step.thought += f"\n[Retry {retry_count}/{self.max_retries}]"
@@ -382,6 +393,7 @@ class ReflectiveAgent(BaseAgent):
                     self.state.status = AgentStatus.COMPLETED
                     collected_steps.append(step)
                     yield step
+                    await self._finalize_run_memory()
                     return
 
                 # Normal continue: add to conversation history
@@ -447,3 +459,5 @@ class ReflectiveAgent(BaseAgent):
             self.state.status = AgentStatus.FAILED
             collected_steps.append(final_step)
             yield final_step
+
+        await self._finalize_run_memory()

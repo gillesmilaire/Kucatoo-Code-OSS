@@ -99,6 +99,9 @@ class AgentStep:
     duration_ms: float = 0.0
     token_usage: dict = field(default_factory=dict)
     error: Optional[str] = None
+    # Informational notices for the step log / SSE stream (e.g. the
+    # Phase D "context compacted (X → Y tokens)" notice).
+    notices: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         """Serialize to JSON-compatible dict."""
@@ -113,6 +116,7 @@ class AgentStep:
             "duration_ms": self.duration_ms,
             "token_usage": dict(self.token_usage),
             "error": self.error,
+            "notices": list(self.notices),
         }
 
     @classmethod
@@ -134,6 +138,7 @@ class AgentStep:
             duration_ms=d.get("duration_ms", 0.0),
             token_usage=d.get("token_usage", {}),
             error=d.get("error"),
+            notices=d.get("notices", []),
         )
 
 
@@ -273,10 +278,28 @@ class AgentConfig:
     # keeps the safety gate on for headless/production use; interactive
     # callers (the web app, where the user is present) set this True.
     auto_confirm_tools: bool = False
-    # Operating mode (explore / plan / write_test). Read-only modes are
-    # enforced by the ToolExecutor; the mode's prompt addendum is appended
-    # to the system prompt by BaseAgent. Default preserves full access.
+    # Operating mode (explore / plan / write_test / write_no_test). Read-only
+    # modes are enforced by the ToolExecutor; the mode's prompt addendum is
+    # appended to the system prompt by BaseAgent. Default preserves full
+    # access.
     mode: AgentMode = AgentMode.WRITE_TEST
+    # Context compaction (Phase D): shrink the conversation history with a
+    # model summary (deterministic truncation fallback) once it crosses
+    # compaction_threshold * the model's max_context_window, keeping the
+    # last compaction_keep_recent messages verbatim. compaction_model_id
+    # None = cheapest configured chat model.
+    compaction_enabled: bool = True
+    compaction_threshold: float = 0.8
+    compaction_keep_recent: int = 6
+    compaction_model_id: Optional[str] = None
+    # Episodic memory (pipeline continuity): at run start the agent recalls
+    # memories relevant to the goal from the harness memory system (when one
+    # is plugged in) and injects a bounded "Relevant memory" block; at run
+    # end it persists an outcome episode (success AND failure). Both are
+    # fail-open — memory problems never break the agent run.
+    memory_recall_enabled: bool = True
+    memory_write_enabled: bool = True
+    memory_recall_top_k: int = 5
 
     def to_dict(self) -> dict:
         return {
@@ -291,6 +314,13 @@ class AgentConfig:
             "loop_threshold": self.loop_threshold,
             "auto_confirm_tools": self.auto_confirm_tools,
             "mode": self.mode.value,
+            "compaction_enabled": self.compaction_enabled,
+            "compaction_threshold": self.compaction_threshold,
+            "compaction_keep_recent": self.compaction_keep_recent,
+            "compaction_model_id": self.compaction_model_id,
+            "memory_recall_enabled": self.memory_recall_enabled,
+            "memory_write_enabled": self.memory_write_enabled,
+            "memory_recall_top_k": self.memory_recall_top_k,
         }
 
     @classmethod
@@ -309,6 +339,13 @@ class AgentConfig:
             # Absent key keeps the safe full-access default; present-but-
             # unrecognized values fall back to EXPLORE via parse_mode.
             mode=parse_mode(d["mode"]) if d.get("mode") is not None else AgentMode.WRITE_TEST,
+            compaction_enabled=d.get("compaction_enabled", True),
+            compaction_threshold=d.get("compaction_threshold", 0.8),
+            compaction_keep_recent=d.get("compaction_keep_recent", 6),
+            compaction_model_id=d.get("compaction_model_id"),
+            memory_recall_enabled=d.get("memory_recall_enabled", True),
+            memory_write_enabled=d.get("memory_write_enabled", True),
+            memory_recall_top_k=d.get("memory_recall_top_k", 5),
         )
 
 

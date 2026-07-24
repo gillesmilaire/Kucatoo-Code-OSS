@@ -66,6 +66,14 @@ class BaseAgent(ABC):
         images: Optional[list[str]] = None,
         reasoning_effort: Optional[str] = None,
         thinking: Optional[bool] = None,
+        compaction_enabled: bool = True,
+        compaction_threshold: float = 0.8,
+        compaction_keep_recent: int = 6,
+        compaction_model_id: Optional[str] = None,
+        memory_recall_enabled: bool = True,
+        memory_write_enabled: bool = True,
+        memory_recall_top_k: int = 5,
+        memory_recall_max_tokens: int = 600,
     ):
         self.harness = harness
         self.tool_system = tool_system
@@ -82,8 +90,8 @@ class BaseAgent(ABC):
         # (write_file, execute_python) during this agent's runs. Off by
         # default; interactive callers opt in.
         self.auto_confirm_tools = auto_confirm_tools
-        # Operating mode (explore / plan / write_test). None keeps the
-        # full-access default; strings are parsed tolerantly.
+        # Operating mode (explore / plan / write_test / write_no_test). None
+        # keeps the full-access default; strings are parsed tolerantly.
         self.mode = parse_mode(mode) if mode is not None else AgentMode.WRITE_TEST
         # Optional base64 data-URLs folded into the first user message as
         # OpenAI content parts (vision-capable models only — the adapter
@@ -95,6 +103,27 @@ class BaseAgent(ABC):
         # Optional Kimi K2.x-style thinking toggle, likewise forwarded and
         # adapter-validated.
         self.thinking = thinking
+        # Context compaction (Phase D): when the estimated history size
+        # crosses compaction_threshold * the model's max_context_window,
+        # the oldest messages are replaced by a summary (cheap configured
+        # model, or deterministic truncation when none is resolvable),
+        # keeping the last compaction_keep_recent messages verbatim.
+        self.compaction_enabled = compaction_enabled
+        self.compaction_threshold = compaction_threshold
+        self.compaction_keep_recent = compaction_keep_recent
+        self.compaction_model_id = compaction_model_id
+        # Episodic memory (pipeline continuity): when the harness has a
+        # memory system plugged in (harness.memory_systems), recall relevant
+        # memories at run start and inject a bounded "Relevant memory" block
+        # into the system context; at run end persist an outcome episode
+        # (success and failure). Both paths are fail-open — a memory error
+        # is logged, never raised into the agent loop.
+        self.memory_recall_enabled = memory_recall_enabled
+        self.memory_write_enabled = memory_write_enabled
+        self.memory_recall_top_k = memory_recall_top_k
+        # Token cap for the injected recall block (not part of AgentConfig;
+        # an internal bound like the compaction cut-off constants).
+        self.memory_recall_max_tokens = memory_recall_max_tokens
         # Optional async callbacks installed by the caller (the web layer):
         #   confirmation_handler(tool_name, arguments) -> bool
         #       Invoked when a confirmation-gated tool is about to be
@@ -254,10 +283,51 @@ class BaseAgent(ABC):
         """
         active_model = model_id or self.model_id
 
+        # Phase D: compact the conversation history in place when it
+        # approaches the model's context window. Done here — the single
+        # choke point used by ReAct/Reflective/Planning — and before the
+        # system message is prepended, so the caller's list (which never
+        # holds the system prompt) is mutated directly and stays compacted
+        # across loop iterations.
+        compaction_notice = await self._maybe_compact_messages(
+            active_model, messages
+        )
+
         # Build system message if not present (mode addendum included)
+        memory_notice: Optional[str] = None
         if messages and messages[0].get("role") != "system":
+            system_content = self._system_prompt_with_mode()
+            # Episodic memory recall — runs once per run, the first time a
+            # system message is built (gated by state.context so reflection
+            # / re-planning _think calls don't re-recall). Fail-open.
+            if (
+                self.memory_recall_enabled
+                and self.state is not None
+                and "memory_recall" not in self.state.context
+            ):
+                memory_block, memory_notice, record = (
+                    await self._recall_relevant_memories()
+                )
+                self.state.context["memory_recall"] = record
+                if memory_block:
+                    system_content = f"{system_content}\n\n{memory_block}"
+            try:
+                # SkillDAG enrichment (optional sidecar, fail-open) —
+                # runs once per run, when the system message is built.
+                import asyncio
+
+                from model_harness.skilldag import enrich_with_skilldag
+
+                block = await asyncio.to_thread(
+                    enrich_with_skilldag,
+                    self.state.goal if self.state else "",
+                )
+                if block:
+                    system_content = f"{system_content}\n\n{block}"
+            except Exception:
+                pass  # SkillDAG must never break the query path
             messages = [
-                {"role": "system", "content": self._system_prompt_with_mode()}
+                {"role": "system", "content": system_content}
             ] + messages
 
         # Try to use the mesh's adapter directly for tool-calling support
@@ -265,11 +335,18 @@ class BaseAgent(ABC):
             result = await self._query_with_tools(
                 active_model, messages, tools
             )
-            return result
         except Exception as e:
             logger.warning("Tool-aware query failed, falling back: %s", e)
             # Fallback: use harness.query_stream
-            return await self._query_fallback(active_model, messages, tools)
+            result = await self._query_fallback(active_model, messages, tools)
+        if compaction_notice:
+            # Surfaced on the step by the agent loops (step.notices) so the
+            # step log / SSE stream can show it.
+            result["compaction_notice"] = compaction_notice
+        if memory_notice:
+            # Likewise surfaced on the step ("recalled N memories").
+            result["memory_notice"] = memory_notice
+        return result
 
     async def _query_with_tools(
         self,
@@ -389,6 +466,304 @@ class BaseAgent(ABC):
 
         adapter = OpenAIAdapter(cfg)
         return adapter
+
+    # ──────────────────────────────────────────────────────────────
+    # Context compaction (Phase D)
+    # ──────────────────────────────────────────────────────────────
+
+    def _model_max_context(self, model_id: Optional[str]) -> int:
+        """Context window of the model in use; 0 when unknown.
+
+        Reads ``ModelCapabilities.max_context_window`` (exposed on
+        ProviderConfig) from the harness registry. Unknown model or window
+        → 0, which disables compaction.
+        """
+        registry = getattr(self.harness, "registry", None)
+        if registry is None or not model_id:
+            return 0
+        cfg = registry.get(model_id)
+        if cfg is None:
+            return 0
+        return int(getattr(cfg, "max_context_window", 0) or 0)
+
+    def _resolve_compaction_model_id(self) -> Optional[str]:
+        """Model used to summarize compacted history.
+
+        An explicit ``compaction_model_id`` wins; otherwise the cheapest
+        configured chat model (by combined per-1K token cost) is used.
+        Returns None when no registry is available — compaction then falls
+        back to deterministic truncation.
+        """
+        if self.compaction_model_id:
+            return self.compaction_model_id
+        registry = getattr(self.harness, "registry", None)
+        if not registry:
+            return None
+        try:
+            configs = list(registry.values())
+        except AttributeError:
+            return None
+        if not configs:
+            return None
+        cheapest = min(
+            configs,
+            key=lambda c: getattr(c, "cost_per_1k_input", 0.0)
+            + getattr(c, "cost_per_1k_output", 0.0),
+        )
+        return getattr(cheapest, "model_id", None)
+
+    async def _summarize_transcript(self, transcript: str) -> Optional[str]:
+        """Summarize a conversation transcript with the compaction model.
+
+        Prompt style follows ``LTMStore._summarize``. Returns None on any
+        failure so the caller falls back to deterministic truncation.
+        """
+        from model_harness.agents.compaction import SUMMARY_PROMPT
+
+        model_id = self._resolve_compaction_model_id()
+        if not model_id:
+            return None
+        try:
+            adapter = self._get_adapter(model_id)
+            response = await adapter.chat_complete(
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "You are a precise summarizer.",
+                    },
+                    {
+                        "role": "user",
+                        "content": SUMMARY_PROMPT.format(transcript=transcript),
+                    },
+                ],
+                temperature=0.3,
+            )
+            content = (response.get("content") or "").strip()
+            return content or None
+        except Exception as e:
+            logger.warning("Compaction summarization failed: %s", e)
+            return None
+
+    async def _maybe_compact_messages(
+        self,
+        model_id: Optional[str],
+        messages: list[dict],
+    ) -> Optional[str]:
+        """Compact ``messages`` in place when over the threshold.
+
+        Returns a human-readable notice ("context compacted (X → Y
+        tokens)") when compaction happened, else None. The notice is
+        attached to the think result and surfaced on the agent step.
+        """
+        if not self.compaction_enabled or not messages:
+            return None
+        max_context = self._model_max_context(model_id)
+        if max_context <= 0:
+            return None  # unknown window → no compaction
+
+        from model_harness.agents.compaction import maybe_compact
+
+        result = await maybe_compact(
+            messages,
+            max_context,
+            threshold=self.compaction_threshold,
+            keep_recent=self.compaction_keep_recent,
+            summarize=self._summarize_transcript,
+        )
+        if not result.compacted:
+            return None
+
+        messages[:] = result.messages
+        notice = (
+            f"Context compacted ({result.before_tokens} → "
+            f"{result.after_tokens} tokens, {result.removed_messages} "
+            f"messages, method={result.method})"
+        )
+        logger.info(notice)
+        # Record on the run state for the step log / audit trail.
+        if self.state is not None:
+            self.state.context.setdefault("compactions", []).append({
+                "before_tokens": result.before_tokens,
+                "after_tokens": result.after_tokens,
+                "removed_messages": result.removed_messages,
+                "method": result.method,
+            })
+        return notice
+
+    # ──────────────────────────────────────────────────────────────
+    # Episodic memory (recall at run start, episode at run end)
+    # ──────────────────────────────────────────────────────────────
+
+    def _get_memory_system(self) -> Any:
+        """The harness's plugged-in memory system, or None.
+
+        ``factory._wire_memory`` assigns a ``MemorySystems`` facade to
+        ``harness.memory_systems``; tests may plug in a bare
+        ``MemoryManager`` or a fake with the same public methods.
+        """
+        return getattr(self.harness, "memory_systems", None)
+
+    async def _recall_relevant_memories(
+        self,
+    ) -> tuple[Optional[str], Optional[str], dict]:
+        """Recall memories relevant to the run goal.
+
+        Returns (context_block, notice, state_record):
+          - context_block: the bounded "Relevant memory" prompt block, or
+            None when there is nothing to inject.
+          - notice: "recalled N memories" for the step log, or None.
+          - state_record: dict stored under state.context["memory_recall"].
+
+        Fail-open: any memory error is logged and yields empty results.
+        """
+        record: dict = {"count": 0, "query": ""}
+        memory = self._get_memory_system()
+        query = self.state.goal if self.state else ""
+        record["query"] = query
+        if memory is None:
+            record["available"] = False
+            return None, None, record
+        record["available"] = True
+        try:
+            # Prefer the MemorySystems facade API (retrieve); fall back to
+            # the bare MemoryManager API (recall).
+            if hasattr(memory, "retrieve"):
+                items = await memory.retrieve(
+                    query=query, top_k=self.memory_recall_top_k
+                )
+            else:
+                items = await memory.recall(
+                    query, top_k=self.memory_recall_top_k
+                )
+        except Exception as e:
+            logger.warning("Memory recall failed (non-fatal): %s", e)
+            record["error"] = f"{type(e).__name__}: {e}"
+            return None, None, record
+
+        # Bound the block: top-k items (already applied by the store) and a
+        # token cap so long memories can't flood the system prompt.
+        lines: list[str] = []
+        tokens = 0
+        for item in items or []:
+            text = str(getattr(item, "content", item) or "").strip()
+            if not text:
+                continue
+            line = f"- {text[:300]}"
+            line_tokens = estimate_tokens(line)
+            if lines and tokens + line_tokens > self.memory_recall_max_tokens:
+                break
+            lines.append(line)
+            tokens += line_tokens
+        if not lines:
+            return None, None, record
+
+        block = (
+            "=== Relevant memory (from previous runs) ===\n" + "\n".join(lines)
+        )
+        notice = f"recalled {len(lines)} memories"
+        record["count"] = len(lines)
+        record["notice"] = notice
+        return block, notice, record
+
+    def _build_episode_content(self, success: bool) -> tuple[str, float, dict]:
+        """Build the deterministic episode payload for a finished run.
+
+        No LLM call: the summary is derived from the run state (goal, final
+        output, errors, tools used). Returns (content, importance, metadata).
+        """
+        state = self.state
+        assert state is not None  # callers guard on this
+        outcome = "success" if success else "failure"
+        final_output = (state.get_final_output() or "").strip()
+        errors = [s.error for s in state.steps if s.error]
+        tools_used = sorted({s.action for s in state.steps if s.action})
+
+        # Key lessons, deterministically derived.
+        lessons: list[str] = []
+        if errors:
+            lessons.append(
+                "Errors encountered: " + "; ".join(dict.fromkeys(errors))[:400]
+            )
+        if tools_used:
+            lessons.append("Tools used: " + ", ".join(tools_used))
+        if success and not errors:
+            lessons.append(
+                f"Completed without errors in {state.last_completed_step} steps."
+            )
+        elif not success and not errors:
+            lessons.append("Failed without a recorded tool error.")
+
+        lines = [
+            f"Agent episode ({state.agent_type}, run {state.agent_id})",
+            f"Goal: {state.goal}",
+            f"Outcome: {outcome}.",
+        ]
+        if final_output:
+            lines.append(f"Result: {final_output[:400]}")
+        lines.extend(f"Lesson: {lesson}" for lesson in lessons)
+        content = "\n".join(lines)
+
+        # Failures are the most valuable episodes to recall later; both sit
+        # at/above the default LTM promotion threshold (0.7) so episodes are
+        # recallable across sessions.
+        importance = 0.7 if success else 0.8
+        metadata = {
+            "type": "agent_episode",
+            "goal": state.goal,
+            "success": success,
+            "agent_type": state.agent_type,
+            "steps": len(state.steps),
+            "total_tokens": state.total_tokens,
+        }
+        return content, importance, metadata
+
+    async def _finalize_run_memory(self) -> None:
+        """Persist an outcome episode for the finished run (fail-open).
+
+        Called by the agent loops at every terminal point (success AND
+        failure). Reads the outcome from ``state.status``. Records the
+        episode under ``state.context["memory_episode"]`` (like compactions)
+        and never raises — a memory failure is a logged warning only.
+        """
+        if not self.memory_write_enabled or self.state is None:
+            return
+        if self.state.context.get("memory_episode"):
+            return  # already recorded (multiple terminal paths)
+        success = self.state.status == AgentStatus.COMPLETED
+        record: dict = {"success": success, "written": False}
+        self.state.context["memory_episode"] = record
+
+        memory = self._get_memory_system()
+        if memory is None:
+            return
+        content, importance, metadata = self._build_episode_content(success)
+        try:
+            # Prefer the MemorySystems facade API (store); fall back to the
+            # bare MemoryManager API (remember).
+            if hasattr(memory, "store"):
+                item_id = await memory.store(
+                    content,
+                    importance=importance,
+                    agent_id=self.state.agent_id,
+                    metadata=metadata,
+                )
+            else:
+                item_id = await memory.remember(
+                    content=content,
+                    importance=importance,
+                    agent_id=self.state.agent_id,
+                    metadata=metadata,
+                )
+            record["written"] = True
+            record["item_id"] = item_id
+            logger.info(
+                "Recorded agent episode (success=%s) as memory %s",
+                success,
+                item_id,
+            )
+        except Exception as e:
+            logger.warning("Memory episode write failed (non-fatal): %s", e)
+            record["error"] = f"{type(e).__name__}: {e}"
 
     # ──────────────────────────────────────────────────────────────
     # Tool execution

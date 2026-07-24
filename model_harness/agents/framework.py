@@ -140,6 +140,10 @@ class AgentFramework:
             for key in (
                 "max_steps", "max_retries", "max_token_budget",
                 "auto_confirm_tools", "mode",
+                "compaction_enabled", "compaction_threshold",
+                "compaction_keep_recent", "compaction_model_id",
+                "memory_recall_enabled", "memory_write_enabled",
+                "memory_recall_top_k",
             ):
                 if key not in kwargs and hasattr(config, key):
                     val = getattr(config, key)

@@ -81,6 +81,10 @@ class PlanningAgent(BaseAgent):
         images: Optional[list[str]] = None,
         reasoning_effort: Optional[str] = None,
         thinking: Optional[bool] = None,
+        memory_recall_enabled: bool = True,
+        memory_write_enabled: bool = True,
+        memory_recall_top_k: int = 5,
+        memory_recall_max_tokens: int = 600,
     ):
         super().__init__(
             harness=harness,
@@ -97,6 +101,10 @@ class PlanningAgent(BaseAgent):
             images=images,
             reasoning_effort=reasoning_effort,
             thinking=thinking,
+            memory_recall_enabled=memory_recall_enabled,
+            memory_write_enabled=memory_write_enabled,
+            memory_recall_top_k=memory_recall_top_k,
+            memory_recall_max_tokens=memory_recall_max_tokens,
         )
         self.plan_model = plan_model or model_id
         self.sub_agent_max_steps = sub_agent_max_steps
@@ -219,7 +227,17 @@ class PlanningAgent(BaseAgent):
             self.state.add_step(plan_step)
             self.state.status = AgentStatus.FAILED
             yield plan_step
+            await self._finalize_run_memory()
             return
+
+        # Episodic memory: the recall happened inside the plan-generation
+        # _think call; surface its notice on the plan step (the planner has
+        # no regular think step to carry it).
+        recall_record = (
+            self.state.context.get("memory_recall") if self.state else None
+        )
+        if recall_record and recall_record.get("notice"):
+            plan_step.notices.append(recall_record["notice"])
 
         # Store plan in state (AC-3.6: preserve original plan for audit)
         plan_actions = [
@@ -255,6 +273,10 @@ class PlanningAgent(BaseAgent):
             images=self.images,
             reasoning_effort=self.reasoning_effort,
             thinking=self.thinking,
+            memory_recall_enabled=self.memory_recall_enabled,
+            memory_write_enabled=self.memory_write_enabled,
+            memory_recall_top_k=self.memory_recall_top_k,
+            memory_recall_max_tokens=self.memory_recall_max_tokens,
         )
         # Propagate the interactive handlers (permission/question flow) so
         # the execution sub-agent honors the same approval channel.
@@ -391,3 +413,5 @@ class PlanningAgent(BaseAgent):
                 )
                 else AgentStatus.FAILED
             )
+
+        await self._finalize_run_memory()
