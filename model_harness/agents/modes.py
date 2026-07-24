@@ -1,15 +1,18 @@
 """
-Agent Modes — explore / plan / write&test capability policies.
+Agent Modes — explore / plan / write&test / write-no-test capability policies.
 
 Each agent run operates in exactly one :class:`AgentMode`. The mode decides
 which tools the agent may reach for and how its system prompt is framed:
 
-  - ``EXPLORE``    — read-only investigation (code review, research).
-  - ``PLAN``       — read-only, plus the special ``ask_user`` tool so the
-                     agent can ask clarifying questions before producing a
-                     structured plan.
-  - ``WRITE_TEST`` — full tool access; write/execute actions still require
-                     confirmation unless the caller opted into auto-confirm.
+  - ``EXPLORE``       — read-only investigation (code review, research).
+  - ``PLAN``          — read-only, plus the special ``ask_user`` tool so the
+                        agent can ask clarifying questions before producing a
+                        structured plan.
+  - ``WRITE_TEST``    — full tool access; write/execute actions still require
+                        confirmation unless the caller opted into auto-confirm.
+  - ``WRITE_NO_TEST`` — full tool access like ``WRITE_TEST``, but the model is
+                        instructed not to run tests, validators, or builds
+                        unless the user explicitly asks (prompt-driven only).
 
 Enforcement lives in two places:
 
@@ -36,6 +39,7 @@ class AgentMode(str, Enum):
     EXPLORE = "explore"
     PLAN = "plan"
     WRITE_TEST = "write_test"
+    WRITE_NO_TEST = "write_no_test"
 
 
 @dataclass
@@ -98,6 +102,20 @@ POLICIES: dict[AgentMode, ModePolicy] = {
             "run — if one is denied, respect the decision and adapt."
         ),
     ),
+    AgentMode.WRITE_NO_TEST: ModePolicy(
+        allowed_read_only_only=False,
+        requires_approval_for_writes=True,
+        system_prompt_addendum=(
+            "MODE: WRITE (NO TEST)\n"
+            "You may use all available tools, including writing files and "
+            "executing code. Explain what you are doing for each file you "
+            "create or modify. Do NOT run tests, test suites, validators, or "
+            "build commands unless the user explicitly asks — just write the "
+            "code and report what you changed. Write and code-execution "
+            "actions may require user approval before they run — if one is "
+            "denied, respect the decision and adapt."
+        ),
+    ),
 }
 
 
@@ -117,6 +135,7 @@ def parse_mode(value: Any) -> AgentMode:
             "write": AgentMode.WRITE_TEST,
             "writetest": AgentMode.WRITE_TEST,
             "test": AgentMode.WRITE_TEST,
+            "writenotest": AgentMode.WRITE_NO_TEST,
             "read": AgentMode.EXPLORE,
             "readonly": AgentMode.EXPLORE,
         }

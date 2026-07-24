@@ -1,5 +1,5 @@
 """
-Agent Modes (explore / plan / write&test) — Test Suite
+Agent Modes (explore / plan / write&test / write-no-test) — Test Suite
 
 Covers:
   - parse_mode tolerant parsing
@@ -81,6 +81,7 @@ class TestParseMode:
         assert parse_mode("explore") == AgentMode.EXPLORE
         assert parse_mode("plan") == AgentMode.PLAN
         assert parse_mode("write_test") == AgentMode.WRITE_TEST
+        assert parse_mode("write_no_test") == AgentMode.WRITE_NO_TEST
 
     def test_case_and_separator_tolerant(self):
         assert parse_mode("EXPLORE") == AgentMode.EXPLORE
@@ -88,9 +89,13 @@ class TestParseMode:
         assert parse_mode("WRITE_TEST") == AgentMode.WRITE_TEST
         assert parse_mode("write-test") == AgentMode.WRITE_TEST
         assert parse_mode(" write_test ") == AgentMode.WRITE_TEST
+        assert parse_mode("WRITE_NO_TEST") == AgentMode.WRITE_NO_TEST
+        assert parse_mode("write-no-test") == AgentMode.WRITE_NO_TEST
+        assert parse_mode(" write_no_test ") == AgentMode.WRITE_NO_TEST
 
     def test_aliases(self):
         assert parse_mode("write") == AgentMode.WRITE_TEST
+        assert parse_mode("writenotest") == AgentMode.WRITE_NO_TEST
         assert parse_mode("read") == AgentMode.EXPLORE
 
     def test_enum_passthrough(self):
@@ -161,6 +166,12 @@ class TestModePolicyMatrix:
         assert tool_system.get_tool("write_file").spec.read_only is False
         assert tool_system.get_tool("execute_python").spec.read_only is False
 
+    def test_write_no_test_policy_flags(self):
+        policy = POLICIES[AgentMode.WRITE_NO_TEST]
+        assert policy.allowed_read_only_only is False
+        assert policy.requires_approval_for_writes is True
+        assert "Do NOT run tests" in policy.system_prompt_addendum
+
 
 # ================================================================
 # (c) WRITE_TEST unchanged behavior
@@ -197,6 +208,35 @@ class TestWriteTestMode:
         )
         assert result.success is True
         assert "42" in result.output
+
+
+# ================================================================
+# (c2) WRITE_NO_TEST: same tool permissions as WRITE_TEST
+# ================================================================
+
+
+class TestWriteNoTestMode:
+    async def test_write_file_still_requires_confirmation(self, tool_system):
+        result = await tool_system.execute_tool(
+            "write_file",
+            filepath="a.txt",
+            content="data",
+            mode=AgentMode.WRITE_NO_TEST,
+        )
+        assert result.success is False
+        assert result.error == "Confirmation required"
+        assert result.confirmed is False
+
+    async def test_write_file_confirmed_runs(self, tool_system, tmp_path):
+        result = await tool_system.execute_tool(
+            "write_file",
+            filepath="a.txt",
+            content="data",
+            confirm=True,
+            mode=AgentMode.WRITE_NO_TEST,
+        )
+        assert result.success is True
+        assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "data"
 
 
 # ================================================================
@@ -286,7 +326,9 @@ class TestAskUserFiltering:
         )
         assert "ask_user" in self._tool_names(agent)
 
-    @pytest.mark.parametrize("mode", [AgentMode.EXPLORE, AgentMode.WRITE_TEST])
+    @pytest.mark.parametrize(
+        "mode", [AgentMode.EXPLORE, AgentMode.WRITE_TEST, AgentMode.WRITE_NO_TEST]
+    )
     def test_ask_user_absent_in_other_modes(self, tool_system, mode):
         agent = ReActAgent(
             StubHarness(), tool_system, model_id="test-model", mode=mode
@@ -326,6 +368,12 @@ class TestModePlumbing:
         assert AgentConfig.from_dict(d).mode == AgentMode.PLAN
         # Absent key keeps the full-access default
         assert AgentConfig.from_dict({}).mode == AgentMode.WRITE_TEST
+
+    def test_agent_config_roundtrip_write_no_test(self):
+        cfg = AgentConfig(mode=AgentMode.WRITE_NO_TEST)
+        d = cfg.to_dict()
+        assert d["mode"] == "write_no_test"
+        assert AgentConfig.from_dict(d).mode == AgentMode.WRITE_NO_TEST
 
     def test_framework_create_agent_carries_mode(self, tool_system):
         af = AgentFramework(harness=StubHarness(), tool_system=tool_system)
@@ -419,6 +467,15 @@ class TestModePlumbing:
         prompt = agent._system_prompt_with_mode()
         assert "MODE: EXPLORE" in prompt
         assert POLICIES[AgentMode.EXPLORE].system_prompt_addendum in prompt
+
+    def test_mode_prompt_addendum_applied_write_no_test(self, tool_system):
+        agent = ReActAgent(
+            StubHarness(), tool_system, model_id="test-model",
+            mode=AgentMode.WRITE_NO_TEST,
+        )
+        prompt = agent._system_prompt_with_mode()
+        assert "MODE: WRITE (NO TEST)" in prompt
+        assert POLICIES[AgentMode.WRITE_NO_TEST].system_prompt_addendum in prompt
 
 
 # ================================================================
