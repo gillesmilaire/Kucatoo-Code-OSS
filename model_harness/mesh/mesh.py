@@ -493,6 +493,20 @@ class ProviderMesh:
                     active_profile = profile or self._detect_profile(prompt, **kwargs)
                     prompt_tokens = active_profile.estimated_tokens
 
+                    # Prompt-cache counters observed by the adapter (only
+                    # present when the provider reports usage; streaming
+                    # estimates above stay as-is either way).
+                    adapter = self._get_adapter(model_id)
+                    real_usage = getattr(adapter, "last_usage", None) or {}
+                    cache_usage = {
+                        k: real_usage.get(k, 0) or 0
+                        for k in (
+                            "cached_tokens",
+                            "prompt_cache_hit_tokens",
+                            "prompt_cache_miss_tokens",
+                        )
+                    }
+
                     # Record cost
                     cfg = self.harness.registry.get(model_id)
                     actual_cost = 0.0
@@ -505,6 +519,7 @@ class ProviderMesh:
                             cost_per_1k_output=cfg.cost_per_1k_output,
                             session_id=session_id,
                             user_id=user_id,
+                            **cache_usage,
                         )
 
                     # Store metadata for query_complete
@@ -512,6 +527,7 @@ class ProviderMesh:
                     self._last_usage = {
                         "prompt_tokens": prompt_tokens,
                         "completion_tokens": completion_tokens,
+                        **cache_usage,
                     }
                     self._last_cost = actual_cost
 

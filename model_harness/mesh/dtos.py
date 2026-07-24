@@ -72,7 +72,14 @@ class RoutingDecision:
 
 @dataclass
 class UsageRecord:
-    """A single usage record for cost tracking."""
+    """A single usage record for cost tracking.
+
+    The cache counters default to 0 so records built from usage payloads
+    without cache fields behave exactly as before. ``cached_tokens`` is the
+    OpenAI/Moonshot shape (``prompt_tokens_details.cached_tokens``);
+    ``prompt_cache_hit_tokens`` / ``prompt_cache_miss_tokens`` are the
+    DeepSeek shape — alternative spellings of the same hit/miss split.
+    """
     model_id: str
     prompt_tokens: int
     completion_tokens: int
@@ -80,6 +87,9 @@ class UsageRecord:
     timestamp: datetime = field(default_factory=datetime.now)
     user_id: Optional[str] = None
     session_id: Optional[str] = None
+    cached_tokens: int = 0
+    prompt_cache_hit_tokens: int = 0
+    prompt_cache_miss_tokens: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -90,6 +100,9 @@ class UsageRecord:
             "timestamp": self.timestamp.isoformat(),
             "user_id": self.user_id,
             "session_id": self.session_id,
+            "cached_tokens": self.cached_tokens,
+            "prompt_cache_hit_tokens": self.prompt_cache_hit_tokens,
+            "prompt_cache_miss_tokens": self.prompt_cache_miss_tokens,
         }
 
 

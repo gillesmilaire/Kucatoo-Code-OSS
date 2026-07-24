@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, AsyncIterator, Optional
+import re
+from typing import Any, AsyncIterator, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,9 @@ class OpenAIAdapter:
         self.model_id = model_config.model_id
         self.provider = model_config.provider
         self._client = None
+        # Usage dict from the most recent call (prompt/completion/cache
+        # counters), or None until a response carrying usage arrives.
+        self.last_usage: Optional[dict[str, int]] = None
 
     # ───────────────────────────────────────────────────────────
     # Multimodal / reasoning helpers
@@ -70,6 +74,33 @@ class OpenAIAdapter:
             )
 
     @staticmethod
+    def _extract_cache_usage(usage: Any) -> dict[str, int]:
+        """Read prompt-cache counters from a usage object.
+
+        OpenAI/Moonshot shape: ``usage.prompt_tokens_details.cached_tokens``
+        (an object or a dict). DeepSeek shape: top-level
+        ``prompt_cache_hit_tokens`` / ``prompt_cache_miss_tokens``. All
+        counters default to 0 when absent, so usage payloads without cache
+        fields parse exactly as before.
+        """
+        cached = 0
+        details = getattr(usage, "prompt_tokens_details", None)
+        if details:
+            if isinstance(details, dict):
+                cached = details.get("cached_tokens") or 0
+            else:
+                cached = getattr(details, "cached_tokens", 0) or 0
+        return {
+            "cached_tokens": cached,
+            "prompt_cache_hit_tokens": (
+                getattr(usage, "prompt_cache_hit_tokens", 0) or 0
+            ),
+            "prompt_cache_miss_tokens": (
+                getattr(usage, "prompt_cache_miss_tokens", 0) or 0
+            ),
+        }
+
+    @staticmethod
     def _user_content(prompt: str, images: Optional[list[str]]) -> Any:
         """Build user-message content: plain string, or OpenAI content parts.
 
@@ -85,18 +116,144 @@ class OpenAIAdapter:
             parts.append({"type": "image_url", "image_url": {"url": url}})
         return parts
 
-    def _build_extra_body(self, thinking: Optional[bool] = None) -> dict[str, Any]:
+    def _resolve_thinking(
+        self,
+        thinking: Optional[bool],
+        reasoning_effort: Optional[str],
+    ) -> Optional[bool]:
+        """Auto-enable thinking when an effort is requested on a toggleable
+        model and the user made no explicit thinking choice.
+
+        On z.ai (GLM), effort without thinking is meaningless — the effort
+        only scales the thinking budget. An explicit user choice always
+        wins (thinking=False + effort sends both as chosen).
+        """
+        if (
+            thinking is None
+            and reasoning_effort is not None
+            and getattr(self.config, "supports_thinking_toggle", False)
+        ):
+            return True
+        return thinking
+
+    def _build_extra_body(
+        self,
+        thinking: Optional[bool] = None,
+        reasoning_effort: Optional[str] = None,
+    ) -> dict[str, Any]:
         """Assemble the extra_body dict for a request.
 
         Starts from the provider's static ``extra_body`` config (e.g. MiniMax
-        M3's ``{"reasoning_split": True}``) and merges the thinking toggle
-        when given. Kimi/GLM accept ``thinking`` only via ``extra_body``;
-        the real OpenAI SDK rejects it as a top-level kwarg.
+        M3's ``{"reasoning_split": True}``) and merges the thinking toggle /
+        reasoning_effort when given. Kimi/GLM accept ``thinking`` only via
+        ``extra_body``, and the real OpenAI SDK rejects BOTH ``thinking``
+        and ``reasoning_effort`` as top-level kwargs — extra_body keys are
+        merged into the request JSON's top level, so the wire shape the
+        providers document is preserved.
         """
         eb: dict[str, Any] = dict(self.config.extra_body or {})
         if thinking is not None:
             eb["thinking"] = {"type": "enabled" if thinking else "disabled"}
+        if reasoning_effort is not None:
+            eb["reasoning_effort"] = reasoning_effort
         return eb
+
+    # ── Graceful degradation on capability-param 400s ─────────────────
+    # Some provider/ key combinations reject capability params (thinking,
+    # reasoning_effort, image input) with a 400 even when the model
+    # advertises support. We retry ONCE with the offending capability
+    # stripped — but only when the error text clearly points at the
+    # parameter (or uses generic unknown/unsupported-param language);
+    # anything else is re-raised untouched.
+
+    _UNKNOWN_PARAM_RE = re.compile(
+        r"(unknown|unsupported|unexpected|unrecognized|not supported)"
+        r".{0,40}(param|argument|field|property)",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def _classify_capability_400(cls, exc: Exception) -> Optional[str]:
+        """Classify a provider error as a capability-param rejection.
+
+        Returns ``"params"`` (strip extra_body: thinking/reasoning_effort),
+        ``"images"`` (strip image input), or ``None`` (not a capability
+        rejection — caller should re-raise).
+        """
+        status = getattr(exc, "status_code", None)
+        if status is None:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+        if status != 400:
+            return None
+        msg = str(exc).lower()
+        if any(k in msg for k in ("thinking", "reasoning_effort", "extra_body")):
+            return "params"
+        if "image" in msg:
+            return "images"
+        # Generic "unknown parameter" language without naming one: our
+        # requests are otherwise vanilla, so the capability params are the
+        # only non-standard part worth stripping.
+        if cls._UNKNOWN_PARAM_RE.search(msg):
+            return "params"
+        return None
+
+    def _clean_reject_message(self, exc: Exception) -> str:
+        """Short, human-readable provider-rejection message (no trace)."""
+        msg = (str(exc).splitlines() or [type(exc).__name__])[0].strip()
+        if len(msg) > 300:
+            msg = msg[:297] + "..."
+        label = getattr(self.config, "label", "") or self.model_id
+        return f"{label} rejected the request: {msg}"
+
+    async def _create_with_capability_retry(
+        self,
+        client: Any,
+        create_kwargs: dict[str, Any],
+        *,
+        images: Optional[list[str]],
+    ) -> tuple[Any, Optional[str]]:
+        """create() with ONE stripped-capability retry on a capability 400.
+
+        Returns ``(response, notice)``; ``notice`` is a short human string
+        describing what was stripped, or None when the first attempt
+        succeeded. Non-capability errors are re-raised untouched; a failed
+        retry raises a clean RuntimeError (no giant SDK trace).
+        """
+        try:
+            return await client.chat.completions.create(**create_kwargs), None
+        except Exception as exc:
+            strip = self._classify_capability_400(exc)
+            if strip == "params" and "extra_body" in create_kwargs:
+                dropped = ", ".join(sorted(create_kwargs.pop("extra_body")))
+                notice = (
+                    f"model rejected capability parameter(s) ({dropped}); "
+                    "retried without them"
+                )
+            elif strip == "images" and images:
+                # Rebuild any content-parts messages as plain text (shallow-
+                # copy first so the caller's message dicts stay untouched).
+                messages = [dict(m) for m in create_kwargs.get("messages", [])]
+                for m in messages:
+                    if isinstance(m.get("content"), list):
+                        text = " ".join(
+                            p.get("text", "")
+                            for p in m["content"]
+                            if isinstance(p, dict) and p.get("type") == "text"
+                        )
+                        m["content"] = text or "(image omitted)"
+                create_kwargs["messages"] = messages
+                notice = "model rejected image input; retried without images"
+            else:
+                raise
+            try:
+                return (
+                    await client.chat.completions.create(**create_kwargs),
+                    notice,
+                )
+            except Exception as exc2:
+                raise RuntimeError(
+                    self._clean_reject_message(exc2)
+                ) from exc2
 
     def _get_client(self) -> Any:
         """Get or create the openai client for this provider.
@@ -138,6 +295,7 @@ class OpenAIAdapter:
         images: Optional[list[str]] = None,
         reasoning_effort: Optional[str] = None,
         thinking: Optional[bool] = None,
+        on_reasoning: Optional[Callable[[str], None]] = None,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
         """Stream a chat completion, yielding text chunks.
@@ -149,20 +307,33 @@ class OpenAIAdapter:
             max_tokens: Override max output tokens.
             images: Optional base64 data-URLs ("data:image/png;base64,...").
                 Requires the model's ProviderConfig.supports_vision.
-            reasoning_effort: Optional thinking-effort level. Requires the
+            reasoning_effort: Optional thinking-effort level, sent via
+                ``extra_body={"reasoning_effort": ...}``. Requires the
                 model's ProviderConfig.supports_reasoning_effort; the value
-                must be in its reasoning_efforts list.
+                must be in its reasoning_efforts list. On a model with
+                supports_thinking_toggle, an effort without an explicit
+                thinking choice auto-enables thinking (z.ai semantics).
             thinking: Optional thinking toggle (Kimi K2.x-style), sent via
                 ``extra_body={"thinking": {"type": "enabled"|"disabled"}}``.
                 Requires the model's ProviderConfig.supports_thinking_toggle.
+            on_reasoning: Optional callback invoked synchronously with each
+                reasoning delta as it arrives (Kimi/DeepSeek
+                ``delta.reasoning_content``; MiniMax ``delta.reasoning_details``
+                text joined). Reasoning deltas are NOT yielded — the stream
+                stays plain content text; the callback is how thinking models'
+                reasoning reaches the UI in real time.
 
         Yields:
-            Text chunks as they arrive from the API.
+            Text chunks as they arrive from the API. If the provider
+            400-rejected capability params/images and the request was
+            retried stripped, a leading ``[note: ...]`` line is yielded
+            first so the user sees the degradation.
 
         Raises:
             ValueError: If images/reasoning_effort/thinking exceed the
                 model's capabilities (checked before any API call).
         """
+        thinking = self._resolve_thinking(thinking, reasoning_effort)
         self._validate_images(images)
         self._validate_reasoning_effort(reasoning_effort)
         self._validate_thinking(thinking)
@@ -180,11 +351,9 @@ class OpenAIAdapter:
         api_kwargs: dict[str, Any] = {"temperature": temp}
         if max_tokens is not None:
             api_kwargs["max_tokens"] = max_tokens
-        if reasoning_effort is not None:
-            api_kwargs["reasoning_effort"] = reasoning_effort
         if self.config.top_p is not None:
             api_kwargs["top_p"] = self.config.top_p
-        extra_body = self._build_extra_body(thinking)
+        extra_body = self._build_extra_body(thinking, reasoning_effort)
         if extra_body:
             api_kwargs["extra_body"] = extra_body
         # Provider-specific headers (e.g. MiniMax GroupId). Resolved from
@@ -193,16 +362,51 @@ class OpenAIAdapter:
         if extra_headers:
             api_kwargs["extra_headers"] = extra_headers
 
-        response = await client.chat.completions.create(
-            model=self.model_id,
-            messages=messages,
-            stream=True,
-            **api_kwargs,
+        response, notice = await self._create_with_capability_retry(
+            client,
+            dict(
+                model=self.model_id,
+                messages=messages,
+                stream=True,
+                **api_kwargs,
+            ),
+            images=images,
         )
+        if notice:
+            # Degradation notice goes to the UI as a leading content line
+            # (direct mode) — visible in the response, no special channel.
+            yield f"[note: {notice}]\n\n"
 
         async for chunk in response:
-            if chunk.choices and chunk.choices[0].delta.content:
-                yield chunk.choices[0].delta.content
+            # Some providers append a final usage-only chunk (no choices).
+            usage = getattr(chunk, "usage", None)
+            if usage:
+                prompt_t = getattr(usage, "prompt_tokens", 0) or 0
+                completion_t = getattr(usage, "completion_tokens", 0) or 0
+                self.last_usage = {
+                    "prompt_tokens": prompt_t,
+                    "completion_tokens": completion_t,
+                    **self._extract_cache_usage(usage),
+                }
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if on_reasoning is not None:
+                reasoning = getattr(delta, "reasoning_content", None)
+                if not reasoning:
+                    # MiniMax (with reasoning_split): list of
+                    # {"type": ..., "text": ...} parts on the delta.
+                    details = getattr(delta, "reasoning_details", None)
+                    if details:
+                        reasoning = "".join(
+                            d.get("text", "") if isinstance(d, dict)
+                            else getattr(d, "text", "")
+                            for d in details
+                        ) or None
+                if reasoning:
+                    on_reasoning(reasoning)
+            if delta.content:
+                yield delta.content
 
     async def complete(
         self,
@@ -216,7 +420,10 @@ class OpenAIAdapter:
         """Execute a complete (non-streaming) chat completion.
 
         Returns:
-            Dict with keys: content, prompt_tokens, completion_tokens, model.
+            Dict with keys: content, prompt_tokens, completion_tokens,
+            cached_tokens, prompt_cache_hit_tokens,
+            prompt_cache_miss_tokens, model. The three cache counters are
+            0 when the provider reports none (observability only).
         """
         client = self._get_client()
 
@@ -250,14 +457,26 @@ class OpenAIAdapter:
 
         prompt_tokens = 0
         completion_tokens = 0
+        cache_usage: dict[str, int] = {
+            "cached_tokens": 0,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+        }
         if hasattr(response, "usage") and response.usage:
             prompt_tokens = getattr(response.usage, "prompt_tokens", 0) or 0
             completion_tokens = getattr(response.usage, "completion_tokens", 0) or 0
+            cache_usage = self._extract_cache_usage(response.usage)
+        self.last_usage = {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            **cache_usage,
+        }
 
         return {
             "content": content,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
+            **cache_usage,
             "model": response.model if hasattr(response, "model") else self.model_id,
         }
 
@@ -320,9 +539,11 @@ class OpenAIAdapter:
                 folded into the built user message; with an explicit
                 messages array a user message carrying the image content
                 parts is appended. Requires supports_vision.
-            reasoning_effort: Optional thinking-effort level, passed through
-                as a top-level API parameter. Requires
-                supports_reasoning_effort.
+            reasoning_effort: Optional thinking-effort level, sent via
+                ``extra_body={"reasoning_effort": ...}``. Requires
+                supports_reasoning_effort. On a model with
+                supports_thinking_toggle, an effort without an explicit
+                thinking choice auto-enables thinking (z.ai semantics).
             thinking: Optional thinking toggle (Kimi K2.x-style), sent via
                 ``extra_body={"thinking": {"type": "enabled"|"disabled"}}``.
                 Requires supports_thinking_toggle.
@@ -333,12 +554,18 @@ class OpenAIAdapter:
                 - tool_calls: list[dict] (parsed tool call requests)
                 - reasoning_content: str | None (Kimi/DeepSeek reasoning_content,
                   or MiniMax reasoning_details text joined)
-                - token_usage: dict (prompt_tokens, completion_tokens, total_tokens)
+                - token_usage: dict (prompt_tokens, completion_tokens,
+                  total_tokens, plus prompt-cache counters cached_tokens /
+                  prompt_cache_hit_tokens / prompt_cache_miss_tokens — 0 when
+                  the provider reports none)
+                - degraded: str, present only when the provider 400-rejected
+                  capability params/images and the request was retried stripped
 
         Raises:
             ValueError: If images/reasoning_effort/thinking exceed the
                 model's capabilities (checked before any API call).
         """
+        thinking = self._resolve_thinking(thinking, reasoning_effort)
         self._validate_images(images)
         self._validate_reasoning_effort(reasoning_effort)
         self._validate_thinking(thinking)
@@ -375,13 +602,10 @@ class OpenAIAdapter:
         if max_tokens is not None:
             api_kwargs["max_tokens"] = max_tokens
 
-        if reasoning_effort is not None:
-            api_kwargs["reasoning_effort"] = reasoning_effort
-
         if self.config.top_p is not None:
             api_kwargs["top_p"] = self.config.top_p
 
-        extra_body = self._build_extra_body(thinking)
+        extra_body = self._build_extra_body(thinking, reasoning_effort)
         if extra_body:
             api_kwargs["extra_body"] = extra_body
 
@@ -393,11 +617,15 @@ class OpenAIAdapter:
         if extra_headers:
             api_kwargs["extra_headers"] = extra_headers
 
-        response = await client.chat.completions.create(
-            model=self.model_id,
-            messages=messages,
-            stream=False,
-            **api_kwargs,
+        response, notice = await self._create_with_capability_retry(
+            client,
+            dict(
+                model=self.model_id,
+                messages=messages,
+                stream=False,
+                **api_kwargs,
+            ),
+            images=images,
         )
 
         choice = response.choices[0]
@@ -418,13 +646,24 @@ class OpenAIAdapter:
                 }
                 tool_calls.append(tc_dict)
 
-        # Parse token usage
+        # Parse token usage (including prompt-cache counters when present)
         prompt_tokens = 0
         completion_tokens = 0
+        cache_usage: dict[str, int] = {
+            "cached_tokens": 0,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+        }
         if hasattr(response, "usage") and response.usage:
             prompt_tokens = getattr(response.usage, "prompt_tokens", 0) or 0
             completion_tokens = getattr(response.usage, "completion_tokens", 0) or 0
+            cache_usage = self._extract_cache_usage(response.usage)
         total_tokens = prompt_tokens + completion_tokens
+        self.last_usage = {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            **cache_usage,
+        }
 
         # Reasoning content: Kimi/DeepSeek return ``reasoning_content`` on
         # the message; MiniMax (with reasoning_split) returns
@@ -450,8 +689,12 @@ class OpenAIAdapter:
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
                 "total_tokens": total_tokens,
+                **cache_usage,
             },
         }
+        if notice:
+            # Capability 400 → retried stripped; let agents surface it.
+            result["degraded"] = notice
         return result
         # --- BUGFIX REMOVED: ``self._client = None`` was dead code here
         #     (unreachable after return).  Moved to close() method above.

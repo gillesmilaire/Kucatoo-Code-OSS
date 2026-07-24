@@ -48,6 +48,9 @@ class CostTracker:
         cost_per_1k_output: float = 0.0,
         user_id: Optional[str] = None,
         session_id: Optional[str] = None,
+        cached_tokens: int = 0,
+        prompt_cache_hit_tokens: int = 0,
+        prompt_cache_miss_tokens: int = 0,
     ) -> float:
         """Record a usage event and return the calculated cost.
 
@@ -59,6 +62,10 @@ class CostTracker:
             cost_per_1k_output: Cost per 1K output tokens (USD).
             user_id: Optional user identifier.
             session_id: Optional session identifier.
+            cached_tokens: Prompt tokens served from cache (OpenAI/Moonshot
+                ``prompt_tokens_details.cached_tokens`` shape).
+            prompt_cache_hit_tokens: Cache-hit prompt tokens (DeepSeek shape).
+            prompt_cache_miss_tokens: Cache-miss prompt tokens (DeepSeek shape).
 
         Returns:
             The calculated cost in USD.
@@ -74,6 +81,9 @@ class CostTracker:
             cost=total_cost,
             user_id=user_id,
             session_id=session_id,
+            cached_tokens=cached_tokens,
+            prompt_cache_hit_tokens=prompt_cache_hit_tokens,
+            prompt_cache_miss_tokens=prompt_cache_miss_tokens,
         )
         self._records.append(record)
 
@@ -159,6 +169,30 @@ class CostTracker:
         self._records.clear()
         self._session_costs.clear()
 
+    def get_cache_summary(self) -> dict:
+        """Aggregate prompt-cache stats across all records.
+
+        ``cached_tokens`` (OpenAI/Moonshot) and ``prompt_cache_hit_tokens``
+        (DeepSeek) are alternative spellings of the same counter, so per
+        record the hit total takes whichever is set. The hit rate is
+        cache-hit tokens over all prompt tokens — cache hits are usually
+        billed lower, so this approximates the realized discount.
+        """
+        prompt_total = 0
+        hit_total = 0
+        miss_total = 0
+        for r in self._records:
+            prompt_total += r.prompt_tokens
+            hit_total += max(r.cached_tokens, r.prompt_cache_hit_tokens)
+            miss_total += r.prompt_cache_miss_tokens
+        rate = (hit_total / prompt_total) if prompt_total else 0.0
+        return {
+            "prompt_tokens": prompt_total,
+            "cache_hit_tokens": hit_total,
+            "cache_miss_tokens": miss_total,
+            "cache_hit_rate": round(rate, 4),
+        }
+
     def get_cost_summary(self) -> dict:
         """Return a summary of costs by model."""
         by_model: dict[str, float] = defaultdict(float)
@@ -170,4 +204,5 @@ class CostTracker:
             "by_model": dict(by_model),
             "session_count": len(self._session_costs),
             "total_records": len(self._records),
+            "cache": self.get_cache_summary(),
         }

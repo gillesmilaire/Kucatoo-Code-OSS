@@ -17,7 +17,7 @@ Repo hygiene notes:
 | 02 | docs: add plan and review documents | `Plan-1.md`, `Plan-1k.md`, `Plan-Context-And-Server-Controls.md`, `SkillDAG-Refactored-Integration-Report.md`, `Agentic-sdlc.MD`, `commit-1.md` | ✅ 3c9128d |
 | 03 | feat(agents): write-no-test permission mode (Phase A) | `agents/modes.py`, `tests/test_modes.py` | ✅ 97a526f |
 | 04 | feat(server): supervisor process + server controls (Phase B) | `server_manager.py`, `tests/test_server_manager.py` | ✅ edaf560 |
-| 05 | feat(skilldag): SkillDAG sidecar integration | `model_harness/skilldag/`, `tests/test_skilldag.py` | ⬜ |
+| 05 | feat(skilldag): SkillDAG sidecar integration | `model_harness/skilldag/`, `tests/test_skilldag.py` | ✅ d9fd230 |
 | 06 | feat(mesh): prompt-cache observability | `mesh/{adapter,dtos,cost_tracker,mesh}.py`, `core/config.py`*, `tests/test_provider_parity.py` | ⬜ |
 | 07 | feat(agents): context compaction + episodic memory wiring | `agents/{compaction,base,dtos,react,reflective,planning,registry,framework}.py`, `tests/test_compaction.py`, `tests/test_agent_memory.py` | ⬜ |
 | 08 | feat(memory): embeddings default + ChromaDB LTM + MTM prefilter | `memory/*`, `factory.py`*, `tests/test_memory_embeddings_chroma.py`, `tests/test_phase4.py` | ⬜ |

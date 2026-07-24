@@ -8,6 +8,9 @@ Covers:
   - OpenAIAdapter: top_p passthrough, config extra_body merged with the
     thinking toggle, GroupId header resolution, reasoning_content captured
     (Kimi/DeepSeek reasoning_content; MiniMax reasoning_details text join)
+  - Prompt-cache observability: supports_prompt_cache presets, usage parsing
+    of cached_tokens (OpenAI/Moonshot) and prompt_cache_hit/miss_tokens
+    (DeepSeek), CostTracker cache-hit-rate summary
   - ReActAgent: reasoning_content replayed on assistant history messages
 
 All tests run OFFLINE with fake clients/stubs. No API keys or network.
@@ -25,14 +28,19 @@ import pytest
 
 from model_harness.agents.react import ReActAgent
 from model_harness.core.config import (
+    DEEPSEEK_V4_FLASH,
+    DEEPSEEK_V4_PRO,
     GLM_52_CODE,
     KIMI_K27_CODE,
     KIMI_K27_HIGHSPEED,
     KIMI_K3,
     MINIMAX_M3,
+    QWEN_37_MAX,
+    ModelCapabilities,
     ProviderConfig,
 )
 from model_harness.mesh.adapter import OpenAIAdapter
+from model_harness.mesh.cost_tracker import CostTracker
 
 
 # ================================================================
@@ -55,10 +63,12 @@ def _make_stream(text: str = "chunk"):
     return _Stream()
 
 
-def _make_complete_response(message: SimpleNamespace) -> SimpleNamespace:
+def _make_complete_response(
+    message: SimpleNamespace, usage: Optional[SimpleNamespace] = None
+) -> SimpleNamespace:
     return SimpleNamespace(
         choices=[SimpleNamespace(message=message)],
-        usage=SimpleNamespace(prompt_tokens=3, completion_tokens=2),
+        usage=usage or SimpleNamespace(prompt_tokens=3, completion_tokens=2),
         model="test-model",
     )
 
@@ -351,3 +361,231 @@ class TestAgentReasoningReplay:
         history = adapter.calls[1]["messages"]
         assistant_msgs = [m for m in history if m["role"] == "assistant"]
         assert "reasoning_content" not in assistant_msgs[0]
+
+
+# ================================================================
+# Prompt-cache observability: capability flag
+# ================================================================
+
+
+class TestPromptCacheConfig:
+    def test_kimi_and_deepseek_presets_support_prompt_cache(self):
+        for cfg in (
+            KIMI_K27_CODE,
+            KIMI_K27_HIGHSPEED,
+            KIMI_K3,
+            DEEPSEEK_V4_PRO,
+            DEEPSEEK_V4_FLASH,
+        ):
+            assert cfg.supports_prompt_cache is True, cfg.model_id
+
+    def test_other_presets_do_not_support_prompt_cache(self):
+        for cfg in (GLM_52_CODE, MINIMAX_M3, QWEN_37_MAX):
+            assert cfg.supports_prompt_cache is False, cfg.model_id
+
+    def test_default_is_false(self):
+        cfg = ProviderConfig(model_id="m", provider="p", api_key="k")
+        assert cfg.supports_prompt_cache is False
+        assert ModelCapabilities().supports_prompt_cache is False
+
+    def test_capabilities_property_passes_flag_through(self):
+        assert KIMI_K3.capabilities.supports_prompt_cache is True
+        assert GLM_52_CODE.capabilities.supports_prompt_cache is False
+
+    def test_to_dict_exposes_flag(self):
+        assert KIMI_K27_CODE.to_dict()["supports_prompt_cache"] is True
+        assert (
+            KIMI_K27_CODE.capabilities.to_dict()["supports_prompt_cache"]
+            is True
+        )
+
+
+# ================================================================
+# Prompt-cache observability: usage parsing
+# ================================================================
+
+
+class TestPromptCacheUsageParsing:
+    async def test_moonshot_cached_tokens_parsed(self):
+        # OpenAI/Moonshot shape: prompt_tokens_details.cached_tokens
+        usage = SimpleNamespace(
+            prompt_tokens=10,
+            completion_tokens=2,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=8),
+        )
+        response = _make_complete_response(
+            SimpleNamespace(content="ok", tool_calls=None), usage=usage
+        )
+        adapter, _ = _make_adapter(_cfg(), response)
+        result = await adapter.chat_complete(prompt="hi")
+        token_usage = result["token_usage"]
+        assert token_usage["prompt_tokens"] == 10
+        assert token_usage["cached_tokens"] == 8
+        assert token_usage["prompt_cache_hit_tokens"] == 0
+        assert token_usage["prompt_cache_miss_tokens"] == 0
+
+    async def test_moonshot_cached_tokens_dict_details(self):
+        # Some SDKs leave prompt_tokens_details as a plain dict.
+        usage = SimpleNamespace(
+            prompt_tokens=10,
+            completion_tokens=2,
+            prompt_tokens_details={"cached_tokens": 6},
+        )
+        response = _make_complete_response(
+            SimpleNamespace(content="ok", tool_calls=None), usage=usage
+        )
+        adapter, _ = _make_adapter(_cfg(), response)
+        result = await adapter.chat_complete(prompt="hi")
+        assert result["token_usage"]["cached_tokens"] == 6
+
+    async def test_deepseek_cache_hit_miss_parsed(self):
+        # DeepSeek shape: top-level prompt_cache_hit/miss_tokens
+        usage = SimpleNamespace(
+            prompt_tokens=10,
+            completion_tokens=2,
+            prompt_cache_hit_tokens=8,
+            prompt_cache_miss_tokens=2,
+        )
+        response = _make_complete_response(
+            SimpleNamespace(content="ok", tool_calls=None), usage=usage
+        )
+        adapter, _ = _make_adapter(_cfg(), response)
+        result = await adapter.chat_complete(prompt="hi")
+        token_usage = result["token_usage"]
+        assert token_usage["cached_tokens"] == 0
+        assert token_usage["prompt_cache_hit_tokens"] == 8
+        assert token_usage["prompt_cache_miss_tokens"] == 2
+
+    async def test_usage_without_cache_fields_parses_as_zero(self):
+        # Backward compat: old payloads parse identically, cache fields 0.
+        adapter, _ = _make_adapter(_cfg())
+        result = await adapter.chat_complete(prompt="hi")
+        token_usage = result["token_usage"]
+        assert token_usage["prompt_tokens"] == 3
+        assert token_usage["completion_tokens"] == 2
+        assert token_usage["cached_tokens"] == 0
+        assert token_usage["prompt_cache_hit_tokens"] == 0
+        assert token_usage["prompt_cache_miss_tokens"] == 0
+
+    async def test_complete_returns_cache_fields(self):
+        usage = SimpleNamespace(
+            prompt_tokens=10,
+            completion_tokens=2,
+            prompt_cache_hit_tokens=5,
+            prompt_cache_miss_tokens=5,
+        )
+        response = _make_complete_response(
+            SimpleNamespace(content="ok", tool_calls=None), usage=usage
+        )
+        adapter, _ = _make_adapter(_cfg(), response)
+        result = await adapter.complete("hi")
+        assert result["prompt_cache_hit_tokens"] == 5
+        assert result["prompt_cache_miss_tokens"] == 5
+        assert result["cached_tokens"] == 0
+
+    async def test_last_usage_recorded_on_adapter(self):
+        usage = SimpleNamespace(
+            prompt_tokens=10,
+            completion_tokens=2,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=8),
+        )
+        response = _make_complete_response(
+            SimpleNamespace(content="ok", tool_calls=None), usage=usage
+        )
+        adapter, _ = _make_adapter(_cfg(), response)
+        assert adapter.last_usage is None
+        await adapter.chat_complete(prompt="hi")
+        assert adapter.last_usage == {
+            "prompt_tokens": 10,
+            "completion_tokens": 2,
+            "cached_tokens": 8,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+        }
+
+    async def test_stream_usage_chunk_captured(self):
+        # Providers that append a final usage-only chunk (no choices).
+        content_chunk = SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(content="hi"))],
+            usage=None,
+        )
+        usage_chunk = SimpleNamespace(
+            choices=[],
+            usage=SimpleNamespace(
+                prompt_tokens=10,
+                completion_tokens=1,
+                prompt_cache_hit_tokens=7,
+                prompt_cache_miss_tokens=3,
+            ),
+        )
+
+        class _Stream:
+            def __aiter__(self):
+                async def _gen():
+                    yield content_chunk
+                    yield usage_chunk
+
+                return _gen()
+
+        completions = FakeCompletions()
+
+        async def _create(**kwargs):
+            completions.calls.append(kwargs)
+            return _Stream()
+
+        completions.create = _create
+        adapter = OpenAIAdapter(_cfg())
+        adapter._client = SimpleNamespace(
+            chat=SimpleNamespace(completions=completions)
+        )
+        chunks = [c async for c in adapter.stream_completion("hi")]
+        assert chunks == ["hi"]
+        assert adapter.last_usage == {
+            "prompt_tokens": 10,
+            "completion_tokens": 1,
+            "cached_tokens": 0,
+            "prompt_cache_hit_tokens": 7,
+            "prompt_cache_miss_tokens": 3,
+        }
+
+
+# ================================================================
+# Prompt-cache observability: cost tracker summary
+# ================================================================
+
+
+class TestCostTrackerCacheSummary:
+    def test_cache_hit_rate_aggregated(self):
+        tracker = CostTracker()
+        # Moonshot shape on one model, DeepSeek shape on another.
+        tracker.record_usage("kimi", 100, 10, cached_tokens=40)
+        tracker.record_usage(
+            "deepseek", 100, 10,
+            prompt_cache_hit_tokens=60, prompt_cache_miss_tokens=40,
+        )
+        cache = tracker.get_cache_summary()
+        assert cache["prompt_tokens"] == 200
+        assert cache["cache_hit_tokens"] == 100
+        assert cache["cache_miss_tokens"] == 40
+        assert cache["cache_hit_rate"] == 0.5
+
+    def test_cache_summary_in_cost_summary(self):
+        tracker = CostTracker()
+        tracker.record_usage("kimi", 100, 10, cached_tokens=25)
+        summary = tracker.get_cost_summary()
+        assert summary["cache"]["cache_hit_tokens"] == 25
+        assert summary["cache"]["cache_hit_rate"] == 0.25
+
+    def test_records_without_cache_fields_rate_zero(self):
+        # Backward compat: old-style records yield a zeroed summary.
+        tracker = CostTracker()
+        tracker.record_usage("model_a", 1000, 500, 0.001, 0.002)
+        cache = tracker.get_cache_summary()
+        assert cache["prompt_tokens"] == 1000
+        assert cache["cache_hit_tokens"] == 0
+        assert cache["cache_hit_rate"] == 0.0
+
+    def test_empty_tracker_rate_zero(self):
+        cache = CostTracker().get_cache_summary()
+        assert cache["prompt_tokens"] == 0
+        assert cache["cache_hit_rate"] == 0.0
