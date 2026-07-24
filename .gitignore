@@ -23,3 +23,7 @@ schedules/
 # Virtual environments
 venv/
 .venv/
+
+# Archives / local backups (not source)
+Refactored.zip
+backups/
