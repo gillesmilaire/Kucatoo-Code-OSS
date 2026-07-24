@@ -1,0 +1,24 @@
+# Coverage configuration for the model_harness package.
+# pytest-cov is NOT installed in the venv by default; enable with:
+#   venv/Scripts/python.exe -m pip install pytest-cov
+# then run:
+#   venv/Scripts/python.exe -m pytest tests/ --cov=model_harness --cov-report=term-missing
+
+[run]
+source = model_harness
+branch = True
+omit =
+    */__pycache__/*
+    tests/*
+    venv/*
+    # standalone supervisor script, not part of the package
+    server_manager.py
+
+[report]
+show_missing = True
+skip_covered = False
+exclude_also =
+    # abstract interface methods and typing-only blocks
+    \.\.\.
+    raise NotImplementedError
+    if TYPE_CHECKING:

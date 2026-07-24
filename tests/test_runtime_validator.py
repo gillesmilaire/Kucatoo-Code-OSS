@@ -782,6 +782,7 @@ class Handler(BaseHTTPRequestHandler):
 HTTPServer(("0.0.0.0", int(os.environ.get("PORT", "8080"))), Handler).serve_forever()
 '''
 
+    @pytest.mark.slow  # real docker container build/boot/probe lifecycle
     def test_tiny_app_validates_end_to_end(self, tmp_path):
         backend = CliDockerBackend()
         if not backend.image_exists("python:3.11-slim"):
