@@ -587,6 +587,23 @@ class ExceptionToolSystem(MockToolSystem):
         raise RuntimeError("Tool crashed!")
 
 
+@pytest.fixture
+def instant_retry_backoff(monkeypatch):
+    """Collapse the executor's exponential retry backoff (1s, 2s, 4s...).
+
+    The retry tests assert attempt *counts* and final statuses, never
+    wall-clock delays, so the real sleeps are dead time. The executor
+    awaits ``asyncio.sleep`` directly, so patching it here is enough;
+    other sleeps on these code paths do not exist for these workflows.
+    """
+    real_sleep = asyncio.sleep
+
+    async def _instant_sleep(delay, *args, **kwargs):
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", _instant_sleep)
+
+
 class TestErrorHandling:
     """Tests for workflow error handling strategies."""
 
@@ -631,7 +648,7 @@ class TestErrorHandling:
 
     # AC-5.16: error_handling="retry" with max_retries
     @pytest.mark.asyncio
-    async def test_ac5_16_retry_strategy(self):
+    async def test_ac5_16_retry_strategy(self, instant_retry_backoff):
         """max_retries=2: step retries up to 2 extra times (3 total)."""
         call_count = {"n": 0}
 
@@ -655,7 +672,7 @@ class TestErrorHandling:
         assert call_count["n"] == 3  # 1 initial + 2 retries
 
     @pytest.mark.asyncio
-    async def test_retry_exhaustion_fails(self):
+    async def test_retry_exhaustion_fails(self, instant_retry_backoff):
         """When retries are exhausted, step fails."""
         mock_ts = ExceptionToolSystem()
         executor = WorkflowExecutor(tool_system=mock_ts)
@@ -1510,6 +1527,121 @@ class TestComplexWorkflows:
         ctx = await executor.execute(wf)
 
         assert ctx.status == WorkflowStatus.FAILED
+
+
+# ================================================================
+# P1 Fix: SKILL step execution (AC-6.26)
+# ================================================================
+
+class MockSkillResult:
+    """Mock for skill execution results."""
+    def __init__(self, output: Any, success: bool = True, error: Optional[str] = None):
+        self.output = output
+        self.success = success
+        self.error = error
+
+
+class MockSkillLibrary:
+    """Mock Phase 6 skill library exposing execute_skill."""
+    def __init__(self, output: str = "skill done"):
+        self._output = output
+        self.calls: list[dict] = []
+
+    async def execute_skill(
+        self,
+        skill_id: str,
+        params: Optional[dict] = None,
+        version: Optional[str] = None,
+        context: Optional[dict] = None,
+    ) -> MockSkillResult:
+        self.calls.append({
+            "skill_id": skill_id,
+            "params": params or {},
+            "context": context or {},
+        })
+        return MockSkillResult(output=self._output, success=True)
+
+
+class TestSkillSteps:
+    """P1: WFStepType.SKILL steps execute via the skills subsystem."""
+
+    @pytest.mark.asyncio
+    async def test_skill_step_executes(self):
+        """SKILL step invokes execute_skill with rendered params + context."""
+        lib = MockSkillLibrary(output="summary text")
+        executor = WorkflowExecutor(skill_library=lib)
+        step = make_step(
+            "sk", WFStepType.SKILL,
+            skill_id="summarizer",
+            skill_params={"text": "{{ doc }}", "max_words": 100},
+        )
+        wf = make_workflow(steps=[step])
+        ctx = await executor.execute(wf, initial_vars={"doc": "long text"})
+
+        assert ctx.status == WorkflowStatus.COMPLETED
+        assert ctx.step_results["sk"]["success"] is True
+        assert ctx.step_results["sk"]["output"] == "summary text"
+        assert lib.calls[0]["skill_id"] == "summarizer"
+        # Jinja2 template resolved against workflow variables
+        assert lib.calls[0]["params"]["text"] == "long text"
+        # Non-string params pass through untouched
+        assert lib.calls[0]["params"]["max_words"] == 100
+        # Workflow variables are forwarded as skill context
+        assert lib.calls[0]["context"]["doc"] == "long text"
+
+    @pytest.mark.asyncio
+    async def test_skill_step_via_harness_fallback(self):
+        """Skill library is discovered via harness.skill_library."""
+        lib = MockSkillLibrary()
+        harness = MagicMock()
+        harness.skill_library = lib
+        executor = WorkflowExecutor(harness=harness)
+        step = make_step("sk", WFStepType.SKILL, skill_id="code_review")
+        wf = make_workflow(steps=[step])
+        ctx = await executor.execute(wf)
+
+        assert ctx.status == WorkflowStatus.COMPLETED
+        assert lib.calls[0]["skill_id"] == "code_review"
+
+    @pytest.mark.asyncio
+    async def test_skill_step_requires_library(self):
+        """SKILL step without any library fails with a clear error."""
+        executor = WorkflowExecutor()
+        step = make_step("sk", WFStepType.SKILL, skill_id="summarizer")
+        wf = make_workflow(steps=[step])
+        ctx = await executor.execute(wf)
+
+        assert ctx.status == WorkflowStatus.FAILED
+        assert "skill_library" in (ctx.error or "")
+
+    @pytest.mark.asyncio
+    async def test_skill_step_requires_skill_id(self):
+        """SKILL step without skill_id fails with a clear error."""
+        lib = MockSkillLibrary()
+        executor = WorkflowExecutor(skill_library=lib)
+        step = make_step("sk", WFStepType.SKILL)  # no skill_id
+        wf = make_workflow(steps=[step])
+        ctx = await executor.execute(wf)
+
+        assert ctx.status == WorkflowStatus.FAILED
+        assert "skill_id" in (ctx.error or "")
+
+    def test_skill_step_serialization_roundtrip(self):
+        """skill_id/skill_params survive to_dict/from_dict."""
+        step = WFStep(
+            id="sk",
+            type=WFStepType.SKILL,
+            skill_id="summarizer",
+            skill_params={"text": "{{ doc }}", "max_words": 100},
+        )
+        d = step.to_dict()
+        assert d["skill_id"] == "summarizer"
+        assert d["skill_params"] == {"text": "{{ doc }}", "max_words": 100}
+
+        restored = WFStep.from_dict(d)
+        assert restored.type == WFStepType.SKILL
+        assert restored.skill_id == "summarizer"
+        assert restored.skill_params == {"text": "{{ doc }}", "max_words": 100}
 
 
 if __name__ == "__main__":

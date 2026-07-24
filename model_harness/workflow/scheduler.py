@@ -121,6 +121,13 @@ class WorkflowSchedulerEngine:
         # Register routes
         if schedule.trigger_type == TriggerType.WEBHOOK and schedule.webhook_path:
             self._webhook_routes[schedule.webhook_path] = schedule.id
+            if not schedule.webhook_secret:
+                logger.info(
+                    "Schedule '%s' webhook has no webhook_secret — triggers "
+                    "to path '%s' are accepted unauthenticated (set "
+                    "webhook_secret to opt into HMAC-SHA256 verification)",
+                    schedule.id, schedule.webhook_path,
+                )
         elif schedule.trigger_type == TriggerType.EVENT and schedule.event_type:
             self._event_listeners.setdefault(schedule.event_type, []).append(
                 schedule.id

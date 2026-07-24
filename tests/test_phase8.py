@@ -1413,6 +1413,62 @@ class TestHarnessIntegration:
 
 
 # ================================================================
+# M6 Fix: auto-triggered heuristic preference learning
+# ================================================================
+
+
+class TestAutoPreferenceLearning:
+    """M6: record_interaction auto-triggers heuristic preference learning."""
+
+    def setup_method(self) -> None:
+        self.profiles = make_profiles(min_evidence=3, min_confidence=0.3)
+
+    @pytest.mark.asyncio
+    async def test_auto_learns_after_min_evidence(self) -> None:
+        """Learned preferences appear without calling learn_preferences."""
+        await self.profiles.create_profile("u1")
+        await seed_interactions(
+            self.profiles, "u1", count=3, model="deepseek-v4-pro",
+        )
+        profile = self.profiles.get_profile_required("u1")
+        assert (
+            profile.learned_preferences.get("model_preference")
+            == "deepseek-v4-pro"
+        )
+
+    @pytest.mark.asyncio
+    async def test_no_auto_learn_before_threshold(self) -> None:
+        """Below min_evidence interactions, nothing is learned."""
+        await self.profiles.create_profile("u1")
+        await seed_interactions(
+            self.profiles, "u1", count=2, model="deepseek-v4-pro",
+        )
+        profile = self.profiles.get_profile_required("u1")
+        assert "model_preference" not in profile.learned_preferences
+
+    @pytest.mark.asyncio
+    async def test_auto_learn_respects_explicit_preferences(self) -> None:
+        """Auto-learning never overrides an explicit preference."""
+        await self.profiles.create_profile("u1")
+        self.profiles.set_preference("u1", "model_preference", "GLM-5.2")
+        await seed_interactions(
+            self.profiles, "u1", count=3, model="deepseek-v4-pro",
+        )
+        assert (
+            self.profiles.get_preference("u1", "model_preference")
+            == "GLM-5.2"
+        )
+
+    @pytest.mark.asyncio
+    async def test_auto_learn_without_profile_does_not_raise(self) -> None:
+        """Interactions for a profile-less user record without learning."""
+        await self.profiles.record_interaction(
+            "ghost", query="q", response="r", model_used="deepseek-v4-pro",
+        )
+        assert self.profiles.get_interaction_count("ghost") == 1
+
+
+# ================================================================
 # Run if main
 # ================================================================
 

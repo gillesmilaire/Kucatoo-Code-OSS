@@ -8,6 +8,8 @@ plug-and-play architecture.
 
 from __future__ import annotations
 
+import inspect
+import logging
 from typing import Any, Optional
 
 from model_harness.core.config import (
@@ -26,6 +28,8 @@ from model_harness.core.interfaces import (
     HarnessError,
     QueryResponse,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # Module slot names — used for use()/remove()/capabilities
@@ -90,10 +94,37 @@ class ModelHarness:
     # ──────────────────────────────────────────────────────────
 
     async def initialize(self) -> None:
-        """Initialize the harness. Idempotent — safe to call multiple times."""
+        """Initialize the harness and all registered modules.
+
+        Every plugged-in module that exposes an ``initialize()`` hook
+        (sync or async — e.g. ``MemorySystems.initialize``) is invoked.
+        Modules without a hook are skipped, so lazy-init paths keep
+        working exactly as before. A module that fails to initialize is
+        logged and skipped rather than aborting the whole harness.
+
+        Idempotent — safe to call multiple times; module hooks run once.
+        """
         if self._initialized:
             return
         self._initialized = True
+
+        for slot in SLOT_NAMES:
+            module = getattr(self, slot, None)
+            if module is None:
+                continue
+            hook = getattr(module, "initialize", None)
+            if not callable(hook):
+                continue
+            try:
+                result = hook()
+                if inspect.isawaitable(result):
+                    await result
+                logger.debug("Initialized module in slot '%s'", slot)
+            except Exception as e:
+                logger.warning(
+                    "Module in slot '%s' failed to initialize: %s",
+                    slot, e,
+                )
 
     async def shutdown(self) -> None:
         """Shut down the harness, releasing all resources."""

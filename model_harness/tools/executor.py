@@ -9,6 +9,7 @@ import asyncio
 import logging
 import time
 import traceback
+import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
 
@@ -29,8 +30,14 @@ class ToolExecutor:
 
     Args:
         max_workers: Thread-pool size for synchronous tool execution.
-        max_memory_mb: Target memory ceiling (informational for now;
-            subprocess-based enforcement planned for production).
+        max_memory_mb: Memory ceiling for a single tool execution.
+            Enforced best-effort via :mod:`tracemalloc` (works on all
+            platforms, including Windows): the peak Python allocation
+            during the call is measured and the result is failed if it
+            exceeds the cap. Caveats: tracemalloc is process-wide, so
+            allocations from concurrent threads are attributed to the
+            running call, and native (non-Python) memory is not tracked.
+            Set to 0 to disable the watch (and its runtime overhead).
         policy_hook: Optional callable ``(tool, arguments) -> Optional[str]``
             consulted after the mode gate and before the confirmation gate;
             a non-empty return value vetoes the call. Exceptions fail open.
@@ -45,6 +52,7 @@ class ToolExecutor:
         self._thread_pool = ThreadPoolExecutor(max_workers=max_workers)
         self._max_memory_mb = max_memory_mb
         self._policy_hook = policy_hook
+        self._tracemalloc_owned = False
         # tool_name → RateLimitState
         self._rate_limits: dict[str, RateLimitState] = {}
 
@@ -131,6 +139,9 @@ class ToolExecutor:
                 return result
 
         start = time.monotonic()
+        watch_memory = self._max_memory_mb > 0
+        if watch_memory:
+            self._begin_memory_watch()
 
         try:
             # ── Validate arguments ──────────────────────────
@@ -153,8 +164,26 @@ class ToolExecutor:
 
             # ── Serialize output ────────────────────────────
             output = self._serialize_output(output)
-            result.success = True
-            result.output = output
+
+            # ── Memory cap (best-effort via tracemalloc) ────
+            if watch_memory:
+                peak_mb = self._memory_peak_mb()
+                if peak_mb > self._max_memory_mb:
+                    result.error = (
+                        f"Tool '{tool.spec.name}' exceeded memory cap: "
+                        f"peak {peak_mb:.1f}MB > "
+                        f"{self._max_memory_mb}MB (best-effort measure)"
+                    )
+                    logger.warning(
+                        "Tool '%s' exceeded memory cap: peak %.1fMB > %dMB",
+                        tool.spec.name, peak_mb, self._max_memory_mb,
+                    )
+                else:
+                    result.success = True
+                    result.output = output
+            else:
+                result.success = True
+                result.output = output
 
         except asyncio.TimeoutError:
             result.error = (
@@ -181,6 +210,8 @@ class ToolExecutor:
             )
 
         finally:
+            if watch_memory:
+                self._end_memory_watch()
             elapsed = time.monotonic() - start
             result.duration_ms = int(elapsed * 1000)
 
@@ -197,6 +228,34 @@ class ToolExecutor:
         """Release thread-pool resources."""
         self._thread_pool.shutdown(wait=False)
         logger.info("ToolExecutor thread pool shut down.")
+
+    # ───────────────────────────────────────────────────────────
+    # Memory cap (best-effort, tracemalloc-based)
+    # ───────────────────────────────────────────────────────────
+
+    def _begin_memory_watch(self) -> None:
+        """Start watching Python allocations for one tool execution.
+
+        Uses :mod:`tracemalloc`, which is process-wide: measurements
+        include allocations from concurrent threads, so the cap is a
+        documented best-effort guard, not a hard OS-level limit. Native
+        (non-Python) allocations are not tracked.
+        """
+        self._tracemalloc_owned = not tracemalloc.is_tracing()
+        if self._tracemalloc_owned:
+            tracemalloc.start()
+        tracemalloc.reset_peak()
+
+    def _memory_peak_mb(self) -> float:
+        """Peak traced Python memory since the watch began, in MB."""
+        _, peak = tracemalloc.get_traced_memory()
+        return peak / (1024 * 1024)
+
+    def _end_memory_watch(self) -> None:
+        """Stop the watch; leave tracemalloc running if we didn't start it."""
+        if self._tracemalloc_owned and tracemalloc.is_tracing():
+            tracemalloc.stop()
+        self._tracemalloc_owned = False
 
     # ───────────────────────────────────────────────────────────
     # Internal helpers

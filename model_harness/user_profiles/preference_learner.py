@@ -1,21 +1,30 @@
 """
-Preference Learner (Phase 8) — Infers user preferences from interaction history.
+Preference Learner (Phase 8) — Heuristic preference inference.
 
-The PreferenceLearner analyzes a user's InteractionRecord history and
-proposes PreferenceUpdates. It does NOT mutate the profile directly;
-the caller (UserProfiles facade) applies updates with validation.
+IMPORTANT — this is **not machine learning**. The PreferenceLearner
+applies four hand-written heuristic rules to a user's InteractionRecord
+history and proposes PreferenceUpdates. There is no trained model, no
+gradient updates, and no statistical learning; each ``analyze()`` call
+deterministically re-derives proposals from the current history. The
+heuristics are:
 
-Learning Strategies:
-  1. Model Affinity: Most-used model becomes preferred (weight: feedback)
-  2. Response Style: Average response length → verbose/concise style
-  3. Domain Affinity: Most-discussed domain becomes primary
-  4. Feedback-Weighted: Positive feedback boosts model preference
-  5. Temperature Preference: Inferred from model defaults
+  1. Model Affinity: most-used model becomes preferred, weighted by
+     feedback (fixed +1.0 / -0.5 / +0.3 weights).
+  2. Response Style: average response length bucketed by hardcoded
+     char-length cutoffs (<200 concise, >800 verbose).
+  3. Domain Affinity: most-discussed domain wins if it holds a >50%
+     majority.
+  4. Temperature Preference: inferred from hardcoded high/low-temp
+     model-name sets.
+
+It does NOT mutate the profile directly; the caller (UserProfiles
+facade) applies updates with validation.
 
 Design:
   - Stateless: Each analyze() call re-derives from history
   - Configurable thresholds for minimum evidence
-  - Confidence scores in [0, 1] based on evidence quantity
+  - Confidence scores in [0, 1] are a fixed linear formula over the
+    evidence count — a hand-tuned proxy, not a measured probability
   - Explicit preferences always override learned ones
 """
 
@@ -59,9 +68,12 @@ _POSITIVE_FEEDBACK = (
 
 
 class PreferenceLearner:
-    """Infers user preferences from interaction history.
+    """Infers user preferences from interaction history via heuristics.
 
-    Analyzes InteractionRecords to propose PreferenceUpdates.
+    Applies a fixed set of hand-written rules (see module docstring) to
+    InteractionRecords and proposes PreferenceUpdates. Despite the name,
+    no machine learning is involved — "learned" here means "inferred by
+    deterministic heuristics".
 
     Args:
         min_evidence: Minimum data points needed before proposing.

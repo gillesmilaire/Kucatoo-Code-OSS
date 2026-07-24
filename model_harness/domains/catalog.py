@@ -208,6 +208,92 @@ def _frontend_domain() -> DomainDefinition:
 
 
 # ================================================================
+# Built-in Domain Seed Knowledge
+# ================================================================
+#
+# Short reference documents seeded into each built-in domain's
+# knowledge base when seeding is enabled (DomainKit
+# ``seed_builtin_knowledge=True``) and the KB is empty. Keep each
+# entry concise: core concepts, commands, and checklists that make
+# RAG return something useful out of the box.
+
+BUILTIN_DOMAIN_SEEDS: dict[str, list[str]] = {
+    "software_engineering": [
+        (
+            "Software engineering core checklist.\n"
+            "Write small, single-purpose functions with type hints and "
+            "docstrings. Prefer composition over inheritance. Handle errors "
+            "with explicit exceptions, never bare except. Write unit tests "
+            "for new code before merging.\n\n"
+            "Debugging workflow: reproduce the bug, read the stacktrace "
+            "from the bottom up, add logging or a breakpoint at the failure "
+            "site, fix the root cause, then add a regression test.\n\n"
+            "Git basics: commit early and often on a feature branch, write "
+            "imperative commit messages, rebase or merge main regularly, "
+            "and open a pull request for review before deploying."
+        ),
+    ],
+    "data_science": [
+        (
+            "Data science standard workflow: understand the data (shape, "
+            "dtypes, distributions, missing values), clean and preprocess, "
+            "engineer features, train a baseline model, then iterate with "
+            "cross-validation.\n\n"
+            "Core pandas ops: df.head(), df.info(), df.describe(), "
+            "df.isna().sum(), df.groupby(col).agg(...), df.merge(other, "
+            "on=key). Use numpy vectorized ops instead of Python loops.\n\n"
+            "Evaluation: classification -> accuracy, precision, recall, "
+            "F1, ROC-AUC; regression -> MAE, RMSE, R-squared. Always report "
+            "metrics on a held-out test set, never on training data."
+        ),
+    ],
+    "devops": [
+        (
+            "DevOps essentials.\n"
+            "Docker: docker build -t app . | docker run -p 8080:80 app | "
+            "docker logs -f <id>. Kubernetes: kubectl get pods | kubectl "
+            "apply -f deploy.yaml | kubectl rollout status deploy/app.\n\n"
+            "CI/CD pipeline stages: lint -> test -> build -> scan -> "
+            "deploy to staging -> smoke test -> promote to production. "
+            "Automate rollbacks.\n\n"
+            "Monitoring golden signals: latency, traffic, errors, "
+            "saturation. Alert on symptoms users feel, not on every cause. "
+            "Never put secrets in plaintext configs; use a secret manager "
+            "and least-privilege IAM."
+        ),
+    ],
+    "database": [
+        (
+            "Database engineering essentials.\n"
+            "Always use parameterized queries (prevents SQL injection). "
+            "Wrap multi-step writes in transactions (BEGIN/COMMIT/ROLLBACK) "
+            "to preserve ACID guarantees.\n\n"
+            "Query tuning: run EXPLAIN (or EXPLAIN ANALYZE) before adding "
+            "indexes; index columns used in WHERE, JOIN, and ORDER BY; "
+            "avoid SELECT * and N+1 query patterns.\n\n"
+            "Schema work: normalize to 3NF by default, denormalize only "
+            "with measured justification, and test every migration on a "
+            "staging copy before production."
+        ),
+    ],
+    "frontend": [
+        (
+            "Frontend development essentials.\n"
+            "Use semantic HTML5 elements (header, nav, main, article, "
+            "button) instead of generic divs. Every interactive element "
+            "must be keyboard-navigable with visible focus styles; follow "
+            "WCAG 2.1 AA for contrast and ARIA labels.\n\n"
+            "Layout with CSS Grid (two-dimensional) and Flexbox "
+            "(one-dimensional); design mobile-first with media queries.\n\n"
+            "Performance: optimize Core Web Vitals (LCP < 2.5s, INP < "
+            "200ms, CLS < 0.1); tree-shake and code-split bundles; lazy-"
+            "load images and off-screen components."
+        ),
+    ],
+}
+
+
+# ================================================================
 # Registration
 # ================================================================
 

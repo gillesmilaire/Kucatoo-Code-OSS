@@ -17,8 +17,10 @@ Features:
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import logging
+import operator
 import re
 import time
 from typing import Any, Optional
@@ -104,6 +106,78 @@ def _render_template(template_str: str, params: dict) -> str:
             )
             result = pattern.sub(str(val), result)
         return _restore(result)
+
+
+# Comparison operators the condition evaluator permits.
+_CONDITION_CMPOPS = {
+    ast.Eq: operator.eq, ast.NotEq: operator.ne,
+    ast.Lt: operator.lt, ast.LtE: operator.le,
+    ast.Gt: operator.gt, ast.GtE: operator.ge,
+}
+
+
+def _eval_condition(expr: str, params: dict) -> bool:
+    """Evaluate a CONDITIONAL composition gate without ``eval``/``exec``.
+
+    Follows the same AST allow-list pattern as the workflow executor's
+    ``_safe_eval``: literals, names (resolved against ``params``),
+    boolean/unary operators, comparisons, and subscripting. Anything
+    else (calls, attribute access, comprehensions, ...) is rejected.
+
+    An empty condition is truthy (no gate). An unparseable or
+    disallowed condition is treated as False (fail-closed) and logged.
+    """
+    expr = (expr or "").strip()
+    if not expr:
+        return True
+
+    def _eval(node: ast.AST) -> Any:
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Name):
+            if node.id in params:
+                return params[node.id]
+            raise ValueError(f"name '{node.id}' not in params")
+        if isinstance(node, ast.BoolOp):
+            values = [_eval(v) for v in node.values]
+            if isinstance(node.op, ast.And):
+                result = True
+                for v in values:
+                    if not v:
+                        return v
+                    result = v
+                return result
+            if isinstance(node.op, ast.Or):
+                for v in values:
+                    if v:
+                        return v
+                return values[-1]
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return not _eval(node.operand)
+        if isinstance(node, ast.Compare):
+            left = _eval(node.left)
+            for op, comparator in zip(node.ops, node.comparators):
+                cmp = _CONDITION_CMPOPS.get(type(op))
+                if cmp is None:
+                    raise ValueError("comparison op not permitted")
+                right = _eval(comparator)
+                if not cmp(left, right):
+                    return False
+                left = right
+            return True
+        if isinstance(node, ast.Subscript):
+            return _eval(node.value)[_eval(node.slice)]
+        raise ValueError(f"node type {type(node).__name__} not permitted")
+
+    try:
+        tree = ast.parse(expr, mode="eval")
+        return bool(_eval(tree.body))
+    except Exception as e:
+        logger.warning(
+            "Composition condition %r rejected (%s); treating as False",
+            expr, e,
+        )
+        return False
 
 
 class SkillExecutor:
@@ -423,9 +497,53 @@ class SkillExecutor:
                 sub_results=sub_results,
             )
 
+        elif skill.composition_logic == CompositionLogic.CONDITIONAL:
+            # -- Conditional: gate each sub-skill on the condition --
+            # The condition is evaluated against the current params
+            # before every sub-skill (so it can reference
+            # ``previous_output``/``input`` to stop the chain). A
+            # sub-skill whose gate is False is skipped; the composite
+            # still succeeds with whatever output was produced.
+            if not skill.condition:
+                logger.warning(
+                    "Skill '%s' uses CONDITIONAL composition without a "
+                    "condition; running all sub-skills sequentially.",
+                    skill.id,
+                )
+            current_params = dict(params)
+            # Seed previous_output so conditions can reference it from
+            # the very first sub-skill (unknown names fail closed).
+            current_params.setdefault("previous_output", None)
+            last_output = None
+            for sub_id in skill.sub_skills:
+                if not _eval_condition(skill.condition, current_params):
+                    sub_results[sub_id] = {
+                        "skipped": True,
+                        "reason": "condition evaluated to False",
+                    }
+                    logger.debug(
+                        "Skipping sub-skill '%s' of '%s': condition False",
+                        sub_id, skill.id,
+                    )
+                    continue
+                result = await self.execute(
+                    sub_id, current_params, depth=depth + 1
+                )
+                sub_results[sub_id] = result.to_dict()
+                if result.success and result.output:
+                    last_output = result.output
+                    current_params["previous_output"] = result.output
+                    current_params["input"] = result.output
+            return SkillResult(
+                success=True,
+                output=last_output,
+                skill_id=skill.id,
+                sub_results=sub_results,
+            )
+
         else:
-            # CONDITIONAL composition is not yet implemented. Previously
-            # this branch re-invoked _execute_composite_skill with identical
+            # Unknown composition logic. Previously this branch
+            # re-invoked _execute_composite_skill with identical
             # arguments, causing unbounded recursion (review finding H2).
             # Fail explicitly rather than spinning until RecursionError.
             logger.warning(

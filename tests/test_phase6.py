@@ -1691,6 +1691,141 @@ class TestEdgeCases:
 
 
 # ================================================================
+# P3 Fix: CONDITIONAL skill composition
+# ================================================================
+
+class TestConditionalComposition:
+    """P3: CONDITIONAL composition gates sub-skills on the condition."""
+
+    def _make_conditional_setup(self, tool_sys, condition: str):
+        """Two TOOL sub-skills + a CONDITIONAL composite over them."""
+        reg = make_registry()
+        tool_sys.set_response("uppercase", MockToolResult(output="HELLO"))
+        tool_sys.set_response("reverse", MockToolResult(output="OLLEH"))
+
+        reg.register(make_skill(
+            "cond-a", "Cond A",
+            skill_type=SkillType.TOOL,
+            tool_name="uppercase",
+            tool_args_template={"text": "{{ input }}"},
+            parameters=[SkillParameter(name="input", required=True)],
+            timeout_sec=10,
+        ))
+        reg.register(make_skill(
+            "cond-b", "Cond B",
+            skill_type=SkillType.TOOL,
+            tool_name="reverse",
+            tool_args_template={"text": "{{ input }}"},
+            parameters=[SkillParameter(name="input", required=True)],
+            timeout_sec=10,
+        ))
+        reg.register(make_skill(
+            "cond-parent", "Cond Parent",
+            skill_type=SkillType.COMPOSITE,
+            sub_skills=["cond-a", "cond-b"],
+            composition_logic=CompositionLogic.CONDITIONAL,
+            condition=condition,
+            timeout_sec=20,
+        ))
+        return reg
+
+    @pytest.mark.asyncio
+    async def test_condition_true_runs_all_sub_skills(self):
+        """Truthful condition → every sub-skill executes."""
+        tool_sys = MockToolSystem()
+        reg = self._make_conditional_setup(tool_sys, "mode == 'fast'")
+        executor = make_executor(reg, tool_system=tool_sys)
+
+        result = await executor.execute(
+            "cond-parent", {"input": "hello", "mode": "fast"},
+        )
+
+        assert result.success is True
+        assert result.output == "OLLEH"
+        assert "cond-a" in result.sub_results
+        assert "cond-b" in result.sub_results
+        assert len(tool_sys.calls) == 2
+
+    @pytest.mark.asyncio
+    async def test_condition_false_skips_sub_skills(self):
+        """Falsy condition → sub-skills are skipped, not executed."""
+        tool_sys = MockToolSystem()
+        reg = self._make_conditional_setup(tool_sys, "mode == 'fast'")
+        executor = make_executor(reg, tool_system=tool_sys)
+
+        result = await executor.execute(
+            "cond-parent", {"input": "hello", "mode": "slow"},
+        )
+
+        assert result.success is True
+        assert result.output is None
+        assert result.sub_results["cond-a"]["skipped"] is True
+        assert result.sub_results["cond-b"]["skipped"] is True
+        assert len(tool_sys.calls) == 0
+
+    @pytest.mark.asyncio
+    async def test_condition_can_stop_chain_via_previous_output(self):
+        """Condition referencing previous_output stops the chain mid-way."""
+        tool_sys = MockToolSystem()
+        reg = self._make_conditional_setup(
+            tool_sys, "previous_output != 'HELLO'",
+        )
+        executor = make_executor(reg, tool_system=tool_sys)
+
+        result = await executor.execute("cond-parent", {"input": "hello"})
+
+        assert result.success is True
+        # First sub-skill runs (no previous_output → not equal to 'HELLO'),
+        # produces 'HELLO', which then gates off the second sub-skill.
+        assert "cond-a" in result.sub_results
+        assert "skipped" not in result.sub_results["cond-a"]
+        assert result.sub_results["cond-b"]["skipped"] is True
+        assert len(tool_sys.calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_missing_condition_degrades_to_sequential(self):
+        """CONDITIONAL without a condition runs all sub-skills (with warning)."""
+        tool_sys = MockToolSystem()
+        reg = self._make_conditional_setup(tool_sys, "")
+        executor = make_executor(reg, tool_system=tool_sys)
+
+        result = await executor.execute("cond-parent", {"input": "hello"})
+
+        assert result.success is True
+        assert len(tool_sys.calls) == 2
+
+    def test_condition_serialization_roundtrip(self):
+        """SkillDefinition.condition survives to_dict/from_dict."""
+        skill = make_skill(
+            "cond-ser", "Cond Ser",
+            skill_type=SkillType.COMPOSITE,
+            sub_skills=["a"],
+            composition_logic=CompositionLogic.CONDITIONAL,
+            condition="x > 1",
+        )
+        d = skill.to_dict()
+        assert d["condition"] == "x > 1"
+        restored = SkillDefinition.from_dict(d)
+        assert restored.condition == "x > 1"
+
+    def test_eval_condition_safety(self):
+        """The condition evaluator never executes code."""
+        from model_harness.skills.executor import _eval_condition
+
+        # Empty condition is truthy (no gate)
+        assert _eval_condition("", {}) is True
+        # Basic expressions
+        assert _eval_condition("x > 2", {"x": 3}) is True
+        assert _eval_condition("x > 2", {"x": 1}) is False
+        assert _eval_condition("a and not b", {"a": True, "b": False}) is True
+        # Unknown names / disallowed constructs fail closed
+        assert _eval_condition("missing > 2", {}) is False
+        assert _eval_condition("__import__('os')", {}) is False
+        assert _eval_condition("x.__class__", {"x": 1}) is False
+        assert _eval_condition("not valid python !!!", {}) is False
+
+
+# ================================================================
 # Run as script
 # ================================================================
 

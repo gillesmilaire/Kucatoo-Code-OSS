@@ -236,6 +236,23 @@ class UserProfiles(IUserProfiles):
             user_id, feedback_enum.value, model_used,
         )
 
+        # Auto-trigger heuristic preference learning (M6 fix). The
+        # learner is cheap and synchronous (a linear scan of at most
+        # ``history_max_per_user`` records), so calling it from this
+        # async method is safe. Throttled to every ``min_evidence``-th
+        # interaction so we don't rewrite the profile on every message.
+        if self.profile_store.exists(user_id):
+            threshold = max(1, self.preference_learner.min_evidence)
+            count = self.interaction_history.count(user_id)
+            if count >= threshold and count % threshold == 0:
+                try:
+                    self.learn_preferences(user_id)
+                except Exception as e:
+                    logger.warning(
+                        "Auto preference learning failed for user '%s': %s",
+                        user_id, e,
+                    )
+
     async def get_system_prompt_context(self, user_id: str) -> str:
         """Get personalization context for system prompts.
 
@@ -501,10 +518,17 @@ class UserProfiles(IUserProfiles):
         return profile.merge_preferences()
 
     def learn_preferences(self, user_id: str) -> list[PreferenceUpdate]:
-        """Run preference learning on a user's interaction history.
+        """Run heuristic preference inference on a user's history.
+
+        NOTE: this is **heuristic inference, not machine learning** —
+        the PreferenceLearner applies four hand-written rules (usage
+        counts, length cutoffs, hardcoded model tiers) rather than a
+        trained model. See ``preference_learner.py`` for details.
 
         Analyzes interactions and updates learned_preferences on the
-        profile. Explicit preferences are not overwritten.
+        profile. Explicit preferences are not overwritten. Called
+        automatically every ``min_evidence``-th recorded interaction,
+        and can also be invoked manually.
 
         Args:
             user_id: User to learn preferences for.

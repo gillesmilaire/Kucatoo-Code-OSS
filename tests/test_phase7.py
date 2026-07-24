@@ -1243,6 +1243,130 @@ class TestIntegration:
 
 
 # ================================================================
+# P4 Fix: refresh() handles directory source paths
+# ================================================================
+
+class TestRefreshDirectories:
+    """P4: KnowledgeBase.refresh expands directories recursively."""
+
+    def setup_method(self) -> None:
+        self.tmpdir = tempfile.mkdtemp()
+
+    def _make_kb(self):
+        from model_harness.domains.knowledge_base import KnowledgeBase
+        return KnowledgeBase(domain_id="refreshdir", base_path=self.tmpdir)
+
+    @pytest.mark.asyncio
+    async def test_refresh_directory_ingests_supported_files(self) -> None:
+        """Directory source paths ingest all supported files, recursively."""
+        docs = Path(self.tmpdir) / "docs"
+        nested = docs / "nested"
+        nested.mkdir(parents=True)
+        (docs / "a.md").write_text("alpha content about python code")
+        (nested / "b.txt").write_text("beta content about docker deploys")
+        (docs / "c.bin").write_bytes(b"\x00\x01\x02")  # unsupported ext
+
+        kb = self._make_kb()
+        result = await kb.refresh([str(docs)])
+
+        assert result["reindexed"] > 0
+        sources = kb.sources
+        assert any("a.md" in s for s in sources)
+        assert any("b.txt" in s for s in sources)  # nested file found
+        assert not any("c.bin" in s for s in sources)
+
+    @pytest.mark.asyncio
+    async def test_refresh_directory_incremental(self) -> None:
+        """Second refresh of an unchanged directory re-ingests nothing."""
+        docs = Path(self.tmpdir) / "docs"
+        docs.mkdir()
+        f = docs / "a.md"
+        f.write_text("alpha content about python code")
+
+        kb = self._make_kb()
+        first = await kb.refresh([str(docs)])
+        assert first["reindexed"] > 0
+
+        second = await kb.refresh([str(docs)])
+        assert second["reindexed"] == 0
+        assert second["unchanged"] == 1
+
+        # Modify the file → only that file is re-ingested
+        f.write_text("alpha content about python code, now changed")
+        third = await kb.refresh([str(docs)])
+        assert third["reindexed"] > 0
+
+
+# ================================================================
+# M8 Fix: built-in domain knowledge seeding
+# ================================================================
+
+class TestBuiltinSeeding:
+    """M8: built-in domains seed reference docs when enabled."""
+
+    def setup_method(self) -> None:
+        self.tmpdir = tempfile.mkdtemp()
+
+    def test_seeding_populates_kb(self) -> None:
+        """Seeded built-in domains start with a non-empty KB."""
+        from model_harness.domains.system import DomainKit
+
+        dk = DomainKit(
+            kb_base_path=self.tmpdir, seed_builtin_knowledge=True,
+        )
+        for domain_id in dk.list_domains():
+            kb = dk.get_knowledge_base(domain_id)
+            assert kb.size > 0, f"domain '{domain_id}' was not seeded"
+
+    @pytest.mark.asyncio
+    async def test_seeded_kb_answers_rag_query(self) -> None:
+        """RAG returns context from seed docs without manual ingest."""
+        from model_harness.domains.system import DomainKit
+
+        dk = DomainKit(
+            kb_base_path=self.tmpdir, seed_builtin_knowledge=True,
+        )
+        context = await dk.get_prompt_context(
+            "devops", "docker build pipeline",
+        )
+        assert context != ""
+
+    def test_seeding_idempotent_across_restart(self) -> None:
+        """Re-creating the DomainKit does not duplicate seed content."""
+        from model_harness.domains.system import DomainKit
+
+        dk1 = DomainKit(
+            kb_base_path=self.tmpdir, seed_builtin_knowledge=True,
+        )
+        size1 = dk1.get_knowledge_base("devops").size
+        assert size1 > 0
+
+        # "Restart": a new DomainKit over the same storage
+        dk2 = DomainKit(
+            kb_base_path=self.tmpdir, seed_builtin_knowledge=True,
+        )
+        size2 = dk2.get_knowledge_base("devops").size
+        assert size2 == size1
+
+    def test_seeding_disabled_by_default(self) -> None:
+        """Without the flag, built-in KBs remain empty (prior behavior)."""
+        from model_harness.domains.system import DomainKit
+
+        dk = DomainKit(kb_base_path=self.tmpdir)
+        kb = dk.get_knowledge_base("devops")
+        assert kb.size == 0
+
+    def test_seed_documents_noop_when_not_empty(self) -> None:
+        """seed_documents never duplicates into a non-empty KB."""
+        from model_harness.domains.knowledge_base import KnowledgeBase
+
+        kb = KnowledgeBase(domain_id="seedtest", base_path=self.tmpdir)
+        added = kb.seed_documents(["some reference doc about python"])
+        assert added > 0
+        assert kb.seed_documents(["another doc"]) == 0
+
+
+# ================================================================
 # Run if main
 # ================================================================
 

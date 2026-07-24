@@ -94,6 +94,8 @@ class WFStep:
         transform_fn: Python expression string (TRANSFORM steps).
         sleep_seconds: Duration to sleep (SLEEP steps).
         sub_workflow_id: ID of a sub-workflow to call (SUB_WORKFLOW steps).
+        skill_id: ID of a skill to execute (SKILL steps).
+        skill_params: Parameters for SKILL steps (Jinja2 templates supported).
         output_mapping: Dict mapping context keys to step output paths.
     """
 
@@ -164,6 +166,8 @@ class WFStep:
             "transform_fn": self.transform_fn,
             "sleep_seconds": self.sleep_seconds,
             "sub_workflow_id": self.sub_workflow_id,
+            "skill_id": self.skill_id,
+            "skill_params": dict(self.skill_params),
             "output_mapping": dict(self.output_mapping),
         }
 
@@ -200,6 +204,8 @@ class WFStep:
             transform_fn=d.get("transform_fn"),
             sleep_seconds=d.get("sleep_seconds", 0.0),
             sub_workflow_id=d.get("sub_workflow_id"),
+            skill_id=d.get("skill_id"),
+            skill_params=d.get("skill_params", {}),
             output_mapping=d.get("output_mapping", {}),
         )
 

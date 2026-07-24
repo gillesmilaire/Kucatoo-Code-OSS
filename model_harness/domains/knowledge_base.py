@@ -512,10 +512,53 @@ class KnowledgeBase:
         self._persist_index()
         return added
 
+    def seed_documents(
+        self,
+        docs: list[str],
+        source_prefix: str = "seed",
+    ) -> int:
+        """Add embedded seed documents synchronously (no embeddings).
+
+        Used to pre-populate built-in domain knowledge bases. Seeding is
+        synchronous because it happens at KB creation time, so chunks are
+        indexed *without* embeddings — retrieval falls back to the
+        keyword path, which works without an embedder.
+
+        Idempotent: a no-op when the KB already contains chunks, so
+        restarts do not duplicate seeds.
+
+        Args:
+            docs: Raw document contents to chunk and index.
+            source_prefix: Source-file label prefix (``{prefix}:{i}``).
+
+        Returns:
+            Number of chunks added (0 if the KB was not empty).
+        """
+        if self._index:
+            return 0
+
+        ingester = DocumentIngester(
+            chunk_size=self._chunk_size,
+            chunk_overlap=self._chunk_overlap,
+        )
+
+        added = 0
+        for i, content in enumerate(docs):
+            source = f"{source_prefix}:{self.domain_id}:{i}"
+            for chunk in ingester.chunk_document(content, source):
+                self._index[chunk.id] = chunk
+                if chunk.source_file not in self._source_map:
+                    self._source_map[chunk.source_file] = set()
+                self._source_map[chunk.source_file].add(chunk.id)
+                added += 1
+
+        if added:
+            self._persist_index()
+        return added
+
     # ------------------------------------------------------------------ #
     # Removal & Refresh
     # ------------------------------------------------------------------ #
-
     def remove_source(self, source_file: str) -> int:
         """Remove all chunks belonging to a source file.
 
@@ -567,6 +610,10 @@ class KnowledgeBase:
         Compares file modification times and re-indexes only files
         that have been modified since last indexing.
 
+        Directory entries in ``source_paths`` are expanded recursively;
+        only files with extensions supported by ``DocumentIngester``
+        are considered.
+
         Args:
             source_paths: Files/dirs to check. If None, checks all
                           existing sources.
@@ -581,6 +628,21 @@ class KnowledgeBase:
 
         # If no source paths given, use existing sources
         check_paths = source_paths or list(self._source_map.keys())
+
+        # Expand directory entries into their supported files (P4 fix —
+        # previously directory source_paths were silently skipped).
+        file_paths: list[str] = []
+        for src in check_paths:
+            path = Path(src)
+            if path.is_dir():
+                for f in sorted(path.glob("**/*")):
+                    if (
+                        f.is_file()
+                        and f.suffix in DocumentIngester.SUPPORTED_EXTENSIONS
+                    ):
+                        file_paths.append(str(f))
+            else:
+                file_paths.append(src)
 
         # Load stored timestamps once (M9: previously meta.json was re-read
         # per file and never written back, so changed files were re-ingested
@@ -598,7 +660,7 @@ class KnowledgeBase:
 
         meta_dirty = False  # whether we need to persist updated timestamps
 
-        for src in check_paths:
+        for src in file_paths:
             path = Path(src)
             if not path.exists():
                 logger.debug("Source %s no longer exists, removing", src)
@@ -607,19 +669,18 @@ class KnowledgeBase:
                 meta_dirty = True
                 continue
 
-            if path.is_file():
-                current_mtime = str(path.stat().st_mtime)
-                if timestamps.get(src, "") == current_mtime:
-                    result["unchanged"] += 1
-                    continue
+            current_mtime = str(path.stat().st_mtime)
+            if timestamps.get(src, "") == current_mtime:
+                result["unchanged"] += 1
+                continue
 
-                # Re-ingest, then record the new mtime so the file is not
-                # re-ingested on the next refresh.
-                self.remove_source(src)
-                count = await self.ingest(src)
-                result["reindexed"] += count
-                timestamps[src] = current_mtime
-                meta_dirty = True
+            # Re-ingest, then record the new mtime so the file is not
+            # re-ingested on the next refresh.
+            self.remove_source(src)
+            count = await self.ingest(src)
+            result["reindexed"] += count
+            timestamps[src] = current_mtime
+            meta_dirty = True
 
         # Persist updated timestamps (M9).
         if meta_dirty:

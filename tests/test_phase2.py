@@ -923,3 +923,87 @@ class TestEndToEnd:
         assert "bare" in ts.registry
         assert "custom_name" in ts.registry
         assert "orig_name" not in ts.registry
+
+
+# ================================================================
+# P5 Fix: Memory cap enforcement (max_memory_mb)
+# ================================================================
+
+class TestMemoryCap:
+    """P5: ToolExecutor enforces max_memory_mb (best-effort, tracemalloc)."""
+
+    @pytest.mark.asyncio
+    async def test_memory_cap_exceeded(self, registry):
+        """Tool exceeding the memory cap fails with a clear error."""
+        executor = ToolExecutor(max_workers=1, max_memory_mb=1)
+
+        @registry.register(name="hog", timeout_sec=10.0)
+        def hog() -> int:
+            """Allocate ~4MB."""
+            buf = bytearray(4 * 1024 * 1024)
+            return len(buf)
+
+        tool = registry.get("hog")
+        result = await executor.execute(tool, {})
+        executor.shutdown()
+
+        assert result.success is False
+        assert "memory cap" in result.error.lower()
+
+    @pytest.mark.asyncio
+    async def test_memory_cap_respected(self, registry):
+        """Tool within the cap succeeds normally."""
+        executor = ToolExecutor(max_workers=1, max_memory_mb=512)
+
+        @registry.register(name="light", timeout_sec=10.0)
+        def light() -> str:
+            """Small allocation."""
+            return "ok"
+
+        tool = registry.get("light")
+        result = await executor.execute(tool, {})
+        executor.shutdown()
+
+        assert result.success is True
+        assert result.output == "ok"
+
+    @pytest.mark.asyncio
+    async def test_memory_cap_disabled_with_zero(self, registry):
+        """max_memory_mb=0 disables the watch entirely."""
+        executor = ToolExecutor(max_workers=1, max_memory_mb=0)
+
+        @registry.register(name="hog2", timeout_sec=10.0)
+        def hog2() -> int:
+            """Allocate ~4MB."""
+            buf = bytearray(4 * 1024 * 1024)
+            return len(buf)
+
+        tool = registry.get("hog2")
+        result = await executor.execute(tool, {})
+        executor.shutdown()
+
+        assert result.success is True
+        assert result.output == 4 * 1024 * 1024
+
+    @pytest.mark.asyncio
+    async def test_memory_watch_preserves_external_tracemalloc(self, registry):
+        """If tracemalloc was already tracing, the executor leaves it on."""
+        import tracemalloc
+
+        tracemalloc.start()
+        try:
+            executor = ToolExecutor(max_workers=1, max_memory_mb=512)
+
+            @registry.register(name="light2", timeout_sec=10.0)
+            def light2() -> str:
+                """Small allocation."""
+                return "ok"
+
+            tool = registry.get("light2")
+            result = await executor.execute(tool, {})
+            executor.shutdown()
+
+            assert result.success is True
+            assert tracemalloc.is_tracing() is True
+        finally:
+            tracemalloc.stop()

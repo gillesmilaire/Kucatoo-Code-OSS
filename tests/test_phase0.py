@@ -525,3 +525,82 @@ def test_harness_repr():
     r = repr(h)
     assert "ModelHarness" in r
     assert "models=" in r
+
+
+# === P7 Fix: initialize() initializes registered modules ===
+
+class _MockMemorySlotModule:
+    """Duck-typed memory_systems module with an initialize hook."""
+
+    def __init__(self):
+        self.init_calls = 0
+
+    async def stm_write(self, *a, **k): ...
+    async def stm_read(self, *a, **k): ...
+    async def mtm_set(self, *a, **k): ...
+    async def mtm_get(self, *a, **k): ...
+
+    async def initialize(self):
+        self.init_calls += 1
+
+
+@pytest.mark.asyncio
+async def test_harness_initialize_calls_module_hooks():
+    """P7: initialize() invokes initialize() hooks on plugged-in modules."""
+    from model_harness import ModelHarness
+    h = ModelHarness()
+    mod = _MockMemorySlotModule()
+    assert h.use(mod) is True
+    await h.initialize()
+    assert mod.init_calls == 1
+    # Idempotent: second call does not re-run module hooks
+    await h.initialize()
+    assert mod.init_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_harness_initialize_supports_sync_hooks():
+    """P7: sync initialize() hooks work too."""
+    from model_harness import ModelHarness
+
+    class SyncHookModule(_MockMemorySlotModule):
+        def initialize(self):  # sync override
+            self.init_calls += 1
+
+    h = ModelHarness()
+    mod = SyncHookModule()
+    h.use(mod)
+    await h.initialize()
+    assert mod.init_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_harness_initialize_tolerates_module_failure():
+    """P7: a failing module hook is logged, not propagated."""
+    from model_harness import ModelHarness
+
+    class FailingModule(_MockMemorySlotModule):
+        def initialize(self):
+            raise RuntimeError("boom")
+
+    h = ModelHarness()
+    h.use(FailingModule())
+    await h.initialize()
+    assert h.status()["status"] == "ready"
+
+
+@pytest.mark.asyncio
+async def test_harness_initialize_skips_modules_without_hook():
+    """P7: modules without an initialize hook are left for lazy init."""
+    from model_harness import ModelHarness
+
+    class PlainModule:
+        async def stm_write(self, *a, **k): ...
+        async def stm_read(self, *a, **k): ...
+        async def mtm_set(self, *a, **k): ...
+        async def mtm_get(self, *a, **k): ...
+
+    h = ModelHarness()
+    h.use(PlainModule())
+    await h.initialize()
+    assert h.status()["status"] == "ready"

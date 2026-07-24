@@ -203,6 +203,12 @@ class SkillDefinition:
     # For COMPOSITE skills
     sub_skills: list[str] = field(default_factory=list)
     composition_logic: CompositionLogic = CompositionLogic.SEQUENTIAL
+    # CONDITIONAL gate: expression evaluated against the current params
+    # before each sub-skill; the sub-skill runs only when it is truthy.
+    # Evaluated with the same AST allow-list pattern as workflow
+    # conditions (names resolve to params; no eval/exec). Empty means
+    # "no gate" (all sub-skills run, like SEQUENTIAL).
+    condition: str = ""
 
     # For MEMORY skills
     memory_query_template: str = ""
@@ -244,6 +250,7 @@ class SkillDefinition:
                 if isinstance(self.composition_logic, CompositionLogic)
                 else str(self.composition_logic)
             ),
+            "condition": self.condition,
             "memory_query_template": self.memory_query_template,
             "memory_importance_threshold": self.memory_importance_threshold,
             "estimated_tokens": self.estimated_tokens,
@@ -286,6 +293,7 @@ class SkillDefinition:
             max_steps=d.get("max_steps", 10),
             sub_skills=d.get("sub_skills", []),
             composition_logic=cl,
+            condition=d.get("condition", ""),
             memory_query_template=d.get("memory_query_template", ""),
             memory_importance_threshold=d.get("memory_importance_threshold", 0.5),
             estimated_tokens=d.get("estimated_tokens", 1000),

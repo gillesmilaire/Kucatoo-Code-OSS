@@ -56,6 +56,7 @@ class WorkflowScheduler(IWorkflowScheduler):
         agent_framework: Phase 3 AgentFramework (optional).
         tool_system: Phase 2 ToolSystem (optional).
         memory_manager: Phase 4 MemoryManager (optional).
+        skill_library: Phase 6 SkillLibrary (optional, for SKILL steps).
         harness: ModelHarness instance (optional).
         storage_path: Directory for schedule persistence.
     """
@@ -65,6 +66,7 @@ class WorkflowScheduler(IWorkflowScheduler):
         agent_framework: Any = None,
         tool_system: Any = None,
         memory_manager: Any = None,
+        skill_library: Any = None,
         harness: Any = None,
         storage_path: str = "schedules",
     ) -> None:
@@ -73,6 +75,7 @@ class WorkflowScheduler(IWorkflowScheduler):
             tool_system=tool_system,
             memory_manager=memory_manager,
             harness=harness,
+            skill_library=skill_library,
         )
         self.engine = WorkflowSchedulerEngine(
             executor=self.executor,
