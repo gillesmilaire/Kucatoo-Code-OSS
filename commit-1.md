@@ -26,8 +26,9 @@ Repo hygiene notes:
 | 11 | feat(mcp): MCP client + tool/skill/domain bridges | `mcp/`, `tools/system.py`, `skills/system.py`, `domains/system.py`*, `tests/fake_mcp_server.py`, `tests/test_mcp.py`, `MCP-Arc.md` | ✅ 96c87c3 |
 | 12 | feat(teams): role-based multi-agent team presets | `model_harness/teams/`, `tests/test_teams.py` | ✅ a9bff30 |
 | 13 | feat(evals): agent evaluation harness + CLI | `model_harness/evals/`, `run_evals.py`, `tests/test_evals.py` | ✅ 309d411 |
-| 14 | test+ci: SkillDAG test isolation, slow markers, coverage, CI | `tests/conftest.py`, `pytest.ini`, `.coveragerc`, `.github/workflows/ci.yml`, `tests/test_multimodal.py`, `tests/test_runtime_validator.py` | ⬜ |
-| 15 | docs: finalize commit-1.md statuses | `commit-1.md` | ⬜ |
+| 14 | test+ci: SkillDAG test isolation, slow markers, coverage, CI | `tests/conftest.py`, `pytest.ini`, `.coveragerc`, `.github/workflows/ci.yml`, `tests/test_runtime_validator.py`, `README.md`* | ✅ 72ede88 |
+| 14b | feat(server): start scripts delegate to supervisor (Phase B follow-up) | `start.bat`, `start.sh` | ✅ ceab84e |
+| 15 | docs: finalize statuses (Current-State-App resolutions, README count, commit-1.md) | `Current-State-App.md`, `README.md`, `commit-1.md` | ✅ (this commit) |
 
 \* file also carries changes belonging to a neighboring commit (documented in the commit body).
 

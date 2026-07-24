@@ -36,7 +36,7 @@ Licensed under MIT. Python 3.11+.
 - **Workflows, skills, domains/RAG, user profiles** — scheduled multi-step
   workflows, reusable skill packs, domain knowledge bases, and per-user
   profile/interaction tracking.
-- **1013-test suite** covering all eight subsystems offline (no network, no
+- **1292-test suite** covering all subsystems offline (no network, no
   API keys needed).
 
 ## Quickstart
