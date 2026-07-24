@@ -95,5 +95,43 @@ class MemoryStore(ABC):
         """
         ...
 
+    # ------------------------------------------------------------------ #
+    # Optional introspection / context APIs (P6 fix)
+    #
+    # MemoryManager consumes these (stats(), summarize_context()), but
+    # not every backend can provide them. They are declared here with
+    # safe, non-abstract defaults so stores that lack the capability
+    # degrade gracefully (-1 / "") instead of raising AttributeError.
+    # Backends that support them override with a property / coroutine
+    # of the same signature (STM, MTM, LTM already do).
+    # ------------------------------------------------------------------ #
+
+    @property
+    def size(self) -> int:
+        """Number of items currently held, or -1 if the store can't tell."""
+        return -1
+
+    @property
+    def token_count(self) -> int:
+        """Estimated tokens currently held, or -1 if the store can't tell."""
+        return -1
+
+    @property
+    def count(self) -> int:
+        """Total number of stored memories, or -1 if the store can't tell."""
+        return -1
+
+    async def get_context_window(self, max_tokens: int = 4000) -> str:
+        """Build a context string of recent memories within a token budget.
+
+        Args:
+            max_tokens: Token budget for the context window.
+
+        Returns:
+            Formatted context string; empty string when the store has no
+            notion of a recency-ordered context window.
+        """
+        return ""
+
 
 __all__ = ["MemoryStore"]

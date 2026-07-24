@@ -5,18 +5,26 @@ Stores memories permanently with automatic summarization for long content.
 Uses cosine similarity on embeddings for semantic retrieval.
 
 Design:
-  - In-memory vector store with JSON-lines disk persistence
+  - ChromaDB-backed vector index (when chromadb is importable) with an
+    in-memory vector index as the zero-dependency fallback
+  - JSON-lines-per-item disk persistence (canonical durability format)
   - Automatic summarization for long content (via model API)
   - Importance-weighted ranking for empty queries
-  - Consolidation stub for future vector-DB migration
+  - Chroma-accelerated consolidation (no O(n²) Python pairwise scan when
+    the vector DB is active)
   - Graceful degradation when no model is available for summarization
 
 Persistence:
   Each memory item is serialized to a separate ``*.json`` file under the
-  storage path (one file per item, named ``<item_id>.json``). The store
-  loads all files on construction and writes additively on store/summarize.
-  This is adequate for prototype scale; a real vector database (ChromaDB)
-  is the planned Phase 6 backend.
+  storage path (one file per item, named ``<item_id>.json``). These JSON
+  files remain the CANONICAL durability/export format — they hold the full
+  ``MemoryItem`` (content, metadata, embedding). When chromadb is
+  installed, a Chroma persistent collection under ``<storage_path>/chroma``
+  is maintained as a derived vector INDEX (embeddings + filter metadata
+  only, no content); it is re-synced from the JSON files on startup, so the
+  JSON files alone are sufficient to rebuild state. Vector search and
+  near-duplicate detection go through Chroma when active, avoiding the
+  O(n) Python cosine scan and O(n²) pairwise consolidation.
 """
 
 from __future__ import annotations
@@ -49,6 +57,13 @@ class LTMStore(MemoryStore):
         context_summary_threshold: Token count above which summarization triggers.
         harness: Optional ModelHarness for model-based summarization.
         embedding_dim: Dimension for fallback embeddings.
+        use_vector_db: Maintain a ChromaDB vector index (under
+            ``<storage_path>/chroma``) for search/consolidation when
+            chromadb is importable. Defaults to True; silently falls back
+            to the in-memory index when chromadb is unavailable. The index
+            is only opened when an ``embedding_provider`` is configured —
+            without an embedder no vectors are ever produced, so the index
+            would be dead weight (and holds OS file locks on Windows).
     """
 
     def __init__(
@@ -59,6 +74,7 @@ class LTMStore(MemoryStore):
         context_summary_threshold: int = 5000,
         harness: Optional[Any] = None,
         embedding_dim: int = 384,
+        use_vector_db: bool = True,
     ):
         self.storage_path = Path(storage_path)
         self.storage_path.mkdir(parents=True, exist_ok=True)
@@ -73,8 +89,146 @@ class LTMStore(MemoryStore):
         # In-memory index: id -> embedding vector
         self._indices: dict[str, list[float]] = {}
 
+        # ChromaDB vector index (derived; None when unavailable/disabled)
+        self._chroma: Any = None
+        self._chroma_client: Any = None
+
         # Load existing items from disk
         self._load_from_disk()
+
+        if use_vector_db and self._embedder is not None:
+            self._init_vector_db()
+
+    def close(self) -> None:
+        """Release the ChromaDB client (drops OS file locks on the index).
+
+        Safe to call multiple times. The JSON files (canonical store) are
+        unaffected. Call before deleting ``storage_path`` on Windows.
+        """
+        client = self._chroma_client
+        self._chroma = None
+        self._chroma_client = None
+        if client is not None:
+            try:
+                client.close()
+            except Exception as e:
+                logger.debug("LTM Chroma client close failed: %s", e)
+
+    def __del__(self):  # best-effort lock release on GC
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------ #
+    # Vector DB (ChromaDB index; JSON files stay canonical)
+    # ------------------------------------------------------------------ #
+
+    def _init_vector_db(self) -> None:
+        """Initialize the ChromaDB vector index and sync it from disk.
+
+        Any failure (chromadb not installed, DB error) leaves
+        ``self._chroma`` as None and the store uses the in-memory index.
+        """
+        try:
+            import chromadb
+
+            self._chroma_client = chromadb.PersistentClient(
+                path=str(self.storage_path / "chroma"),
+                settings=chromadb.Settings(anonymized_telemetry=False),
+            )
+            self._chroma = self._chroma_client.get_or_create_collection(
+                name="ltm",
+                metadata={"hnsw:space": "cosine"},
+            )
+            # Re-sync the index from the canonical JSON files so an
+            # empty/stale collection recovers the stored vectors.
+            for item_id, emb in self._indices.items():
+                item = self._store.get(item_id)
+                if item is not None:
+                    self._chroma_upsert(item, emb)
+            logger.info(
+                "LTM ChromaDB index active at %s (%d vectors)",
+                self.storage_path / "chroma",
+                len(self._indices),
+            )
+        except Exception as e:
+            self._chroma = None
+            self._chroma_client = None
+            logger.debug(
+                "LTM ChromaDB index unavailable, using in-memory index: %s", e
+            )
+
+    @staticmethod
+    def _chroma_metadata(item: MemoryItem) -> dict:
+        """Filter metadata stored alongside the vector in Chroma."""
+        return {
+            "agent_id": item.agent_id or "",
+            "session_id": item.session_id or "",
+            "user_id": item.user_id or "",
+            "importance": float(item.importance),
+            "timestamp": item.timestamp.isoformat(),
+        }
+
+    def _chroma_upsert(self, item: MemoryItem, embedding: list[float]) -> None:
+        """Upsert one vector into the Chroma index (best-effort)."""
+        if self._chroma is None or not embedding:
+            return
+        try:
+            self._chroma.upsert(
+                ids=[item.id],
+                embeddings=[embedding],
+                metadatas=[self._chroma_metadata(item)],
+            )
+        except Exception as e:
+            logger.warning("LTM Chroma upsert failed for %s: %s", item.id, e)
+
+    def _chroma_delete(self, item_id: str) -> None:
+        """Remove one vector from the Chroma index (best-effort)."""
+        if self._chroma is None:
+            return
+        try:
+            self._chroma.delete(ids=[item_id])
+        except Exception as e:
+            logger.warning("LTM Chroma delete failed for %s: %s", item_id, e)
+
+    @staticmethod
+    def _chroma_where(query: MemoryQuery) -> Optional[dict]:
+        """Build a Chroma ``where`` filter from a MemoryQuery."""
+        conditions: list[dict] = []
+        if query.agent_id:
+            conditions.append({"agent_id": query.agent_id})
+        if query.session_id:
+            conditions.append({"session_id": query.session_id})
+        if query.user_id:
+            conditions.append({"user_id": query.user_id})
+        if query.min_importance > 0:
+            conditions.append({"importance": {"$gte": query.min_importance}})
+        if query.start_time:
+            conditions.append(
+                {"timestamp": {"$gte": query.start_time.isoformat()}}
+            )
+        if query.end_time:
+            conditions.append(
+                {"timestamp": {"$lte": query.end_time.isoformat()}}
+            )
+        if not conditions:
+            return None
+        if len(conditions) == 1:
+            return conditions[0]
+        return {"$and": conditions}
+
+    @property
+    def vector_backend(self) -> str:
+        """Active vector backend: "chroma" or "memory"."""
+        return "chroma" if self._chroma is not None else "memory"
+
+    @property
+    def embedding_degraded(self) -> bool:
+        """True when semantic search would run in degraded (keyword) mode."""
+        if self._embedder is None:
+            return True
+        return bool(getattr(self._embedder, "degraded", False))
 
     def _load_from_disk(self) -> None:
         """Load all persisted items from JSON files."""
@@ -122,19 +276,27 @@ class LTMStore(MemoryStore):
             except Exception as e:
                 logger.warning("LTM summarization failed, storing raw: %s", e)
 
-        # Generate embedding if missing
+        # Generate embedding if missing. On failure the item is stored
+        # WITHOUT an embedding (M4: no silent [0.0]*dim zero-vectors) —
+        # it stays readable and keyword-searchable but is excluded from
+        # vector search instead of polluting the index.
         if not item.embedding:
             if self._embedder:
                 try:
                     item.embedding = await self._embedder.embed(item.content)
                 except Exception as e:
-                    logger.warning("LTM embedding generation failed: %s", e)
-                    item.embedding = [0.0] * self._fallback_dim
-            else:
-                item.embedding = [0.0] * self._fallback_dim
+                    logger.warning(
+                        "LTM embedding generation failed for %s; storing "
+                        "without a vector: %s",
+                        item.id,
+                        e,
+                    )
+                    item.embedding = None
 
         self._store[item.id] = item
-        self._indices[item.id] = item.embedding
+        if item.embedding:
+            self._indices[item.id] = item.embedding
+            self._chroma_upsert(item, item.embedding)
 
         # Persist to disk
         self._persist(item)
@@ -179,6 +341,34 @@ class LTMStore(MemoryStore):
         if self._embedder:
             try:
                 query_emb = await self._embedder.embed(query.text)
+
+                # Chroma path: ANN query against the vector index instead
+                # of an O(n) Python cosine scan.
+                if self._chroma is not None:
+                    try:
+                        kwargs: dict[str, Any] = {
+                            "query_embeddings": [query_emb],
+                            "n_results": max(1, query.top_k),
+                            "include": [],
+                        }
+                        where = self._chroma_where(query)
+                        if where:
+                            kwargs["where"] = where
+                        result = self._chroma.query(**kwargs)
+                        ids = (result.get("ids") or [[]])[0]
+                        items = [
+                            self._store[i] for i in ids if i in self._store
+                        ]
+                        if items:
+                            return items[: query.top_k]
+                    except Exception as e:
+                        logger.warning(
+                            "LTM Chroma query failed, using in-memory "
+                            "scan: %s",
+                            e,
+                        )
+
+                # In-memory fallback: O(n) cosine scan over candidates
                 scored: list[tuple[float, MemoryItem]] = []
                 for item in candidates:
                     emb = self._indices.get(item.id)
@@ -211,6 +401,7 @@ class LTMStore(MemoryStore):
             try:
                 item.embedding = await self._embedder.embed(item.content)
                 self._indices[item_id] = item.embedding
+                self._chroma_upsert(item, item.embedding)
             except Exception:
                 pass
         self._persist(item)
@@ -221,6 +412,7 @@ class LTMStore(MemoryStore):
             return False
         del self._store[item_id]
         self._indices.pop(item_id, None)
+        self._chroma_delete(item_id)
         filepath = self.storage_path / f"{item_id}.json"
         if filepath.exists():
             filepath.unlink()
@@ -281,7 +473,7 @@ class LTMStore(MemoryStore):
         return content[: self.context_summary_threshold * 4]
 
     # ------------------------------------------------------------------ #
-    # Consolidation (best-effort in-memory; full vector-DB is Phase 6)
+    # Consolidation
     # ------------------------------------------------------------------ #
 
     async def consolidate(
@@ -292,8 +484,9 @@ class LTMStore(MemoryStore):
     ) -> dict:
         """Periodic consolidation: merge similar memories, prune low-importance.
 
-        This is a best-effort implementation using in-memory vectors.
-        Full vector-DB-based consolidation is Phase 6 scope.
+        Near-duplicate detection goes through the Chroma ANN index when
+        active (one nearest-neighbour query per item); otherwise it falls
+        back to the O(n²) in-memory pairwise scan.
 
         Returns a summary dict with counts.
         """
@@ -313,37 +506,98 @@ class LTMStore(MemoryStore):
 
         # 2. Find and merge near-duplicates
         if self._embedder:
-            item_ids = list(self._store.keys())
-            for i in range(len(item_ids)):
-                if item_ids[i] not in self._store:
-                    continue
-                item_a = self._store[item_ids[i]]
-                emb_a = self._indices.get(item_ids[i])
-                if not emb_a:
-                    continue
-
-                for j in range(i + 1, len(item_ids)):
-                    if item_ids[j] not in self._store:
-                        continue
-                    emb_b = self._indices.get(item_ids[j])
-                    if not emb_b:
-                        continue
-
-                    sim = cosine_similarity(emb_a, emb_b)
-                    if sim >= similarity_threshold:
-                        # Merge j into i: keep higher importance
-                        item_b = self._store[item_ids[j]]
-                        if item_b.importance > item_a.importance:
-                            item_a.importance = item_b.importance
-                        item_a.access_count += item_b.access_count
-                        self._persist(item_a)
-                        await self.delete(item_ids[j])
-                        merged += 1
+            if self._chroma is not None:
+                merged = await self._merge_near_duplicates_chroma(
+                    similarity_threshold
+                )
+            else:
+                merged = await self._merge_near_duplicates_scan(
+                    similarity_threshold
+                )
 
         logger.info(
             "LTM consolidation complete: pruned=%d, merged=%d", pruned, merged
         )
         return {"pruned": pruned, "merged": merged}
+
+    async def _merge_near_duplicates_chroma(
+        self, similarity_threshold: float
+    ) -> int:
+        """Merge near-duplicates using the Chroma index (P2).
+
+        One ANN query per item (nearest neighbour besides itself) instead
+        of the O(n²) pairwise Python scan. Cosine space → distance is
+        ``1 - cosine_similarity``.
+        """
+        merged = 0
+        for item_id in list(self._store.keys()):
+            if item_id not in self._store:
+                continue
+            emb = self._indices.get(item_id)
+            if not emb:
+                continue
+            try:
+                result = self._chroma.query(
+                    query_embeddings=[emb],
+                    n_results=2,
+                    include=["distances"],
+                )
+            except Exception as e:
+                logger.warning("LTM Chroma consolidate query failed: %s", e)
+                break
+            ids = (result.get("ids") or [[]])[0]
+            distances = (result.get("distances") or [[]])[0]
+            for other_id, dist in zip(ids, distances):
+                if other_id == item_id or other_id not in self._store:
+                    continue
+                sim = 1.0 - dist
+                if sim >= similarity_threshold:
+                    await self._merge_pair(item_id, other_id)
+                    merged += 1
+                break  # only the nearest neighbour is a merge candidate
+        return merged
+
+    async def _merge_near_duplicates_scan(
+        self, similarity_threshold: float
+    ) -> int:
+        """Merge near-duplicates via the O(n²) in-memory pairwise scan.
+
+        Used only when the Chroma index is unavailable.
+        """
+        merged = 0
+        item_ids = list(self._store.keys())
+        for i in range(len(item_ids)):
+            if item_ids[i] not in self._store:
+                continue
+            emb_a = self._indices.get(item_ids[i])
+            if not emb_a:
+                continue
+
+            for j in range(i + 1, len(item_ids)):
+                if item_ids[j] not in self._store:
+                    continue
+                emb_b = self._indices.get(item_ids[j])
+                if not emb_b:
+                    continue
+
+                sim = cosine_similarity(emb_a, emb_b)
+                if sim >= similarity_threshold:
+                    await self._merge_pair(item_ids[i], item_ids[j])
+                    merged += 1
+        return merged
+
+    async def _merge_pair(self, keep_id: str, drop_id: str) -> None:
+        """Merge ``drop_id`` into ``keep_id``: keep higher importance,
+        sum access counts, persist, and delete the duplicate."""
+        item_a = self._store[keep_id]
+        item_b = self._store[drop_id]
+        if item_b.importance > item_a.importance:
+            item_a.importance = item_b.importance
+        item_a.access_count += item_b.access_count
+        self._persist(item_a)
+        if item_a.embedding:
+            self._chroma_upsert(item_a, item_a.embedding)
+        await self.delete(drop_id)
 
     # ------------------------------------------------------------------ #
     # Persistence

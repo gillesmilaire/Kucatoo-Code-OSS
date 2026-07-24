@@ -19,7 +19,7 @@ Repo hygiene notes:
 | 04 | feat(server): supervisor process + server controls (Phase B) | `server_manager.py`, `tests/test_server_manager.py` | ✅ edaf560 |
 | 05 | feat(skilldag): SkillDAG sidecar integration | `model_harness/skilldag/`, `tests/test_skilldag.py` | ✅ d9fd230 |
 | 06 | feat(mesh): prompt-cache observability | `mesh/{adapter,dtos,cost_tracker,mesh}.py`, `core/config.py`*, `tests/test_provider_parity.py` | ✅ 56e0f22 |
-| 07 | feat(agents): context compaction + episodic memory wiring | `agents/{compaction,base,dtos,react,reflective,planning,registry,framework}.py`, `tests/test_compaction.py`, `tests/test_agent_memory.py` | ⬜ |
+| 07 | feat(agents): context compaction + episodic memory wiring | `agents/{compaction,base,dtos,react,reflective,planning,registry,framework}.py`, `tests/test_compaction.py`, `tests/test_agent_memory.py` | ✅ 198353d |
 | 08 | feat(memory): embeddings default + ChromaDB LTM + MTM prefilter | `memory/*`, `factory.py`*, `tests/test_memory_embeddings_chroma.py`, `tests/test_phase4.py` | ⬜ |
 | 09 | feat(web): token auth, routes blueprint split, localhost default | `web/*` (auth.py, routes_*.py, app.py, streaming.py), `run_webapp.py`, `templates/`, `static/`, `.env.example`*, `tests/test_api_auth.py`, `tests/test_routes_structure.py` | ⬜ |
 | 10 | fix(subsystems): deferred audit remediation (SKILL steps, memory cap, conditional skills, harness init, KB refresh, domain seeding, preference auto-learn) | `workflow/*` (incl. `expressions.py`, `step_handlers.py` split), `skills/{dtos,executor}.py`, `tools/executor.py`, `domains/{catalog,knowledge_base}.py`, `user_profiles/*`, `core/harness.py`, `tests/test_phase{0,2,5,6,7,8}.py` | ⬜ |

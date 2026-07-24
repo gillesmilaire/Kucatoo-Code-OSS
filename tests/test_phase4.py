@@ -24,6 +24,7 @@ from model_harness.memory import (
     MemoryItem,
     MemoryManager,
     MemoryQuery,
+    MemoryStore,
     MemoryTier,
     MTMStore,
     STMStore,
@@ -188,6 +189,7 @@ class TestSTM:
 class TestMTM:
     """Medium-Term Memory — SQLite + Embeddings."""
 
+    @pytest.mark.slow  # 1000 real SQLite writes (~10s); the AC requires 1000 items
     @pytest.mark.asyncio
     async def test_ac4_6_bulk_write_read(self, mtm):
         """AC-4.6: Write 1000 items, all retrievable via read(id) in <5ms."""
@@ -602,3 +604,59 @@ class TestEdgeCases:
         assert restored.id == basic_item.id
         assert restored.content == basic_item.content
         assert restored.importance == basic_item.importance
+
+
+# ------------------------------------------------------------------ #
+# P6 Fix: MemoryStore ABC safe defaults for optional APIs
+# ------------------------------------------------------------------ #
+
+class _MinimalStore(MemoryStore):
+    """Implements only the abstract methods — no optional APIs."""
+
+    async def write(self, item: MemoryItem) -> str:
+        return item.id
+
+    async def read(self, item_id: str):
+        return None
+
+    async def search(self, query: MemoryQuery):
+        return []
+
+    async def update(self, item_id: str, updates: dict) -> bool:
+        return False
+
+    async def delete(self, item_id: str) -> bool:
+        return False
+
+    async def clear(self, agent_id=None, session_id=None) -> None:
+        return None
+
+
+class TestMemoryStoreDefaults:
+    """P6: stores lacking count/size/get_context_window degrade safely."""
+
+    def test_optional_properties_default_to_minus_one(self):
+        store = _MinimalStore()
+        assert store.size == -1
+        assert store.count == -1
+        assert store.token_count == -1
+
+    @pytest.mark.asyncio
+    async def test_get_context_window_defaults_to_empty(self):
+        store = _MinimalStore()
+        assert await store.get_context_window(max_tokens=100) == ""
+
+    @pytest.mark.asyncio
+    async def test_summarize_context_with_minimal_stm(self):
+        """summarize_context no longer raises AttributeError."""
+        manager = MemoryManager(stm=_MinimalStore())
+        summary = await manager.summarize_context(max_tokens=100)
+        assert isinstance(summary, str)
+
+    @pytest.mark.asyncio
+    async def test_stats_with_minimal_stm(self):
+        """stats() reports -1 for stores that can't report sizes."""
+        manager = MemoryManager(stm=_MinimalStore())
+        stats = await manager.stats()
+        assert stats["stm_items"] == -1
+        assert stats["stm_token_count"] == -1

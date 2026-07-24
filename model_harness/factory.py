@@ -21,6 +21,7 @@ Three presets:
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -255,6 +256,9 @@ async def create_full_harness(
         harness=harness,
         embedding_provider=embedder,
         kb_base_path=str(Path(base) / "knowledge"),
+        # Seed the built-in domains' empty knowledge bases so RAG returns
+        # results out of the box (idempotent; no-ops once a KB has content).
+        seed_builtin_knowledge=True,
     )
     harness.use(dk)
 
@@ -293,7 +297,20 @@ async def _wire_memory(
         MemorySystems,
     )
 
-    embedder = EmbeddingProvider()
+    cfg = getattr(harness, "config", None)
+    embedding_model = getattr(cfg, "embedding_model", "text-embedding-3-small")
+    embedding_base_url = getattr(cfg, "embedding_base_url", "") or None
+    embedding_key_env = getattr(cfg, "embedding_api_key_env", "OPENAI_API_KEY")
+    embedder = EmbeddingProvider(
+        remote_model=embedding_model,
+        remote_api_key=os.environ.get(embedding_key_env) or None,
+        remote_base_url=embedding_base_url,
+    )
+    if embedder.degraded:
+        logger.warning(
+            "Memory subsystem starting in DEGRADED embedding mode: "
+            "semantic recall will use keyword matching only."
+        )
     # EmbeddingProvider exposes ``dim`` (may probe the model). Fall back to
     # 384 (all-MiniLM-L6-v2 / the fallback default) if probing raises.
     try:

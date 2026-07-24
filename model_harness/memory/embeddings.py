@@ -14,6 +14,16 @@ Fallback chain (tried in order):
 Design Decision (ADR-003):
   Embeddings via model API (not local). Fallback: sentence-transformers
   for offline use, then hash-based for zero-dependency operation.
+
+Dependency note (2026-07):
+  ``sentence-transformers`` is an OPTIONAL extra (it pulls in torch,
+  ~2 GB); it is intentionally not a hard requirement. The local engine
+  is only registered when the package is importable. Without it, the
+  remote engine (OpenAI-compatible ``/embeddings`` endpoint, configured
+  via ``HarnessConfig.embedding_*`` fields or ``OPENAI_API_KEY``) is the
+  primary semantic backend. When neither is available the provider is
+  "degraded" (``EmbeddingProvider.degraded`` is True and a WARNING is
+  logged at init) — semantic recall falls back to keyword matching.
 """
 
 from __future__ import annotations
@@ -23,6 +33,7 @@ import hashlib
 import logging
 import os
 from abc import ABC, abstractmethod
+from importlib.util import find_spec
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -234,13 +245,19 @@ class EmbeddingProvider:
 
         # Build provider chain
         if prefer_local:
-            try:
+            # Gate on importability (cheap find_spec — no torch import) so
+            # the chain reflects what can actually serve embeddings and
+            # ``degraded`` is accurate before the first embed call.
+            if find_spec("sentence_transformers") is not None:
                 self._providers.append(
                     ("local", LocalEmbeddingEngine(local_model))
                 )
                 logger.debug("Local embedding engine registered")
-            except Exception as e:
-                logger.debug("Local embedding not available: %s", e)
+            else:
+                logger.debug(
+                    "Local embedding not available: sentence-transformers "
+                    "is not installed"
+                )
 
         if prefer_remote:
             api_key = remote_api_key or os.getenv("OPENAI_API_KEY")
@@ -266,6 +283,16 @@ class EmbeddingProvider:
             len(self._providers),
             [name for name, _ in self._providers],
         )
+        if self.degraded:
+            logger.warning(
+                "No real embedding backend available (sentence-transformers "
+                "not installed, no remote embeddings API key configured). "
+                "Only the hash-based FallbackEmbeddingEngine is active — "
+                "semantic memory search and domain detection are DEGRADED "
+                "to approximate keyword matching. Install "
+                "sentence-transformers or configure an OpenAI-compatible "
+                "embeddings endpoint to restore semantic recall."
+            )
 
     @property
     def dim(self) -> int:
@@ -278,6 +305,19 @@ class EmbeddingProvider:
         if self._active_name:
             return self._active_name
         return self._providers[0][0] if self._providers else "none"
+
+    @property
+    def degraded(self) -> bool:
+        """True when semantic quality is degraded.
+
+        Degraded means the provider that would serve the next embed call
+        is the hash-based ``FallbackEmbeddingEngine`` — either because it
+        is the only registered provider, or because every real provider
+        has already failed at runtime. Callers (memory stores, stats)
+        use this to surface a ``degraded`` flag instead of silently
+        serving keyword-grade recall.
+        """
+        return self.active_provider == "fallback"
 
     async def embed(self, text: str) -> list[float]:
         """Embed text, trying each provider in the fallback chain.

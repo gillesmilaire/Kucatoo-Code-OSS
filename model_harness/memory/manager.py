@@ -468,7 +468,20 @@ class MemoryManager:
         """Return a summary of memory system status (async version).
 
         Called by MemorySystems.stats() and initialize().
+
+        Includes the embedding health flags (M3/M5): ``embedding_degraded``
+        is True when semantic recall is silently keyword-grade — either no
+        embedder is configured or only the hash-based fallback engine is
+        active.
         """
+        embedder = (
+            getattr(self, "_embedder", None)
+            or getattr(self.ltm, "_embedder", None)
+            or getattr(self.mtm, "embedder", None)
+        )
+        embedding_degraded = embedder is None or bool(
+            getattr(embedder, "degraded", False)
+        )
         return {
             "stm_items": (
                 self.stm.size if hasattr(self.stm, "size") else -1
@@ -484,6 +497,13 @@ class MemoryManager:
             "ltm_items": (
                 self.ltm.count if hasattr(self.ltm, "count") else -1
             ),
+            "embedding_provider": (
+                getattr(embedder, "active_provider", "none")
+                if embedder
+                else "none"
+            ),
+            "embedding_degraded": embedding_degraded,
+            "ltm_vector_backend": getattr(self.ltm, "vector_backend", "unknown"),
             "promotion_threshold": self.promotion_threshold,
             "ltm_access_threshold": self.ltm_access_threshold,
         }

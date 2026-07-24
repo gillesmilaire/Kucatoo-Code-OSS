@@ -41,6 +41,9 @@ class MTMStore(MemoryStore):
         db_path: Path to the SQLite database file.
         embedding_provider: Optional pre-configured embedder.
         embedding_dim: Dimension of the embedding vectors (default 384).
+        semantic_candidate_limit: Max rows loaded into Python for cosine
+            scoring during semantic search (pre-filter via SQL LIMIT on
+            most recent rows). Bounds memory usage on large stores.
     """
 
     def __init__(
@@ -48,11 +51,13 @@ class MTMStore(MemoryStore):
         db_path: str = "data/memory/mtm.db",
         embedding_provider: Optional[EmbeddingProvider] = None,
         embedding_dim: int = 384,
+        semantic_candidate_limit: int = 500,
     ):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.embedding_dim = embedding_dim
         self.embedder = embedding_provider
+        self.semantic_candidate_limit = semantic_candidate_limit
         self._init_db()
 
     def _init_db(self) -> None:
@@ -220,11 +225,23 @@ class MTMStore(MemoryStore):
             try:
                 query_emb = await self.embedder.embed(query.text)
 
+                # Pre-filter in SQL: only rows WITH an embedding, capped to
+                # the most recent ``semantic_candidate_limit`` candidates,
+                # so Python never loads the whole matching set. (If the
+                # limit is smaller than top_k, fewer results are returned.)
+                candidate_cap = self.semantic_candidate_limit
+
                 def _fetch_semantic() -> list[MemoryItem]:
                     with self._conn() as conn:
                         rows = conn.execute(
-                            f"SELECT * FROM memories WHERE {where_clause}",
-                            params,
+                            f"""
+                            SELECT * FROM memories
+                            WHERE {where_clause}
+                              AND embedding IS NOT NULL
+                            ORDER BY timestamp DESC
+                            LIMIT ?
+                            """,
+                            params + [candidate_cap],
                         ).fetchall()
                     return [self._row_to_item(r) for r in rows]
 
