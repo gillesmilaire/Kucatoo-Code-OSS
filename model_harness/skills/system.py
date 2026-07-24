@@ -40,6 +40,7 @@ from model_harness.core.interfaces import ISkillLibrary
 from model_harness.skills.catalog import register_builtin_skills
 from model_harness.skills.dtos import (
     SkillDefinition,
+    SkillParameter,
     SkillResult,
     SkillType,
 )
@@ -47,6 +48,13 @@ from model_harness.skills.executor import SkillExecutor
 from model_harness.skills.registry import SkillRegistry
 
 logger = logging.getLogger(__name__)
+
+# JSON Schema type -> SkillParameter type for MCP tool parameters.
+_JSON_TYPE_TO_SKILL = {
+    "string": "string",
+    "integer": "integer",
+    "boolean": "boolean",
+}
 
 
 class SkillLibrary(ISkillLibrary):
@@ -86,6 +94,10 @@ class SkillLibrary(ISkillLibrary):
             max_depth=max_depth,
         )
 
+        # MCP clients connected via install_skills_from_mcp (server
+        # name -> MCPClient), closed via close_mcp_clients().
+        self._mcp_clients: dict[str, Any] = {}
+
         # Try to load existing YAML skills from disk
         loaded = self.registry.load_catalog()
         if loaded:
@@ -116,10 +128,12 @@ class SkillLibrary(ISkillLibrary):
         """Install a skill from the catalog (ISkillLibrary protocol).
 
         For built-in skills, this is a no-op (already registered).
-        For MCP-connected skills, this would connect to the MCP server.
+        For MCP-connected skills (opt-in), pass ``"mcp:<server-name>"``
+        to install every tool from that configured MCP satellite server
+        as a TOOL skill (see install_skills_from_mcp).
 
         Args:
-            skill_id: The skill to install.
+            skill_id: The skill to install, or ``"mcp:<server-name>"``.
 
         Returns:
             True if the skill is now available.
@@ -137,8 +151,137 @@ class SkillLibrary(ISkillLibrary):
                 logger.info("Installed skill '%s' from disk", skill_id)
                 return True
 
+        # MCP satellite install (MCP-Arc.md H6, opt-in, fail-open).
+        if skill_id.startswith("mcp:"):
+            server_name = skill_id[4:]
+            installed = await self.install_skills_from_mcp(server_name)
+            if installed:
+                logger.info(
+                    "Installed %d skill(s) from MCP server '%s'",
+                    len(installed), server_name,
+                )
+                return True
+            return False
+
         logger.warning("Skill '%s' not found for installation", skill_id)
         return False
+
+    async def install_skills_from_mcp(
+        self,
+        server: Any,
+        *,
+        tool_system: Any = None,
+        persist: bool = False,
+    ) -> list[str]:
+        """Install skills from an MCP satellite server's tools (H6).
+
+        Bridges the server's tools into the Phase 2 tool registry (via
+        model_harness.mcp.bridge) and wraps each one as a TOOL skill
+        named ``mcp_{server}__{tool}``. Opt-in and fail-open: any
+        connection failure logs a warning and returns [].
+
+        Args:
+            server: MCP server config (from core.config), a server name
+                resolved against ``harness.config.mcp_servers``, or an
+                already-connected MCPClient (bridged into the registry;
+                the caller keeps ownership of the client lifecycle).
+            tool_system: Phase 2 ToolSystem whose registry receives the
+                proxied tools. Defaults to the one injected at
+                construction.
+            persist: If True, persist the new skills to disk.
+
+        Returns:
+            List of installed skill IDs ([] on any failure).
+        """
+        ts = tool_system or self.executor.tool_system
+        if ts is None:
+            logger.warning(
+                "MCP skill install '%s': no tool system available", server,
+            )
+            return []
+
+        from model_harness.mcp.bridge import (
+            connect_and_register,
+            register_client_tools,
+        )
+        from model_harness.mcp.client import MCPClient
+
+        if isinstance(server, str):
+            config = self._find_mcp_server_config(server)
+            if config is None:
+                logger.warning(
+                    "MCP skill install: no config found for server '%s'",
+                    server,
+                )
+                return []
+            server = config
+
+        try:
+            if isinstance(server, MCPClient):
+                tools = await server.list_tools()
+                server_name = server.name
+                registered = register_client_tools(ts.registry, server, tools)
+            else:
+                result = await connect_and_register(ts.registry, server)
+                if not result.connected:
+                    return []
+                server_name = result.server_name
+                registered = result.tools_registered
+                tools = result.tools
+                if result.client is not None:
+                    self._mcp_clients[server_name] = result.client
+        except Exception as exc:
+            logger.warning(
+                "MCP skill install from '%s' failed (fail-open): %s",
+                server, exc,
+            )
+            return []
+
+        installed: list[str] = []
+        for mcp_tool, registered_name in zip(tools, registered):
+            skill_id = f"mcp_{registered_name}"
+            skill = SkillDefinition(
+                id=skill_id,
+                name=mcp_tool.name,
+                description=(
+                    mcp_tool.description
+                    or f"MCP tool '{mcp_tool.name}' from server '{server_name}'"
+                ),
+                skill_type=SkillType.TOOL,
+                author=f"mcp:{server_name}",
+                tags=["mcp", f"mcp:{server_name}"],
+                parameters=_skill_params_from_mcp_tool(mcp_tool),
+                tool_name=registered_name,
+            )
+            self.registry.register(skill, persist=persist)
+            installed.append(skill_id)
+
+        logger.info(
+            "Installed %d MCP skill(s) from server '%s'",
+            len(installed), server_name,
+        )
+        return installed
+
+    def _find_mcp_server_config(self, name: str) -> Any:
+        """Look up an MCP server config by name in the harness config."""
+        config = getattr(self.harness, "config", None)
+        for server in getattr(config, "mcp_servers", None) or []:
+            if getattr(server, "name", None) == name:
+                return server
+        return None
+
+    async def close_mcp_clients(self) -> None:
+        """Shut down MCP clients connected via install_skills_from_mcp.
+
+        Never raises. Clients passed in already-connected remain the
+        caller's responsibility and are not tracked here.
+        """
+        for name, client in list(self._mcp_clients.items()):
+            try:
+                await client.close()
+            except Exception as exc:
+                logger.debug("MCP client '%s' close error: %s", name, exc)
+        self._mcp_clients.clear()
 
     async def uninstall_skill(self, skill_id: str) -> bool:
         """Uninstall a skill (ISkillLibrary protocol).
@@ -268,3 +411,22 @@ class SkillLibrary(ISkillLibrary):
             f"SkillLibrary(skills={self.registry.count()}, "
             f"versions={self.registry.total_versions()})"
         )
+
+
+def _skill_params_from_mcp_tool(mcp_tool: Any) -> list[SkillParameter]:
+    """Map an MCP tool's inputSchema to SkillParameter entries."""
+    schema = getattr(mcp_tool, "input_schema", None) or {}
+    properties = schema.get("properties")
+    required = schema.get("required")
+    required_set = set(required) if isinstance(required, list) else set()
+    params: list[SkillParameter] = []
+    for pname, pspec in (properties or {}).items():
+        pspec = pspec if isinstance(pspec, dict) else {}
+        params.append(SkillParameter(
+            name=str(pname),
+            type=_JSON_TYPE_TO_SKILL.get(pspec.get("type"), "string"),
+            description=str(pspec.get("description", "") or ""),
+            required=pname in required_set,
+            default=pspec.get("default"),
+        ))
+    return params

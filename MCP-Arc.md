@@ -2,6 +2,7 @@
 
 > **Status**: Architectural Decision (Locked)  
 > **Decision**: Phases 0–5 and 8 are an in-process monolithic core. Phases 6 (Skills) and 7 (Domains) are MCP satellite servers.
+> **Implementation**: Client side implemented 2026-07-24 — `model_harness/mcp/` (JSON-RPC protocol core, stdio transport, `MCPClient`, fail-open registry bridge, skills/domains seams, `HarnessConfig.mcp_servers`). Deferred: SSE/HTTP transports and the satellite (server) side itself.
 
 ---
 

@@ -17,6 +17,9 @@ Architecture (from MCP-Arc.md):
   - In production, can be deployed as an MCP Resource Server.
   - Knowledge bases (RAG) map to MCP ``resources``.
   - Domain detection maps to an MCP ``tool``.
+  - ``ingest_mcp_resources()`` implements the client side: reading MCP
+    ``resources`` from a satellite server into a domain knowledge base
+    (see model_harness/mcp/).
 
 Slots used in harness:
   - ``domain_kit`` (this module)
@@ -38,7 +41,10 @@ from model_harness.domains.dtos import (
 from model_harness.domains.knowledge_base import KnowledgeBase as KB
 from model_harness.domains.prompt_library import DomainPromptLibrary
 from model_harness.domains.registry import DomainRegistry
-from model_harness.domains.catalog import register_builtin_domains
+from model_harness.domains.catalog import (
+    BUILTIN_DOMAIN_SEEDS,
+    register_builtin_domains,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +62,11 @@ class DomainKit:
         kb_base_path: Base directory for knowledge base persistence.
         load_builtins: If True, register built-in domains on init.
         persist_path: Optional path for domain registry persistence.
+        seed_builtin_knowledge: If True, seed each built-in domain's
+            knowledge base with a short embedded reference document the
+            first time the KB is created and found empty (idempotent —
+            never overwrites or duplicates existing content). Defaults
+            to False to preserve prior empty-KB behavior.
     """
 
     def __init__(
@@ -65,9 +76,11 @@ class DomainKit:
         kb_base_path: str = "knowledge",
         load_builtins: bool = True,
         persist_path: Optional[str] = None,
+        seed_builtin_knowledge: bool = False,
     ) -> None:
         self._harness = harness
         self._embedder = embedding_provider
+        self._seed_builtin_knowledge = seed_builtin_knowledge
 
         # Registry (thread-safe domain storage)
         self.registry = DomainRegistry(persist_path=persist_path)
@@ -82,6 +95,10 @@ class DomainKit:
 
         # Cache: last detection result per session
         self._detection_cache: dict[str, DomainDetectionResult] = {}
+
+        # Connected MCP clients (server name -> MCPClient), used by
+        # ingest_mcp_resources for H7 domain satellites.
+        self._mcp_clients: dict[str, Any] = {}
 
         if load_builtins:
             register_builtin_domains(self.registry, persist=False)
@@ -257,13 +274,26 @@ class DomainKit:
 
         if domain_id not in self._knowledge_bases:
             domain = self.registry.get(domain_id)
-            self._knowledge_bases[domain_id] = KB(
+            kb = KB(
                 domain_id=domain_id,
                 base_path=self._kb_base_path,
                 embedding_provider=self._embedder,
                 chunk_size=domain.chunk_size if domain else 512,
                 chunk_overlap=domain.chunk_overlap if domain else 64,
             )
+            # Seed built-in domains with reference docs when enabled and
+            # the KB is empty (idempotent — seed_documents no-ops on a
+            # non-empty KB).
+            if self._seed_builtin_knowledge:
+                seeds = BUILTIN_DOMAIN_SEEDS.get(domain_id)
+                if seeds:
+                    added = kb.seed_documents(seeds)
+                    if added:
+                        logger.info(
+                            "Seeded %d chunks into built-in domain '%s'",
+                            added, domain_id,
+                        )
+            self._knowledge_bases[domain_id] = kb
 
         return self._knowledge_bases[domain_id]
 
@@ -306,6 +336,108 @@ class DomainKit:
         """
         kb = self.get_knowledge_base(domain_id)
         return await kb.ingest_directory(directory)
+
+    async def ingest_mcp_resources(
+        self,
+        domain_id: str,
+        server: Any,
+        *,
+        uri_substring: str = "",
+        max_resources: int = 100,
+    ) -> int:
+        """Ingest an MCP satellite's resources into a domain's KB (H7).
+
+        Connects to the MCP server (or reuses a connected MCPClient),
+        lists its resources, reads each one's text, and seeds the
+        domain's knowledge base (MCP-Arc.md: domain knowledge bases map
+        to MCP ``resources``). Opt-in and fail-open: any MCP failure
+        logs a warning and returns 0.
+
+        Args:
+            domain_id: Domain to ingest into (must be registered).
+            server: MCPServerConfig to connect to, or an
+                already-connected MCPClient. Config-based connections
+                are cached for the DomainKit's lifetime.
+            uri_substring: If given, only resources whose URI contains
+                this substring are ingested.
+            max_resources: Safety cap on resources read per call.
+
+        Returns:
+            Number of chunks added (0 on any MCP failure).
+
+        Raises:
+            DomainNotFoundError: If domain is not registered.
+        """
+        # Validate the domain first — a bad domain_id is a caller bug,
+        # not an MCP failure, so it must not be swallowed.
+        kb = self.get_knowledge_base(domain_id)
+
+        try:
+            client = await self._get_mcp_client(server)
+            if client is None:
+                return 0
+            resources = await client.list_resources()
+            docs: list[str] = []
+            for resource in resources[: max(0, max_resources)]:
+                if uri_substring and uri_substring not in resource.uri:
+                    continue
+                text = await client.read_resource(resource.uri)
+                if text.strip():
+                    docs.append(text)
+            if not docs:
+                return 0
+            added = kb.seed_documents(
+                docs, source_prefix=f"mcp:{client.name}"
+            )
+            logger.info(
+                "Ingested %d MCP resource chunk(s) from '%s' into "
+                "domain '%s'",
+                added, client.name, domain_id,
+            )
+            return added
+        except Exception as exc:
+            logger.warning(
+                "MCP resource ingest for domain '%s' failed "
+                "(fail-open): %s",
+                domain_id, exc,
+            )
+            return 0
+
+    async def _get_mcp_client(self, server: Any) -> Any:
+        """Resolve an MCPServerConfig/MCPClient to a connected client.
+
+        Returns None (fail-open) when the server cannot be reached.
+        """
+        from model_harness.mcp.client import MCPClient
+
+        if isinstance(server, MCPClient):
+            return server if server.connected else None
+
+        name = getattr(server, "name", "") or "mcp"
+        client = self._mcp_clients.get(name)
+        if client is not None and client.connected:
+            return client
+
+        client = MCPClient(
+            name=name,
+            command=getattr(server, "command", ""),
+            args=list(getattr(server, "args", []) or []),
+            env=dict(getattr(server, "env", {}) or {}),
+            timeout_sec=float(getattr(server, "timeout_sec", 30.0)),
+        )
+        try:
+            await client.connect()
+        except Exception as exc:
+            logger.warning(
+                "MCP server '%s' unavailable (fail-open): %s", name, exc,
+            )
+            try:
+                await client.close()
+            except Exception:
+                pass
+            return None
+        self._mcp_clients[name] = client
+        return client
 
     async def query_knowledge(
         self,
