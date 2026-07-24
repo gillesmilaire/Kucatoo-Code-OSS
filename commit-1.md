@@ -24,7 +24,7 @@ Repo hygiene notes:
 | 09 | feat(web): token auth, routes blueprint split, localhost default | `web/*`, `run_webapp.py`, `templates/`, `static/`, `.env.example`*, `tools/ported/imagegen.py`*, `tests/test_api_auth.py`, `tests/test_routes_structure.py`, `tests/test_multimodal.py`* | ✅ a681517 |
 | 10 | fix(subsystems): deferred audit remediation (SKILL steps, memory cap, conditional skills, harness init, KB refresh, domain seeding, preference auto-learn, executor split) | `workflow/*`, `skills/{dtos,executor}.py`, `tools/executor.py`, `domains/{catalog,knowledge_base}.py`, `user_profiles/*`, `core/harness.py`, `tests/test_phase{0,2,5,6,7,8}.py` | ✅ 8ecc15f |
 | 11 | feat(mcp): MCP client + tool/skill/domain bridges | `mcp/`, `tools/system.py`, `skills/system.py`, `domains/system.py`*, `tests/fake_mcp_server.py`, `tests/test_mcp.py`, `MCP-Arc.md` | ✅ 96c87c3 |
-| 12 | feat(teams): role-based multi-agent team presets | `model_harness/teams/`, `tests/test_teams.py` | ⬜ |
+| 12 | feat(teams): role-based multi-agent team presets | `model_harness/teams/`, `tests/test_teams.py` | ✅ a9bff30 |
 | 13 | feat(evals): agent evaluation harness + CLI | `model_harness/evals/`, `run_evals.py`, `tests/test_evals.py` | ⬜ |
 | 14 | test+ci: SkillDAG test isolation, slow markers, coverage, CI | `tests/conftest.py`, `pytest.ini`, `.coveragerc`, `.github/workflows/ci.yml`, `tests/test_multimodal.py`, `tests/test_runtime_validator.py` | ⬜ |
 | 15 | docs: finalize commit-1.md statuses | `commit-1.md` | ⬜ |

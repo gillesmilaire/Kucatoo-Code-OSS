@@ -1,0 +1,98 @@
+{
+  "name": "demo-suite",
+  "version": "1.0",
+  "description": "Bundled offline demo suite for the eval harness. Runs real ReActAgents against a scripted fake adapter + fake tool system (no network). Tasks t1/t2 pass; t3 demonstrates thrash + substring failure; t4 demonstrates a step-budget failure.",
+  "tasks": [
+    {
+      "id": "t1-weather-lookup",
+      "query": "What is the weather in Paris tomorrow?",
+      "expected_tool_sequence": ["search_web"],
+      "required_substrings": ["Paris"],
+      "max_steps": 4,
+      "demo": {
+        "responses": [
+          {
+            "text": "I should search the web for the Paris weather forecast.",
+            "tool_call": {"name": "search_web", "args": {"q": "Paris weather tomorrow"}}
+          },
+          {
+            "text": "FINAL_ANSWER: Tomorrow in Paris it will be 18C with light rain in the afternoon."
+          }
+        ]
+      }
+    },
+    {
+      "id": "t2-notes-summary",
+      "query": "Read the project notes and give me a summary of the key points.",
+      "expected_tool_set": ["read_file"],
+      "required_substrings": ["summary"],
+      "rubric": "Score 5 if the answer summarizes concrete key points from the notes, 3 if it is generic, 1 if it does not address the notes at all.",
+      "max_steps": 4,
+      "demo": {
+        "responses": [
+          {
+            "text": "I need to read the project notes first.",
+            "tool_call": {"name": "read_file", "args": {"path": "notes.txt"}}
+          },
+          {
+            "text": "FINAL_ANSWER: Summary of the key points from the project notes: the release is on track, the eval harness landed, and documentation updates are pending."
+          }
+        ]
+      }
+    },
+    {
+      "id": "t3-thrashy-pricing",
+      "query": "Find the pricing page for Acme Corp and tell me the enterprise price.",
+      "expected_tool_sequence": ["search_web"],
+      "required_substrings": ["enterprise price"],
+      "max_steps": 6,
+      "demo": {
+        "agent_max_steps": 6,
+        "responses": [
+          {
+            "text": "Searching for the pricing page.",
+            "tool_call": {"name": "search_web", "args": {"q": "Acme Corp pricing"}}
+          },
+          {
+            "text": "The result looks odd, retrying the same search.",
+            "tool_call": {"name": "search_web", "args": {"q": "Acme Corp pricing"}}
+          },
+          {
+            "text": "Still odd, one more identical try.",
+            "tool_call": {"name": "search_web", "args": {"q": "Acme Corp pricing"}}
+          },
+          {
+            "text": "FINAL_ANSWER: I could not determine the pricing from the search results."
+          }
+        ]
+      }
+    },
+    {
+      "id": "t4-step-budget",
+      "query": "Collect the release notes for versions 1, 2, 3 and 4.",
+      "expected_tool_set": ["fetch_release_notes"],
+      "max_steps": 2,
+      "demo": {
+        "agent_max_steps": 4,
+        "responses": [
+          {
+            "text": "Fetching release notes for v1.",
+            "tool_call": {"name": "fetch_release_notes", "args": {"version": "1"}}
+          },
+          {
+            "text": "Fetching release notes for v2.",
+            "tool_call": {"name": "fetch_release_notes", "args": {"version": "2"}}
+          },
+          {
+            "text": "Fetching release notes for v3.",
+            "tool_call": {"name": "fetch_release_notes", "args": {"version": "3"}}
+          },
+          {
+            "text": "Fetching release notes for v4.",
+            "tool_call": {"name": "fetch_release_notes", "args": {"version": "4"}}
+          }
+        ]
+      }
+    }
+  ]
+}
