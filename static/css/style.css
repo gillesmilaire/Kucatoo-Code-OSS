@@ -283,6 +283,11 @@ body {
 /* ------------------------------------------------------------- MODEL LIST */
 .model-card { transition: box-shadow 200ms ease, border-color 200ms ease; }
 
+/* The model description used Bootstrap's .text-muted, whose !important
+   color (a dark translucent grey) was nearly invisible on the dark card.
+   Promote it to the primary text colour for high contrast. */
+#modelDescription { color: var(--text); }
+
 .model-list {
     display: flex;
     flex-direction: column;
@@ -1000,23 +1005,20 @@ body.theme-light .loader-timer {
 /* ---- Memory panel ---- */
 .memory-search, .memory-remember {
     display: flex;
+    flex-direction: column;   /* button on its own line below the textarea */
+    align-items: stretch;
     gap: 0.3rem;
     margin-bottom: 0.4rem;
 }
 .memory-search .form-control, .memory-remember .form-control {
-    flex: 1;
-    /* A flex item defaults to min-width:auto, which stops the textarea
-       shrinking below its intrinsic cols=20 width — that pushed the row
-       wider than the console column and chopped the button on the right.
-       Allow it to shrink so the action button always fits. */
+    width: 100%;
     min-width: 0;
     font-size: 0.8rem;
     padding: 0.3rem;
     resize: vertical;
 }
 .memory-search .btn, .memory-remember .btn {
-    flex-shrink: 0;   /* never truncate the action button */
-    align-self: flex-end;
+    align-self: flex-end;   /* right-aligned on its own line — can't truncate */
 }
 .memory-results {
     display: flex;
