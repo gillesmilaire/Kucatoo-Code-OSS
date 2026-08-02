@@ -2922,7 +2922,11 @@
         });
         els.traceModelSelect.addEventListener('change', onTraceModelChange);
         populateTraceModelSelect();
-        els.promptTraceToggleBtn.addEventListener('click', () => setPromptTraceView(!state.showTrace));
+        els.promptTraceToggleBtn.addEventListener('click', () => {
+            const toTrace = !state.showTrace;
+            if (toTrace) els.promptInput.value = '';
+            setPromptTraceView(toTrace);
+        });
 
         // Mid-run auto-approve: flip the flag on the live agent so the next
         // gated tool call (write_file / execute_python) picks it up. When
