@@ -163,6 +163,8 @@
         traceQuestionSendBtn: $('traceQuestionSendBtn'),
         closeTracePanelBtn: $('closeTracePanelBtn'),
         traceModelSelect: $('traceModelSelect'),
+        copyTraceAnalysisBtn: $('copyTraceAnalysisBtn'),
+        saveTraceAnalysisBtn: $('saveTraceAnalysisBtn'),
         // Agent mode selector + badge
         agentModeGroup: $('agentModeGroup'),
         agentModeExplore: $('agentModeExplore'),
@@ -1952,6 +1954,39 @@
         }).catch(() => {});
     }
 
+    // Build a readable transcript of the whole analysis conversation.
+    function traceAnalysisTranscript() {
+        const header = '# Trace Analysis\n\nTrace: ' + (traceAnalysis.tracePath || '(unsaved)') + '\n';
+        const body = traceAnalysis.messages
+            .filter((m) => m.content && m.content !== '(initial analysis request)')
+            .map((m) => '## ' + (m.role === 'user' ? 'Question' : 'Analysis') + '\n\n' + m.content)
+            .join('\n\n---\n\n');
+        return header + '\n' + body + '\n';
+    }
+
+    function copyTraceAnalysis() {
+        const text = traceAnalysisTranscript();
+        if (!traceAnalysis.messages.length) { toast('Nothing to copy yet.', 'error'); return; }
+        navigator.clipboard.writeText(text)
+            .then(() => toast('Analysis copied to clipboard.', 'ok'))
+            .catch((e) => toast('Copy failed: ' + e.message, 'error'));
+    }
+
+    function saveTraceAnalysis() {
+        const text = traceAnalysisTranscript();
+        if (!traceAnalysis.messages.length) { toast('Nothing to save yet.', 'error'); return; }
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const blob = new Blob([text], { type: 'text/markdown' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'trace_analysis_' + stamp + '.md';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(a.href);
+        toast('Analysis saved.', 'ok');
+    }
+
     // ------------------------------------------------------------- Pause / resume
     // Client-side backpressure: while paused we simply stop reading the SSE
     // stream; the local server blocks on write until we resume.
@@ -2921,6 +2956,8 @@
             if (e.key === 'Enter') sendTraceQuestion();
         });
         els.traceModelSelect.addEventListener('change', onTraceModelChange);
+        els.copyTraceAnalysisBtn.addEventListener('click', copyTraceAnalysis);
+        els.saveTraceAnalysisBtn.addEventListener('click', saveTraceAnalysis);
         populateTraceModelSelect();
         els.promptTraceToggleBtn.addEventListener('click', () => {
             const toTrace = !state.showTrace;
