@@ -28,13 +28,6 @@ body {
 /* ------------------------------------------------------------- THEME tokens */
 :root {
     --fs-base: 16px;
-    /* Prompt/Response editing surfaces: always DARK (independent of
-       theme) with light, high-contrast text. A dark grey slightly lighter
-       than pure black so the editing area is distinct from the app
-       background. Bootstrap's .form-control:focus otherwise flashes these
-       to pure white on focus. */
-    --bg-textarea: #1e1e1e;
-    --text-textarea: #f0f0f0;
 }
 
 /* Dark — high contrast */
@@ -56,6 +49,12 @@ html[data-theme="dark"] body {
     --danger:        #ff4d4d;
     --warning:       #ffd24d;
     --shadow:        0 0 0 1px #ffffff, 0 8px 24px rgba(0,0,0,0.7);
+    /* Prompt/Response editing surfaces: dark, high-contrast. A dark grey
+       slightly lighter than the pure-black app background so the editing
+       area stays distinct. Used in both focused and unfocused states so
+       Bootstrap's .form-control:focus never flashes them to white. */
+    --bg-textarea:   #1e1e1e;
+    --text-textarea: #f0f0f0;
 }
 
 /* Light — high contrast */
@@ -77,6 +76,10 @@ html[data-theme="light"] body {
     --danger:        #b00020;
     --warning:       #8a6d00;
     --shadow:        0 0 0 1px #000000, 0 8px 24px rgba(0,0,0,0.15);
+    /* Prompt/Response editing surfaces: light grey, high-contrast dark
+       text. Used in both focused and unfocused states. */
+    --bg-textarea:   #e8e8e8;
+    --text-textarea: #111111;
 }
 
 body {
@@ -367,7 +370,7 @@ body {
 .panel-textarea:focus {
     outline: 3px solid var(--accent);
     outline-offset: -3px;
-    /* Keep the light grey surface on focus — override Bootstrap's
+    /* Keep the themed surface on focus — override Bootstrap's
        .form-control:focus white background + blue ring. */
     background: var(--bg-textarea);
     color: var(--text-textarea);
