@@ -199,17 +199,38 @@ body {
    The grid row `1fr` already handles the height; we just constrain it via
    `min-height: 0` so the columns can scroll independently. */
 .app-main {
+    --col1-w: 260px;   /* model selector */
+    --col4-w: 416px;   /* capability console */
     display: grid;
-    grid-template-columns: 260px 1fr 1fr 416px;
+    grid-template-columns: var(--col1-w) 1fr 1fr var(--col4-w);
     gap: 0.75rem;
     padding: 0.75rem;
     min-height: 0;
 }
+
+/* Large type (font size > 18, toggled by JS via the .font-wide class):
+   the prompt/response columns give up 15% of the flexible width — 1/3
+   of that to the model column, 2/3 to the capability console, so the
+   wider text has room. The flexible width is (100% - col1 - col4):
+     col2/col3 -> 85% of half  = 0.425 each
+     col1      -> + 1/3 of 15% = +0.05
+     col4      -> + 2/3 of 15% = +0.10
+   Desktop only — tablet/phone collapse the grid entirely. */
+@media (min-width: 1251px) {
+    .app-main.font-wide {
+        grid-template-columns:
+            calc(var(--col1-w) + (100% - var(--col1-w) - var(--col4-w)) * 0.05)
+            calc((100% - var(--col1-w) - var(--col4-w)) * 0.425)
+            calc((100% - var(--col1-w) - var(--col4-w)) * 0.425)
+            calc(var(--col4-w) + (100% - var(--col1-w) - var(--col4-w)) * 0.10);
+    }
+}
+
 /* Files/Usage tabs active: the console column gets 4x the width of the
    prompt/response columns, which shrink proportionally. */
 .app-main.files-active,
 .app-main.usage-active {
-    grid-template-columns: 260px 1fr 1fr 4fr;
+    grid-template-columns: var(--col1-w) 1fr 1fr 4fr;
 }
 .app-col {
     display: flex;

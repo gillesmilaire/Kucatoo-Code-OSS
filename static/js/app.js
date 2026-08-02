@@ -348,6 +348,11 @@
         // previously ignored the body-level font-size change.
         document.documentElement.style.fontSize = state.fontSize + 'px';
         els.fontSizeValue.textContent = String(state.fontSize);
+        // Above 18px, hand 15% of the prompt/response width to the model
+        // column (1/3) and the capability console (2/3) so the wider type
+        // has room — see .app-main.font-wide in style.css.
+        const appMain = document.getElementById('appMain');
+        if (appMain) appMain.classList.toggle('font-wide', state.fontSize > 18);
     }
 
     function bumpFontSize(delta) {
