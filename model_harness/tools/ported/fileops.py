@@ -130,7 +130,14 @@ def register_fileops_tools(
         if not base.is_dir():
             return f"Error: '{directory}' is not a directory"
 
-        lines = [base.name + "/"]
+        # Label the root with its workspace-relative path (e.g. "." for the
+        # workspace root, "sub/dir" for a nested directory) — NOT base.name.
+        # base.name is the directory's own final component, which made the
+        # tree header look like a subdirectory prefix (e.g. "Prompts/") that
+        # read_file/write_file then rejected, sending agents into a search
+        # loop. display_path keeps file_tree consistent with list_files.
+        root_label = common.display_path(base)
+        lines = [root_label + "/"]
         for root, dirs, files in os.walk(base):
             dirs[:] = sorted(d for d in dirs if d not in NOISY_DIRS)
             depth = len(Path(root).relative_to(base).parts)
@@ -146,7 +153,7 @@ def register_fileops_tools(
                 lines.append(f"{indent}{f}")
 
         if len(lines) == 1:
-            return f"{base.name}/ (empty)"
+            return f"{root_label}/ (empty)"
         return common.truncate_output("\n".join(lines))
 
     # ── file_exists ──────────────────────────────────────────────────

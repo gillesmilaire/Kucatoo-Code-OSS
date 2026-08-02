@@ -2093,12 +2093,22 @@
 
     // Flatten the current trace into "[kind] text" lines for saving.
     function collectTraceText() {
-        return Array.from(els.agentTraceBody.children).map((row) => {
+        // The reflective agent emits each step's thought through two SSE
+        // channels (a `thought` event and a `step`/reflecting event), so the
+        // same text lands in the trace twice under different kind labels.
+        // Collapse consecutive rows with identical text content so saved /
+        // analyzed traces aren't inflated ~2x with duplicates.
+        const out = [];
+        let prevText = null;
+        Array.from(els.agentTraceBody.children).forEach((row) => {
             const kind = row.querySelector('.trace-kind');
             const text = row.querySelector('.trace-text');
-            return '[' + (kind ? kind.textContent : '') + '] ' +
-                   (text ? text.textContent : '');
-        }).join('\n');
+            const textContent = text ? text.textContent : '';
+            if (textContent && textContent === prevText) return;
+            prevText = textContent;
+            out.push('[' + (kind ? kind.textContent : '') + '] ' + textContent);
+        });
+        return out.join('\n');
     }
 
     // ------------------------------------------------------------- SSE streaming
