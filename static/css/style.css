@@ -28,11 +28,13 @@ body {
 /* ------------------------------------------------------------- THEME tokens */
 :root {
     --fs-base: 16px;
-    /* Prompt/Response editing surfaces: always a light grey with dark,
-       high-contrast text (independent of theme). Bootstrap's
-       .form-control:focus otherwise flashes these to pure white. */
-    --bg-textarea: #e8e8e8;
-    --text-textarea: #111111;
+    /* Prompt/Response editing surfaces: always DARK (independent of
+       theme) with light, high-contrast text. A dark grey slightly lighter
+       than pure black so the editing area is distinct from the app
+       background. Bootstrap's .form-control:focus otherwise flashes these
+       to pure white on focus. */
+    --bg-textarea: #1e1e1e;
+    --text-textarea: #f0f0f0;
 }
 
 /* Dark — high contrast */
