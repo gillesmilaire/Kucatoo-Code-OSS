@@ -143,6 +143,12 @@ class ReActAgent(BaseAgent):
         # of the step budget so the agent can prioritise remaining work.
         _budget_warned: set[int] = set()
 
+        # Leaked-markup nudges: how many times we've asked the model to
+        # re-issue a tool call that arrived as malformed text. Capped so
+        # a persistently-malformed model still terminates.
+        markup_nudges = 0
+        _MAX_MARKUP_NUDGES = 2
+
         def _count_successful_writes() -> int:
             return sum(
                 1 for s in collected_steps
@@ -298,6 +304,30 @@ class ReActAgent(BaseAgent):
                 # file-action guard still applies so a file-creation goal
                 # can't be "answered" without a real write.
                 if not parsed_tool_calls:
+                    # Leaked-markup recovery: the model emitted a tool call
+                    # as text (e.g. DeepSeek DSML) instead of a native
+                    # tool_call. Nudge it to re-issue a proper call rather
+                    # than terminating on garbage. Capped to avoid a loop.
+                    if (
+                        self._looks_like_leaked_markup(thought)
+                        and markup_nudges < _MAX_MARKUP_NUDGES
+                    ):
+                        markup_nudges += 1
+                        step.observation = (
+                            "Your last response contained a tool call encoded "
+                            "as plain text/markup, which could not be executed. "
+                            "Re-issue the tool call using the proper tool-calling "
+                            "format (do not write the call as text)."
+                        )
+                        step.status = AgentStatus.OBSERVING
+                        step.duration_ms = (time.time() - step_start) * 1000
+                        self.state.add_step(step)
+                        collected_steps.append(step)
+                        yield step
+                        messages.append({"role": "assistant", "content": thought})
+                        messages.append({"role": "user", "content": step.observation})
+                        continue
+
                     if self._needs_file_action(goal) and not self._has_successful_write():
                         step.observation = (
                             "You claimed the task is done and a file was saved, "
@@ -326,7 +356,9 @@ class ReActAgent(BaseAgent):
                         })
                         continue
 
-                    step.output = thought.strip()
+                    # Genuine final answer — strip any residual leaked markup
+                    # so the run output isn't raw DSML/XML.
+                    step.output = self._strip_leaked_markup(thought)
                     step.status = AgentStatus.COMPLETED
                     step.duration_ms = (time.time() - step_start) * 1000
                     self.state.add_step(step)

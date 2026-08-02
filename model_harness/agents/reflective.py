@@ -240,6 +240,12 @@ class ReflectiveAgent(BaseAgent):
         # synthetic observation with the earlier result instead.
         executed_calls: dict[str, str] = {}
 
+        # Leaked-markup nudges: how many times we've asked the model to
+        # re-issue a tool call that arrived as malformed text. Capped so
+        # a persistently-malformed model still terminates.
+        markup_nudges = 0
+        _MAX_MARKUP_NUDGES = 2
+
         # Get available tools (mode-adjusted: PLAN adds `ask_user`)
         tools = self._get_available_tools()
 
@@ -369,6 +375,30 @@ class ReflectiveAgent(BaseAgent):
                 # ("You didn't use any tools") burned the whole step
                 # budget.  The file-action guard still applies.
                 if not parsed_tool_calls:
+                    # Leaked-markup recovery: the model emitted a tool call
+                    # as text (e.g. DeepSeek DSML) instead of a native
+                    # tool_call. Nudge it to re-issue a proper call rather
+                    # than terminating on garbage. Capped to avoid a loop.
+                    if (
+                        self._looks_like_leaked_markup(thought)
+                        and markup_nudges < _MAX_MARKUP_NUDGES
+                    ):
+                        markup_nudges += 1
+                        step.observation = (
+                            "Your last response contained a tool call encoded "
+                            "as plain text/markup, which could not be executed. "
+                            "Re-issue the tool call using the proper tool-calling "
+                            "format (do not write the call as text)."
+                        )
+                        step.status = AgentStatus.OBSERVING
+                        step.duration_ms = (time.time() - step_start) * 1000
+                        self.state.add_step(step)
+                        collected_steps.append(step)
+                        yield step
+                        messages.append({"role": "assistant", "content": thought})
+                        messages.append({"role": "user", "content": step.observation})
+                        continue
+
                     if self._needs_file_action(goal) and not self._has_successful_write():
                         step.observation = (
                             "You claimed the task is done and a file was saved, "
@@ -388,7 +418,9 @@ class ReflectiveAgent(BaseAgent):
                         messages.append({"role": "user", "content": step.observation})
                         continue
 
-                    step.output = thought.strip()
+                    # Genuine final answer — strip any residual leaked markup
+                    # so the run output isn't raw DSML/XML.
+                    step.output = self._strip_leaked_markup(thought)
                     step.status = AgentStatus.COMPLETED
                     step.duration_ms = (time.time() - step_start) * 1000
                     self.state.add_step(step)

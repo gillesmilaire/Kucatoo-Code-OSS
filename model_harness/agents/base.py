@@ -285,6 +285,37 @@ class BaseAgent(ABC):
                     return True
         return False
 
+    # ── Leaked-markup detection ────────────────────────────────────
+    # Some models emit a tool call or reasoning block as *text* in the
+    # content field instead of a native structured tool_call (observed:
+    # DeepSeek DSML markup, stray <thought> tags). The adapter only
+    # parses native tool_calls, so these arrive as a "no tool call"
+    # response and would otherwise terminate the run with garbage as the
+    # final answer. The run loops detect this and nudge the model to
+    # re-issue a proper tool call instead of terminating.
+
+    _LEAKED_MARKUP_RE = re.compile(
+        r"<\uFF5CDSML\uFF5C"      # DeepSeek DSML: <｜DSML｜tool_calls>…
+        r"|<\s*thought\s*>"       # leaked reasoning tags
+        r"|<\s*/?\s*tool_calls\s*>"
+        r"|<\s*invoke\b"
+        r"|<\s*antml:",           # Anthropic-style markup
+        re.IGNORECASE,
+    )
+
+    def _looks_like_leaked_markup(self, text: str) -> bool:
+        """True if content looks like a malformed tool-call / reasoning
+        emission rather than a genuine final answer."""
+        return bool(self._LEAKED_MARKUP_RE.search(text or ""))
+
+    def _strip_leaked_markup(self, text: str) -> str:
+        """Best-effort removal of leaked markup blocks from a final answer
+        so a terminated run doesn't surface raw DSML/XML as its output."""
+        cleaned = self._LEAKED_MARKUP_RE.sub("", text or "")
+        # Drop dangling DSML/XML closing tags and parameter fragments.
+        cleaned = re.sub(r"</?(parameter|invoke|antml:[^>]+)>", "", cleaned)
+        return cleaned.strip()
+
     def _get_available_tools(self) -> list[dict]:
         """Tool schemas for this run, adjusted for the agent's mode.
 
