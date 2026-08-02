@@ -69,8 +69,10 @@
         temperature: 1.0,
         mode: 'direct',        // 'direct' | 'agent'
         agentMode: 'explore',  // 'explore' | 'plan' | 'write_test' | 'write_no_test'
+        showTrace: false,      // agent mode: column 2 shows the trace instead of the prompt
         images: [],            // [{name, dataUrl}] attached to the next query
         isStreaming: false,
+        speakEnabled: false,   // TTS toggle: speak finished responses aloud
         isPaused: false,
         pauseResolver: null,
         // Identifies the conversation to the backend (memory scoping). A new
@@ -83,6 +85,20 @@
         tools: [],             // [{name, description, requires_confirmation, ...}]
         enabledTools: new Set(), // selected tool names for agent runs
         skills: [],            // [{id, name, description, ...}]
+        contextFiles: [],      // [workspace-relative paths] attached to the next query
+        workspaces: [],        // [{name, path, active, stats}]
+        activeWorkspace: null, // name of the active workspace
+        // Usage tab: show zero-query projects in the projects table.
+        showEmptyProjects: false,
+        activeConsoleTab: 'tools', // currently selected console tab
+        // Files tab browser state
+        filesPath: '',         // current directory (workspace-relative)
+        filesEntries: [],      // [{name, type, size, mtime}]
+        filesSelected: new Set(), // selected entry names in filesPath
+        currentFile: null,     // {path, kind} open in the viewer
+        // File picker dialog state
+        pickerPath: '',
+        pickerSelected: new Set(),
     };
 
     const FONT_MIN = 12;
@@ -107,6 +123,7 @@
         modelDesc:      $('modelDescription'),
         promptInput:    $('promptInput'),
         responseOutput: $('responseOutput'),
+        speakBtn:       $('speakBtn'),
         thinkingBlock:    $('thinkingBlock'),
         thinkingHeader:   $('thinkingHeader'),
         thinkingIndicator:$('thinkingIndicator'),
@@ -118,6 +135,8 @@
         copyRespBtn:    $('copyResponseBtn'),
         savePromptBtn:  $('savePromptBtn'),
         saveRespBtn:    $('saveResponseBtn'),
+        promptSaveDirLink:   $('promptSaveDirLink'),
+        responseSaveDirLink: $('responseSaveDirLink'),
         loaderOverlay:  $('loaderOverlay'),
         loaderTimer:    $('loaderTimer'),
         footerTokens:   $('footerTokens'),
@@ -128,11 +147,22 @@
         modeDirect:     $('modeDirect'),
         modeAgent:      $('modeAgent'),
         // Agent trace
+        promptCol:      $('promptCol'),
+        promptTraceToggleBtn: $('promptTraceToggleBtn'),
         agentTrace:     $('agentTrace'),
         agentTraceBody: $('agentTraceBody'),
         agentTypeSelect:$('agentTypeSelect'),
         maxStepsInput:  $('maxStepsInput'),
         clearTraceBtn:  $('clearTraceBtn'),
+        saveTraceBtn:   $('saveTraceBtn'),
+        analyzeTraceBtn:$('analyzeTraceBtn'),
+        // Trace analysis side panel
+        traceAnalysisPanel: $('traceAnalysisPanel'),
+        tracePanelBody: $('tracePanelBody'),
+        traceQuestionInput: $('traceQuestionInput'),
+        traceQuestionSendBtn: $('traceQuestionSendBtn'),
+        closeTracePanelBtn: $('closeTracePanelBtn'),
+        traceModelSelect: $('traceModelSelect'),
         // Agent mode selector + badge
         agentModeGroup: $('agentModeGroup'),
         agentModeExplore: $('agentModeExplore'),
@@ -150,6 +180,15 @@
         visionToggle:   $('visionToggle'),
         thinkingToggle: $('thinkingToggle'),
         imagePreviewStrip: $('imagePreviewStrip'),
+        // Dictation (assisted speech-to-text)
+        dictateBtn:     $('dictateBtn'),
+        dictateRecDot:  $('dictateRecDot'),
+        dictationPanel: $('dictationPanel'),
+        dictationRaw:   $('dictationRaw'),
+        dictationDraft: $('dictationDraft'),
+        dictationUseBtn:$('dictationUseBtn'),
+        dictationClearBtn: $('dictationClearBtn'),
+        dictationHint:  $('dictationHint'),
         // Permission / question interaction area
         interactionArea: $('interactionArea'),
         autoApproveLabel: $('autoApproveLabel'),
@@ -170,9 +209,17 @@
         memoryStoreInput:$('memoryStoreInput'),
         rememberBtn:    $('rememberBtn'),
         memoryResults:  $('memoryResults'),
+        memoryDegraded: $('memoryDegraded'),
         // History
         historyList:    $('historyList'),
         refreshHistoryBtn: $('refreshHistoryBtn'),
+        // Usage
+        usageSummary:   $('usageSummary'),
+        usageBreakdown: $('usageBreakdown'),
+        usageProjects:  $('usageProjects'),
+        usageList:      $('usageList'),
+        refreshUsageBtn: $('refreshUsageBtn'),
+        usageLoadMoreBtn: $('usageLoadMoreBtn'),
         // Skills
         skillList:      $('skillList'),
         skillDatalist:  $('skillDatalist'),
@@ -191,6 +238,50 @@
         serverStatusDot:  $('serverStatusDot'),
         // API token entry (rendered only when the server has API_TOKEN set)
         apiTokenInput:    $('apiTokenInput'),
+        // Workspaces
+        workspaceSelect:  $('workspaceSelect'),
+        workspaceNewBtn:  $('workspaceNewBtn'),
+        workspaceSubdirBtn: $('workspaceSubdirBtn'),
+        workspaceStatsBtn:$('workspaceStatsBtn'),
+        workspaceTreeWrap: $('workspaceTreeWrap'),
+        workspaceTreeBtn: $('workspaceTreeBtn'),
+        workspaceTreePanel: $('workspaceTreePanel'),
+        workspaceTreeLabel: $('workspaceTreeLabel'),
+        workspaceStatsPanel: $('workspaceStatsPanel'),
+        // Context files (drop zone + chips + picker dialog)
+        promptDropZone:   $('promptDropZone'),
+        dropHint:         $('dropHint'),
+        attachFileBtn:    $('attachFileBtn'),
+        contextChips:     $('contextChips'),
+        filePickerDialog: $('filePickerDialog'),
+        filePickerClose:  $('filePickerClose'),
+        fpBreadcrumbs:    $('fpBreadcrumbs'),
+        fpList:           $('fpList'),
+        fpAttachBtn:      $('fpAttachBtn'),
+        fpCancelBtn:      $('fpCancelBtn'),
+        // Files tab
+        filesUpBtn:       $('filesUpBtn'),
+        filesRefreshBtn:  $('filesRefreshBtn'),
+        filesNewFolderBtn:$('filesNewFolderBtn'),
+        filesSelectAll:   $('filesSelectAll'),
+        filesAddContextBtn: $('filesAddContextBtn'),
+        filesZipBtn:      $('filesZipBtn'),
+        filesBackupBtn:   $('filesBackupBtn'),
+        filesRestoreBtn:  $('filesRestoreBtn'),
+        filesDeleteBtn:   $('filesDeleteBtn'),
+        filesGitignoreAddBtn:   $('filesGitignoreAddBtn'),
+        filesGitignoreRemoveBtn:$('filesGitignoreRemoveBtn'),
+        filesBreadcrumbs: $('filesBreadcrumbs'),
+        filesList:        $('filesList'),
+        filesViewerHead:  $('filesViewerHead'),
+        fileEditor:       $('fileEditor'),
+        fileImageView:    $('fileImageView'),
+        fileSaveBtn:      $('fileSaveBtn'),
+        // Restore dialog
+        restoreDialog:    $('restoreDialog'),
+        restoreTitle:     $('restoreTitle'),
+        restoreClose:     $('restoreClose'),
+        restoreList:      $('restoreList'),
     };
 
     // ------------------------------------------------------------- Persistence
@@ -282,8 +373,10 @@
         state.mode = mode;
         els.modeDirect.classList.toggle('active', mode === 'direct');
         els.modeAgent.classList.toggle('active', mode === 'agent');
-        // Agent trace only shown in agent mode
-        els.agentTrace.hidden = (mode !== 'agent');
+        // Agent trace lives in column 2; the Prompt/Trace toggle is
+        // agent-mode only, and direct mode always shows the prompt.
+        els.promptTraceToggleBtn.hidden = (mode !== 'agent');
+        if (mode !== 'agent') setPromptTraceView(false);
         updateAgentModeAvailability();
         updateAutoApproveVisibility();
         const prefs = loadLocalPrefs();
@@ -294,6 +387,19 @@
     // ------------------------------------------------------------- Agent mode
     const AGENT_MODES = ['explore', 'plan', 'write_test', 'write_no_test'];
     const AGENT_MODE_LABELS = { explore: 'explore', plan: 'plan', write_test: 'write & test', write_no_test: 'write (no test)' };
+
+    // Column 2 switches between the prompt editor and the agent trace via
+    // the `show-trace` class on the column section. Default during a run:
+    // Trace; the user can flip back to the prompt anytime.
+    function setPromptTraceView(showTrace) {
+        state.showTrace = showTrace;
+        els.promptCol.classList.toggle('show-trace', showTrace);
+        if (els.promptTraceToggleBtn) {
+            els.promptTraceToggleBtn.textContent = showTrace ? 'Prompt' : 'Trace';
+            els.promptTraceToggleBtn.title = showTrace
+                ? 'Show the prompt editor' : 'Show the agent trace';
+        }
+    }
 
     function setAgentMode(m) {
         if (AGENT_MODES.indexOf(m) === -1) m = 'explore';
@@ -444,6 +550,11 @@
         // Thinking toggle — Kimi K2.7-style models only.
         if (els.thinkingLabel) {
             els.thinkingLabel.hidden = cfg.supports_thinking_toggle !== true;
+            // Preset default: Kimi K2.7 models ship thinking ON (the Kimi
+            // Code API then mandates temperature 1.0; unchecking sends 0.6).
+            if (cfg.supports_thinking_toggle === true && cfg.thinking_default === true) {
+                els.thinkingToggle.checked = true;
+            }
         }
 
         // Hide the whole strip (and its caption) when no control applies.
@@ -518,6 +629,1067 @@
         renderImagePreviews();
     }
 
+    // ------------------------------------------------------------- Context files
+    // Workspace-relative file paths attached to the next query; the server
+    // reads them and injects their contents into the system prompt. Mirrors
+    // the image-attach flow: chips next to the image thumbs, cleared after
+    // send. Files dropped from the OS are uploaded into the workspace first.
+    const MAX_CONTEXT_FILES = 20;
+
+    function addContextFile(path) {
+        if (!path) return;
+        if (state.contextFiles.indexOf(path) !== -1) return;
+        if (state.contextFiles.length >= MAX_CONTEXT_FILES) {
+            toast('At most ' + MAX_CONTEXT_FILES + ' context files per query', 'error');
+            return;
+        }
+        state.contextFiles.push(path);
+        renderContextChips();
+    }
+
+    function renderContextChips() {
+        const strip = els.contextChips;
+        if (!strip) return;
+        strip.innerHTML = '';
+        strip.hidden = state.contextFiles.length === 0;
+        state.contextFiles.forEach((path, idx) => {
+            const chip = document.createElement('span');
+            chip.className = 'context-chip';
+            chip.title = path;
+            const name = document.createElement('span');
+            name.className = 'context-chip-name';
+            name.textContent = path;
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'context-chip-remove';
+            remove.textContent = '×';
+            remove.title = 'Remove ' + path;
+            remove.addEventListener('click', () => {
+                state.contextFiles.splice(idx, 1);
+                renderContextChips();
+            });
+            chip.appendChild(name);
+            chip.appendChild(remove);
+            strip.appendChild(chip);
+        });
+    }
+
+    function clearContextFiles() {
+        state.contextFiles = [];
+        renderContextChips();
+    }
+
+    // OS drag-and-drop onto the prompt area: upload the files into the
+    // active workspace, then attach the returned workspace-relative paths.
+    async function uploadDroppedFiles(fileList) {
+        const files = Array.from(fileList || []);
+        if (!files.length) return;
+        const form = new FormData();
+        files.forEach((f) => form.append('files', f, f.name));
+        try {
+            const resp = await apiFetch('/api/files/upload', {
+                method: 'POST',
+                body: form,  // no Content-Type header: browser sets multipart boundary
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            (data.paths || []).forEach(addContextFile);
+            if (data.paths && data.paths.length) {
+                toast('Attached ' + data.paths.length + ' file(s) as context', 'ok');
+            }
+        } catch (err) {
+            toast('Upload failed: ' + err.message, 'error');
+        }
+    }
+
+    function bindDropZone() {
+        const zone = els.promptDropZone;
+        if (!zone) return;
+        let dragDepth = 0;
+        zone.addEventListener('dragenter', (e) => {
+            e.preventDefault();
+            dragDepth++;
+            zone.classList.add('drag-over');
+            if (els.dropHint) els.dropHint.hidden = false;
+        });
+        zone.addEventListener('dragover', (e) => { e.preventDefault(); });
+        zone.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            dragDepth = Math.max(0, dragDepth - 1);
+            if (dragDepth === 0) {
+                zone.classList.remove('drag-over');
+                if (els.dropHint) els.dropHint.hidden = true;
+            }
+        });
+        zone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dragDepth = 0;
+            zone.classList.remove('drag-over');
+            if (els.dropHint) els.dropHint.hidden = true;
+            if (e.dataTransfer && e.dataTransfer.files &&
+                e.dataTransfer.files.length) {
+                uploadDroppedFiles(e.dataTransfer.files);
+            }
+        });
+    }
+
+    // ------------------------------------------------------------- File picker dialog
+    // Browse the active workspace and multi-select files to attach as context.
+    function openFilePicker() {
+        state.pickerSelected = new Set();
+        els.filePickerDialog.hidden = false;
+        loadPickerDir('');
+    }
+
+    function closeFilePicker() {
+        els.filePickerDialog.hidden = true;
+    }
+
+    async function loadPickerDir(path) {
+        state.pickerPath = path;
+        els.fpList.innerHTML = '<div class="model-meta">loading…</div>';
+        renderBreadcrumbs(els.fpBreadcrumbs, path, loadPickerDir);
+        try {
+            const resp = await apiFetch('/api/files/list?path=' + encodeURIComponent(path));
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            renderPickerList(data.entries || []);
+        } catch (err) {
+            els.fpList.innerHTML = '<div class="model-meta">error: ' +
+                escapeHtml(err.message) + '</div>';
+        }
+    }
+
+    function renderPickerList(entries) {
+        els.fpList.innerHTML = '';
+        if (!entries.length) {
+            els.fpList.innerHTML = '<div class="model-meta">(empty directory)</div>';
+            return;
+        }
+        const fragment = document.createDocumentFragment();
+        entries.forEach((entry) => {
+            const rel = state.pickerPath
+                ? state.pickerPath + '/' + entry.name
+                : entry.name;
+            const row = document.createElement('div');
+            row.className = 'files-row files-' + entry.type;
+            if (entry.type === 'dir') {
+                row.innerHTML = '<span class="files-name">&#128193; ' +
+                    escapeHtml(entry.name) + '/</span>';
+                row.title = 'Open folder';
+                row.addEventListener('click', () => loadPickerDir(rel));
+            } else {
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.checked = state.pickerSelected.has(rel);
+                cb.addEventListener('change', () => {
+                    if (cb.checked) state.pickerSelected.add(rel);
+                    else state.pickerSelected.delete(rel);
+                });
+                const name = document.createElement('span');
+                name.className = 'files-name';
+                name.textContent = entry.name;
+                row.appendChild(cb);
+                row.appendChild(name);
+            }
+            fragment.appendChild(row);
+        });
+        els.fpList.appendChild(fragment);
+    }
+
+    function attachPickedFiles() {
+        const paths = Array.from(state.pickerSelected);
+        paths.forEach(addContextFile);
+        if (paths.length) toast('Attached ' + paths.length + ' file(s) as context', 'ok');
+        closeFilePicker();
+    }
+
+    // ------------------------------------------------------------- Workspaces
+    async function loadWorkspaces() {
+        try {
+            const resp = await apiFetch('/api/workspaces');
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            state.workspaces = data.workspaces || [];
+            // The active workspace may be a subdirectory that isn't in the
+            // top-level list — append it so the select can display it.
+            const activeName = data.active_name || null;
+            let active = state.workspaces.find((w) => w.active);
+            if (activeName && !active) {
+                active = { name: activeName, path: data.active_path, active: true };
+                state.workspaces.push(active);
+            }
+            state.activeWorkspace = active ? active.name : null;
+            renderWorkspaceSelect();
+            refreshWorkspaceStats();
+        } catch (err) {
+            console.error('Failed to load workspaces:', err);
+        }
+    }
+
+    function renderWorkspaceSelect() {
+        const sel = els.workspaceSelect;
+        if (!sel) return;
+        sel.innerHTML = state.workspaces.map((w) =>
+            '<option value="' + escapeHtml(w.name) + '"' +
+            (w.active ? ' selected' : '') + '>' +
+            escapeHtml(w.name) + '</option>').join('');
+        syncWorkspaceTreeLabel();
+    }
+
+    async function activateWorkspace(path, name) {
+        try {
+            const resp = await apiFetch('/api/workspaces/activate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path: path }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            // Subdirectory workspaces aren't in the top-level list — add the
+            // entry so the select can show it as the current scope.
+            if (name && !state.workspaces.some((w) => w.name === name)) {
+                state.workspaces.push({ name: name, path: path, active: false });
+            }
+            state.activeWorkspace = name;
+            state.workspaces.forEach((w) => { w.active = (w.name === name); });
+            renderWorkspaceSelect();
+            // Follow the newly active project in the Usage tab.
+            usageState.workspace = null;
+            // New workspace context: reset the file browser and clear
+            // attachments that point into the old workspace.
+            state.filesPath = '';
+            state.filesSelected = new Set();
+            state.currentFile = null;
+            clearContextFiles();
+            refreshWorkspaceStats();
+            if (state.activeConsoleTab === 'usage') refreshUsage();
+            refreshFilesPanel();
+            toast('Workspace switched to ' + name, 'ok');
+        } catch (err) {
+            toast('Switch failed: ' + err.message, 'error');
+            renderWorkspaceSelect();  // snap the dropdown back to reality
+        }
+    }
+
+    async function createWorkspace() {
+        const name = window.prompt('New workspace name:');
+        if (!name || !name.trim()) return;
+        try {
+            const resp = await apiFetch('/api/workspaces/create', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: name.trim() }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            toast('Workspace "' + name.trim() + '" created', 'ok');
+            await loadWorkspaces();
+            // Activate the freshly created workspace.
+            const ws = state.workspaces.find((w) => w.name === name.trim());
+            if (ws) await activateWorkspace(ws.path, ws.name);
+        } catch (err) {
+            toast('Create failed: ' + err.message, 'error');
+        }
+    }
+
+    async function activateSubdir() {
+        // Scope the workspace to a subdirectory of the current workspace (or
+        // of the workspaces root). All agentic file writes are sandboxed to
+        // the active workspace by the server-side resolve_path check, so
+        // this narrows where agents may write.
+        const baseName = state.activeWorkspace || '.';
+        const sub = window.prompt(
+            'Subdirectory to scope into (relative to "' + baseName + '").\n' +
+            'Start with "/" for a path relative to the workspaces root:');
+        if (sub === null) return;
+        const raw = sub.trim();
+        const clean = raw.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        if (!clean || clean === '.') return;
+        if (clean.split('/').some((part) => part === '..' || part === '')) {
+            toast('Invalid subdirectory path', 'error');
+            return;
+        }
+        // The activate endpoint resolves relative paths against the
+        // workspaces root, so the rel name doubles as the path.
+        const relName = raw.startsWith('/') || baseName === '.'
+            ? clean
+            : baseName + '/' + clean;
+        await activateWorkspace(relName, relName);
+    }
+
+    // ----------------------------------------------------- Workspace tree picker
+    // Collapsible directory tree replacing the flat workspace dropdown;
+    // the hidden #workspaceSelect is kept as a state mirror for older code.
+    const wsTree = { data: null, expanded: new Set(['.']) };
+
+    async function loadWorkspaceTree() {
+        try {
+            const resp = await apiFetch('/api/workspaces/tree?depth=4');
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            wsTree.data = data.tree || null;
+            renderWorkspaceTree();
+        } catch (err) {
+            if (els.workspaceTreePanel) {
+                els.workspaceTreePanel.innerHTML =
+                    '<div class="usage-empty">tree unavailable: ' +
+                    escapeHtml(err.message) + '</div>';
+            }
+        }
+    }
+
+    function renderWorkspaceTree() {
+        const panel = els.workspaceTreePanel;
+        if (!panel) return;
+        panel.textContent = '';
+        if (!wsTree.data) return;
+        panel.appendChild(buildTreeNode(wsTree.data, 0));
+    }
+
+    function buildTreeNode(node, depth) {
+        const frag = document.createDocumentFragment();
+        const row = document.createElement('div');
+        row.className = 'ws-tree-row' + (node.active ? ' active' : '');
+        row.style.paddingLeft = (0.3 + depth * 0.9) + 'rem';
+
+        const hasKids = (node.children || []).length > 0;
+        const toggle = document.createElement('span');
+        toggle.className = 'ws-tree-toggle';
+        toggle.textContent = hasKids ? (wsTree.expanded.has(node.name) ? '▾' : '▸') : '';
+        if (hasKids) {
+            toggle.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (wsTree.expanded.has(node.name)) wsTree.expanded.delete(node.name);
+                else wsTree.expanded.add(node.name);
+                renderWorkspaceTree();
+            });
+        }
+        row.appendChild(toggle);
+
+        const label = document.createElement('span');
+        label.className = 'ws-tree-name';
+        label.textContent = (node.name === '.' ? 'root' : node.label) +
+            (node.active ? ' ●' : '');
+        label.title = node.name;
+        row.appendChild(label);
+
+        row.addEventListener('click', () => {
+            if (!node.active) activateWorkspace(node.name, node.name);
+            closeWorkspaceTree();
+        });
+        frag.appendChild(row);
+
+        if (hasKids && wsTree.expanded.has(node.name)) {
+            node.children.forEach((child) => {
+                frag.appendChild(buildTreeNode(child, depth + 1));
+            });
+        }
+        return frag;
+    }
+
+    function syncWorkspaceTreeLabel() {
+        if (!els.workspaceTreeLabel) return;
+        const name = state.activeWorkspace || '.';
+        els.workspaceTreeLabel.textContent = name === '.' ? 'root' : name;
+    }
+
+    function openWorkspaceTree() {
+        if (!els.workspaceTreePanel) return;
+        els.workspaceTreePanel.hidden = false;
+        loadWorkspaceTree();
+    }
+
+    function closeWorkspaceTree() {
+        if (els.workspaceTreePanel) els.workspaceTreePanel.hidden = true;
+    }
+
+    function formatElapsed(sec) {
+        sec = Math.round(sec || 0);
+        if (sec < 60) return sec + 's';
+        if (sec < 3600) return Math.floor(sec / 60) + 'm ' + (sec % 60) + 's';
+        return Math.floor(sec / 3600) + 'h ' + Math.floor((sec % 3600) / 60) + 'm';
+    }
+
+    function formatTokens(n) {
+        n = n || 0;
+        if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+        if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
+        return String(n);
+    }
+
+    async function refreshWorkspaceStats() {
+        const panel = els.workspaceStatsPanel;
+        if (!panel) return;
+        const wsName = state.activeWorkspace ||
+            (els.workspaceSelect && els.workspaceSelect.value);
+        if (!wsName) { panel.hidden = true; return; }
+        try {
+            const resp = await apiFetch('/api/workspaces/stats?workspace=' +
+                encodeURIComponent(wsName));
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            renderWorkspaceStats(wsName, data);
+        } catch (err) {
+            panel.innerHTML = '<div class="model-meta">stats unavailable: ' +
+                escapeHtml(err.message) + '</div>';
+        }
+    }
+
+    function renderWorkspaceStats(name, s) {
+        const panel = els.workspaceStatsPanel;
+        const tok = s.tokens || {};
+        let html =
+            '<span class="ws-stat"><b>' + escapeHtml(name) + '</b></span>' +
+            '<span class="ws-stat">queries: <b>' + (s.queries || 0) + '</b></span>' +
+            '<span class="ws-stat">tokens: <b>' + formatTokens(tok.total) + '</b>' +
+            ' (p=' + formatTokens(tok.prompt) +
+            ' c=' + formatTokens(tok.completion) +
+            ((tok.cached) ? ' cached=' + formatTokens(tok.cached) : '') + ')</span>' +
+            '<span class="ws-stat">cost: <b>$' + Number(s.cost_usd || 0).toFixed(4) + '</b></span>' +
+            '<span class="ws-stat">elapsed: <b>' + formatElapsed(s.elapsed_s) + '</b></span>';
+        const byModel = s.by_model || {};
+        const models = Object.keys(byModel);
+        if (models.length) {
+            html += '<span class="ws-stat ws-providers">' +
+                models.map((m) => {
+                    const d = byModel[m] || {};
+                    const dt = d.tokens || {};
+                    return escapeHtml(m) + ': ' + (d.queries || 0) + 'q / ' +
+                        formatTokens((dt.prompt || 0) + (dt.completion || 0)) +
+                        ' tok / $' + Number(d.cost_usd || 0).toFixed(4);
+                }).join(' &middot; ') + '</span>';
+        }
+        panel.innerHTML = html;
+    }
+
+    // ------------------------------------------------------------- Usage tab
+    // Per-workspace token/cost tracking, fed by /api/workspaces/usage.
+    const USAGE_PAGE_SIZE = 50;
+    // workspace: explicit project picked in the projects table; null = the
+    // server's active workspace.
+    const usageState = { offset: 0, total: 0, workspace: null };
+
+    function activeWorkspaceName() {
+        return state.activeWorkspace ||
+            (els.workspaceSelect && els.workspaceSelect.value) || '';
+    }
+
+    function usageWorkspaceName() {
+        return usageState.workspace || activeWorkspaceName();
+    }
+
+    async function loadUsageProjects() {
+        if (!els.usageProjects) return;
+        try {
+            const resp = await apiFetch('/api/workspaces');
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            renderUsageProjects(data.workspaces || []);
+        } catch (err) {
+            els.usageProjects.innerHTML =
+                '<div class="usage-empty">projects unavailable: ' +
+                escapeHtml(err.message) + '</div>';
+        }
+    }
+
+    function renderUsageProjects(workspaces) {
+        // Per-project cost table — each subdirectory of the workspaces root
+        // is a project. Sorted by cost desc so real projects float above
+        // empty ones; the root (".") is pinned last as a catch-all bucket.
+        // Projects with zero recorded queries are hidden by default (the
+        // active one and root always stay visible); a toggle reveals them.
+        const empties = workspaces.filter((w) =>
+            w.name !== '.' && !w.active && !((w.stats || {}).queries));
+        const visible = state.showEmptyProjects
+            ? workspaces
+            : workspaces.filter((w) => !empties.includes(w));
+        const toggle = '<div class="usage-projects-toggle">' +
+            '<a href="#" id="usageToggleEmpty">' +
+            (state.showEmptyProjects ? 'hide' : 'show') +
+            ' empty projects (' + empties.length + ')</a></div>';
+        const rows = visible.slice().sort((a, b) => {
+            if (a.name === '.') return 1;
+            if (b.name === '.') return -1;
+            return ((b.stats || {}).cost_usd || 0) - ((a.stats || {}).cost_usd || 0);
+        }).map((ws) => {
+            const s = ws.stats || {};
+            const t = s.tokens || {};
+            const viewing = usageState.workspace === ws.name ||
+                (!usageState.workspace && ws.active);
+            const label = ws.name === '.' ? 'root (catch-all)' : ws.name;
+            return '<tr class="usage-project-row' + (viewing ? ' viewing' : '') +
+                (ws.active ? ' active' : '') + '" data-ws="' + escapeHtml(ws.name) + '">' +
+                '<td>' + escapeHtml(label) + (ws.active ? ' ●' : '') + '</td>' +
+                '<td class="num">' + (s.queries || 0) + '</td>' +
+                '<td class="num">' + formatTokens(t.total) + '</td>' +
+                '<td class="num">$' + Number(s.cost_usd || 0).toFixed(4) + '</td>' +
+                '<td>' + escapeHtml(s.last_activity || '') + '</td></tr>';
+        });
+        els.usageProjects.innerHTML = rows.length ?
+            toggle +
+            '<table class="usage-table"><thead><tr>' +
+            '<th>Project</th><th class="num">Queries</th>' +
+            '<th class="num">Tokens</th><th class="num">Cost</th>' +
+            '<th>Last activity</th></tr></thead><tbody>' +
+            rows.join('') + '</tbody></table>' : toggle;
+        const toggleLink = document.getElementById('usageToggleEmpty');
+        if (toggleLink) {
+            toggleLink.addEventListener('click', (e) => {
+                e.preventDefault();
+                state.showEmptyProjects = !state.showEmptyProjects;
+                saveLocalPrefs(Object.assign(loadLocalPrefs(), {
+                    showEmptyProjects: state.showEmptyProjects,
+                }));
+                loadUsageProjects();
+            });
+        }
+        els.usageProjects.querySelectorAll('.usage-project-row').forEach((tr) => {
+            tr.addEventListener('click', () => {
+                const ws = tr.getAttribute('data-ws');
+                // Clicking the already-viewed active project clears the
+                // override (back to "follow the active workspace").
+                usageState.workspace =
+                    (usageState.workspace === ws) ? null : ws;
+                loadUsageProjects();
+                loadUsage(true);
+            });
+        });
+    }
+
+    async function loadUsage(reset) {
+        if (!els.usageList) return;
+        const wsName = usageWorkspaceName();
+        if (!wsName) {
+            els.usageSummary.innerHTML = '';
+            els.usageBreakdown.innerHTML = '';
+            els.usageList.innerHTML =
+                '<div class="usage-empty">No active workspace.</div>';
+            if (els.usageLoadMoreBtn) els.usageLoadMoreBtn.hidden = true;
+            return;
+        }
+        if (reset) usageState.offset = 0;
+        try {
+            const resp = await apiFetch('/api/workspaces/usage?workspace=' +
+                encodeURIComponent(wsName) +
+                '&limit=' + USAGE_PAGE_SIZE +
+                '&offset=' + usageState.offset);
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            usageState.total = data.total || 0;
+            usageState.offset += (data.records || []).length;
+            renderUsageSummary(data.aggregate || {}, data.workspace);
+            renderUsageBreakdown(data.aggregate || {});
+            if (reset) els.usageList.textContent = '';
+            appendUsageRecords(data.records || []);
+            if (els.usageLoadMoreBtn) {
+                els.usageLoadMoreBtn.hidden =
+                    usageState.offset >= usageState.total;
+            }
+        } catch (err) {
+            if (reset) {
+                els.usageList.innerHTML =
+                    '<div class="usage-empty">usage unavailable: ' +
+                    escapeHtml(err.message) + '</div>';
+            }
+        }
+    }
+
+    function refreshUsage() {
+        loadUsageProjects();
+        loadUsage(true);
+    }
+
+    function renderUsageSummary(agg, wsName) {
+        const tok = agg.tokens || {};
+        // The API echoes the workspace it aggregated; "." is the workspaces
+        // root itself, not a named workspace — say so instead of showing a
+        // bare dot.
+        const display = (wsName || activeWorkspaceName() || '?');
+        const label = display === '.' ? 'root (workspaces dir)' : display;
+        els.usageSummary.innerHTML =
+            '<span>workspace: <b>' + escapeHtml(label) + '</b></span>' +
+            '<span>queries: <b>' + (agg.queries || 0) + '</b></span>' +
+            '<span>tokens: <b>' + formatTokens(tok.total) + '</b>' +
+            ' (p=' + formatTokens(tok.prompt) +
+            ' c=' + formatTokens(tok.completion) +
+            ((tok.cached) ? ' cached=' + formatTokens(tok.cached) : '') + ')</span>' +
+            '<span>cost: <b>$' + Number(agg.cost_usd || 0).toFixed(4) + '</b></span>' +
+            ((agg.skilldag && agg.skilldag.injections) ?
+                '<span title="SkillDAG context blocks injected into prompts and their approximate token cost (chars/4)">' +
+                'skilldag: <b>' + agg.skilldag.injections + '</b> blocks' +
+                ' · ~' + formatTokens(Math.round((agg.skilldag.chars || 0) / 4)) + ' tok</span>' : '');
+    }
+
+    function renderUsageBreakdown(agg) {
+        const byProvider = agg.by_provider || {};
+        const byModel = agg.by_model || {};
+        const rows = [];
+        Object.keys(byProvider).sort().forEach((p) => {
+            const d = byProvider[p] || {};
+            const t = d.tokens || {};
+            rows.push('<tr><td>' + escapeHtml(p) + '</td><td></td>' +
+                '<td class="num">' + (d.queries || 0) + '</td>' +
+                '<td class="num">' + formatTokens(t.total) + '</td>' +
+                '<td class="num">$' + Number(d.cost_usd || 0).toFixed(4) +
+                '</td></tr>');
+            Object.keys(byModel).sort().forEach((m) => {
+                const md = byModel[m] || {};
+                const mt = md.tokens || {};
+                rows.push('<tr><td></td><td>' + escapeHtml(m) + '</td>' +
+                    '<td class="num">' + (md.queries || 0) + '</td>' +
+                    '<td class="num">' + formatTokens(mt.total) + '</td>' +
+                    '<td class="num">$' + Number(md.cost_usd || 0).toFixed(4) +
+                    '</td></tr>');
+            });
+        });
+        els.usageBreakdown.innerHTML = rows.length ?
+            '<table class="usage-table"><thead><tr>' +
+            '<th>Provider</th><th>Model</th>' +
+            '<th class="num">Queries</th><th class="num">Tokens</th>' +
+            '<th class="num">Cost</th></tr></thead><tbody>' +
+            rows.join('') + '</tbody></table>' : '';
+    }
+
+    function appendUsageRecords(records) {
+        if (!records.length && !els.usageList.children.length) {
+            els.usageList.innerHTML =
+                '<div class="usage-empty">No queries recorded yet.</div>';
+            return;
+        }
+        records.forEach((rec) => {
+            const item = document.createElement('div');
+            item.className = 'usage-item';
+            const tok = rec.tokens || {};
+            const head = document.createElement('div');
+            head.className = 'usage-item-head';
+            head.innerHTML =
+                '<span>' + escapeHtml(rec.ts || '') + '</span>' +
+                '<span><b>$' + Number(rec.cost_usd || 0).toFixed(4) + '</b></span>';
+            const meta = document.createElement('div');
+            meta.className = 'usage-item-meta';
+            meta.innerHTML =
+                '<span class="usage-mode">' + escapeHtml(rec.mode || '?') + '</span>' +
+                ' ' + escapeHtml(rec.model || 'unknown') +
+                ' · ' + formatTokens(tok.total) + ' tok' +
+                ' · ' + formatElapsed(rec.elapsed_s);
+            item.appendChild(head);
+            item.appendChild(meta);
+            item.addEventListener('click', () => toggleUsageDetail(item, rec));
+            els.usageList.appendChild(item);
+        });
+    }
+
+    function toggleUsageDetail(item, rec) {
+        const existing = item.querySelector('.usage-detail');
+        if (existing) { existing.remove(); return; }
+        const detail = document.createElement('div');
+        detail.className = 'usage-detail';
+        const settings = [];
+        if (rec.provider) settings.push('provider=' + rec.provider);
+        if (rec.temperature != null) settings.push('temp=' + rec.temperature);
+        if (rec.thinking != null) settings.push('thinking=' + rec.thinking);
+        if (rec.reasoning_effort) {
+            settings.push('effort=' + rec.reasoning_effort);
+        }
+        settings.push('elapsed=' + formatElapsed(rec.elapsed_s));
+        detail.innerHTML =
+            '<div class="usage-settings">' + escapeHtml(settings.join(' · ')) + '</div>' +
+            '<div>Prompt:</div><pre>' + escapeHtml(rec.prompt || '(not recorded)') + '</pre>' +
+            '<div>Response:</div><pre>' + escapeHtml(rec.response || '(not recorded)') + '</pre>';
+        item.appendChild(detail);
+    }
+
+    // ------------------------------------------------------------- Files tab
+    function joinRel(base, name) {
+        return base ? base + '/' + name : name;
+    }
+
+    function parentRel(path) {
+        if (!path) return '';
+        const idx = path.lastIndexOf('/');
+        return idx === -1 ? '' : path.slice(0, idx);
+    }
+
+    function renderBreadcrumbs(container, path, navigate) {
+        container.innerHTML = '';
+        const root = document.createElement('button');
+        root.type = 'button';
+        root.className = 'breadcrumb-btn';
+        root.textContent = 'workspace';
+        root.addEventListener('click', () => navigate(''));
+        container.appendChild(root);
+        if (!path) return;
+        const parts = path.split('/');
+        parts.forEach((part, i) => {
+            container.appendChild(document.createTextNode(' / '));
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'breadcrumb-btn';
+            btn.textContent = part;
+            const rel = parts.slice(0, i + 1).join('/');
+            btn.addEventListener('click', () => navigate(rel));
+            container.appendChild(btn);
+        });
+    }
+
+    async function loadFilesDir(path) {
+        state.filesPath = path;
+        state.filesSelected = new Set();
+        if (els.filesSelectAll) els.filesSelectAll.checked = false;
+        els.filesList.innerHTML = '<div class="model-meta">loading…</div>';
+        renderBreadcrumbs(els.filesBreadcrumbs, path, loadFilesDir);
+        try {
+            const resp = await apiFetch('/api/files/list?path=' + encodeURIComponent(path));
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            state.filesEntries = data.entries || [];
+            renderFilesList();
+        } catch (err) {
+            els.filesList.innerHTML = '<div class="model-meta">error: ' +
+                escapeHtml(err.message) + '</div>';
+        }
+    }
+
+    function formatSize(bytes) {
+        if (bytes == null) return '';
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+        return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    function renderFilesList() {
+        els.filesList.innerHTML = '';
+        if (!state.filesEntries.length) {
+            els.filesList.innerHTML = '<div class="model-meta">(empty directory)</div>';
+            return;
+        }
+        const fragment = document.createDocumentFragment();
+        state.filesEntries.forEach((entry) => {
+            const row = document.createElement('div');
+            row.className = 'files-row files-' + entry.type;
+
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = state.filesSelected.has(entry.name);
+            cb.addEventListener('change', () => {
+                if (cb.checked) state.filesSelected.add(entry.name);
+                else state.filesSelected.delete(entry.name);
+            });
+            cb.addEventListener('click', (e) => e.stopPropagation());
+            row.appendChild(cb);
+
+            const name = document.createElement('span');
+            name.className = 'files-name';
+            name.textContent = entry.type === 'dir'
+                ? entry.name + '/'
+                : entry.name;
+            row.appendChild(name);
+
+            const size = document.createElement('span');
+            size.className = 'files-meta';
+            size.textContent = entry.type === 'dir' ? '' : formatSize(entry.size);
+            row.appendChild(size);
+
+            row.addEventListener('click', () => {
+                const rel = joinRel(state.filesPath, entry.name);
+                if (entry.type === 'dir') loadFilesDir(rel);
+                else openFile(rel);
+            });
+            fragment.appendChild(row);
+        });
+        els.filesList.appendChild(fragment);
+    }
+
+    function selectedFilePaths(filesOnly) {
+        return Array.from(state.filesSelected)
+            .map((name) => {
+                const entry = state.filesEntries.find((e) => e.name === name);
+                return { path: joinRel(state.filesPath, name), entry: entry };
+            })
+            .filter((x) => x.entry && (!filesOnly || x.entry.type === 'file'))
+            .map((x) => x.path);
+    }
+
+    function resetFileViewer() {
+        state.currentFile = null;
+        els.filesViewerHead.textContent = 'No file selected';
+        els.fileEditor.hidden = true;
+        els.fileEditor.value = '';
+        els.fileImageView.hidden = true;
+        els.fileImageView.removeAttribute('src');
+        els.fileSaveBtn.hidden = true;
+    }
+
+    async function openFile(rel) {
+        els.filesViewerHead.textContent = rel + ' — loading…';
+        els.fileEditor.hidden = true;
+        els.fileImageView.hidden = true;
+        els.fileSaveBtn.hidden = true;
+        try {
+            const resp = await apiFetch('/api/files/read?path=' + encodeURIComponent(rel));
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            state.currentFile = { path: rel, kind: data.kind };
+            if (data.kind === 'image') {
+                els.filesViewerHead.textContent = rel;
+                els.fileImageView.src = AUTH.apiUrl('/api/files/image?path=' +
+                    encodeURIComponent(rel));
+                els.fileImageView.hidden = false;
+            } else {
+                els.filesViewerHead.textContent = rel;
+                els.fileEditor.value = data.content || '';
+                els.fileEditor.hidden = false;
+                els.fileSaveBtn.hidden = false;
+            }
+        } catch (err) {
+            els.filesViewerHead.textContent = rel + ' — error: ' + err.message;
+        }
+    }
+
+    async function saveCurrentFile() {
+        if (!state.currentFile || state.currentFile.kind !== 'text') return;
+        try {
+            const resp = await apiFetch('/api/files/write', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    path: state.currentFile.path,
+                    content: els.fileEditor.value,
+                }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            toast('Saved ' + state.currentFile.path, 'ok');
+        } catch (err) {
+            toast('Save failed: ' + err.message, 'error');
+        }
+    }
+
+    async function downloadSelectedZip() {
+        const paths = selectedFilePaths(false);
+        if (!paths.length) { toast('Select files or folders first', 'error'); return; }
+        try {
+            const resp = await apiFetch('/api/files/zip', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ paths: paths }),
+            });
+            if (!resp.ok) {
+                const data = await resp.json().catch(() => ({}));
+                throw new Error(data.error || ('HTTP ' + resp.status));
+            }
+            const blob = await resp.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'workspace-files.zip';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
+        } catch (err) {
+            toast('Zip failed: ' + err.message, 'error');
+        }
+    }
+
+    async function backupSelected() {
+        const paths = selectedFilePaths(true);
+        if (!paths.length) { toast('Select files first', 'error'); return; }
+        try {
+            const resp = await apiFetch('/api/files/backup', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ paths: paths }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            toast('Backup created: ' + data.backup_id, 'ok');
+        } catch (err) {
+            toast('Backup failed: ' + err.message, 'error');
+        }
+    }
+
+    async function deleteSelected() {
+        const paths = selectedFilePaths(false);
+        if (!paths.length) { toast('Select entries first', 'error'); return; }
+        if (!window.confirm('Delete ' + paths.length + ' entr(ies)?\n' +
+                paths.join('\n'))) return;
+        try {
+            const resp = await apiFetch('/api/files/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ paths: paths }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            toast('Deleted ' + paths.length + ' entr(ies)', 'ok');
+            if (state.currentFile &&
+                paths.indexOf(state.currentFile.path) !== -1) {
+                resetFileViewer();
+            }
+            loadFilesDir(state.filesPath);
+        } catch (err) {
+            toast('Delete failed: ' + err.message, 'error');
+        }
+    }
+
+    async function mkdirHere() {
+        const name = window.prompt('New folder name (relative to ' +
+            (state.filesPath || 'workspace root') + '):');
+        if (!name || !name.trim()) return;
+        try {
+            const resp = await apiFetch('/api/files/mkdir', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path: joinRel(state.filesPath, name.trim()) }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            toast('Folder created', 'ok');
+            loadFilesDir(state.filesPath);
+        } catch (err) {
+            toast('mkdir failed: ' + err.message, 'error');
+        }
+    }
+
+    async function gitignoreSelected(action) {
+        const paths = selectedFilePaths(false);
+        if (!paths.length) { toast('Select entries first', 'error'); return; }
+        try {
+            const resp = await apiFetch('/api/files/gitignore', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ paths: paths, action: action }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            toast('.gitignore ' + (action === 'add' ? 'updated' : 'cleaned'), 'ok');
+        } catch (err) {
+            toast('.gitignore failed: ' + err.message, 'error');
+        }
+    }
+
+    function addSelectedToContext() {
+        const paths = selectedFilePaths(true);
+        if (!paths.length) { toast('Select files first', 'error'); return; }
+        paths.forEach(addContextFile);
+        toast('Attached ' + paths.length + ' file(s) as context', 'ok');
+    }
+
+    // ------------------------------------------------------------- Restore dialog
+    function closeRestoreDialog() {
+        els.restoreDialog.hidden = true;
+    }
+
+    async function openRestoreDialog() {
+        const paths = selectedFilePaths(true);
+        if (paths.length !== 1) {
+            toast('Select exactly one file to restore', 'error');
+            return;
+        }
+        const path = paths[0];
+        els.restoreTitle.textContent = 'Restore backup — ' + path;
+        els.restoreList.innerHTML = '<div class="model-meta">loading…</div>';
+        els.restoreDialog.hidden = false;
+        try {
+            const resp = await apiFetch('/api/files/backups?path=' +
+                encodeURIComponent(path));
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            renderRestoreList(path, data.backups || []);
+        } catch (err) {
+            els.restoreList.innerHTML = '<div class="model-meta">error: ' +
+                escapeHtml(err.message) + '</div>';
+        }
+    }
+
+    function renderRestoreList(path, backups) {
+        els.restoreList.innerHTML = '';
+        if (!backups.length) {
+            els.restoreList.innerHTML =
+                '<div class="model-meta">No backups for this file.</div>';
+            return;
+        }
+        backups.forEach((b) => {
+            const row = document.createElement('div');
+            row.className = 'files-row';
+            const name = document.createElement('span');
+            name.className = 'files-name';
+            name.textContent = (b.ts || b.id || '');
+            row.appendChild(name);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-primary';
+            btn.textContent = 'Restore';
+            btn.addEventListener('click', () => restoreBackup(b.id, path));
+            row.appendChild(btn);
+            els.restoreList.appendChild(row);
+        });
+    }
+
+    async function restoreBackup(backupId, path) {
+        if (!window.confirm('Restore "' + path + '" from backup ' + backupId +
+                '?\nThe current content is backed up first.')) return;
+        try {
+            const resp = await apiFetch('/api/files/restore', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ backup_id: backupId, path: path }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            toast('Restored ' + path, 'ok');
+            closeRestoreDialog();
+            if (state.currentFile && state.currentFile.path === path) openFile(path);
+            loadFilesDir(state.filesPath);
+        } catch (err) {
+            toast('Restore failed: ' + err.message, 'error');
+        }
+    }
+
+    // Load the Files tab if it is currently visible (e.g. after a workspace
+    // switch while the tab is open).
+    function refreshFilesPanel() {
+        const active = document.querySelector('.tab-panel.active');
+        if (active && active.dataset.tab === 'files') {
+            resetFileViewer();
+            loadFilesDir(state.filesPath);
+        }
+    }
+
+    function bindFilesPanel() {
+        if (!els.filesList) return;
+        els.filesUpBtn.addEventListener('click', () =>
+            loadFilesDir(parentRel(state.filesPath)));
+        els.filesRefreshBtn.addEventListener('click', () =>
+            loadFilesDir(state.filesPath));
+        els.filesNewFolderBtn.addEventListener('click', mkdirHere);
+        els.filesSelectAll.addEventListener('change', () => {
+            if (els.filesSelectAll.checked) {
+                state.filesSelected =
+                    new Set(state.filesEntries.map((e) => e.name));
+            } else {
+                state.filesSelected = new Set();
+            }
+            renderFilesList();
+        });
+        els.filesAddContextBtn.addEventListener('click', addSelectedToContext);
+        els.filesZipBtn.addEventListener('click', downloadSelectedZip);
+        els.filesBackupBtn.addEventListener('click', backupSelected);
+        els.filesRestoreBtn.addEventListener('click', openRestoreDialog);
+        els.filesDeleteBtn.addEventListener('click', deleteSelected);
+        els.filesGitignoreAddBtn.addEventListener('click', () =>
+            gitignoreSelected('add'));
+        els.filesGitignoreRemoveBtn.addEventListener('click', () =>
+            gitignoreSelected('remove'));
+        els.fileSaveBtn.addEventListener('click', saveCurrentFile);
+        els.restoreClose.addEventListener('click', closeRestoreDialog);
+        els.restoreDialog.addEventListener('click', (e) => {
+            if (e.target === els.restoreDialog) closeRestoreDialog();
+        });
+    }
+
     async function loadModels() {
         try {
             const resp = await apiFetch('/api/models');
@@ -554,6 +1726,37 @@
             try { document.execCommand('copy'); toast(label + ' copied', 'ok'); }
             catch (e) { toast('Copy failed', 'error'); }
             document.body.removeChild(ta);
+        }
+    }
+
+    // -------------------------------------------------- Save-dir header links
+    // Show the resolved prompts/responses save dirs under the panel headers;
+    // clicking opens the folder in the OS file manager (Explorer/xdg-open).
+    async function loadStoragePaths() {
+        try {
+            const resp = await apiFetch('/api/storage/paths');
+            if (!resp.ok) return;
+            const data = await resp.json();
+            if (els.promptSaveDirLink && data.prompts_dir) {
+                els.promptSaveDirLink.title = data.prompts_dir;
+                els.promptSaveDirLink.hidden = false;
+            }
+            if (els.responseSaveDirLink && data.responses_dir) {
+                els.responseSaveDirLink.title = data.responses_dir;
+                els.responseSaveDirLink.hidden = false;
+            }
+        } catch (_) { /* non-fatal: header links just stay empty */ }
+    }
+
+    async function openSaveDir(kind) {
+        try {
+            const resp = await apiFetch('/api/storage/open/' + kind, { method: 'POST' });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || data.ok === false) {
+                throw new Error(data.error || ('HTTP ' + resp.status));
+            }
+        } catch (err) {
+            toast('Could not open folder: ' + err.message, 'error');
         }
     }
 
@@ -615,6 +1818,140 @@
         els.agentTraceBody.innerHTML = '';
     }
 
+    // ------------------------------------------------------------- Trace save + analysis
+
+    // Independent conversation state for the trace analysis panel.
+    const traceAnalysis = { messages: [], tracePath: '' };
+
+    function saveTraceToFile() {
+        const text = collectTraceText();
+        if (!text) { toast('No trace to save.', 'error'); return; }
+        apiFetch('/api/trace/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ trace_text: text, name: 'manual_save' }),
+        })
+        .then((r) => r.json())
+        .then((d) => {
+            if (d.ok) toast('Trace saved: ' + d.filename, 'ok');
+            else toast('Save failed: ' + (d.error || 'unknown'), 'error');
+        })
+        .catch((e) => toast('Save failed: ' + e.message, 'error'));
+    }
+
+    function appendTracePanelMessage(role, text) {
+        const div = document.createElement('div');
+        div.className = 'trace-msg trace-msg-' + role;
+        div.textContent = text;
+        els.tracePanelBody.appendChild(div);
+        els.tracePanelBody.scrollTop = els.tracePanelBody.scrollHeight;
+    }
+
+    function openTraceAnalysis() {
+        const text = collectTraceText();
+        if (!text) { toast('No trace to analyze.', 'error'); return; }
+
+        // Save the trace first so the backend has a file to read.
+        apiFetch('/api/trace/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ trace_text: text, name: 'for_analysis' }),
+        })
+        .then((r) => r.json())
+        .then((d) => {
+            if (!d.ok) throw new Error(d.error || 'save failed');
+            traceAnalysis.tracePath = d.path;
+            traceAnalysis.messages = [];
+            els.tracePanelBody.innerHTML = '';
+            els.traceAnalysisPanel.hidden = false;
+            appendTracePanelMessage('system', 'Analyzing trace…');
+
+            const modelId = els.traceModelSelect.value || undefined;
+            return apiFetch('/api/trace/analyze', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ trace_path: d.path, model_id: modelId }),
+            });
+        })
+        .then((r) => r.json())
+        .then((d) => {
+            els.tracePanelBody.innerHTML = '';
+            if (d.ok) {
+                appendTracePanelMessage('assistant', d.analysis);
+                traceAnalysis.messages.push(
+                    { role: 'user', content: '(initial analysis request)' },
+                    { role: 'assistant', content: d.analysis },
+                );
+            } else {
+                appendTracePanelMessage('system', 'Error: ' + (d.error || 'unknown'));
+            }
+        })
+        .catch((e) => {
+            els.tracePanelBody.innerHTML = '';
+            appendTracePanelMessage('system', 'Error: ' + e.message);
+        });
+    }
+
+    function sendTraceQuestion() {
+        const q = els.traceQuestionInput.value.trim();
+        if (!q || !traceAnalysis.tracePath) return;
+        els.traceQuestionInput.value = '';
+        appendTracePanelMessage('user', q);
+        traceAnalysis.messages.push({ role: 'user', content: q });
+
+        const modelId = els.traceModelSelect.value || undefined;
+        apiFetch('/api/trace/ask', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                trace_path: traceAnalysis.tracePath,
+                messages: traceAnalysis.messages,
+                model_id: modelId,
+            }),
+        })
+        .then((r) => r.json())
+        .then((d) => {
+            if (d.ok) {
+                appendTracePanelMessage('assistant', d.answer);
+                traceAnalysis.messages.push({ role: 'assistant', content: d.answer });
+            } else {
+                appendTracePanelMessage('system', 'Error: ' + (d.error || 'unknown'));
+            }
+        })
+        .catch((e) => appendTracePanelMessage('system', 'Error: ' + e.message));
+    }
+
+    function populateTraceModelSelect() {
+        apiFetch('/api/models')
+        .then((r) => r.json())
+        .then((d) => {
+            const models = d.models || [];
+            els.traceModelSelect.innerHTML = '';
+            models.forEach((m) => {
+                const opt = document.createElement('option');
+                opt.value = m.model_id;
+                opt.textContent = m.model_id;
+                els.traceModelSelect.appendChild(opt);
+            });
+            // Restore saved preference.
+            apiFetch('/api/trace/settings').then((r) => r.json()).then((s) => {
+                if (s.ok && s.settings.analysis_model) {
+                    els.traceModelSelect.value = s.settings.analysis_model;
+                }
+            }).catch(() => {});
+        })
+        .catch(() => {});
+    }
+
+    // Persist the model selection when it changes.
+    function onTraceModelChange() {
+        apiFetch('/api/trace/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ analysis_model: els.traceModelSelect.value }),
+        }).catch(() => {});
+    }
+
     // ------------------------------------------------------------- Pause / resume
     // Client-side backpressure: while paused we simply stop reading the SSE
     // stream; the local server blocks on write until we resume.
@@ -624,6 +1961,7 @@
     }
 
     function setPaused(paused) {
+        const wasPaused = state.isPaused;
         state.isPaused = paused;
         els.pauseBtn.textContent = paused ? 'Resume' : 'Pause';
         els.pauseBtn.title = paused
@@ -633,7 +1971,11 @@
             state.pauseResolver();
             state.pauseResolver = null;
         }
-        if (state.isStreaming) {
+        // Only touch the footer status on an actual pause/resume transition.
+        // setRunning(false) also calls setPaused(false) at stream end —
+        // without the wasPaused guard that would clobber the final
+        // 'done'/'error' status back to 'agent running…'.
+        if (state.isStreaming && (paused || wasPaused)) {
             setStatus(paused ? 'paused'
                 : (state.mode === 'agent' ? 'agent running…' : 'streaming…'));
         }
@@ -742,7 +2084,8 @@
         els.responseOutput.value = '';
         resetThinking();
         if (els.interactionArea) els.interactionArea.innerHTML = '';
-        if (state.mode === 'agent') clearTrace();
+        // Agent runs switch column 2 to the trace view until the user toggles back.
+        if (state.mode === 'agent') { clearTrace(); setPromptTraceView(true); }
         els.footerTokens.textContent = '—';
         els.footerElapsed.textContent = '—';
         setStatus(state.mode === 'agent' ? 'agent running…' : 'streaming…');
@@ -751,6 +2094,7 @@
 
         state.abortController = new AbortController();
         state.isStreaming = true;
+        cancelSpeech();  // a new response stops any playback in progress
 
         // Build the request body. Temperature is now sent (was UI-only in
         // Kucatoo). In agent mode, include the agent type + enabled tools.
@@ -767,6 +2111,9 @@
         if (state.images.length) {
             reqBody.images = state.images.map((img) => img.dataUrl);
         }
+        if (state.contextFiles.length) {
+            reqBody.context_files = state.contextFiles.slice();
+        }
         if (els.effortSelect && !els.effortSelect.hidden && els.effortSelect.value) {
             reqBody.reasoning_effort = els.effortSelect.value;
         }
@@ -779,7 +2126,7 @@
             // stopping. Multi-file / multi-part tasks need a higher budget
             // than the default; the user controls it via the steps input.
             const ms = parseInt(els.maxStepsInput.value, 10);
-            reqBody.max_steps = isNaN(ms) ? 30 : Math.max(3, Math.min(60, ms));
+            reqBody.max_steps = isNaN(ms) ? 60 : Math.max(3, Math.min(60, ms));
             if (state.enabledTools.size > 0) {
                 reqBody.tools = Array.from(state.enabledTools);
             }
@@ -804,8 +2151,10 @@
                 throw new Error('HTTP ' + resp.status + ' ' + errText);
             }
 
-            // Images were handed to the server; clear the attachments.
+            // Images and context files were handed to the server; clear the
+            // attachments.
             if (state.images.length) clearImages();
+            if (state.contextFiles.length) clearContextFiles();
 
             const reader = resp.body.getReader();
             const decoder = new TextDecoder('utf-8');
@@ -884,6 +2233,9 @@
             case 'question':
                 renderQuestionForm(payload.data || {});
                 break;
+            case 'memory_proposal':
+                renderMemoryProposalCard(payload.data || {});
+                break;
             case 'step': {
                 const d = payload.data || {};
                 appendTrace(d.status || 'step',
@@ -901,6 +2253,10 @@
                     (t.estimated ? ' est.' : '') + ')';
                 els.footerElapsed.textContent = (t.elapsed ?? 0) + 's';
                 setStatus(t.estimated ? 'done (est.)' : 'done');
+                if (state.speakEnabled && state.mode === 'direct')
+                    speakResponse(els.responseOutput.value);
+                refreshWorkspaceStats();  // per-workspace totals moved
+                if (state.activeConsoleTab === 'usage') refreshUsage();
                 break;
             }
             case 'error':
@@ -1054,6 +2410,77 @@
 
         els.interactionArea.appendChild(card);
         setStatus('waiting for approval…');
+    }
+
+    // ------------------------------------------------------------- Memory proposals
+    // Direct-mode "remember …" intents arrive as memory_proposal events;
+    // render a confirm card (Remember / Dismiss) per proposal.
+    function renderMemoryProposalCard(data) {
+        if (!els.interactionArea || !data.fact) return;
+        const card = document.createElement('div');
+        card.className = 'interaction-card memory-proposal-card';
+
+        const title = document.createElement('div');
+        title.className = 'interaction-title';
+        title.textContent = 'Remember this?';
+        card.appendChild(title);
+
+        const text = document.createElement('div');
+        text.className = 'interaction-text';
+        text.textContent = data.fact;
+        card.appendChild(text);
+
+        const actions = document.createElement('div');
+        actions.className = 'interaction-actions';
+        const rememberBtn = document.createElement('button');
+        rememberBtn.type = 'button';
+        rememberBtn.className = 'btn btn-primary';
+        rememberBtn.textContent = 'Remember';
+        const dismissBtn = document.createElement('button');
+        dismissBtn.type = 'button';
+        dismissBtn.className = 'btn';
+        dismissBtn.textContent = 'Dismiss';
+        actions.appendChild(rememberBtn);
+        actions.appendChild(dismissBtn);
+        card.appendChild(actions);
+
+        function settle(message) {
+            rememberBtn.disabled = true;
+            dismissBtn.disabled = true;
+            actions.remove();
+            const note = document.createElement('div');
+            note.className = 'interaction-waiting';
+            note.textContent = message;
+            card.appendChild(note);
+        }
+
+        rememberBtn.addEventListener('click', async () => {
+            rememberBtn.disabled = true;
+            dismissBtn.disabled = true;
+            try {
+                const resp = await apiFetch('/api/memory/remember', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ content: data.fact, importance: 0.7 }),
+                });
+                const res = await resp.json();
+                if (resp.ok && res.ok) {
+                    settle('Remembered ✓ (id: ' + res.id + ')');
+                    toast('Remembered', 'ok');
+                } else {
+                    settle('Remember failed: ' + (res.error?.message || resp.status));
+                    toast('Remember failed: ' + (res.error?.message || resp.status), 'error');
+                }
+            } catch (err) {
+                settle('Remember failed: ' + err.message);
+                toast('Remember failed: ' + err.message, 'error');
+            }
+        });
+        dismissBtn.addEventListener('click', () => {
+            settle('Not stored — kept in conversation context.');
+        });
+
+        els.interactionArea.appendChild(card);
     }
 
     function renderQuestionForm(data) {
@@ -1230,10 +2657,31 @@
     }
 
     // ------------------------------------------------------------- Memory panel
+    async function loadMemoryStatus() {
+        // Surface embedding degradation (keyword-grade fallback) near the
+        // query box so semantic results are not silently trusted.
+        try {
+            const resp = await apiFetch('/api/memory/stats');
+            if (!resp.ok) return;
+            const data = await resp.json();
+            const el = els.memoryDegraded;
+            if (!el) return;
+            if (data.embedding_degraded) {
+                el.textContent = '⚠ Embeddings degraded (provider: ' +
+                    (data.embedding_provider || 'none') +
+                    ') — recall is keyword-grade, not semantic.';
+                el.hidden = false;
+            } else {
+                el.hidden = true;
+            }
+        } catch (err) { /* status hint is best-effort */ }
+    }
+
     async function recallMemory() {
         const query = els.memoryQueryInput.value.trim();
         if (!query) { toast('Enter a query', 'error'); return; }
         els.memoryResults.innerHTML = '<div class="model-meta">recalling…</div>';
+        loadMemoryStatus();
         try {
             const resp = await apiFetch('/api/memory?query=' + encodeURIComponent(query) + '&top_k=5');
             const data = await resp.json();
@@ -1421,7 +2869,22 @@
             t.classList.toggle('active', t.dataset.tab === name));
         els.tabPanels.forEach((p) =>
             p.classList.toggle('active', p.dataset.tab === name));
+        // Files/Usage tabs: widen the console column (4x) at the
+        // prompt/response columns' expense; restore the default layout on
+        // other tabs.
+        const appMain = document.getElementById('appMain');
+        if (appMain) {
+            appMain.classList.toggle('files-active', name === 'files');
+            appMain.classList.toggle('usage-active', name === 'usage');
+        }
+        state.activeConsoleTab = name;
         if (name === 'history') loadHistory();
+        if (name === 'memory') loadMemoryStatus();
+        if (name === 'usage') refreshUsage();
+        if (name === 'files') {
+            resetFileViewer();
+            loadFilesDir(state.filesPath);
+        }
     }
 
     // ------------------------------------------------------------- Helpers
@@ -1448,6 +2911,39 @@
         els.modeDirect.addEventListener('click', () => setMode('direct'));
         els.modeAgent.addEventListener('click', () => setMode('agent'));
         els.clearTraceBtn.addEventListener('click', clearTrace);
+        els.saveTraceBtn.addEventListener('click', saveTraceToFile);
+        els.analyzeTraceBtn.addEventListener('click', openTraceAnalysis);
+        els.closeTracePanelBtn.addEventListener('click', () => {
+            els.traceAnalysisPanel.hidden = true;
+        });
+        els.traceQuestionSendBtn.addEventListener('click', sendTraceQuestion);
+        els.traceQuestionInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') sendTraceQuestion();
+        });
+        els.traceModelSelect.addEventListener('change', onTraceModelChange);
+        populateTraceModelSelect();
+        els.promptTraceToggleBtn.addEventListener('click', () => setPromptTraceView(!state.showTrace));
+
+        // Mid-run auto-approve: flip the flag on the live agent so the next
+        // gated tool call (write_file / execute_python) picks it up. When
+        // idle the checkbox only feeds the next request body, as before.
+        if (els.autoApproveToggle) {
+            els.autoApproveToggle.addEventListener('change', () => {
+                if (!state.isStreaming || state.mode !== 'agent') return;
+                apiFetch('/api/agent/auto-approve', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        session_id: state.sessionId,
+                        enabled: els.autoApproveToggle.checked,
+                    }),
+                }).then((resp) => {
+                    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                }).catch((err) => {
+                    toast('Auto-approve toggle failed: ' + err.message, 'error');
+                });
+            });
+        }
 
         // Agent mode selector
         [els.agentModeExplore, els.agentModePlan, els.agentModeWrite, els.agentModeWriteNoTest].forEach((btn) => {
@@ -1482,6 +2978,8 @@
         els.runBtn.addEventListener('click', runQuery);
         els.pauseBtn.addEventListener('click', () => setPaused(!state.isPaused));
         els.newSessionBtn.addEventListener('click', startNewSession);
+        initDictation();
+        initSpeak();
 
         els.promptInput.addEventListener('keydown', (e) => {
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -1501,6 +2999,10 @@
                 text: els.responseOutput.value,
                 trace: collectTraceText(),
             }, 'Response'));
+        if (els.promptSaveDirLink)
+            els.promptSaveDirLink.addEventListener('click', () => openSaveDir('prompts'));
+        if (els.responseSaveDirLink)
+            els.responseSaveDirLink.addEventListener('click', () => openSaveDir('responses'));
 
         // Console tabs
         els.consoleTabs.forEach((t) =>
@@ -1513,7 +3015,16 @@
         els.recallBtn.addEventListener('click', recallMemory);
         els.rememberBtn.addEventListener('click', rememberFact);
         els.memoryQueryInput.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') recallMemory();
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                recallMemory();
+            }
+        });
+        els.memoryStoreInput.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                rememberFact();
+            }
         });
 
         // Skills
@@ -1525,12 +3036,67 @@
         // History
         els.refreshHistoryBtn.addEventListener('click', loadHistory);
 
+        // Usage
+        if (els.refreshUsageBtn) {
+            els.refreshUsageBtn.addEventListener('click', refreshUsage);
+        }
+        if (els.usageLoadMoreBtn) {
+            els.usageLoadMoreBtn.addEventListener('click', () => loadUsage(false));
+        }
+
         // Server controls
         if (els.serverStartBtn) {
             els.serverStartBtn.addEventListener('click', () => serverAction('start'));
             els.serverStopBtn.addEventListener('click', () => serverAction('stop'));
             els.serverRestartBtn.addEventListener('click', () => serverAction('restart'));
         }
+
+        // Context files: drop zone + workspace file picker
+        bindDropZone();
+        if (els.attachFileBtn) {
+            els.attachFileBtn.addEventListener('click', openFilePicker);
+        }
+        if (els.filePickerDialog) {
+            els.filePickerClose.addEventListener('click', closeFilePicker);
+            els.fpCancelBtn.addEventListener('click', closeFilePicker);
+            els.fpAttachBtn.addEventListener('click', attachPickedFiles);
+            els.filePickerDialog.addEventListener('click', (e) => {
+                if (e.target === els.filePickerDialog) closeFilePicker();
+            });
+        }
+
+        // Workspaces
+        if (els.workspaceSelect) {
+            els.workspaceSelect.addEventListener('change', () => {
+                const ws = state.workspaces.find(
+                    (w) => w.name === els.workspaceSelect.value);
+                if (ws && !ws.active) activateWorkspace(ws.path, ws.name);
+            });
+            els.workspaceNewBtn.addEventListener('click', createWorkspace);
+            els.workspaceSubdirBtn.addEventListener('click', activateSubdir);
+            if (els.workspaceTreeBtn) {
+                els.workspaceTreeBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (els.workspaceTreePanel.hidden) openWorkspaceTree();
+                    else closeWorkspaceTree();
+                });
+                document.addEventListener('click', (e) => {
+                    if (!els.workspaceTreePanel.hidden &&
+                        els.workspaceTreeWrap &&
+                        !els.workspaceTreeWrap.contains(e.target)) {
+                        closeWorkspaceTree();
+                    }
+                });
+            }
+            els.workspaceStatsBtn.addEventListener('click', () => {
+                const panel = els.workspaceStatsPanel;
+                panel.hidden = !panel.hidden;
+                if (!panel.hidden) refreshWorkspaceStats();
+            });
+        }
+
+        // Files tab
+        bindFilesPanel();
 
         // API token entry (only present when the server requires a token)
         if (els.apiTokenInput) {
@@ -1544,10 +3110,378 @@
         }
     }
 
+    // ------------------------------------------------------------- Dictation
+    // Assisted dictation: Web Speech API (Chrome/Edge) streams raw STT into
+    // the raw pane; each FINALIZED utterance is cleaned via /api/stt/assist
+    // and appended to the interpreted draft. "computer …" utterances (or
+    // anything said while Space is held) are edit commands applied to the
+    // draft. Never auto-sends — "Use as prompt" commits the draft.
+    const dictation = {
+        recognition: null,
+        active: false,
+        commandMode: false,   // Space currently held
+        latchUntil: 0,        // grace window (ms ts) after Space is released
+        committed: '',        // finalized raw text shown in the raw pane
+    };
+
+    function dictationSupported() {
+        return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+    }
+
+    function initDictation() {
+        if (!els.dictateBtn) return;
+        if (!dictationSupported()) {
+            // Graceful degradation (e.g. Firefox): keep the button hidden.
+            els.dictateBtn.hidden = true;
+            return;
+        }
+        els.dictateBtn.hidden = false;
+        els.dictateBtn.addEventListener('click', toggleDictation);
+        els.dictationUseBtn.addEventListener('click', useDictationAsPrompt);
+        els.dictationClearBtn.addEventListener('click', clearDictation);
+        // Push-to-talk command mode: hold Space OUTSIDE text inputs.
+        document.addEventListener('keydown', (e) => {
+            if (e.key !== ' ' || e.repeat || !dictation.active) return;
+            const t = e.target;
+            if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable)) return;
+            e.preventDefault();
+            setCommandMode(true);
+        });
+        document.addEventListener('keyup', (e) => {
+            if (e.key !== ' ') return;
+            // Chrome usually delivers the final chunk AFTER Space is
+            // released — latch command mode briefly so that utterance is
+            // still treated as a command.
+            if (dictation.commandMode)
+                dictation.latchUntil = Date.now() + 2500;
+            setCommandMode(false);
+        });
+    }
+
+    function setCommandMode(on) {
+        dictation.commandMode = on && dictation.active;
+        if (els.dictationPanel)
+            els.dictationPanel.classList.toggle('command-mode', dictation.commandMode);
+        if (els.dictationHint && dictation.active)
+            els.dictationHint.textContent = dictation.commandMode
+                ? 'Command mode — speak an edit instruction…'
+                : 'Say "computer …" for edit commands, or hold Space while speaking.';
+    }
+
+    function toggleDictation() {
+        if (dictation.active) stopDictation();
+        else startDictation();
+    }
+
+    function startDictation() {
+        // Show the panel FIRST so the UI is live even if recognition
+        // startup fails below.
+        els.dictationPanel.hidden = false;
+        console.log('[dictation] panel shown');
+
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const rec = new SR();
+        dictation.recognition = rec;
+        rec.continuous = true;
+        rec.interimResults = true;
+
+        rec.onstart = () => {
+            console.log('[dictation] recognition started');
+        };
+        rec.onresult = (event) => {
+            let interim = '';
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+                const res = event.results[i];
+                if (res.isFinal) {
+                    console.log('[dictation] final:', res[0].transcript.trim());
+                    handleFinalUtterance(res[0].transcript.trim());
+                } else {
+                    interim += res[0].transcript;
+                }
+            }
+            // Interim results show live in the raw pane, uncommitted.
+            els.dictationRaw.value = dictation.committed + interim;
+            els.dictationRaw.scrollTop = els.dictationRaw.scrollHeight;
+        };
+        rec.onerror = (e) => {
+            console.log('[dictation] error:', e.error);
+            if (e.error === 'no-speech' || e.error === 'aborted') return;
+            if (e.error === 'network') {
+                toast('Speech service unreachable — Chrome dictation needs '
+                    + "access to Google's speech servers (check VPN/firewall)",
+                    'error');
+            } else {
+                toast('Dictation error: ' + e.error, 'error');
+            }
+            // Fatal errors: stop fully so onend doesn't auto-restart into
+            // an infinite error loop.
+            const fatal = ['not-allowed', 'network', 'audio-capture',
+                'service-not-allowed', 'language-not-supported'];
+            if (fatal.includes(e.error)) stopDictation();
+        };
+        rec.onend = () => {
+            console.log('[dictation] ended (active=' + dictation.active + ')');
+            // Chrome ends recognition on silence in continuous mode less
+            // often than expected, but be safe: restart while active.
+            if (dictation.active) {
+                try { rec.start(); } catch (_) { /* already started */ }
+            }
+        };
+
+        try {
+            rec.start();
+        } catch (err) {
+            toast('Could not start dictation: ' + err.message, 'error');
+            dictation.recognition = null;
+            return;
+        }
+        dictation.active = true;
+        els.dictateRecDot.hidden = false;
+        setCommandMode(false);
+    }
+
+    function stopDictation() {
+        dictation.active = false;
+        setCommandMode(false);
+        if (dictation.recognition) {
+            try { dictation.recognition.stop(); } catch (_) { /* ignore */ }
+            dictation.recognition = null;
+        }
+        els.dictateRecDot.hidden = true;
+        // Panel stays visible so the user can still edit / Use as prompt.
+    }
+
+    function handleFinalUtterance(text) {
+        if (!text) return;
+        // Raw pane stays truthful: everything said appears here.
+        dictation.committed += text + ' ';
+        els.dictationRaw.value = dictation.committed;
+
+        // Edit-command routing (BEFORE anything can reach the draft):
+        // Space-hold command mode (latched through the final result) or
+        // the "computer" wake word. Commands never enter the draft.
+        const commandHeld =
+            dictation.commandMode || Date.now() < dictation.latchUntil;
+        const wake = /^computer[\s,.:;-]*(.*)$/i.exec(text);
+        let instruction = null;
+        if (commandHeld) {
+            instruction = text;
+            dictation.latchUntil = 0;  // consume the latch
+        } else if (wake) {
+            instruction = wake[1].trim();
+        }
+
+        if (instruction !== null) {
+            if (instruction) {
+                console.log('[dictation] command:', instruction);
+                // Local action commands (no model call): commit the draft
+                // to the prompt box, identical to the "Use as prompt"
+                // button. Kept tight so real edit instructions aren't
+                // stolen.
+                const LOCAL_COMMANDS = new Set([
+                    'use as prompt', 'use that', 'use this',
+                    'send it', 'send prompt', 'done',
+                ]);
+                const normalized = instruction
+                    .toLowerCase().replace(/[.!?,;:]+$/, '').trim();
+                if (LOCAL_COMMANDS.has(normalized)) {
+                    console.log('[dictation] command: use as prompt');
+                    useDictationAsPrompt();
+                    return;
+                }
+                // Granular clear commands — unlike the Clear button they
+                // keep the panel open and dictation running.
+                if (normalized === 'clear draft') {
+                    console.log('[dictation] command: clear draft');
+                    els.dictationDraft.value = '';
+                    toast('Draft cleared', 'ok');
+                    return;
+                }
+                if (normalized === 'clear raw'
+                    || normalized === 'clear raw transcript'
+                    || normalized === 'clear transcript') {
+                    console.log('[dictation] command: clear raw');
+                    dictation.committed = '';
+                    els.dictationRaw.value = '';
+                    toast('Transcript cleared', 'ok');
+                    return;
+                }
+                if (normalized === 'clear prompt') {
+                    console.log('[dictation] command: clear prompt');
+                    els.promptInput.value = '';
+                    toast('Prompt cleared', 'ok');
+                    return;
+                }
+                if (normalized === 'clear all'
+                    || normalized === 'clear everything') {
+                    console.log('[dictation] command: clear all');
+                    els.dictationDraft.value = '';
+                    dictation.committed = '';
+                    els.dictationRaw.value = '';
+                    els.promptInput.value = '';
+                    toast('All cleared', 'ok');
+                    return;
+                }
+                toast('Command: ' + instruction, 'ok');
+                applyEditInstruction(instruction);
+            }
+            return;  // commands are not dictation content
+        }
+        cleanupUtterance(text);
+    }
+
+    let sttAssist404Warned = false;
+
+    // POST to the assist endpoint, tolerating old servers (404 with a
+    // Flask HTML error page) and non-JSON bodies: both yield null, which
+    // callers treat as "fall back to raw text".
+    async function sttAssistPost(payload) {
+        const resp = await apiFetch('/api/stt/assist', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        if (resp.status === 404) {
+            if (!sttAssist404Warned) {
+                sttAssist404Warned = true;
+                console.warn('[dictation] /api/stt/assist returned 404 — the '
+                    + 'running server predates this feature; restart it to '
+                    + 'enable AI cleanup (falling back to raw transcript).');
+            }
+            return null;
+        }
+        try {
+            return await resp.json();
+        } catch (err) {
+            console.warn('[dictation] non-JSON assist response (' + err
+                + ') — falling back to raw transcript.');
+            return null;
+        }
+    }
+
+    async function cleanupUtterance(rawChunk) {
+        try {
+            const data = await sttAssistPost({ transcript: rawChunk });
+            // Cleanup of a new utterance APPENDS to the draft so hand
+            // edits are preserved; on fallback the raw chunk is appended.
+            const cleaned = (((data && data.text) || rawChunk) + '').trim();
+            if (!cleaned) return;
+            const cur = els.dictationDraft.value;
+            els.dictationDraft.value = cur ? cur.replace(/\s+$/, '') + ' ' + cleaned : cleaned;
+        } catch (err) {
+            console.warn('[dictation] cleanup request failed:', err);
+            const cur = els.dictationDraft.value;
+            els.dictationDraft.value = cur ? cur.replace(/\s+$/, '') + ' ' + rawChunk : rawChunk;
+        }
+    }
+
+    async function applyEditInstruction(instruction) {
+        const draft = els.dictationDraft.value;
+        try {
+            const data = await sttAssistPost({
+                instruction: instruction,
+                current_draft: draft,
+            });
+            // Edit instructions REPLACE the draft; on fallback keep it.
+            if (data && data.ok && data.text) els.dictationDraft.value = data.text;
+            else toast('Edit assist unavailable — draft unchanged', 'error');
+        } catch (err) {
+            toast('Edit assist failed: ' + err.message, 'error');
+        }
+    }
+
+    function useDictationAsPrompt() {
+        const draft = els.dictationDraft.value.trim();
+        if (!draft) { toast('Nothing to use — dictate something first', 'error'); return; }
+        els.promptInput.value = draft;
+        els.promptInput.focus();
+        toast('Draft copied to prompt — review and Run when ready', 'ok');
+    }
+
+    function clearDictation() {
+        dictation.committed = '';
+        els.dictationRaw.value = '';
+        els.dictationDraft.value = '';
+        els.dictationPanel.hidden = true;
+    }
+
+    // ------------------------------------------------------------- Spoken responses (TTS)
+    // Browser-native text-to-speech: when the Speak toggle is ON, each
+    // finished direct-mode response is read aloud via speechSynthesis.
+    function speakSupported() {
+        return 'speechSynthesis' in window;
+    }
+
+    function initSpeak() {
+        if (!els.speakBtn) return;
+        if (!speakSupported()) {
+            els.speakBtn.hidden = true;
+            return;
+        }
+        els.speakBtn.hidden = false;
+        // Warm up the voice list: on some Chrome builds speak() before the
+        // voices are loaded is silently swallowed.
+        window.speechSynthesis.getVoices();
+        window.speechSynthesis.addEventListener('voiceschanged', () => {
+            window.speechSynthesis.getVoices();
+        }, { once: true });
+        els.speakBtn.addEventListener('click', () => {
+            state.speakEnabled = !state.speakEnabled;
+            els.speakBtn.classList.toggle('active', state.speakEnabled);
+            els.speakBtn.title = state.speakEnabled
+                ? 'Spoken responses ON — click to mute'
+                : 'Speak responses aloud when they finish';
+            if (!state.speakEnabled) cancelSpeech();
+            else toast('Spoken responses on', 'ok');
+        });
+    }
+
+    function cancelSpeech() {
+        if (speakSupported()) window.speechSynthesis.cancel();
+    }
+
+    function speakableText(text) {
+        // Minimal markdown-noise cleanup: drop code fences (kept as a
+        // spoken marker), inline-code backticks, and heading/emphasis marks.
+        return (text || '')
+            .replace(/```[\s\S]*?```/g, ' code block ')
+            .replace(/`([^`]*)`/g, '$1')
+            .replace(/^#{1,6}\s*/gm, '')
+            .replace(/\*\*([^*]*)\*\*/g, '$1')
+            .replace(/\*([^*]*)\*/g, '$1')
+            .trim();
+    }
+
+    function speakResponse(text) {
+        const clean = speakableText(text);
+        if (!clean) return;
+        cancelSpeech();
+        const utterance = new SpeechSynthesisUtterance(clean);
+        // Chrome stops long utterances after ~15s of continuous speech;
+        // a pause/resume pulse keeps playback alive.
+        const keepalive = setInterval(() => {
+            if (window.speechSynthesis.speaking) {
+                window.speechSynthesis.pause();
+                window.speechSynthesis.resume();
+            }
+        }, 10000);
+        const stopKeepalive = () => clearInterval(keepalive);
+        utterance.onend = stopKeepalive;
+        utterance.onerror = (e) => {
+            stopKeepalive();
+            if (e.error !== 'canceled' && e.error !== 'interrupted')
+                toast('Speech error: ' + e.error, 'error');
+        };
+        // Defer the speak: calling speak() in the same tick as cancel()
+        // can silently drop the utterance in Chrome.
+        setTimeout(() => window.speechSynthesis.speak(utterance), 50);
+    }
+
     // ------------------------------------------------------------- Boot
     function boot() {
         const prefs = loadLocalPrefs();
         applyFontSize(typeof prefs.fontSize === 'number' ? prefs.fontSize : 16);
+        state.showEmptyProjects = prefs.showEmptyProjects === true;
 
         const initialTheme =
             (els.body.classList.contains('theme-light')) ? 'light' : 'dark';
@@ -1557,10 +3491,12 @@
         setMode(prefs.mode === 'agent' ? 'agent' : 'direct');
         setAgentMode(prefs.agentMode || 'explore');
         loadModels();
+        loadStoragePaths();
         // Load capability panel data lazily but immediately so the console
         // isn't empty when the user first opens it.
         loadTools();
         loadSkills();
+        loadWorkspaces();
         setStatus('idle');
 
         // Server status dot: check once now, then keep polling.

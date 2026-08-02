@@ -121,6 +121,29 @@
             </div>
 
         </div>
+
+        <!-- Workspace bar: selector + create + collapsible stats -->
+        <div class="workspace-bar">
+            <div class="header-section">
+                <label class="ws-label" for="workspaceSelect">Workspace</label>
+                <select id="workspaceSelect" class="ws-select" hidden
+                        title="Active workspace (queries and the Files tab operate here)"></select>
+                <div class="ws-tree-wrap" id="workspaceTreeWrap">
+                    <button type="button" class="btn btn-mode ws-tree-btn" id="workspaceTreeBtn"
+                            title="Pick the active workspace — any directory or sub-directory; agentic file writes stay inside it">
+                        <span id="workspaceTreeLabel">…</span><span class="ws-tree-caret">▾</span>
+                    </button>
+                    <div class="ws-tree-panel" id="workspaceTreePanel" hidden></div>
+                </div>
+                <button type="button" class="btn btn-mode" id="workspaceNewBtn"
+                        title="Create a new workspace under the workspace root">New</button>
+                <button type="button" class="btn btn-mode" id="workspaceSubdirBtn"
+                        title="Scope the workspace to a subdirectory — agentic file writes stay inside it">Subdir…</button>
+                <button type="button" class="btn btn-mode" id="workspaceStatsBtn"
+                        title="Show / hide stats for the active workspace">Stats</button>
+            </div>
+            <div class="ws-stats-panel" id="workspaceStatsPanel" hidden></div>
+        </div>
     </header>
 
     <!-- ======================================================== MAIN GRID -->
@@ -172,12 +195,17 @@
             </div>
         </section>
 
-        <!-- ----- Column 2: Prompt ----- -->
-        <section class="app-col app-col-prompt" aria-label="Prompt">
+        <!-- ----- Column 2: Prompt (agent runs: switchable to Agent trace) ----- -->
+        <section class="app-col app-col-prompt" id="promptCol" aria-label="Prompt">
             <div class="card panel-card">
                 <div class="card-header panel-header">
                     <h2 class="card-title">Prompt</h2>
                     <div class="panel-actions">
+                        <button type="button"
+                                class="btn"
+                                id="promptTraceToggleBtn"
+                                title="Show the agent trace"
+                                hidden>Trace</button>
                         <button type="button"
                                 class="btn btn-icon"
                                 id="newSessionBtn"
@@ -205,6 +233,29 @@
                             <span aria-hidden="true">&#128190;</span>
                         </button>
                         <button type="button"
+                                class="btn btn-icon save-dir-link"
+                                id="promptSaveDirLink"
+                                aria-label="Open the prompt save folder in your file manager"
+                                title="">
+                            <span aria-hidden="true">&#128193;</span>
+                        </button>
+                        <button type="button"
+                                class="btn btn-icon"
+                                id="dictateBtn"
+                                aria-label="Toggle dictation (speech to text)"
+                                title="Dictate: speech to text with assisted cleanup"
+                                hidden>
+                            <span aria-hidden="true">&#127908;</span>
+                            <span class="rec-dot" id="dictateRecDot" aria-hidden="true" hidden></span>
+                        </button>
+                        <button type="button"
+                                class="btn btn-icon"
+                                id="attachFileBtn"
+                                aria-label="Attach workspace files as context"
+                                title="Attach workspace files as context for the next query">
+                            <span aria-hidden="true">&#128196;</span>
+                        </button>
+                        <button type="button"
                                 class="btn btn-primary btn-run"
                                 id="runQueryBtn"
                                 title="Run query (Ctrl/Cmd+Enter)">
@@ -213,23 +264,90 @@
                         </button>
                     </div>
                 </div>
-                <div class="card-body panel-body">
+                <div class="card-body panel-body prompt-drop-zone" id="promptDropZone">
+                    <!-- Prompt view: hidden while the column shows the agent trace -->
+                    <div class="prompt-view" id="promptView">
+                    <div class="drop-hint" id="dropHint" hidden>Drop files to attach as context</div>
                     <textarea id="promptInput"
                               class="form-control panel-textarea"
                               placeholder="Enter your prompt here…"
                               aria-label="Prompt input"></textarea>
 
                     <div class="image-preview-strip" id="imagePreviewStrip" hidden></div>
+                    <div class="context-chips" id="contextChips" hidden></div>
+
+                    <!-- Assisted dictation (shown while the mic is active or
+                         holds content; Chrome/Edge Web Speech API) -->
+                    <div class="dictation-panel" id="dictationPanel" hidden>
+                        <div class="dictation-panes">
+                            <div class="dictation-pane">
+                                <label class="dictation-label" for="dictationRaw">Raw transcript</label>
+                                <textarea id="dictationRaw" class="form-control dictation-text" rows="4"></textarea>
+                            </div>
+                            <div class="dictation-pane">
+                                <label class="dictation-label" for="dictationDraft">Interpreted draft</label>
+                                <textarea id="dictationDraft" class="form-control dictation-text" rows="4"></textarea>
+                            </div>
+                        </div>
+                        <div class="dictation-actions">
+                            <button type="button" class="btn btn-primary" id="dictationUseBtn"
+                                    title="Copy the interpreted draft into the prompt (does not send)">Use as prompt</button>
+                            <button type="button" class="btn" id="dictationClearBtn"
+                                    title="Clear both panes and close dictation">Clear</button>
+                            <span class="dictation-hint" id="dictationHint">Say "computer …" for edit commands, or hold Space while speaking.</span>
+                        </div>
+                    </div>
+                    </div><!-- /.prompt-view -->
+
+                    <!-- Agent trace feed (Agent mode only; column 2 swaps the
+                         prompt editor for this via the show-trace class) -->
+                    <div class="agent-trace" id="agentTrace">
+                        <div class="agent-trace-header">
+                            <span class="agent-trace-title">Agent trace</span>
+                            <select id="agentTypeSelect" class="agent-type-select"
+                                    title="Agent strategy">
+                                <option value="reflective">reflective</option>
+                                <option value="react">react</option>
+                                <option value="planner">planner</option>
+                            </select>
+                            <label class="max-steps-label" title="Maximum reasoning steps before the agent stops">
+                                steps
+                                <input type="number" id="maxStepsInput" class="max-steps-input"
+                                       min="3" max="60" value="60">
+                            </label>
+                            <label class="auto-approve-label" id="autoApproveLabel"
+                                   title="Skip per-write approval prompts (write_file / execute_python run immediately)"
+                                   hidden>
+                                <input type="checkbox" id="autoApproveToggle">
+                                Auto-approve writes/tests
+                            </label>
+                            <button type="button" class="btn btn-icon" id="clearTraceBtn"
+                                    title="Clear trace">&times;</button>
+                            <button type="button" class="btn btn-icon" id="saveTraceBtn"
+                                    title="Save trace to disk">&#128190;</button>
+                            <button type="button" class="btn btn-icon" id="analyzeTraceBtn"
+                                    title="Analyze trace with AI">&#128269;</button>
+                        </div>
+                        <div class="agent-trace-body" id="agentTraceBody"></div>
+                    </div>
                 </div>
             </div>
         </section>
 
-        <!-- ----- Column 3: Response + agent trace ----- -->
+        <!-- ----- Column 3: Response (+ inline approvals) ----- -->
         <section class="app-col app-col-response" aria-label="Response">
             <div class="card panel-card">
                 <div class="card-header panel-header">
                     <h2 class="card-title">Response</h2>
                     <div class="panel-actions">
+                        <button type="button"
+                                class="btn btn-icon"
+                                id="speakBtn"
+                                aria-label="Toggle spoken responses (text to speech)"
+                                title="Speak responses aloud when they finish"
+                                hidden>
+                            <span aria-hidden="true">&#128266;</span>
+                        </button>
                         <button type="button"
                                 class="btn btn-icon"
                                 id="copyResponseBtn"
@@ -243,6 +361,13 @@
                                 aria-label="Save response to /responses"
                                 title="Save response to /responses">
                             <span aria-hidden="true">&#128190;</span>
+                        </button>
+                        <button type="button"
+                                class="btn btn-icon save-dir-link"
+                                id="responseSaveDirLink"
+                                aria-label="Open the response save folder in your file manager"
+                                title="">
+                            <span aria-hidden="true">&#128193;</span>
                         </button>
                     </div>
                 </div>
@@ -268,35 +393,9 @@
                               aria-label="Response output"
                               readonly></textarea>
 
-                    <!-- Inline permission cards + question forms (agent runs) -->
+                    <!-- Inline permission cards + question forms (agent runs);
+                         kept here so approvals stay visible next to the response -->
                     <div class="interaction-area" id="interactionArea"></div>
-
-                    <!-- Agent trace feed (Agent mode only; hidden in Direct mode) -->
-                    <div class="agent-trace" id="agentTrace" hidden>
-                        <div class="agent-trace-header">
-                            <span class="agent-trace-title">Agent trace</span>
-                            <select id="agentTypeSelect" class="agent-type-select"
-                                    title="Agent strategy">
-                                <option value="reflective">reflective</option>
-                                <option value="react">react</option>
-                                <option value="planner">planner</option>
-                            </select>
-                            <label class="max-steps-label" title="Maximum reasoning steps before the agent stops">
-                                steps
-                                <input type="number" id="maxStepsInput" class="max-steps-input"
-                                       min="3" max="60" value="30">
-                            </label>
-                            <label class="auto-approve-label" id="autoApproveLabel"
-                                   title="Skip per-write approval prompts (write_file / execute_python run immediately)"
-                                   hidden>
-                                <input type="checkbox" id="autoApproveToggle">
-                                Auto-approve writes/tests
-                            </label>
-                            <button type="button" class="btn btn-icon" id="clearTraceBtn"
-                                    title="Clear trace">&times;</button>
-                        </div>
-                        <div class="agent-trace-body" id="agentTraceBody"></div>
-                    </div>
                 </div>
             </div>
         </section>
@@ -309,6 +408,8 @@
                         <button class="tab active" data-tab="tools" role="tab">Tools</button>
                         <button class="tab" data-tab="memory" role="tab">Memory</button>
                         <button class="tab" data-tab="skills" role="tab">Skills</button>
+                        <button class="tab" data-tab="files" role="tab">Files</button>
+                        <button class="tab" data-tab="usage" role="tab">Usage</button>
                         <button class="tab" data-tab="status" role="tab">Status</button>
                         <button class="tab" data-tab="history" role="tab">History</button>
                     </nav>
@@ -334,13 +435,14 @@
                     <div class="tab-panel" data-tab="memory">
                         <p class="panel-hint">Recall from tiered memory (STM/MTM/LTM), or remember a new fact.</p>
                         <div class="memory-search">
-                            <input type="text" id="memoryQueryInput" class="form-control"
-                                   placeholder="semantic query…">
+                            <textarea id="memoryQueryInput" class="form-control" rows="4"
+                                      placeholder="semantic query… (Ctrl+Enter to recall)"></textarea>
                             <button type="button" class="btn btn-primary" id="recallBtn">Recall</button>
                         </div>
+                        <p class="panel-hint" id="memoryDegraded" hidden></p>
                         <div class="memory-remember">
-                            <input type="text" id="memoryStoreInput" class="form-control"
-                                   placeholder="fact to remember…">
+                            <textarea id="memoryStoreInput" class="form-control" rows="4"
+                                      placeholder="fact to remember… (Ctrl+Enter to remember)"></textarea>
                             <button type="button" class="btn" id="rememberBtn">Remember</button>
                         </div>
                         <div class="memory-results" id="memoryResults"></div>
@@ -359,6 +461,56 @@
                             <button type="button" class="btn btn-primary" id="runSkillBtn">Run skill</button>
                         </div>
                         <pre class="tool-output" id="skillOutput"></pre>
+                    </div>
+
+                    <!-- Files panel: browse / edit the active workspace -->
+                    <div class="tab-panel" data-tab="files">
+                        <p class="panel-hint">Browse the active workspace. Select files with the checkboxes, then use the toolbar.</p>
+                        <div class="files-toolbar">
+                            <button type="button" class="btn" id="filesUpBtn" title="Go to parent directory">&uarr; Up</button>
+                            <button type="button" class="btn" id="filesRefreshBtn" title="Reload the current directory">Refresh</button>
+                            <button type="button" class="btn" id="filesNewFolderBtn" title="Create a folder here">New folder</button>
+                            <label class="files-select-all" title="Select / deselect all entries">
+                                <input type="checkbox" id="filesSelectAll"> all
+                            </label>
+                            <button type="button" class="btn" id="filesAddContextBtn"
+                                    title="Attach the selected files as context for the next query">Add to context</button>
+                            <button type="button" class="btn" id="filesZipBtn"
+                                    title="Download the selected entries as a zip">Zip</button>
+                            <button type="button" class="btn" id="filesBackupBtn"
+                                    title="Back up the selected files">Backup</button>
+                            <button type="button" class="btn" id="filesRestoreBtn"
+                                    title="Restore a backup of the selected file">Restore</button>
+                            <button type="button" class="btn" id="filesGitignoreAddBtn"
+                                    title="Add the selected entries to .gitignore">+.gitignore</button>
+                            <button type="button" class="btn" id="filesGitignoreRemoveBtn"
+                                    title="Remove the selected entries from .gitignore">&minus;.gitignore</button>
+                            <button type="button" class="btn btn-deny" id="filesDeleteBtn"
+                                    title="Delete the selected entries (asks for confirmation)">Delete</button>
+                        </div>
+                        <div class="files-breadcrumbs" id="filesBreadcrumbs"></div>
+                        <div class="files-split">
+                            <div class="files-list" id="filesList"></div>
+                            <div class="files-viewer">
+                                <div class="files-viewer-head" id="filesViewerHead">No file selected</div>
+                                <textarea id="fileEditor" class="form-control file-editor" hidden></textarea>
+                                <img id="fileImageView" class="file-image-view" alt="" hidden>
+                                <div class="files-viewer-actions">
+                                    <button type="button" class="btn btn-primary" id="fileSaveBtn" hidden>Save</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Usage panel: per-workspace token/cost tracking -->
+                    <div class="tab-panel" data-tab="usage">
+                        <p class="panel-hint">Cost per project (each subdirectory of the workspaces root is a project). Click a project to see its queries; click a query row for the full prompt, response, and settings.</p>
+                        <button type="button" class="btn btn-primary" id="refreshUsageBtn">Refresh</button>
+                        <div class="usage-projects" id="usageProjects"></div>
+                        <div class="usage-summary" id="usageSummary"></div>
+                        <div class="usage-breakdown" id="usageBreakdown"></div>
+                        <div class="usage-list" id="usageList"></div>
+                        <button type="button" class="btn" id="usageLoadMoreBtn" hidden>Load more</button>
                     </div>
 
                     <!-- Status panel -->
@@ -447,6 +599,53 @@
 
     <!-- ================================================== TOAST / NOTICES -->
     <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+    <!-- Workspace file picker dialog (attach files as query context) -->
+    <div class="modal-backdrop" id="filePickerDialog" hidden>
+        <div class="modal-card">
+            <div class="modal-header">
+                <span class="modal-title">Attach workspace files</span>
+                <button type="button" class="btn btn-icon" id="filePickerClose"
+                        title="Close">&times;</button>
+            </div>
+            <div class="files-breadcrumbs" id="fpBreadcrumbs"></div>
+            <div class="files-list fp-list" id="fpList"></div>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-primary" id="fpAttachBtn">Attach selected</button>
+                <button type="button" class="btn" id="fpCancelBtn">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Backup restore dialog (Files tab) -->
+    <div class="modal-backdrop" id="restoreDialog" hidden>
+        <div class="modal-card">
+            <div class="modal-header">
+                <span class="modal-title" id="restoreTitle">Restore backup</span>
+                <button type="button" class="btn btn-icon" id="restoreClose"
+                        title="Close">&times;</button>
+            </div>
+            <div class="files-list fp-list" id="restoreList"></div>
+        </div>
+    </div>
+
+    <!-- ============================================================ TRACE ANALYSIS SIDE PANEL -->
+    <aside class="trace-panel" id="traceAnalysisPanel" hidden>
+        <div class="trace-panel-header">
+            <span class="trace-panel-title">Trace Analysis</span>
+            <select id="traceModelSelect" class="trace-model-select"
+                    title="LLM used for trace analysis"></select>
+            <button type="button" class="btn btn-icon" id="closeTracePanelBtn"
+                    title="Close panel">&times;</button>
+        </div>
+        <div class="trace-panel-body" id="tracePanelBody"></div>
+        <div class="trace-panel-input">
+            <input type="text" id="traceQuestionInput" class="trace-question-input"
+                   placeholder="Ask about this trace…" autocomplete="off">
+            <button type="button" class="btn btn-icon" id="traceQuestionSendBtn"
+                    title="Send question">&#10148;</button>
+        </div>
+    </aside>
 
     <!-- Token auth bootstrap: __API_TOKEN__ is set ONLY when this page
          request already carried a valid token (e.g. /?token=...); app.js

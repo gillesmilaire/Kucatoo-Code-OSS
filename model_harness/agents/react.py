@@ -9,7 +9,8 @@ Implements the ReAct pattern:
 
 Key behaviors:
   - FINAL_ANSWER detection to terminate the loop (AC-3.1, AC-3.2)
-  - No-tool-call handling: prompts model to use tools
+  - No-tool-call responses terminate as the final answer
+  - Exact repeat tool calls get a nudge instead of re-execution
   - Error recovery: failed steps feed back into the loop
   - Max steps enforcement (AC-3.4)
   - Loop detection (AC-3.12)
@@ -47,6 +48,9 @@ CRITICAL RULES:
 - Use tools to gather information, not to guess
 - If a tool fails, try a different approach
 - Do NOT claim to have done something you haven't verified with a tool
+- If requirements are ambiguous or you need a decision from the user
+  (tech stack, hosting, scope, etc.), use the ask_user tool IMMEDIATELY
+  instead of guessing or saying "I should ask the user" — actually call it
 - If stuck after 3 attempts, explain what you know and what you're missing
 
 COMPLETING MULTI-PART TASKS (IMPORTANT):
@@ -100,42 +104,6 @@ class ReActAgent(BaseAgent):
             tool_descriptions=self._get_tool_descriptions()
         )
 
-    # ── File-action guard helpers ──────────────────────────────────
-    # These back the FINAL_ANSWER guard in run(): they let us refuse a
-    # premature "done" when the goal requires creating a file that hasn't
-    # actually been written yet.
-
-    # Keywords that signal the goal requires writing/creating a file.
-    _FILE_GOAL_KEYWORDS = re.compile(
-        r"\b(create|write|save|generate|store|export|output|build|make|"
-        r"produce|write_file|create_file)\b.*\b"
-        r"(file|files|directory|folder|website|site|app|script|"
-        r"\.txt|\.md|\.py|\.json|\.html|\.css|\.js|\.csv|\.yaml|\.yml|\.xml)\b",
-        re.IGNORECASE,
-    )
-    # Tool actions that produce a file as a side effect.
-    _WRITE_TOOL_ACTIONS = {"write_file", "create_file", "append_file"}
-
-    def _needs_file_action(self, goal: str) -> bool:
-        """True if the goal appears to require creating/writing a file."""
-        return bool(self._FILE_GOAL_KEYWORDS.search(goal or ""))
-
-    def _has_successful_write(self) -> bool:
-        """True if a write/create tool has succeeded in this run.
-
-        Inspects the accumulated agent state for any step whose action was a
-        write tool and which did not record an error (a failed write leaves
-        an error on the step and the loop continues, so a later
-        FINAL_ANSWER with a non-errored write step means it succeeded).
-        """
-        if not self.state or not self.state.steps:
-            return False
-        for s in self.state.steps:
-            if getattr(s, "action", None) in self._WRITE_TOOL_ACTIONS:
-                if not getattr(s, "error", None):
-                    return True
-        return False
-
     async def run(self, goal: str, **kwargs: Any) -> AsyncIterator[AgentStep]:
         """Execute the ReAct loop for a given goal.
 
@@ -164,6 +132,24 @@ class ReActAgent(BaseAgent):
 
         collected_steps: list[AgentStep] = []
 
+        # Repeat-call nudge bookkeeping: canonical key (tool name +
+        # sorted-args JSON) -> truncated observation from the first
+        # execution. An exact repeat (same tool, same arguments) is not
+        # executed again; the agent gets a synthetic observation pointing
+        # at the earlier result instead (see the ACT section below).
+        executed_calls: dict[str, str] = {}
+
+        # Step-budget awareness: inject progress nudges at 70% and 90%
+        # of the step budget so the agent can prioritise remaining work.
+        _budget_warned: set[int] = set()
+
+        def _count_successful_writes() -> int:
+            return sum(
+                1 for s in collected_steps
+                if getattr(s, "action", None) in ("write_file", "create_file", "append_file")
+                and not getattr(s, "error", None)
+            )
+
         # Get available tools (mode-adjusted: PLAN adds `ask_user`)
         tools = self._get_available_tools()
 
@@ -183,6 +169,28 @@ class ReActAgent(BaseAgent):
             step = AgentStep(step_number=step_num, status=AgentStatus.THINKING)
 
             try:
+                # ═══ Step-budget awareness ═══
+                # Only nudge for longer runs (>=15 steps); short runs
+                # don't benefit and the extra messages perturb tests.
+                if override_max_steps >= 15:
+                    for pct in (70, 90):
+                        threshold = int(override_max_steps * pct / 100)
+                        if step_num == threshold and pct not in _budget_warned:
+                            _budget_warned.add(pct)
+                            remaining = override_max_steps - step_num
+                            writes = _count_successful_writes()
+                            messages.append({
+                                "role": "user",
+                                "content": (
+                                    f"[BUDGET] You have used {step_num}/{override_max_steps} "
+                                    f"steps ({pct}%). {remaining} steps remain. "
+                                    f"Files written so far: {writes}. "
+                                    f"Prioritize completing the most important remaining "
+                                    f"work. Skip optional polish (READMEs, docs, extra "
+                                    f"validation) if the core deliverables are not done."
+                                ),
+                            })
+
                 # ═══ THINK ═══
                 think_result = await self._think(messages, tools)
                 thought = think_result.get("content", "")
@@ -281,32 +289,52 @@ class ReActAgent(BaseAgent):
                     await self._finalize_run_memory()
                     return
 
-                # ═══ Check for no tool calls ═══
+                # ═══ No tool call this step → final answer ═══
+                # Termination fix: a response with NO tool call is the
+                # final answer, even without the FINAL_ANSWER: prefix —
+                # models frequently answer plainly, and treating that as
+                # "forgot to use tools" burned the whole step budget on
+                # nudge loops. The prefix path above is unchanged. The
+                # file-action guard still applies so a file-creation goal
+                # can't be "answered" without a real write.
                 if not parsed_tool_calls:
-                    step.observation = (
-                        "No tool was called. Remember to use available tools."
-                    )
-                    step.status = AgentStatus.OBSERVING
+                    if self._needs_file_action(goal) and not self._has_successful_write():
+                        step.observation = (
+                            "You claimed the task is done and a file was saved, "
+                            "but you have NOT actually called write_file yet this "
+                            "run. Printing the file's contents in your answer does "
+                            "NOT create it. You MUST call the write_file tool with "
+                            "the full content and the correct path before the task "
+                            "is complete. Do not emit FINAL_ANSWER until write_file "
+                            "has returned success."
+                        )
+                        step.status = AgentStatus.OBSERVING
+                        step.duration_ms = (time.time() - step_start) * 1000
+                        self.state.add_step(step)
+                        collected_steps.append(step)
+                        yield step
+                        assistant_msg = {
+                            "role": "assistant",
+                            "content": thought,
+                        }
+                        if reasoning_content:
+                            assistant_msg["reasoning_content"] = reasoning_content
+                        messages.append(assistant_msg)
+                        messages.append({
+                            "role": "user",
+                            "content": step.observation,
+                        })
+                        continue
+
+                    step.output = thought.strip()
+                    step.status = AgentStatus.COMPLETED
                     step.duration_ms = (time.time() - step_start) * 1000
                     self.state.add_step(step)
+                    self.state.status = AgentStatus.COMPLETED
                     collected_steps.append(step)
                     yield step
-
-                    assistant_msg = {
-                        "role": "assistant",
-                        "content": thought,
-                    }
-                    if reasoning_content:
-                        assistant_msg["reasoning_content"] = reasoning_content
-                    messages.append(assistant_msg)
-                    messages.append({
-                        "role": "user",
-                        "content": (
-                            "You didn't use any tools. "
-                            "Please use the available tools to make progress."
-                        ),
-                    })
-                    continue
+                    await self._finalize_run_memory()
+                    return
 
                 # ═══ ACT: Execute each tool call ═══
                 step.status = AgentStatus.ACTING
@@ -314,6 +342,48 @@ class ReActAgent(BaseAgent):
                 for tc in parsed_tool_calls:
                     step.action = tc["name"]
                     step.action_input = tc["arguments"]
+
+                    # Repeat-call nudge: an EXACT duplicate (same tool,
+                    # same arguments) of a call already executed this run
+                    # is not executed again — re-running it returns the
+                    # same observation and was observed to burn the whole
+                    # step budget (e.g. re-reading the same file 3+
+                    # times). Instead we hand the agent a synthetic
+                    # observation with the earlier result and tell it to
+                    # use it or answer. Calls with different arguments
+                    # are unaffected.
+                    call_key = step.action + "\x00" + json.dumps(
+                        step.action_input or {}, sort_keys=True, default=str
+                    )
+                    if call_key in executed_calls:
+                        step.observation = (
+                            f"You already called '{step.action}' with these "
+                            f"exact arguments earlier in this run; the result "
+                            f"has not changed. Earlier result: "
+                            f"{executed_calls[call_key]}\n"
+                            f"Use that result to continue, or respond with "
+                            f"your final answer now."
+                        )
+                        step.status = AgentStatus.OBSERVING
+                        step.duration_ms = (time.time() - step_start) * 1000
+                        self.state.add_step(step)
+                        collected_steps.append(step)
+                        yield step
+
+                        assistant_msg = {
+                            "role": "assistant",
+                            "content": thought,
+                            "tool_calls": self._format_tool_calls_for_history(step),
+                        }
+                        if reasoning_content:
+                            assistant_msg["reasoning_content"] = reasoning_content
+                        messages.append(assistant_msg)
+                        messages.append({
+                            "role": "tool",
+                            "tool_call_id": f"call_{step_num}",
+                            "content": step.observation,
+                        })
+                        break
 
                     # Loop detection (AC-3.12)
                     if self.enable_loop_detection:
@@ -366,6 +436,10 @@ class ReActAgent(BaseAgent):
                     else:
                         step.observation = f"Error: {error}"
                         step.error = error
+
+                    # Record the call (success or failure) so an exact
+                    # repeat gets the nudge instead of a re-execution.
+                    executed_calls[call_key] = (step.observation or "")[:500]
 
                     yield step
 

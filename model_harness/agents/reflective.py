@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from typing import Any, AsyncIterator, Optional
 
@@ -42,6 +43,9 @@ CRITICAL RULES:
 - Always think before acting
 - Use tools to gather information, not to guess
 - If a tool fails, try a different approach with different arguments
+- If requirements are ambiguous or you need a decision from the user
+  (tech stack, hosting, scope, etc.), use the ask_user tool IMMEDIATELY
+  instead of guessing or saying "I should ask the user" — actually call it
 - When the goal is complete, respond with: FINAL_ANSWER: [your final response]
 - If stuck after multiple attempts, explain what you know and what you're missing
 
@@ -73,6 +77,45 @@ Output your analysis as JSON:
     "revised_approach": "description of what to do next, if changing plan"
 }}
 """
+
+
+_REFLECTION_BLOCK_RE = re.compile(
+    r"\[Reflection:\s*\w+\]\s*\[Reasoning:[^\]]*\]", re.DOTALL
+)
+
+
+def _strip_model_reflections(text: str) -> str:
+    """Remove ``[Reflection: ...]`` blocks the model generated itself.
+
+    Reflections are the harness's job (via ``_reflect()``).  When the
+    model echoes the pattern from conversation history it produces
+    noise — sometimes 15+ identical blocks.  Strip them all; the
+    harness appends the authoritative reflection afterwards.
+    """
+    return _REFLECTION_BLOCK_RE.sub("", text).rstrip()
+
+
+def _dedup_lines(text: str, max_repeats: int = 2) -> str:
+    """Collapse consecutive duplicate lines beyond *max_repeats*.
+
+    Thinking models occasionally fall into a repetition loop and emit
+    the same line 10-20 times.  This keeps at most *max_repeats*
+    consecutive copies and drops the rest.
+    """
+    lines = text.split("\n")
+    out: list[str] = []
+    prev = None
+    count = 0
+    for line in lines:
+        if line == prev:
+            count += 1
+            if count > max_repeats:
+                continue
+        else:
+            prev = line
+            count = 1
+        out.append(line)
+    return "\n".join(out)
 
 
 class ReflectiveAgent(BaseAgent):
@@ -180,6 +223,23 @@ class ReflectiveAgent(BaseAgent):
         collected_steps: list[AgentStep] = []
         retry_count = 0
 
+        # Step-budget awareness: inject progress nudges at 70% and 90%
+        # of the step budget so the agent can prioritise remaining work
+        # instead of blindly continuing until the hard cut-off.
+        _budget_warned: set[int] = set()
+
+        def _count_successful_writes() -> int:
+            return sum(
+                1 for s in collected_steps
+                if getattr(s, "action", None) in ("write_file", "create_file", "append_file")
+                and not getattr(s, "error", None)
+            )
+
+        # Repeat-call nudge: canonical key -> truncated observation.
+        # An exact duplicate call is not re-executed; the agent gets a
+        # synthetic observation with the earlier result instead.
+        executed_calls: dict[str, str] = {}
+
         # Get available tools (mode-adjusted: PLAN adds `ask_user`)
         tools = self._get_available_tools()
 
@@ -199,6 +259,28 @@ class ReflectiveAgent(BaseAgent):
             step = AgentStep(step_number=step_num, status=AgentStatus.THINKING)
 
             try:
+                # ═══ Step-budget awareness ═══
+                # Only nudge for longer runs (>=15 steps); short runs
+                # don't benefit and the extra messages perturb tests.
+                if override_max_steps >= 15:
+                    for pct in (70, 90):
+                        threshold = int(override_max_steps * pct / 100)
+                        if step_num == threshold and pct not in _budget_warned:
+                            _budget_warned.add(pct)
+                            remaining = override_max_steps - step_num
+                            writes = _count_successful_writes()
+                            messages.append({
+                                "role": "user",
+                                "content": (
+                                    f"[BUDGET] You have used {step_num}/{override_max_steps} "
+                                    f"steps ({pct}%). {remaining} steps remain. "
+                                    f"Files written so far: {writes}. "
+                                    f"Prioritize completing the most important remaining "
+                                    f"work. Skip optional polish (READMEs, docs, extra "
+                                    f"validation) if the core deliverables are not done."
+                                ),
+                            })
+
                 # ═══ THINK ═══
                 think_result = await self._think(messages, tools)
                 thought = think_result.get("content", "")
@@ -207,6 +289,13 @@ class ReflectiveAgent(BaseAgent):
                 # Replay reasoning content on assistant history messages so
                 # thinking models stay coherent across tool-loop turns.
                 reasoning_content = think_result.get("reasoning_content")
+
+                # Strip model-generated [Reflection: ...] blocks and
+                # collapse repetition loops.  Reflections are the
+                # harness's job (via _reflect); the model echoing the
+                # pattern from history produces 15+ identical blocks.
+                thought = _strip_model_reflections(thought)
+                thought = _dedup_lines(thought)
 
                 step.thought = thought
                 step.token_usage = token_usage
@@ -239,9 +328,31 @@ class ReflectiveAgent(BaseAgent):
                 parsed_tool_calls = self._parse_tool_calls(raw_tool_calls)
 
                 # ═══ FINAL_ANSWER detection ═══
-                if "FINAL_ANSWER:" in thought:
-                    final = thought.split("FINAL_ANSWER:")[-1].strip()
+                if re.search(r"(?m)^\s*FINAL_ANSWER:", thought):
+                    final = re.split(r"(?m)^\s*FINAL_ANSWER:", thought)[-1].strip()
                     final = final.strip("`'\"")
+
+                    # Guard: refuse premature "done" when the goal requires
+                    # a file that hasn't been written yet.
+                    if self._needs_file_action(goal) and not self._has_successful_write():
+                        step.observation = (
+                            "You claimed the task is done and a file was saved, "
+                            "but you have NOT actually called write_file yet this "
+                            "run. You MUST call the write_file tool with the full "
+                            "content before the task is complete."
+                        )
+                        step.status = AgentStatus.OBSERVING
+                        step.duration_ms = (time.time() - step_start) * 1000
+                        self.state.add_step(step)
+                        collected_steps.append(step)
+                        yield step
+                        assistant_msg = {"role": "assistant", "content": thought}
+                        if reasoning_content:
+                            assistant_msg["reasoning_content"] = reasoning_content
+                        messages.append(assistant_msg)
+                        messages.append({"role": "user", "content": step.observation})
+                        continue
+
                     step.output = final
                     step.status = AgentStatus.COMPLETED
                     step.duration_ms = (time.time() - step_start) * 1000
@@ -252,30 +363,83 @@ class ReflectiveAgent(BaseAgent):
                     await self._finalize_run_memory()
                     return
 
-                # ═══ No tool calls ═══
+                # ═══ No tool calls → final answer ═══
+                # Termination fix (ported from react.py): a response with
+                # no tool call is the final answer.  The old nudge loop
+                # ("You didn't use any tools") burned the whole step
+                # budget.  The file-action guard still applies.
                 if not parsed_tool_calls:
-                    step.observation = (
-                        "No tool called. Trying again with explicit instruction."
-                    )
-                    step.status = AgentStatus.OBSERVING
+                    if self._needs_file_action(goal) and not self._has_successful_write():
+                        step.observation = (
+                            "You claimed the task is done and a file was saved, "
+                            "but you have NOT actually called write_file yet this "
+                            "run. You MUST call the write_file tool with the full "
+                            "content before the task is complete."
+                        )
+                        step.status = AgentStatus.OBSERVING
+                        step.duration_ms = (time.time() - step_start) * 1000
+                        self.state.add_step(step)
+                        collected_steps.append(step)
+                        yield step
+                        assistant_msg = {"role": "assistant", "content": thought}
+                        if reasoning_content:
+                            assistant_msg["reasoning_content"] = reasoning_content
+                        messages.append(assistant_msg)
+                        messages.append({"role": "user", "content": step.observation})
+                        continue
+
+                    step.output = thought.strip()
+                    step.status = AgentStatus.COMPLETED
                     step.duration_ms = (time.time() - step_start) * 1000
                     self.state.add_step(step)
+                    self.state.status = AgentStatus.COMPLETED
                     collected_steps.append(step)
                     yield step
-                    messages.append({
-                        "role": "user",
-                        "content": (
-                            "You didn't use any tools. "
-                            "Please use the available tools to make progress."
-                        ),
-                    })
-                    continue
+                    await self._finalize_run_memory()
+                    return
 
                 # ═══ ACT + OBSERVE (one action at a time for reflection) ═══
                 tc = parsed_tool_calls[0]
                 step.action = tc["name"]
                 step.action_input = tc["arguments"]
                 step.status = AgentStatus.ACTING
+
+                # Repeat-call nudge: an EXACT duplicate (same tool, same
+                # arguments) is not re-executed — hand back the earlier
+                # result so the agent can move on instead of burning
+                # budget re-reading the same file.
+                call_key = step.action + "\x00" + json.dumps(
+                    step.action_input or {}, sort_keys=True, default=str
+                )
+                if call_key in executed_calls:
+                    step.observation = (
+                        f"You already called '{step.action}' with these "
+                        f"exact arguments earlier in this run; the result "
+                        f"has not changed. Earlier result: "
+                        f"{executed_calls[call_key]}\n"
+                        f"Use that result to continue, or respond with "
+                        f"your final answer now."
+                    )
+                    step.status = AgentStatus.OBSERVING
+                    step.duration_ms = (time.time() - step_start) * 1000
+                    self.state.add_step(step)
+                    collected_steps.append(step)
+                    yield step
+                    assistant_msg = {
+                        "role": "assistant",
+                        "content": thought,
+                        "tool_calls": self._format_tool_calls_for_history(step),
+                    }
+                    if reasoning_content:
+                        assistant_msg["reasoning_content"] = reasoning_content
+                    messages.append(assistant_msg)
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": f"call_{step_num}",
+                        "content": step.observation,
+                    })
+                    continue
+
                 # NOTE: we intentionally do not yield here. The step is
                 # yielded once below, after reflection, with its final state.
                 # Yielding twice (ACTING then REFLECTING) caused callers that
@@ -301,6 +465,13 @@ class ReflectiveAgent(BaseAgent):
                     step.observation = f"Error: {error}"
                     step.error = error
 
+                # Record successful calls so an exact repeat gets the
+                # nudge.  Failed calls are NOT recorded — the reflection
+                # / retry mechanism (AC-3.11) legitimately re-executes
+                # the same tool with the same args after a failure.
+                if success:
+                    executed_calls[call_key] = (step.observation or "")[:500]
+
                 # ═══ REFLECT ═══
                 step.status = AgentStatus.REFLECTING
 
@@ -316,7 +487,13 @@ class ReflectiveAgent(BaseAgent):
                 next_action = reflection.get("next_action", "continue")
                 revised = reflection.get("revised_approach", "")
 
-                # Append reflection to thought
+                # Save the clean thought (without reflection) for conversation
+                # history.  Feeding reflections back into the history
+                # causes the model to echo the pattern, producing 15+
+                # identical [Reflection: ...] blocks per step.
+                clean_thought = step.thought
+
+                # Append reflection to thought (for display / yield only)
                 step.thought += (
                     f"\n\n[Reflection: {assessment}]\n"
                     f"[Reasoning: {reasoning}]"
@@ -358,7 +535,7 @@ class ReflectiveAgent(BaseAgent):
                     step.thought += f"\n[Change of plan: {revised}]"
                     assistant_msg = {
                         "role": "assistant",
-                        "content": step.thought,
+                        "content": f"{clean_thought}\n[Change of plan: {revised}]",
                         "tool_calls": self._format_tool_calls_for_history(step),
                     }
                     if reasoning_content:
@@ -397,9 +574,11 @@ class ReflectiveAgent(BaseAgent):
                     return
 
                 # Normal continue: add to conversation history
+                # Use clean_thought (without reflection) to prevent the
+                # model from echoing [Reflection: ...] blocks.
                 assistant_msg = {
                     "role": "assistant",
-                    "content": step.thought,
+                    "content": clean_thought,
                     "tool_calls": self._format_tool_calls_for_history(step),
                 }
                 if reasoning_content:

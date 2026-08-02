@@ -17,6 +17,10 @@ The route handlers live in per-domain blueprint modules:
 - :mod:`model_harness.web.routes_history` — query history + save/serve
   prompt/response files
 - :mod:`model_harness.web.routes_server` — graceful server stop
+- :mod:`model_harness.web.routes_workspaces` — workspace list/create/
+  activate + per-workspace usage stats
+- :mod:`model_harness.web.routes_files` — file explorer (browse/read/
+  write/zip/backup/restore/upload/.gitignore)
 
 Shared helpers (runtime access, error/JSON helpers, the history store)
 live in :mod:`model_harness.web.routes_common`.
@@ -66,6 +70,7 @@ from model_harness.web.routes_query import (
     _validate_query_inputs,
 )
 from model_harness.web import (
+    routes_files,
     routes_history,
     routes_memory,
     routes_pages,
@@ -73,8 +78,11 @@ from model_harness.web import (
     routes_server,
     routes_skills,
     routes_status,
+    routes_stt,
+    routes_trace,
     routes_vision,
     routes_workflows,
+    routes_workspaces,
 )
 
 logger = logging.getLogger(__name__)
@@ -123,14 +131,29 @@ def register_routes(app: Flask) -> None:
     # because the SSE stream generators that record it run outside a
     # request context and cannot reach current_app.
     routes_common.set_history_dir(storage.get("data_dir"))
+    # Agent traces (one JSON per run) under DATA_DIR/traces.
+    routes_common.set_traces_dir(storage.get("traces_dir"))
+    # Trace analysis routes need both trace dirs + data_dir for settings.
+    routes_trace.set_trace_dirs(
+        storage.get("traces_dir"),
+        storage.get("responses_dir"),
+        storage.get("data_dir"),
+    )
+    # Workspace persistence (active workspace + per-workspace stats) also
+    # lives under DATA_DIR; module-level for the same reason as history.
+    routes_workspaces.set_data_dir(storage.get("data_dir"))
 
     app.register_blueprint(routes_pages.bp)
     app.register_blueprint(routes_vision.bp)
     app.register_blueprint(routes_query.bp)
     app.register_blueprint(routes_status.bp)
     app.register_blueprint(routes_memory.bp)
+    app.register_blueprint(routes_stt.bp)
     app.register_blueprint(routes_skills.bp)
     app.register_blueprint(routes_workflows.bp)
+    app.register_blueprint(routes_workspaces.bp)
+    app.register_blueprint(routes_files.bp)
+    app.register_blueprint(routes_trace.bp)
     # The history blueprint is per-app: its save/serve routes close over
     # this app's storage dirs.
     app.register_blueprint(routes_history.create_blueprint(storage))

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from abc import ABC, abstractmethod
 from typing import Any, AsyncIterator, Optional
 
@@ -36,6 +37,45 @@ from model_harness.agents.modes import AgentMode, POLICIES, parse_mode
 from model_harness.memory.dtos import estimate_tokens
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Project rules — auto-loaded from PROJECT_RULES.md at the project root.
+# Cached per process; fail-open (never breaks the query path).
+# ---------------------------------------------------------------------------
+_project_rules_cache: Optional[str] = None
+_project_rules_loaded: bool = False
+
+_PROJECT_RULES_MAX_CHARS = 3500
+
+
+def _load_project_rules() -> str:
+    """Return the cached project-rules block, or ``""`` if unavailable."""
+    global _project_rules_cache, _project_rules_loaded
+    if _project_rules_loaded:
+        return _project_rules_cache or ""
+    _project_rules_loaded = True
+    try:
+        import os
+        from pathlib import Path
+
+        rules_path = os.environ.get("PROJECT_RULES_PATH", "")
+        if not rules_path:
+            root = Path(__file__).resolve().parents[2]
+            rules_path = str(root / "PROJECT_RULES.md")
+        p = Path(rules_path)
+        if not p.is_file():
+            return ""
+        text = p.read_text(encoding="utf-8").strip()
+        if not text:
+            return ""
+        if len(text) > _PROJECT_RULES_MAX_CHARS:
+            text = text[:_PROJECT_RULES_MAX_CHARS] + "\n... (truncated)"
+        _project_rules_cache = (
+            f"=== Project Rules ===\n{text}\n=== End Project Rules ==="
+        )
+        return _project_rules_cache
+    except Exception:
+        return ""
 
 
 class BaseAgent(ABC):
@@ -129,8 +169,9 @@ class BaseAgent(ABC):
         #       Invoked when a confirmation-gated tool is about to be
         #       blocked; True re-executes with confirm=True.
         #   question_handler(question, choices, multi) -> answer | None
-        #       Invoked for the PLAN-mode `ask_user` tool; None means the
-        #       user did not answer (timeout/dismissed).
+        #       Invoked for the `ask_user` tool (available in all modes
+        #       when a handler is installed); None means the user did
+        #       not answer (timeout/dismissed).
         self.confirmation_handler: Any = None
         self.question_handler: Any = None
         self.state: Optional[AgentState] = None
@@ -187,18 +228,50 @@ class BaseAgent(ABC):
             parts.append({"type": "image_url", "image_url": {"url": url}})
         return parts
 
+    # ── File-action guard helpers ──────────────────────────────────
+    # Shared by ReActAgent and ReflectiveAgent to refuse a premature
+    # FINAL_ANSWER when the goal requires creating a file that hasn't
+    # actually been written yet.
+
+    _FILE_GOAL_KEYWORDS = re.compile(
+        r"\b(create|write|save|generate|store|export|output|build|make|"
+        r"produce|write_file|create_file)\b.*\b"
+        r"(file|files|directory|folder|website|site|app|script|"
+        r"\.txt|\.md|\.py|\.json|\.html|\.css|\.js|\.csv|\.yaml|\.yml|\.xml)\b",
+        re.IGNORECASE,
+    )
+    _WRITE_TOOL_ACTIONS = {"write_file", "create_file", "append_file"}
+
+    def _needs_file_action(self, goal: str) -> bool:
+        """True if the goal appears to require creating/writing a file."""
+        return bool(self._FILE_GOAL_KEYWORDS.search(goal or ""))
+
+    def _has_successful_write(self) -> bool:
+        """True if a write/create tool has succeeded in this run."""
+        if not self.state or not self.state.steps:
+            return False
+        for s in self.state.steps:
+            if getattr(s, "action", None) in self._WRITE_TOOL_ACTIONS:
+                if not getattr(s, "error", None):
+                    return True
+        return False
+
     def _get_available_tools(self) -> list[dict]:
         """Tool schemas for this run, adjusted for the agent's mode.
 
         Returns the tool system's OpenAI-format schemas, plus the special
-        ``ask_user`` tool when the agent runs in PLAN mode. (Read-only
-        modes still *show* the write tools; attempting them fails at the
-        executor with a clear read-only-mode error the agent can read.)
+        ``ask_user`` tool whenever a ``question_handler`` is installed
+        (i.e. the web layer is driving the run).  Previously PLAN-only,
+        but agents in write modes also need to ask clarifying questions
+        — the handler already degrades gracefully in headless contexts.
+        (Read-only modes still *show* the write tools; attempting them
+        fails at the executor with a clear read-only-mode error the
+        agent can read.)
         """
         tools: list[dict] = []
         if self.tool_system:
             tools = list(self.tool_system.get_openai_tools())
-        if self.mode == AgentMode.PLAN:
+        if self.question_handler is not None:
             # Local import: keeps the tools package out of this module's
             # import graph (same pattern as _get_adapter's mesh import).
             from model_harness.tools.builtin import get_ask_user_openai_tool
@@ -297,6 +370,12 @@ class BaseAgent(ABC):
         memory_notice: Optional[str] = None
         if messages and messages[0].get("role") != "system":
             system_content = self._system_prompt_with_mode()
+            # Project rules — auto-loaded from PROJECT_RULES.md, cached
+            # per process. Injected before episodic memory so foundational
+            # constraints precede recalled episodes. Fail-open.
+            rules_block = _load_project_rules()
+            if rules_block:
+                system_content = f"{system_content}\n\n{rules_block}"
             # Episodic memory recall — runs once per run, the first time a
             # system message is built (gated by state.context so reflection
             # / re-planning _think calls don't re-recall). Fail-open.
@@ -782,9 +861,9 @@ class BaseAgent(ABC):
         if not self.tool_system:
             return False, None, "No tool system available"
 
-        # PLAN-mode `ask_user` never touches the ToolSystem — it is routed
-        # through the question handler (the web layer turns that into an
-        # SSE question event and waits for the user's answer).
+        # `ask_user` never touches the ToolSystem — it is routed through
+        # the question handler (the web layer turns that into an SSE
+        # question event and waits for the user's answer).
         if tool_name == "ask_user":
             return await self._handle_ask_user(arguments)
 
@@ -840,7 +919,7 @@ class BaseAgent(ABC):
         self,
         arguments: dict,
     ) -> tuple[bool, Any, Optional[str]]:
-        """Route the PLAN-mode ``ask_user`` tool to the question handler.
+        """Route the ``ask_user`` tool to the question handler.
 
         The handler is installed by the caller (web layer); without one
         (headless runs) the tool reports itself unavailable so the agent

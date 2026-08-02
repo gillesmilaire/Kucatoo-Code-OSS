@@ -19,14 +19,22 @@ from flask import Blueprint, Response, jsonify, request, stream_with_context
 from model_harness.agents.modes import AgentMode, parse_mode
 from model_harness.core.interfaces import HarnessError
 from model_harness.skilldag import enrich_with_skilldag, schedule_mining
-from model_harness.web.permissions import DEFAULT_TIMEOUT_SEC, permission_manager
+from model_harness.web.permissions import (
+    DEFAULT_TIMEOUT_SEC,
+    live_agent_runs,
+    permission_manager,
+)
+from model_harness.web.memory_proposals import extract_memory_proposal
 from model_harness.web.runtime import stream
+from model_harness.web.sessions import get_session_store
 from model_harness.web.routes_common import (
     _default_model_id,
     _error_response,
     _record_history,
+    _record_trace,
     get_harness,
 )
+from model_harness.web.routes_workspaces import record_workspace_stats
 from model_harness.web.streaming import (
     SSE_HEADERS,
     json_dumps,
@@ -44,6 +52,69 @@ bp = Blueprint("query", __name__)
 MAX_QUERY_IMAGES = 4
 MAX_QUERY_IMAGE_BYTES = 10 * 1024 * 1024
 
+# Caps for /api/query context files: at most 20 workspace-relative text
+# files, 200 KB of raw content in total, 20 KB kept per file.
+MAX_CONTEXT_FILES = 20
+MAX_CONTEXT_TOTAL_BYTES = 200 * 1024
+MAX_CONTEXT_FILE_CHARS = 20 * 1024
+
+
+def _validate_context_files(context_files: Any) -> str | None:
+    """Validate the ``context_files`` field (paths + traversal check).
+
+    Returns an error message string, or None when acceptable.
+    """
+    if not isinstance(context_files, list) or not all(
+        isinstance(p, str) for p in context_files
+    ):
+        return "context_files must be a list of workspace-relative paths."
+    if len(context_files) > MAX_CONTEXT_FILES:
+        return f"At most {MAX_CONTEXT_FILES} context files per query."
+    from model_harness.tools.dtos import PathTraversalError
+    from model_harness.tools.ported import common as ported_common
+    for path in context_files:
+        try:
+            ported_common.resolve_path(path, "context_files")
+        except PathTraversalError:
+            return f"context file path escapes the workspace: {path}"
+    return None
+
+
+def _build_context_block(context_files: list[str]) -> str:
+    """Read context files and build the ``=== Context files ===`` block.
+
+    Binary/non-UTF-8 files and unreadable paths are skipped (validation
+    already rejected traversal); each file is truncated and the total
+    payload is capped. Fail-open: context files never break a query.
+    """
+    from model_harness.tools.ported import common as ported_common
+
+    parts: list[str] = []
+    total_bytes = 0
+    for path in context_files:
+        try:
+            resolved = ported_common.resolve_path(path, "context_files")
+            if not resolved.is_file():
+                continue
+            raw = resolved.read_bytes()
+            if b"\x00" in raw[:8192]:
+                continue  # binary file
+            text = raw.decode("utf-8")
+        except Exception:
+            continue
+        total_bytes += len(raw)
+        if total_bytes > MAX_CONTEXT_TOTAL_BYTES:
+            break
+        if len(text) > MAX_CONTEXT_FILE_CHARS:
+            text = (
+                text[:MAX_CONTEXT_FILE_CHARS]
+                + f"\n... (truncated, {len(text) - MAX_CONTEXT_FILE_CHARS} more chars)"
+            )
+        parts.append(f"{path}:\n{text}")
+    if not parts:
+        return ""
+    return "=== Context files ===\n" + "\n\n".join(parts)
+
 
 def _validate_query_inputs(
     model_cfg,
@@ -51,12 +122,17 @@ def _validate_query_inputs(
     images: Any,
     reasoning_effort: Any,
     thinking: Any = None,
+    context_files: Any = None,
 ) -> str | None:
     """Validate images/reasoning_effort/thinking against the model.
 
     Returns:
         An error message string, or None when the inputs are acceptable.
     """
+    if context_files is not None:
+        context_error = _validate_context_files(context_files)
+        if context_error is not None:
+            return context_error
     if images is not None:
         if not isinstance(images, list) or not all(
             isinstance(i, str) for i in images
@@ -111,14 +187,23 @@ def api_query():
     auto_confirm = bool(body.get("auto_confirm", False))
     # Optional multimodal + reasoning inputs.
     images = body.get("images") or None
+    # Optional context files: workspace-relative text paths read
+    # server-side and injected into the prompt (mirrors the images flow).
+    context_files = body.get("context_files") or None
     reasoning_effort = body.get("reasoning_effort") or None
     # Thinking toggle is a bool; None means "leave at provider default".
     thinking = body.get("thinking")
     if thinking is not None:
         thinking = bool(thinking)
-    # Default 30 (not 15): multi-file/multi-part agent tasks need more
-    # steps than a single Q&A. The UI exposes this as the "steps" input.
-    max_steps = int(body.get("max_steps", 30))
+    # Per-request override for memory injection in direct mode; None means
+    # "use HarnessConfig.direct_chat_memory_recall" (default ON).
+    memory_recall = body.get("memory_recall")
+    if memory_recall is not None:
+        memory_recall = bool(memory_recall)
+    # Default 60: multi-file/multi-part agent tasks need more steps than
+    # a single Q&A, and 30 was hit often enough in practice to stall
+    # longer runs. The UI exposes this as the "steps" input (max 60).
+    max_steps = int(body.get("max_steps", 60))
 
     if not prompt:
         return Response(
@@ -138,7 +223,8 @@ def api_query():
     resolved_model = model_id or _default_model_id(harness)
     model_cfg = harness.registry.get(resolved_model)
     validation_error = _validate_query_inputs(
-        model_cfg, resolved_model, images, reasoning_effort, thinking
+        model_cfg, resolved_model, images, reasoning_effort, thinking,
+        context_files=context_files,
     )
     if validation_error is not None:
         return Response(
@@ -155,12 +241,40 @@ def api_query():
                 session_id=session_id, max_steps=max_steps,
                 mode=mode, auto_confirm=auto_confirm,
                 images=images, reasoning_effort=reasoning_effort,
-                thinking=thinking,
+                thinking=thinking, memory_recall=memory_recall,
+                context_files=context_files,
             )
         ),
         mimetype="text/event-stream",
         headers=SSE_HEADERS,
     )
+
+
+def _stats_model_settings(harness, model_id, temperature, thinking):
+    """Resolve (provider, effective temperature) for a stats record.
+
+    Fail-open: a missing/unknown model yields (None, None). Effective
+    temperature = per-call override, else the registry config temperature —
+    or its ``temperature_thinking_disabled`` variant when thinking is
+    explicitly off and that variant is set (the lock_temperature quirk).
+    """
+    cfg = None
+    try:
+        if model_id:
+            cfg = harness.registry.get(model_id)
+    except Exception:
+        cfg = None
+    provider = getattr(cfg, "provider", None)
+    if temperature is not None:
+        effective_temp = temperature
+    elif cfg is not None:
+        effective_temp = cfg.temperature
+        disabled = getattr(cfg, "temperature_thinking_disabled", None)
+        if thinking is False and disabled is not None:
+            effective_temp = disabled
+    else:
+        effective_temp = None
+    return provider, effective_temp
 
 
 # ── Permissions (agent confirmation / question flow) ────────────────
@@ -188,6 +302,28 @@ def api_permissions_respond():
     return jsonify({"ok": True})
 
 
+@bp.route("/api/agent/auto-approve", methods=["POST"])
+def api_agent_auto_approve():
+    """Flip ``auto_confirm_tools`` on a currently-running agent.
+
+    The agent reads the attribute at every tool call, so toggling the
+    UI checkbox mid-run takes effect on the next confirmation-gated
+    call (write_file / execute_python). With no live run for the
+    session there is nothing to flip — the checkbox then only feeds the
+    next /api/query request body — so return 404.
+    """
+    body = request.get_json(silent=True) or {}
+    session_id = body.get("session_id")
+    enabled = bool(body.get("enabled", False))
+    if not session_id:
+        return _error_response(ValueError("'session_id' is required."), status=400)
+    agent = live_agent_runs.get(session_id)
+    if agent is None:
+        return jsonify({"ok": False, "error": "no live agent run for session"}), 404
+    agent.auto_confirm_tools = enabled
+    return jsonify({"ok": True, "enabled": enabled})
+
+
 # ──────────────────────────────────────────────────────────────────────
 # Module-level streaming generators
 # ──────────────────────────────────────────────────────────────────────
@@ -208,6 +344,8 @@ def _query_stream(
     images: list[str] | None = None,
     reasoning_effort: str | None = None,
     thinking: bool | None = None,
+    memory_recall: bool | None = None,
+    context_files: list[str] | None = None,
 ):
     """Yield SSE lines for a query.
 
@@ -220,19 +358,29 @@ def _query_stream(
 
     started = time.time()
 
+    # Context files (validated already): read once, inject into both modes.
+    context_block = ""
+    if context_files:
+        try:
+            context_block = _build_context_block(context_files)
+        except Exception:
+            pass  # context files must never break the query path
+
     if use_agent:
         agen = _agent_run_async(
             harness, prompt, model_id=model_id, agent_type=agent_type,
             tools=tools, max_steps=max_steps, mode=mode,
             auto_confirm=auto_confirm, images=images,
             reasoning_effort=reasoning_effort, thinking=thinking,
+            context_block=context_block, session_id=session_id,
         )
     else:
         agen = _direct_stream_async(
             harness, prompt, model_id=model_id,
             temperature=temperature, session_id=session_id,
             images=images, reasoning_effort=reasoning_effort,
-            thinking=thinking,
+            thinking=thinking, memory_recall=memory_recall,
+            context_block=context_block,
         )
 
     # Bridge the async generator to sync via the runtime, emitting SSE.
@@ -258,7 +406,8 @@ def _query_stream(
 
 async def _direct_stream_async(
     harness, prompt, *, model_id, temperature, session_id,
-    images=None, reasoning_effort=None, thinking=None,
+    images=None, reasoning_effort=None, thinking=None, memory_recall=None,
+    context_block="",
 ):
     """Stream text deltas + a final done-with-stats event (direct mode)."""
     import time
@@ -281,6 +430,60 @@ async def _direct_stream_async(
     try:
         import asyncio
 
+        cfg = getattr(harness, "config", None)
+        history_on = bool(
+            session_id
+            and getattr(cfg, "direct_chat_history_enabled", True)
+        )
+
+        # Memory-write proposal (fail-open): an explicit "remember …"
+        # intent short-circuits the model call entirely — the UI shows a
+        # confirmation card; the turn is still recorded in the session so
+        # a Dismiss keeps it as conversation context.
+        if getattr(cfg, "direct_chat_memory_proposals", True):
+            try:
+                fact = extract_memory_proposal(prompt)
+            except Exception:
+                fact = None
+            if fact:
+                proposal_text = (
+                    f'Proposed memory: "{fact}" — confirm with Remember, '
+                    "or Dismiss to keep chatting."
+                )
+                yield sse_event("memory_proposal", {"fact": fact})
+                yield sse_event("content", proposal_text)
+                if history_on:
+                    try:
+                        get_session_store().append_turns(
+                            session_id,
+                            prompt,
+                            proposal_text,
+                            max_turns=getattr(
+                                cfg, "direct_chat_history_max_turns", 20
+                            ),
+                        )
+                    except Exception:
+                        pass  # history must never break the query path
+                elapsed = time.time() - started
+                _record_history({
+                    "ts": datetime.now().isoformat(timespec="seconds"),
+                    "mode": "direct",
+                    "model": model_id or "",
+                    "prompt": prompt,
+                    "response": proposal_text,
+                    "elapsed": round(elapsed, 3),
+                    "tokens": {"prompt": 0, "completion": 0, "total": 0},
+                })
+                yield sse_event("done", {
+                    "model_used": model_id or "",
+                    "cost_usd": 0.0,
+                    "tokens": {"prompt": 0, "completion": 0, "total": 0,
+                               "cached": 0},
+                    "elapsed": round(elapsed, 3),
+                    "estimated": True,
+                })
+                return
+
         # SkillDAG enrichment (optional sidecar, fail-open): inject
         # relevant skills as the system prompt for this direct query.
         skill_block = ""
@@ -288,6 +491,64 @@ async def _direct_stream_async(
             skill_block = await asyncio.to_thread(enrich_with_skilldag, prompt)
         except Exception:
             pass  # SkillDAG must never break the query path
+
+        # Memory recall (fail-open): inject relevant stored memories so
+        # direct-mode chat can use facts from the Memory tab. Gated by
+        # HarnessConfig.direct_chat_memory_recall (default ON); a
+        # per-request ``memory_recall`` body flag overrides the config.
+        memory_block = ""
+        recall_on = memory_recall
+        if recall_on is None:
+            recall_on = getattr(
+                getattr(harness, "config", None),
+                "direct_chat_memory_recall",
+                True,
+            )
+        if recall_on:
+            try:
+                ms = getattr(harness, "memory_systems", None)
+                if ms is not None:
+                    items = await ms.retrieve(query=prompt, top_k=5)
+                    lines = []
+                    for item in items or []:
+                        text = str(getattr(item, "content", item) or "").strip()
+                        if text:
+                            lines.append(f"- {text[:300]}")
+                    if lines:
+                        memory_block = (
+                            "=== Relevant memory ===\n" + "\n".join(lines)
+                        )
+            except Exception:
+                pass  # memory must never break the query path
+
+        system_block = "\n\n".join(
+            b for b in (skill_block, memory_block, context_block) if b
+        )
+
+        # Conversation history (fail-open): prepend prior turns of this
+        # session so direct chat is multi-turn (cfg/history_on resolved
+        # at the top of the function).
+        prior_turns: list[dict] = []
+        if history_on:
+            try:
+                prior_turns = get_session_store().get_turns(session_id)
+            except Exception:
+                pass  # history must never break the query path
+
+        # Build the messages array when history is active: system block
+        # (SkillDAG + memory) first, then prior turns. With images the
+        # adapter appends the current prompt as an image-parts user
+        # message itself; otherwise the current prompt goes in here.
+        messages = None
+        if history_on:
+            messages = []
+            if system_block:
+                messages.append(
+                    {"role": "system", "content": system_block}
+                )
+            messages.extend(prior_turns)
+            if not images:
+                messages.append({"role": "user", "content": prompt})
 
         # Reasoning deltas must reach the client in REAL TIME — a thinking
         # model can stream seconds of reasoning before the first content
@@ -303,7 +564,12 @@ async def _direct_stream_async(
 
         async def pump() -> None:
             try:
-                extra = {"system_prompt": skill_block} if skill_block else {}
+                if messages is not None:
+                    extra = {"messages": messages}
+                elif system_block:
+                    extra = {"system_prompt": system_block}
+                else:
+                    extra = {}
                 async for chunk in harness.query_stream(
                     prompt, model_id=model_id, temperature=temperature,
                     images=images, reasoning_effort=reasoning_effort,
@@ -334,6 +600,22 @@ async def _direct_stream_async(
         finally:
             if not pump_task.done():
                 pump_task.cancel()
+
+        # Persist the completed exchange into the session history
+        # (fail-open). Only reached on success — stream errors return
+        # early above, so failed prompts don't pollute the session.
+        if history_on:
+            try:
+                get_session_store().append_turns(
+                    session_id,
+                    prompt,
+                    "".join(collected),
+                    max_turns=getattr(
+                        cfg, "direct_chat_history_max_turns", 20
+                    ),
+                )
+            except Exception:
+                pass  # history must never break the query path
     except HarnessError as exc:
         yield sse_event("error", exc.message)
         return
@@ -385,6 +667,33 @@ async def _direct_stream_async(
         },
     })
 
+    # Per-workspace stats (fail-open): persist token/cost usage so the
+    # Workspaces panel can aggregate per-workspace totals.
+    stats_provider, stats_temp = _stats_model_settings(
+        harness, model_used, temperature, thinking
+    )
+    record_workspace_stats({
+        "ts": datetime.now().isoformat(timespec="seconds"),
+        "model": model_used,
+        "mode": "direct",
+        "provider": stats_provider,
+        "temperature": stats_temp,
+        "thinking": thinking,
+        "reasoning_effort": reasoning_effort,
+        "prompt": (prompt or "")[:1000],
+        "response": "".join(collected)[:2000],
+        "tokens": {
+            "prompt": prompt_tokens,
+            "completion": completion_tokens,
+            "total": total_tokens,
+            "cached": cached_tokens,
+        },
+        "cost_usd": cost,
+        "elapsed_s": round(elapsed, 3),
+        # SkillDAG read-path observability: 0 when nothing was injected.
+        "skilldag_chars": len(skill_block or ""),
+    })
+
     yield sse_event("done", {
         "model_used": model_used,
         "cost_usd": cost,
@@ -403,6 +712,7 @@ async def _agent_run_async(
     harness, prompt, *, model_id, agent_type, tools, max_steps,
     mode=AgentMode.WRITE_TEST, auto_confirm=False,
     images=None, reasoning_effort=None, thinking=None,
+    context_block="", session_id=None,
 ):
     """Stream agent steps, then emit the assembled output as a content event.
 
@@ -430,6 +740,11 @@ async def _agent_run_async(
         )
 
     started = time.time()
+    # Context files: the agent constructors have no append-to-system-prompt
+    # hook (a system_prompt override would REPLACE the agent's default
+    # prompt), so the block is prepended to the user goal instead.
+    if context_block:
+        prompt = f"{context_block}\n\n{prompt}"
     agent = af.create_agent(
         agent_type=agent_type or getattr(af, "default_agent_type", "reflective"),
         model_id=model_id,
@@ -441,12 +756,22 @@ async def _agent_run_async(
         thinking=thinking,
     )
 
-    # Merged stream queue: ("step", AgentStep) from the agent loop,
-    # ("sse", str) from the permission/question handlers, ("error", exc)
-    # and ("done", None) as terminal markers.
-    q: asyncio.Queue = asyncio.Queue()
+    # Register the live agent keyed by session so the auto-approve
+    # route can flip auto_confirm_tools mid-run (the agent reads it at
+    # every tool call); removed in the finally at the end of this
+    # generator.
+    if session_id:
+        live_agent_runs.register(session_id, agent)
 
-    if not auto_confirm:
+    try:
+        # Merged stream queue: ("step", AgentStep) from the agent loop,
+        # ("sse", str) from the permission/question handlers, ("error", exc)
+        # and ("done", None) as terminal markers.
+        q: asyncio.Queue = asyncio.Queue()
+
+        # Installed unconditionally (not only when auto_confirm is off):
+        # the auto-approve toggle can be switched OFF mid-run, and gated
+        # tools then need this handler to ask the user.
         async def _confirmation_handler(tool_name, arguments):
             detail = jsonify_safe(arguments)
             request_id = permission_manager.create(
@@ -464,7 +789,8 @@ async def _agent_run_async(
 
         agent.confirmation_handler = _confirmation_handler
 
-    if mode == AgentMode.PLAN:
+        # Install the question handler in ALL modes (not just PLAN) so
+        # agents can ask clarifying questions during write runs too.
         async def _question_handler(question, choices, multi):
             request_id = permission_manager.create(
                 kind="question", action="ask_user", detail=question,
@@ -485,109 +811,187 @@ async def _agent_run_async(
 
         agent.question_handler = _question_handler
 
-    async def _pump() -> None:
+        async def _pump() -> None:
+            try:
+                async for step in af.run_agent_streaming(agent, prompt):
+                    q.put_nowait(("step", step))
+            except Exception as exc:
+                q.put_nowait(("error", exc))
+            finally:
+                q.put_nowait(("done", None))
+
+        pump_task = asyncio.ensure_future(_pump())
+
+        final_output_parts: list[str] = []
+        last_step: Any = None
+        # Per-run token usage accumulated from the steps' token_usage dicts
+        # (keyed by step_number — the react agent re-yields the same step on
+        # the ACTING -> OBSERVING transition, so last write wins). Using the
+        # run's own steps avoids agent.state.total_tokens, which is a LIFETIME
+        # cumulative counter for reused agent instances.
+        step_tokens: dict = {}
+
         try:
-            async for step in af.run_agent_streaming(agent, prompt):
-                q.put_nowait(("step", step))
-        except Exception as exc:
-            q.put_nowait(("error", exc))
+            # Track which step+action we've already emitted a tool_call for. The
+            # react agent yields the SAME step object twice (ACTING, then
+            # OBSERVING) — without dedup we'd emit duplicate tool_call events.
+            emitted_tool_calls: set[tuple] = set()
+            while True:
+                kind, payload = await q.get()
+                if kind == "done":
+                    break
+                if kind == "error":
+                    yield sse_event("error", str(payload))
+                    return
+                if kind == "sse":
+                    yield payload
+                    continue
+                step = payload
+                last_step = step
+                tu = getattr(step, "token_usage", None)
+                if tu:
+                    step_tokens[getattr(step, "step_number", id(step))] = tu
+                status = getattr(step, "status", None)
+                status_val = status.value if hasattr(status, "value") else str(status)
+                # AgentStep → events. Emit a thought/observation/step feed.
+                sd = step.to_dict() if hasattr(step, "to_dict") else None
+                if sd:
+                    yield sse_event("step", sd)
+                if getattr(step, "thought", None):
+                    yield sse_event("thought", step.thought)
+                # Only emit tool_call on the ACTING transition (first time we see
+                # this step+action), never on the OBSERVING re-yield.
+                if getattr(step, "action", None):
+                    key = (getattr(step, "step_number", None), step.action)
+                    if key not in emitted_tool_calls:
+                        emitted_tool_calls.add(key)
+                        yield sse_event("tool_call", {
+                            "action": step.action,
+                            "input": getattr(step, "action_input", None),
+                        })
+                # Observation only surfaces on the OBSERVING transition (when it's
+                # actually been populated).
+                if getattr(step, "observation", None) and status_val == "observing":
+                    yield sse_event("observation", step.observation)
+                # Accumulate any output chunks.
+                out = getattr(step, "output", None)
+                if isinstance(out, str) and out:
+                    final_output_parts.append(out)
+                    yield sse_event("content", out)
         finally:
-            q.put_nowait(("done", None))
+            if not pump_task.done():
+                pump_task.cancel()
 
-    pump_task = asyncio.ensure_future(_pump())
+        # Build the aggregate result for stats (cost/tokens/model).
+        elapsed = time.time() - started
+        # Per-run token usage summed from this run's steps (NOT
+        # agent.state.total_tokens — that is a lifetime cumulative counter for
+        # reused agents and poisons per-query records).
+        run_prompt_tokens = sum(
+            int(t.get("prompt_tokens", 0) or 0) for t in step_tokens.values()
+        )
+        run_completion_tokens = sum(
+            int(t.get("completion_tokens", 0) or 0) for t in step_tokens.values()
+        )
+        total_tokens = sum(
+            int(t.get("total_tokens", 0) or 0) for t in step_tokens.values()
+        )
+        if not total_tokens:
+            total_tokens = run_prompt_tokens + run_completion_tokens
+        model_used = model_id or getattr(agent, "model_id", "")
+        # Cost is estimated from the registry per-1K rates — agent steps bypass
+        # the mesh cost tracker.
+        cost = 0.0
+        cfg_cost = harness.registry.get(model_used) if harness else None
+        if cfg_cost and total_tokens:
+            cost = (
+                run_prompt_tokens / 1000 * cfg_cost.cost_per_1k_input
+                + run_completion_tokens / 1000 * cfg_cost.cost_per_1k_output
+            )
 
-    final_output_parts: list[str] = []
-    last_step: Any = None
+        # SkillDAG mining (optional sidecar, fail-open, fire-and-forget):
+        # mine reusable skills from the finished agent run.
+        try:
+            schedule_mining(prompt, "".join(final_output_parts))
+        except Exception:
+            pass
 
-    try:
-        # Track which step+action we've already emitted a tool_call for. The
-        # react agent yields the SAME step object twice (ACTING, then
-        # OBSERVING) — without dedup we'd emit duplicate tool_call events.
-        emitted_tool_calls: set[tuple] = set()
-        while True:
-            kind, payload = await q.get()
-            if kind == "done":
-                break
-            if kind == "error":
-                yield sse_event("error", str(payload))
-                return
-            if kind == "sse":
-                yield payload
-                continue
-            step = payload
-            last_step = step
-            status = getattr(step, "status", None)
-            status_val = status.value if hasattr(status, "value") else str(status)
-            # AgentStep → events. Emit a thought/observation/step feed.
-            sd = step.to_dict() if hasattr(step, "to_dict") else None
-            if sd:
-                yield sse_event("step", sd)
-            if getattr(step, "thought", None):
-                yield sse_event("thought", step.thought)
-            # Only emit tool_call on the ACTING transition (first time we see
-            # this step+action), never on the OBSERVING re-yield.
-            if getattr(step, "action", None):
-                key = (getattr(step, "step_number", None), step.action)
-                if key not in emitted_tool_calls:
-                    emitted_tool_calls.add(key)
-                    yield sse_event("tool_call", {
-                        "action": step.action,
-                        "input": getattr(step, "action_input", None),
-                    })
-            # Observation only surfaces on the OBSERVING transition (when it's
-            # actually been populated).
-            if getattr(step, "observation", None) and status_val == "observing":
-                yield sse_event("observation", step.observation)
-            # Accumulate any output chunks.
-            out = getattr(step, "output", None)
-            if isinstance(out, str) and out:
-                final_output_parts.append(out)
-                yield sse_event("content", out)
+        # Query history (fail-open): record the finished run.
+        _record_history({
+            "ts": datetime.now().isoformat(timespec="seconds"),
+            "mode": "agent",
+            "agent_type": agent_type or getattr(af, "default_agent_type", "reflective"),
+            "model": model_used,
+            "prompt": prompt,
+            "response": "".join(final_output_parts),
+            "elapsed": round(elapsed, 3),
+            "tokens": {"prompt": run_prompt_tokens,
+                       "completion": run_completion_tokens,
+                       "total": total_tokens},
+        })
+
+        # Agent trace (fail-open): full step-by-step record of the run.
+        try:
+            trace_entry = {
+                "ts": datetime.now().isoformat(timespec="seconds"),
+                "agent_type": agent_type or getattr(af, "default_agent_type", "reflective"),
+                "model": model_used,
+                "goal": prompt,
+                "response": "".join(final_output_parts),
+                "elapsed": round(elapsed, 3),
+                "tokens": {"prompt": run_prompt_tokens,
+                           "completion": run_completion_tokens,
+                           "total": total_tokens},
+                "state": agent.state.to_dict() if hasattr(agent, "state") else None,
+            }
+            _record_trace(trace_entry)
+        except Exception:
+            pass
+
+        # Per-workspace stats (fail-open): same persistent JSONL store as
+        # direct mode, aggregated by the /api/workspaces/stats endpoint.
+        stats_provider, stats_temp = _stats_model_settings(
+            harness, model_used, None, thinking
+        )
+        record_workspace_stats({
+            "ts": datetime.now().isoformat(timespec="seconds"),
+            "model": model_used,
+            "mode": "agent",
+            "provider": stats_provider,
+            "temperature": stats_temp,
+            "thinking": thinking,
+            "reasoning_effort": reasoning_effort,
+            "prompt": (prompt or "")[:1000],
+            "response": "".join(final_output_parts)[:2000],
+            "tokens": {"prompt": run_prompt_tokens,
+                       "completion": run_completion_tokens,
+                       "total": total_tokens,
+                       "cached": 0},
+            "cost_usd": cost,
+            "elapsed_s": round(elapsed, 3),
+        })
+
+        yield sse_event("done", {
+            "agent_type": agent_type or getattr(af, "default_agent_type", "reflective"),
+            "model_used": model_used,
+            "cost_usd": cost,
+            "tokens": {"prompt": run_prompt_tokens,
+                       "completion": run_completion_tokens,
+                       "total": total_tokens},
+            "elapsed": round(elapsed, 3),
+            "estimated": True,
+        })
     finally:
-        if not pump_task.done():
-            pump_task.cancel()
+        if session_id:
+            live_agent_runs.unregister(session_id)
 
-    # Build the aggregate result for stats (cost/tokens/model).
-    elapsed = time.time() - started
-    # Token usage accumulates on the agent's state as steps run.
-    total_tokens = 0
-    cost = 0.0
-    model_used = model_id or getattr(agent, "model_id", "")
-    state = getattr(agent, "state", None)
-    if state is not None:
-        total_tokens = getattr(state, "total_tokens", 0) or 0
-
-    # SkillDAG mining (optional sidecar, fail-open, fire-and-forget):
-    # mine reusable skills from the finished agent run.
-    try:
-        schedule_mining(prompt, "".join(final_output_parts))
-    except Exception:
-        pass
-
-    # Query history (fail-open): record the finished run.
-    _record_history({
-        "ts": datetime.now().isoformat(timespec="seconds"),
-        "mode": "agent",
-        "agent_type": agent_type or getattr(af, "default_agent_type", "reflective"),
-        "model": model_used,
-        "prompt": prompt,
-        "response": "".join(final_output_parts),
-        "elapsed": round(elapsed, 3),
-        "tokens": {"prompt": 0, "completion": 0, "total": total_tokens},
-    })
-
-    yield sse_event("done", {
-        "agent_type": agent_type or getattr(af, "default_agent_type", "reflective"),
-        "model_used": model_used,
-        "cost_usd": cost,
-        "tokens": {"prompt": 0, "completion": 0, "total": total_tokens},
-        "elapsed": round(elapsed, 3),
-        "estimated": False,
-    })
 
 
 __all__ = [
     "bp",
     "MAX_QUERY_IMAGES",
     "MAX_QUERY_IMAGE_BYTES",
+    "MAX_CONTEXT_FILES",
+    "MAX_CONTEXT_TOTAL_BYTES",
+    "MAX_CONTEXT_FILE_CHARS",
 ]
