@@ -343,7 +343,10 @@
     function applyFontSize(px) {
         state.fontSize = Math.min(FONT_MAX, Math.max(FONT_MIN, px));
         document.documentElement.style.setProperty('--fs-base', state.fontSize + 'px');
-        els.body.style.fontSize = state.fontSize + 'px';
+        // Set the ROOT font size so every rem-based element scales — the
+        // agent trace and the capability console (column 4) use rem and
+        // previously ignored the body-level font-size change.
+        document.documentElement.style.fontSize = state.fontSize + 'px';
         els.fontSizeValue.textContent = String(state.fontSize);
     }
 

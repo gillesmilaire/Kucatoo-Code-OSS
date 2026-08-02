@@ -19,7 +19,7 @@ html, body {
 body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
                  "Helvetica Neue", Arial, sans-serif;
-    font-size: 16px;            /* overridden by JS font-size controls */
+    font-size: 1rem;            /* scales with root font-size set by the JS controls */
     line-height: 1.45;
     overflow: hidden;           /* layout uses internal scroll areas */
     transition: background-color 200ms ease, color 200ms ease;
@@ -28,6 +28,11 @@ body {
 /* ------------------------------------------------------------- THEME tokens */
 :root {
     --fs-base: 16px;
+    /* Prompt/Response editing surfaces: always a light grey with dark,
+       high-contrast text (independent of theme). Bootstrap's
+       .form-control:focus otherwise flashes these to pure white. */
+    --bg-textarea: #e8e8e8;
+    --text-textarea: #111111;
 }
 
 /* Dark — high contrast */
@@ -350,8 +355,8 @@ body {
     resize: none;
     border: none;
     border-radius: 0;
-    background: var(--bg-input);
-    color: var(--text);
+    background: var(--bg-textarea);
+    color: var(--text-textarea);
     padding: 0.75rem 1rem;
     font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     font-size: 0.95em;
@@ -360,10 +365,16 @@ body {
 .panel-textarea:focus {
     outline: 3px solid var(--accent);
     outline-offset: -3px;
+    /* Keep the light grey surface on focus — override Bootstrap's
+       .form-control:focus white background + blue ring. */
+    background: var(--bg-textarea);
+    color: var(--text-textarea);
+    border-color: transparent;
+    box-shadow: none;
 }
 body.theme-light .panel-textarea {
-    background: var(--bg-input);
-    color: var(--text);
+    background: var(--bg-textarea);
+    color: var(--text-textarea);
 }
 
 /* ------------------------------------------------------------- THINKING BLOCK
