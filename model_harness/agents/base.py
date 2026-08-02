@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import platform
 import re
 from abc import ABC, abstractmethod
 from typing import Any, AsyncIterator, Optional
@@ -212,7 +213,35 @@ class BaseAgent(ABC):
         addendum = POLICIES[self.mode].system_prompt_addendum
         if addendum:
             prompt = f"{prompt}\n\n{addendum}"
+        prompt = f"{prompt}\n\n{self._environment_context()}"
         return prompt
+
+    @staticmethod
+    def _environment_context() -> str:
+        """Facts about the execution environment the agent runs in.
+
+        Agents were observed wasting steps probing the platform (e.g.
+        running ``ls -la`` on Windows, which fails) because the system
+        prompt never told them the OS. Stating it up front removes that
+        trial-and-error and steers shell usage to the right syntax.
+        """
+        system = platform.system()  # 'Windows' / 'Linux' / 'Darwin'
+        shell_hint = {
+            "Windows": (
+                "cmd.exe / PowerShell — use 'dir' (not 'ls'), "
+                "backslash paths, 'type' to print a file"
+            ),
+            "Linux": "POSIX sh — use 'ls', forward-slash paths",
+            "Darwin": "POSIX sh / zsh — use 'ls', forward-slash paths",
+        }.get(system, "unknown — probe once with run_command if needed")
+        return (
+            "ENVIRONMENT\n"
+            f"- Operating system: {system} ({platform.machine()})\n"
+            f"- Shell: {shell_hint}\n"
+            "- For listing or inspecting files, prefer the list_files and "
+            "file_tree tools over run_command — they are faster and "
+            "platform-independent."
+        )
 
     def _build_user_content(self, text: str) -> Any:
         """User-message content: plain string, or content parts with images.
