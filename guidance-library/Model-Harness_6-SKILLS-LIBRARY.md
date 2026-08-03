@@ -2,7 +2,7 @@
 
 > **PRD Series**: Model-Harness  
 > **Phase**: 6 — Skills Library  
-> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+> **Target Models**: `glm-5.2-code`, `kimi-for-coding`, `kimi-for-coding-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
 > **Status**: Draft v1.0  
 > **Estimated Effort**: 3 sprints (6 weeks)  
 > **Depends on**: Phase 4 (Memory Systems), Phase 2 (Tool System)

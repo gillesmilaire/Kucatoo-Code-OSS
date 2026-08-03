@@ -1,7 +1,7 @@
 # Model Harness — Phase 2: Tool System & Function Calling
  
     import resource as resource_mod
-> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+> **Target Models**: `glm-5.2-code`, `kimi-for-coding`, `kimi-for-coding-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
 > **Status**: Draft v1.0  
 > **Estimated Effort**: 3 sprints (6 weeks)  
 > **Depends on**: Phase 0 (Foundation)

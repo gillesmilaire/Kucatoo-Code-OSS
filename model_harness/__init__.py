@@ -18,6 +18,7 @@ from model_harness.core.config import (
     DEEPSEEK_V4_FLASH,
     MINIMAX_M3,
     QWEN_37_MAX,
+    QWEN_38_MAX,
     DEFAULT_PROVIDER,
     DEFAULT_PROVIDERS,
 )
@@ -61,6 +62,7 @@ __all__ = [
     "DEEPSEEK_V4_FLASH",
     "MINIMAX_M3",
     "QWEN_37_MAX",
+    "QWEN_38_MAX",
     "DEFAULT_PROVIDER",
     "DEFAULT_PROVIDERS",
     "Message",

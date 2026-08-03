@@ -135,3 +135,37 @@ class PermissionManager:
 # Module-level singleton, imported by routes.py. Same pattern as
 # web.runtime: state is process-local and created lazily by use.
 permission_manager = PermissionManager()
+
+
+class LiveAgentRegistry:
+    """Thread-safe registry of currently-running agent objects by session.
+
+    ``POST /api/agent/auto-approve`` uses it to flip
+    ``agent.auto_confirm_tools`` on the live agent mid-run — the agent
+    reads that attribute at every tool call, so the change takes effect
+    on the next confirmation-gated call. Entries are registered when a
+    run starts and removed in a ``finally`` when it ends.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._agents: dict[str, Any] = {}
+
+    def register(self, session_id: str, agent: Any) -> None:
+        """Register the live agent for ``session_id`` (overwrites any stale entry)."""
+        with self._lock:
+            self._agents[session_id] = agent
+
+    def unregister(self, session_id: str) -> None:
+        """Remove the entry for ``session_id`` (no-op when absent)."""
+        with self._lock:
+            self._agents.pop(session_id, None)
+
+    def get(self, session_id: str) -> Any:
+        """Return the live agent for ``session_id``, or None."""
+        with self._lock:
+            return self._agents.get(session_id)
+
+
+# Module-level singleton, same pattern as permission_manager above.
+live_agent_runs = LiveAgentRegistry()

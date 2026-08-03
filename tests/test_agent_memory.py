@@ -71,9 +71,19 @@ class FakeAdapter:
     async def chat_complete(self, messages=None, **kwargs) -> dict:
         messages = messages or []
         self.calls.append(messages)
-        content = (
-            self._responses.pop(0) if self._responses else "FINAL_ANSWER: done"
-        )
+        if self._responses:
+            scripted = self._responses.pop(0)
+            # Dict entries are returned (near-)verbatim so a test can
+            # script tool calls; strings are plain text content.
+            if isinstance(scripted, dict):
+                scripted.setdefault(
+                    "token_usage",
+                    {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                )
+                return scripted
+            content = scripted
+        else:
+            content = "FINAL_ANSWER: done"
         return {
             "content": content,
             "tool_calls": [],
@@ -299,11 +309,23 @@ class TestEpisodeWrite:
         assert record["success"] is True
 
     async def test_episode_written_on_failure(self):
-        # No FINAL_ANSWER and no tool calls, max_steps=1 → the run exhausts
-        # its steps and ends FAILED.
+        # A failing tool call (no tool system wired) with max_steps=1 →
+        # the run exhausts its steps and ends FAILED. (A plain text
+        # response without a tool call no longer fails the run — it now
+        # terminates as the final answer; see
+        # tests/test_react_termination.py.)
         memory = FakeMemory()
         agent, _ = _agent(
-            memory, responses=["still thinking"], max_steps=1
+            memory,
+            responses=[{
+                "content": "trying a tool",
+                "tool_calls": [{
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "read_file", "arguments": "{}"},
+                }],
+            }],
+            max_steps=1,
         )
 
         steps = await _run(agent)

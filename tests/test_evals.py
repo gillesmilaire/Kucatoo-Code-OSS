@@ -23,6 +23,7 @@ Run with:
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -552,3 +553,32 @@ class TestDemoSuite:
         assert t2.judge is not None
         assert t2.judge.parse_ok is True
         assert t2.checks.get("judge") is True
+
+
+class TestEvalSkilldagGate:
+    """Offline tests for run_evals._apply_skilldag_gate (EVAL_SKILLDAG)."""
+
+    def test_default_off_forces_skilldag_disabled(self, monkeypatch):
+        import run_evals
+
+        monkeypatch.delenv("EVAL_SKILLDAG", raising=False)
+        monkeypatch.setenv("SKILLDAG_ENABLED", "true")  # ambient enable
+        assert run_evals._apply_skilldag_gate() is False
+        assert os.environ["SKILLDAG_ENABLED"] == "false"
+
+    def test_truthy_eval_skilldag_enables(self, monkeypatch):
+        import run_evals
+
+        monkeypatch.setenv("EVAL_SKILLDAG", "1")
+        monkeypatch.setenv("SKILLDAG_ENABLED", "false")
+        assert run_evals._apply_skilldag_gate() is True
+        assert os.environ["SKILLDAG_ENABLED"] == "true"
+
+    def test_falsy_values_stay_off(self, monkeypatch):
+        import run_evals
+
+        for value in ("0", "false", "no", ""):
+            monkeypatch.setenv("EVAL_SKILLDAG", value)
+            monkeypatch.setenv("SKILLDAG_ENABLED", "true")
+            assert run_evals._apply_skilldag_gate() is False
+            assert os.environ["SKILLDAG_ENABLED"] == "false"

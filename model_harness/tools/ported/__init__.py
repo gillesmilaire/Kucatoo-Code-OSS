@@ -15,6 +15,8 @@ Modules:
     stacktrace analysis, orphaned-code detection
   - ``envdetect``  — package-manager and tech-stack detection
   - ``imagegen``   — DashScope image generation/editing (qwen-image-*)
+  - ``videogen``   — MiniMax-H3 video generation (web Video page entry
+    point only; not an agent tool — renders take minutes)
   - ``lsp``        — language-server-backed definition/references/
     diagnostics (from ``model_harness.lsp``; graceful "Error:" strings
     when no server binary is installed)

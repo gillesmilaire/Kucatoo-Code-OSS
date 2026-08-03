@@ -138,6 +138,12 @@ class MemoryQuery:
 # Utility Functions
 # ================================================================
 
+# Minimum cosine similarity for semantic search results (MTM/LTM).
+# Below this cutoff a hit is treated as unrelated noise, so "no relevant
+# memories" (an empty result) is a valid answer to an unrelated query.
+DEFAULT_MIN_SIMILARITY = 0.30
+
+
 def cosine_similarity(a: list[float], b: list[float]) -> float:
     """Compute cosine similarity between two vectors (pure Python).
 

@@ -1,0 +1,408 @@
+
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kucatoo-Code — Video</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ css_version }}">
+    <style>
+        .vision-main { max-width: 3200px; width: 100%; margin: 0 auto; padding: 1.5rem 2rem 3rem; }
+        .vision-main h1 { font-size: 1.5rem; margin-bottom: .25rem; }
+        .vision-lede { opacity: .8; margin-bottom: 1.25rem; }
+        /* Two-column workspace: tools left, result right */
+        .vision-layout { display: grid; grid-template-columns: minmax(420px, 5fr) 7fr; gap: 1.25rem; align-items: start; }
+        @media (max-width: 992px) { .vision-layout { grid-template-columns: 1fr; } }
+        .vision-result-col { position: sticky; top: 1rem; }
+        .vision-result-placeholder { border: 2px dashed rgba(128,128,128,.4); border-radius: .5rem; padding: 4rem 1rem; text-align: center; opacity: .55; }
+        .vision-card { border: 1px solid rgba(128,128,128,.35); border-radius: .5rem; padding: 1rem 1.25rem; margin-bottom: 1.25rem; }
+        .vision-card h2 { font-size: 1.05rem; margin-bottom: .75rem; }
+        .vision-previews { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+        .vision-thumb { position: relative; width: 96px; height: 96px; border: 1px solid rgba(128,128,128,.4); border-radius: .35rem; overflow: hidden; }
+        .vision-thumb img { width: 100%; height: 100%; object-fit: cover; }
+        .vision-thumb button { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; line-height: 1; padding: 0; font-size: 12px; }
+        .vision-mode-badge { font-size: .85rem; padding: .15rem .6rem; border-radius: 1rem; border: 1px solid rgba(128,128,128,.5); }
+        .vision-spinner { display: inline-block; width: 1rem; height: 1rem; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: vision-spin .8s linear infinite; vertical-align: -2px; margin-right: .4rem; }
+        @keyframes vision-spin { to { transform: rotate(360deg); } }
+        .vision-result video { width: 100%; border-radius: .5rem; border: 1px solid rgba(128,128,128,.35); background: #000; }
+        .vision-result { margin-bottom: 0; }
+        .vision-error { white-space: pre-wrap; }
+        .vision-meta { font-size: .85rem; opacity: .8; word-break: break-all; }
+
+        /* Drop zones */
+        .vision-dropzone { border: 2px dashed rgba(128,128,128,.5); border-radius: .5rem; padding: 1rem; text-align: center; opacity: .85; transition: border-color .15s, background-color .15s; }
+        .vision-dropzone.dragover { border-color: #0d6efd; background-color: rgba(13,110,253,.12); opacity: 1; }
+        .vision-dropzone.disabled { opacity: .45; pointer-events: none; }
+    </style>
+</head>
+<body class="theme-{{ theme }} video-page">
+
+    <header class="app-header help-head">
+        <div class="header-row">
+            <div class="header-section header-left">
+                <a href="/" class="btn btn-mode active" title="Back to the app">&larr; Back to app</a>
+            </div>
+            <div class="header-section header-right">
+                <span class="logo-chip">
+                    <img src="{{ url_for('static', filename='kucatoo_logo.png') }}"
+                         alt="Kucatoo-Code" class="header-logo">
+                </span>
+                <span class="header-title">Kucatoo-Code · Video</span>
+            </div>
+        </div>
+    </header>
+
+    <main class="vision-main">
+
+        <h1>Video — MiniMax-H3 video generation</h1>
+        <p class="vision-lede">
+            Describe a video to create one from text, or attach a first
+            frame (and optionally a last frame) for image-to-video.
+            Requires <code>MINIMAX_API_KEY</code> in <code>.env</code>.
+            Generation typically takes 1–5 minutes.
+        </p>
+
+        <div class="vision-layout">
+        <div class="vision-tools-col">
+
+        <div class="vision-card">
+            <h2>Prompt <span id="modeBadge" class="vision-mode-badge">t2v · MiniMax-H3</span></h2>
+            <textarea id="prompt" class="form-control" rows="3"
+                      placeholder="A boy playing basketball by the sea…"></textarea>
+
+            <div class="mt-3">
+                <label class="form-label mb-1">First frame (optional — switches to image-to-video)</label>
+                <div id="firstFrameZone" class="vision-dropzone">
+                    <p class="mb-2">Drag &amp; drop an image here, or</p>
+                    <input type="file" id="firstFrameInput" accept="image/*" hidden>
+                    <label for="firstFrameInput" class="btn btn-primary btn-sm mb-0">Choose File</label>
+                </div>
+                <div id="firstFramePreview" class="vision-previews"></div>
+            </div>
+
+            <div class="mt-3">
+                <label class="form-label mb-1">Last frame (optional — pairs with the first frame)</label>
+                <div id="lastFrameZone" class="vision-dropzone disabled">
+                    <p class="mb-2">Drag &amp; drop an image here, or</p>
+                    <input type="file" id="lastFrameInput" accept="image/*" hidden>
+                    <label for="lastFrameInput" class="btn btn-primary btn-sm mb-0">Choose File</label>
+                </div>
+                <div id="lastFramePreview" class="vision-previews"></div>
+            </div>
+        </div>
+
+        <div class="vision-card">
+            <h2>Options</h2>
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label for="resolution" class="form-label">Resolution</label>
+                    <select id="resolution" class="form-select">
+                        <option value="2K" selected>2K</option>
+                        <option value="768P">768P</option>
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label for="duration" class="form-label">Duration (4–15 s)</label>
+                    <input type="number" id="duration" class="form-control"
+                           min="4" max="15" step="1" value="5">
+                </div>
+                <div class="col-md-4">
+                    <label for="ratio" class="form-label">Aspect ratio</label>
+                    <select id="ratio" class="form-select">
+                        <option value="adaptive">adaptive (i2v)</option>
+                        <option value="21:9">21:9</option>
+                        <option value="16:9" selected>16:9</option>
+                        <option value="4:3">4:3</option>
+                        <option value="1:1">1:1</option>
+                        <option value="3:4">3:4</option>
+                        <option value="9:16">9:16</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <button id="runBtn" class="btn btn-primary">Generate video</button>
+        <span id="statusLine" class="ms-2"></span>
+
+        <div id="errorBox" class="alert alert-danger vision-error mt-3" style="display:none"></div>
+
+        </div><!-- /vision-tools-col -->
+
+        <div class="vision-result-col">
+            <div id="resultPlaceholder" class="vision-result-placeholder">
+                The generated video will appear here.
+            </div>
+            <div id="resultBox" class="vision-card vision-result" style="display:none">
+                <h2>Result</h2>
+                <video id="resultVideo" controls></video>
+                <p class="vision-meta mt-2 mb-0">
+                    <span id="resultModel"></span><br>
+                    Saved: <code id="resultPath"></code><br>
+                    <a id="resultDownload" href="#" download>Download video</a>
+                </p>
+            </div>
+        </div><!-- /vision-result-col -->
+
+        </div><!-- /vision-layout -->
+
+    </main>
+
+<script>
+(function () {
+    "use strict";
+
+    /* ---------------- API token auth (optional, mirrors app.js) ---------
+       When the server has API_TOKEN set, /api/* calls must carry the
+       token. It is entered on the main page (/) and shared via the same
+       localStorage key; appended as ?token= here. */
+    function apiUrl(url) {
+        var token = "";
+        try { token = localStorage.getItem("kucatoo_api_token") || ""; } catch (_) {}
+        if (!token) return url;
+        return url + (url.indexOf("?") === -1 ? "?" : "&") +
+            "token=" + encodeURIComponent(token);
+    }
+
+    var MAX_FRAME_BYTES = 10 * 1024 * 1024;  // matches the server-side cap
+
+    var promptEl = document.getElementById("prompt");
+    var modeBadge = document.getElementById("modeBadge");
+    var runBtn = document.getElementById("runBtn");
+    var statusLine = document.getElementById("statusLine");
+    var errorBox = document.getElementById("errorBox");
+    var resultBox = document.getElementById("resultBox");
+    var ratioEl = document.getElementById("ratio");
+
+    var firstFrame = null;  // base64 data URL (or null)
+    var lastFrame = null;
+
+    /* ---------------- persist option selections ---------------- */
+
+    function persistSelect(el, key) {
+        try {
+            var saved = localStorage.getItem(key);
+            if (saved) {
+                for (var i = 0; i < el.options.length; i++) {
+                    if (el.options[i].value === saved) { el.value = saved; break; }
+                }
+            }
+        } catch (e) { /* localStorage unavailable — keep default */ }
+        el.addEventListener("change", function () {
+            try { localStorage.setItem(key, el.value); } catch (e) {}
+        });
+    }
+    persistSelect(document.getElementById("resolution"), "video-resolution");
+    persistSelect(ratioEl, "video-ratio");
+    (function () {
+        var el = document.getElementById("duration");
+        try {
+            var saved = localStorage.getItem("video-duration");
+            if (saved) el.value = saved;
+        } catch (e) {}
+        el.addEventListener("change", function () {
+            try { localStorage.setItem("video-duration", el.value); } catch (e) {}
+        });
+    })();
+
+    /* ---------------- mode + ratio coupling ----------------
+       t2v: ratio is required and cannot be adaptive.
+       i2v: the API always uses adaptive (any other value is ignored). */
+
+    function updateMode() {
+        var i2v = firstFrame !== null;
+        if (i2v) {
+            modeBadge.textContent = "i2v · MiniMax-H3";
+            ratioEl.value = "adaptive";
+            ratioEl.disabled = true;
+        } else {
+            modeBadge.textContent = "t2v · MiniMax-H3";
+            ratioEl.disabled = false;
+            if (ratioEl.value === "adaptive") ratioEl.value = "16:9";
+        }
+        document.getElementById("lastFrameZone").classList.toggle("disabled", !i2v);
+        if (!i2v && lastFrame !== null) {
+            lastFrame = null;
+            renderFramePreview("lastFramePreview", null, null);
+        }
+    }
+
+    /* ---------------- frame uploads ---------------- */
+
+    function renderFramePreview(containerId, dataUrl, onRemove) {
+        var box = document.getElementById(containerId);
+        box.innerHTML = "";
+        if (!dataUrl) return;
+        var thumb = document.createElement("div");
+        thumb.className = "vision-thumb";
+        var img = document.createElement("img");
+        img.src = dataUrl;
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-sm btn-danger";
+        btn.textContent = "×";
+        btn.title = "Remove";
+        btn.addEventListener("click", onRemove);
+        thumb.appendChild(img);
+        thumb.appendChild(btn);
+        box.appendChild(thumb);
+    }
+
+    function setFrame(kind, file) {
+        if (!file || file.type.indexOf("image/") !== 0) return;
+        if (file.size > MAX_FRAME_BYTES) {
+            showError("Image exceeds the 10 MB limit.");
+            return;
+        }
+        var reader = new FileReader();
+        reader.onload = function () {
+            if (kind === "first") {
+                firstFrame = reader.result;
+                renderFramePreview("firstFramePreview", firstFrame, function () {
+                    firstFrame = null;
+                    renderFramePreview("firstFramePreview", null, null);
+                    updateMode();
+                });
+            } else {
+                lastFrame = reader.result;
+                renderFramePreview("lastFramePreview", lastFrame, function () {
+                    lastFrame = null;
+                    renderFramePreview("lastFramePreview", null, null);
+                });
+            }
+            updateMode();
+        };
+        reader.readAsDataURL(file);
+    }
+
+    function wireFrameZone(zoneId, inputId, kind) {
+        var zone = document.getElementById(zoneId);
+        var input = document.getElementById(inputId);
+        input.addEventListener("change", function () {
+            if (kind === "last" && firstFrame === null) {
+                showError("Attach a first frame before adding a last frame.");
+                input.value = "";
+                return;
+            }
+            setFrame(kind, input.files && input.files[0]);
+            input.value = "";
+        });
+        ["dragenter", "dragover"].forEach(function (evt) {
+            zone.addEventListener(evt, function (e) {
+                e.preventDefault();
+                zone.classList.add("dragover");
+            });
+        });
+        ["dragleave", "drop"].forEach(function (evt) {
+            zone.addEventListener(evt, function (e) {
+                e.preventDefault();
+                zone.classList.remove("dragover");
+            });
+        });
+        zone.addEventListener("drop", function (e) {
+            if (kind === "last" && firstFrame === null) {
+                showError("Attach a first frame before adding a last frame.");
+                return;
+            }
+            if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+                setFrame(kind, e.dataTransfer.files[0]);
+            }
+        });
+    }
+    wireFrameZone("firstFrameZone", "firstFrameInput", "first");
+    wireFrameZone("lastFrameZone", "lastFrameInput", "last");
+
+    /* ---------------- output helpers ---------------- */
+
+    function showError(msg) {
+        errorBox.textContent = msg;
+        errorBox.style.display = "block";
+    }
+
+    function clearOutput() {
+        errorBox.style.display = "none";
+        resultBox.style.display = "none";
+        document.getElementById("resultPlaceholder").style.display = "block";
+    }
+
+    function setBusy(busy) {
+        runBtn.disabled = busy;
+        statusLine.innerHTML = busy
+            ? '<span class="vision-spinner"></span>Generating video — this usually takes 1–5 minutes, don\'t close the tab…'
+            : "";
+    }
+
+    /* ---------------- run ---------------- */
+
+    runBtn.addEventListener("click", function () {
+        var prompt = promptEl.value.trim();
+        clearOutput();
+        if (!prompt) {
+            showError("Please enter a prompt.");
+            return;
+        }
+        var duration = parseInt(document.getElementById("duration").value, 10);
+        if (isNaN(duration) || duration < 4 || duration > 15) {
+            showError("Duration must be an integer between 4 and 15 seconds.");
+            return;
+        }
+
+        var images = [];
+        if (firstFrame !== null) images.push(firstFrame);
+        if (lastFrame !== null) images.push(lastFrame);
+
+        var payload = {
+            prompt: prompt,
+            images: images,
+            resolution: document.getElementById("resolution").value,
+            duration: duration,
+            ratio: firstFrame !== null ? "adaptive" : ratioEl.value
+        };
+
+        setBusy(true);
+        fetch(apiUrl("/api/video/query"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        })
+            .then(function (resp) {
+                return resp.json().then(function (data) {
+                    return { status: resp.status, data: data };
+                });
+            })
+            .then(function (r) {
+                setBusy(false);
+                var data = r.data || {};
+                if (!data.ok) {
+                    showError(data.error || ("Request failed (HTTP " + r.status + ")"));
+                    return;
+                }
+                var video = document.getElementById("resultVideo");
+                video.src = data.video_url;
+                video.load();
+                var usage = data.usage || {};
+                var bits = ["Model: " + data.model];
+                if (data.ratio) bits.push("ratio " + data.ratio);
+                if (data.duration) bits.push(data.duration + "s");
+                if (usage.output_seconds) bits.push(usage.output_seconds + "s billed");
+                document.getElementById("resultModel").textContent = bits.join(" · ");
+                document.getElementById("resultPath").textContent =
+                    data.saved_path || data.message;
+                var dl = document.getElementById("resultDownload");
+                dl.href = data.video_url;
+                dl.download = (data.saved_path || "video.mp4").split(/[\\/]/).pop();
+                resultBox.style.display = "block";
+                document.getElementById("resultPlaceholder").style.display = "none";
+            })
+            .catch(function (err) {
+                setBusy(false);
+                showError("Request failed: " + err);
+            });
+    });
+
+    updateMode();
+})();
+</script>
+</body>
+</html>

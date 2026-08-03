@@ -1,6 +1,7 @@
 """
 Page routes and misc UI endpoints: ``/`` (index, with auth-token
-injection), ``/help``, ``/vision``, theme persistence, favicon.
+injection), ``/help``, ``/vision``, ``/video``, theme persistence,
+favicon.
 """
 
 from __future__ import annotations
@@ -86,6 +87,14 @@ def vision_page() -> str:
     theme = session.get("theme", "dark")
     css_version = _static_version("css/style.css")
     return render_template("vision.html", theme=theme, css_version=css_version)
+
+
+@bp.route("/video")
+def video_page() -> str:
+    """Video page: MiniMax-H3 text/image-to-video generation."""
+    theme = session.get("theme", "dark")
+    css_version = _static_version("css/style.css")
+    return render_template("video.html", theme=theme, css_version=css_version)
 
 
 # ── Theme persistence (unchanged from Kucatoo) ──────────────────────

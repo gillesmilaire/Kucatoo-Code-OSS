@@ -1,0 +1,113 @@
+{
+  "suite_name": "real-model-suite",
+  "suite_version": "1.0",
+  "total_tasks": 4,
+  "passed_tasks": 1,
+  "pass_rate": 0.25,
+  "per_expectation": {
+    "tool_set": {
+      "checked": 3,
+      "passed": 3,
+      "rate": 1.0
+    },
+    "substrings": {
+      "checked": 4,
+      "passed": 1,
+      "rate": 0.25
+    },
+    "max_steps": {
+      "checked": 4,
+      "passed": 4,
+      "rate": 1.0
+    },
+    "tool_sequence": {
+      "checked": 1,
+      "passed": 1,
+      "rate": 1.0
+    }
+  },
+  "trajectory": {
+    "tasks": 4,
+    "total_tool_calls": 17,
+    "thrash_tasks": 0,
+    "thrash_rate": 0.0,
+    "mean_efficiency": 1.0
+  },
+  "totals": {
+    "tokens": 226172,
+    "steps": 26,
+    "wall_time_sec": 224.1503
+  },
+  "cost_per_success": {
+    "metric": "tokens",
+    "tokens_per_pass": 226172.0,
+    "total_tokens": 226172
+  },
+  "judge": {
+    "graded": 0,
+    "parse_failures": 0,
+    "mean_score": null
+  },
+  "tasks": [
+    {
+      "id": "t1-fibonacci-python",
+      "passed": false,
+      "checks": {
+        "tool_set": true,
+        "substrings": false,
+        "max_steps": true
+      },
+      "steps": 8,
+      "tokens": 68434,
+      "wall_time_sec": 80.332,
+      "thrash": false,
+      "judge_score": null,
+      "error": null
+    },
+    {
+      "id": "t2-python-release-year",
+      "passed": true,
+      "checks": {
+        "tool_sequence": true,
+        "substrings": true,
+        "max_steps": true
+      },
+      "steps": 2,
+      "tokens": 16140,
+      "wall_time_sec": 14.6728,
+      "thrash": false,
+      "judge_score": null,
+      "error": null
+    },
+    {
+      "id": "t3-read-recipe-fruits",
+      "passed": false,
+      "checks": {
+        "tool_set": true,
+        "substrings": false,
+        "max_steps": true
+      },
+      "steps": 6,
+      "tokens": 50577,
+      "wall_time_sec": 56.7345,
+      "thrash": false,
+      "judge_score": null,
+      "error": null
+    },
+    {
+      "id": "t4-list-then-read",
+      "passed": false,
+      "checks": {
+        "tool_set": true,
+        "substrings": false,
+        "max_steps": true
+      },
+      "steps": 10,
+      "tokens": 91021,
+      "wall_time_sec": 72.4101,
+      "thrash": false,
+      "judge_score": null,
+      "error": null
+    }
+  ]
+}

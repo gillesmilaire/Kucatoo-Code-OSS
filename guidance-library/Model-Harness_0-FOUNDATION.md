@@ -1,6 +1,6 @@
 # Model Harness — Phase 0: Foundation & Architecture Vision
 
-> **Target Models**: `glm-5.2-code`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
+> **Target Models**: `glm-5.2-code`, `kimi-for-coding`, `kimi-for-coding-highspeed`, `deepseek-v4-pro`, `deepseek-v4-flash`  
 > **Status**: PRD — Conceptual / Blueprint  
 > **Dependencies**: Existing `Model-API.md` (V1.09)  
 > **Estimated Effort**: 1 sprint (purely documentation & design)

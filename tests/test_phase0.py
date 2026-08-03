@@ -57,19 +57,21 @@ def test_provider_presets_exist():
         GLM_52_CODE,
         MINIMAX_M3,
         QWEN_37_MAX,
+        QWEN_38_MAX,
         DEFAULT_PROVIDERS,
         DEFAULT_PROVIDER,
     )
 
-    assert KIMI_K3.model_id == "kimi-k3"
-    assert KIMI_K27_CODE.model_id == "kimi-k2.7-code"
-    assert KIMI_K27_HIGHSPEED.model_id == "kimi-k2.7-code-highspeed"
+    assert KIMI_K3.model_id == "k3"
+    assert KIMI_K27_CODE.model_id == "kimi-for-coding"
+    assert KIMI_K27_HIGHSPEED.model_id == "kimi-for-coding-highspeed"
     assert DEEPSEEK_V4_PRO.model_id == "deepseek-v4-pro"
     assert DEEPSEEK_V4_FLASH.model_id == "deepseek-v4-flash"
     assert GLM_52_CODE.model_id == "glm-5.2"
     assert MINIMAX_M3.model_id == "MiniMax-M3"
     assert QWEN_37_MAX.model_id == "qwen3.7-max"
-    assert DEFAULT_PROVIDER.model_id == "kimi-k2.7-code"
+    assert QWEN_38_MAX.model_id == "qwen3.8-max"
+    assert DEFAULT_PROVIDER.model_id == "kimi-for-coding"
     assert len(DEFAULT_PROVIDERS) >= 5
 
 
@@ -87,13 +89,13 @@ def test_model_config_to_dict():
     from model_harness.core.config import KIMI_K27_CODE
     d = KIMI_K27_CODE.to_dict()
     parsed = json.loads(json.dumps(d))
-    assert parsed["model_id"] == "kimi-k2.7-code"
+    assert parsed["model_id"] == "kimi-for-coding"
 
 
 def test_model_config_capabilities():
     from model_harness.core.config import KIMI_K27_CODE
     caps = KIMI_K27_CODE.capabilities
-    assert caps.max_context_window == 128_000
+    assert caps.max_context_window == 256_000
     assert caps.supports_tools is True
     assert caps.supports_vision is False
 
@@ -115,7 +117,7 @@ def test_query_request_creation():
     from model_harness import QueryRequest
     req = QueryRequest(
         prompt="Hello world",
-        model_id="kimi-k2.7-code",
+        model_id="kimi-for-coding",
         temperature=0.5,
         max_tokens=100,
         session_id="session_1",
@@ -124,7 +126,7 @@ def test_query_request_creation():
         tools=["math"],
     )
     assert req.prompt == "Hello world"
-    assert req.model_id == "kimi-k2.7-code"
+    assert req.model_id == "kimi-for-coding"
     assert req.temperature == 0.5
     assert req.use_agent is True
 
@@ -133,13 +135,13 @@ def test_query_response_creation():
     from model_harness import QueryResponse, Message, MessageRole
     resp = QueryResponse(
         message=Message(role=MessageRole.ASSISTANT, content="Hi there!"),
-        model_used="kimi-k2.7-code",
+        model_used="kimi-for-coding",
         cost_usd=0.001,
         tokens={"prompt": 10, "completion": 5, "total": 15},
         elapsed_sec=0.5,
     )
     d = resp.to_dict()
-    assert d["model_used"] == "kimi-k2.7-code"
+    assert d["model_used"] == "kimi-for-coding"
     assert d["message"]["content"] == "Hi there!"
     assert d["tokens"]["total"] == 15
     json.dumps(d)
@@ -205,7 +207,7 @@ def test_harness_status_fields():
     assert s["status"] == "not_initialized"
     assert s["query_count"] == 0
     assert isinstance(s["registered_models"], list)
-    assert "kimi-k2.7-code" in s["registered_models"]
+    assert "kimi-for-coding" in s["registered_models"]
     assert s["model_count"] >= 5
 
 
@@ -226,8 +228,8 @@ def test_harness_module_slots():
 def test_harness_get_model_config():
     from model_harness import ModelHarness, HarnessError
     h = ModelHarness()
-    cfg = h.get_model_config("kimi-k2.7-code")
-    assert cfg.model_id == "kimi-k2.7-code"
+    cfg = h.get_model_config("kimi-for-coding")
+    assert cfg.model_id == "kimi-for-coding"
     with pytest.raises(HarnessError):
         h.get_model_config("nonexistent-model")
 
@@ -291,7 +293,7 @@ def test_factory_with_custom_models():
     from model_harness.core.config import KIMI_K27_CODE
     h = create_minimal_harness(models=[KIMI_K27_CODE])
     assert len(h.registry) == 1
-    assert "kimi-k2.7-code" in h.registry
+    assert "kimi-for-coding" in h.registry
 
 
 # === Message & DTO Tests ===
@@ -356,7 +358,7 @@ def test_harness_config_defaults():
     from model_harness import HarnessConfig
     config = HarnessConfig()
     assert config.harness_name == "Model Harness"
-    assert config.default_model == "kimi-k2.7-code"
+    assert config.default_model == "kimi-for-coding"
     assert config.log_level == "INFO"
     assert len(config.providers) >= 5
 
@@ -424,7 +426,7 @@ def test_model_config_json_roundtrip():
     from model_harness.core.config import KIMI_K27_CODE
     d = KIMI_K27_CODE.to_dict()
     parsed = json.loads(json.dumps(d))
-    assert parsed["model_id"] == "kimi-k2.7-code"
+    assert parsed["model_id"] == "kimi-for-coding"
     assert parsed["provider"] == "kimi"
     assert parsed["temperature"] == 1.0
 
@@ -433,11 +435,12 @@ def test_all_models_json_serializable():
     from model_harness.core.config import (
         KIMI_K27_CODE, KIMI_K27_HIGHSPEED,
         DEEPSEEK_V4_PRO, DEEPSEEK_V4_FLASH,
-        GLM_52_CODE, MINIMAX_M3, QWEN_37_MAX,
+        GLM_52_CODE, MINIMAX_M3, QWEN_37_MAX, QWEN_38_MAX,
     )
     for model in [
         KIMI_K27_CODE, KIMI_K27_HIGHSPEED, DEEPSEEK_V4_PRO,
         DEEPSEEK_V4_FLASH, GLM_52_CODE, MINIMAX_M3, QWEN_37_MAX,
+        QWEN_38_MAX,
     ]:
         d = model.to_dict()
         json.dumps(d)

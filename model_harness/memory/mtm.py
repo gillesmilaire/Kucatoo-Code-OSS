@@ -25,6 +25,7 @@ from typing import Any, Optional
 
 from model_harness.memory.store_base import MemoryStore
 from model_harness.memory.dtos import (
+    DEFAULT_MIN_SIMILARITY,
     MemoryItem,
     MemoryQuery,
     cosine_similarity,
@@ -44,6 +45,9 @@ class MTMStore(MemoryStore):
         semantic_candidate_limit: Max rows loaded into Python for cosine
             scoring during semantic search (pre-filter via SQL LIMIT on
             most recent rows). Bounds memory usage on large stores.
+        min_similarity: Minimum cosine similarity for a semantic hit to be
+            returned; lower-scoring results are dropped so unrelated queries
+            can validly return no memories.
     """
 
     def __init__(
@@ -52,12 +56,14 @@ class MTMStore(MemoryStore):
         embedding_provider: Optional[EmbeddingProvider] = None,
         embedding_dim: int = 384,
         semantic_candidate_limit: int = 500,
+        min_similarity: float = DEFAULT_MIN_SIMILARITY,
     ):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.embedding_dim = embedding_dim
         self.embedder = embedding_provider
         self.semantic_candidate_limit = semantic_candidate_limit
+        self.min_similarity = min_similarity
         self._init_db()
 
     def _init_db(self) -> None:
@@ -250,7 +256,8 @@ class MTMStore(MemoryStore):
                 for item in items:
                     if item.embedding:
                         sim = cosine_similarity(query_emb, item.embedding)
-                        scored.append((sim, item))
+                        if sim >= self.min_similarity:
+                            scored.append((sim, item))
 
                 scored.sort(key=lambda x: x[0], reverse=True)
                 return [item for _, item in scored[: query.top_k]]

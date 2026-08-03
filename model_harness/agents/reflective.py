@@ -172,13 +172,42 @@ class ReflectiveAgent(BaseAgent):
 
             # Try to parse JSON — extract the outermost { ... } block
             text = raw.strip()
+            # Strip markdown code fences (```json ... ```) some models
+            # wrap the reflection in.
+            fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
+            if fence:
+                text = fence.group(1).strip()
             if "{" in text and "}" in text:
                 start = text.index("{")
                 end = text.rindex("}") + 1
                 text = text[start:end]
 
-            reflection = json.loads(text)
-            return reflection
+            try:
+                return json.loads(text)
+            except (json.JSONDecodeError, ValueError):
+                # Lenient fallback: pull the expected fields out of
+                # near-JSON text (unquoted braces, trailing commas,
+                # single quotes) instead of giving up entirely.
+                fields = {}
+                for key in (
+                    "assessment", "reasoning", "next_action",
+                    "revised_approach",
+                ):
+                    m = re.search(
+                        rf'["\']?{key}["\']?\s*:\s*["\'](.*?)["\']\s*[,}}]',
+                        text + "}",  # sentinel so a last field still matches
+                        re.DOTALL,
+                    )
+                    if m:
+                        fields[key] = m.group(1).strip()
+                if fields.get("assessment"):
+                    return {
+                        "assessment": fields["assessment"],
+                        "reasoning": fields.get("reasoning", ""),
+                        "next_action": fields.get("next_action", "continue"),
+                        "revised_approach": fields.get("revised_approach", ""),
+                    }
+                raise
         except (json.JSONDecodeError, ValueError) as e:
             logger.debug("Reflection JSON parse failed: %s", e)
             return {
@@ -231,7 +260,7 @@ class ReflectiveAgent(BaseAgent):
         def _count_successful_writes() -> int:
             return sum(
                 1 for s in collected_steps
-                if getattr(s, "action", None) in ("write_file", "create_file", "append_file")
+                if getattr(s, "action", None) in self._WRITE_TOOL_ACTIONS
                 and not getattr(s, "error", None)
             )
 
@@ -503,6 +532,13 @@ class ReflectiveAgent(BaseAgent):
                 # the same tool with the same args after a failure.
                 if success:
                     executed_calls[call_key] = (step.observation or "")[:500]
+                    # A successful file mutation stales cached read
+                    # results for the affected path — drop them so a
+                    # re-read returns the new content, not the old.
+                    if step.action in self._MUTATING_TOOL_ACTIONS:
+                        self._invalidate_read_cache(
+                            executed_calls, step.action_input
+                        )
 
                 # ═══ REFLECT ═══
                 step.status = AgentStatus.REFLECTING

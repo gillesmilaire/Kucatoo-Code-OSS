@@ -22,7 +22,7 @@ from typing import Optional
 # ==================================================================
 
 PROVIDER_BASE_URLS: dict[str, str] = {
-    "kimi":     "https://api.moonshot.ai/v1",
+    "kimi":     "https://api.kimi.com/coding/v1",
     "glm":      "https://api.z.ai/api/coding/paas/v4",
     "minimax":  "https://api.minimax.io/v1",
     "qwen":     "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
@@ -63,7 +63,7 @@ class ProviderConfig:
     """Configuration for a single AI model provider.
 
     Fields:
-        model_id:           Unique model identifier (e.g., "kimi-k2.7-code")
+        model_id:           Unique model identifier (e.g., "kimi-for-coding")
         provider:           Provider key (e.g., "kimi", "glm", "deepseek")
         api_base:           OpenAI-compatible base URL
         api_key_env:        Environment variable name holding the API key
@@ -116,6 +116,18 @@ class ProviderConfig:
     description: str = ""
     temperature: float = 0.2
     omit_temperature: bool = False
+    # When True, per-call temperature overrides are ignored and the preset
+    # temperature is always sent (the Kimi Code API rejects any temperature
+    # other than 1 for its models).
+    lock_temperature: bool = False
+    # Kimi Code quirk (verified live): the mandated temperature depends on
+    # the thinking state — thinking enabled/omitted requires 1.0, thinking
+    # disabled requires 0.6. When lock_temperature is on and a call sends
+    # thinking=False, this value (if set) is sent instead of `temperature`.
+    temperature_thinking_disabled: Optional[float] = None
+    # Default checked-state for the GUI thinking checkbox (None = leave the
+    # checkbox as-is). Surfaced via to_dict for the web UI.
+    thinking_default: Optional[bool] = None
     system_prompt: str = ""
     cost_per_1k_input: float = 0.001
     cost_per_1k_output: float = 0.002
@@ -184,6 +196,9 @@ class ProviderConfig:
             "description": self.description,
             "temperature": self.temperature,
             "omit_temperature": self.omit_temperature,
+            "lock_temperature": self.lock_temperature,
+            "temperature_thinking_disabled": self.temperature_thinking_disabled,
+            "thinking_default": self.thinking_default,
             "cost_per_1k_input": self.cost_per_1k_input,
             "cost_per_1k_output": self.cost_per_1k_output,
             "max_context_window": self.max_context_window,
@@ -234,21 +249,26 @@ ModelConfig = ProviderConfig
 # ==================================================================
 
 KIMI_K27_CODE = ProviderConfig(
-    model_id="kimi-k2.7-code",
+    model_id="kimi-for-coding",
     provider="kimi",
-    api_base="https://api.moonshot.ai/v1",
+    api_base="https://api.kimi.com/coding/v1",
     api_key_env="KIMI_API_KEY",
     api_key_env_fallback="MOONSHOT_API_KEY",
-    label="kimi-k2.7-code",
-    description="Moonshot Kimi K2.7 - 128K context, code-optimized",
+    label="kimi-for-coding",
+    description="Kimi Code K2.7 - 256K context, code-optimized",
+    # Kimi Code API couples temperature to thinking state (verified live):
+    # thinking on/omitted -> only 1.0 allowed; thinking off -> only 0.6.
     temperature=1.0,
+    lock_temperature=True,
+    temperature_thinking_disabled=0.6,
+    thinking_default=True,
     top_p=0.95,
     cost_per_1k_input=0.001,
     cost_per_1k_output=0.002,
-    max_context_window=128_000,
+    max_context_window=256_000,
     supports_tools=True,
     supports_vision=False,
-    # Moonshot does automatic server-side prompt caching and reports
+    # Kimi does automatic server-side prompt caching and reports
     # prompt_tokens_details.cached_tokens in usage.
     supports_prompt_cache=True,
     # Kimi K2.x controls thinking via thinking={"type": "enabled"|"disabled"}
@@ -259,21 +279,25 @@ KIMI_K27_CODE = ProviderConfig(
 )
 
 KIMI_K27_HIGHSPEED = ProviderConfig(
-    model_id="kimi-k2.7-code-highspeed",
+    model_id="kimi-for-coding-highspeed",
     provider="kimi",
-    api_base="https://api.moonshot.ai/v1",
+    api_base="https://api.kimi.com/coding/v1",
     api_key_env="KIMI_API_KEY",
     api_key_env_fallback="MOONSHOT_API_KEY",
-    label="Kimi K2.7 Highspeed",
-    description="Moonshot Kimi K2.7 - low-latency code variant for fast responses",
+    label="Kimi K2.7 HighSpeed",
+    description="Kimi Code K2.7 HighSpeed - low-latency code variant for fast responses",
+    # Same temperature/thinking coupling as kimi-for-coding.
     temperature=1.0,
+    lock_temperature=True,
+    temperature_thinking_disabled=0.6,
+    thinking_default=True,
     top_p=0.95,
     cost_per_1k_input=0.0005,
     cost_per_1k_output=0.001,
-    max_context_window=128_000,
+    max_context_window=256_000,
     supports_tools=True,
     supports_vision=False,
-    # Moonshot does automatic server-side prompt caching and reports
+    # Kimi does automatic server-side prompt caching and reports
     # prompt_tokens_details.cached_tokens in usage.
     supports_prompt_cache=True,
     # Kimi K2.x controls thinking via thinking={"type": "enabled"|"disabled"}
@@ -284,21 +308,22 @@ KIMI_K27_HIGHSPEED = ProviderConfig(
 )
 
 KIMI_K3 = ProviderConfig(
-    model_id="kimi-k3",
+    model_id="k3",
     provider="kimi",
-    api_base="https://api.moonshot.ai/v1",
+    api_base="https://api.kimi.com/coding/v1",
     api_key_env="KIMI_API_KEY",
     api_key_env_fallback="MOONSHOT_API_KEY",
     label="Kimi K3",
-    description="Moonshot Kimi K3 - 1M context, flagship open-weight MoE, vision + reasoning",
+    description="Kimi K3 - 1M context, flagship open-weight MoE, vision + reasoning",
     temperature=1.0,
+    lock_temperature=True,
     top_p=0.95,
     cost_per_1k_input=0.003,
     cost_per_1k_output=0.015,
     max_context_window=1_000_000,
     supports_tools=True,
     supports_vision=True,
-    # Moonshot does automatic server-side prompt caching and reports
+    # Kimi does automatic server-side prompt caching and reports
     # prompt_tokens_details.cached_tokens in usage.
     supports_prompt_cache=True,
     # Kimi K3 always reasons; reasoning_effort accepts low/high/max
@@ -307,6 +332,32 @@ KIMI_K3 = ProviderConfig(
     reasoning_efforts=["low", "high", "max"],
     priority=1,
     tags=["kimi", "moonshot", "code", "reasoning", "multimodal", "flagship"],
+)
+
+KIMI_K3_256K = ProviderConfig(
+    model_id="k3-256k",
+    provider="kimi",
+    api_base="https://api.kimi.com/coding/v1",
+    api_key_env="KIMI_API_KEY",
+    api_key_env_fallback="MOONSHOT_API_KEY",
+    label="Kimi K3 256K",
+    description="Kimi K3 256K - same K3 quality at 256K context, ~half the quota usage of 1M; image input only (no video)",
+    temperature=1.0,
+    lock_temperature=True,
+    top_p=0.95,
+    cost_per_1k_input=0.0015,
+    cost_per_1k_output=0.0075,
+    max_context_window=256_000,
+    supports_tools=True,
+    supports_vision=True,
+    # Kimi does automatic server-side prompt caching and reports
+    # prompt_tokens_details.cached_tokens in usage.
+    supports_prompt_cache=True,
+    # Same reasoning_effort contract as k3 (low/high/max).
+    supports_reasoning_effort=True,
+    reasoning_efforts=["low", "high", "max"],
+    priority=1,
+    tags=["kimi", "moonshot", "code", "reasoning", "multimodal"],
 )
 
 DEEPSEEK_V4_PRO = ProviderConfig(
@@ -420,17 +471,43 @@ QWEN_37_MAX = ProviderConfig(
     tags=["qwen", "alibaba", "multimodal"],
 )
 
+QWEN_38_MAX = ProviderConfig(
+    model_id="qwen3.8-max",
+    provider="qwen",
+    api_base="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    api_key_env="DASHSCOPE_API_KEY",
+    label="Qwen 3.8 Max",
+    description="Alibaba Qwen 3.8 Max - flagship multimodal model (vision, tools, thinking)",
+    temperature=0.2,
+    cost_per_1k_input=0.003,
+    cost_per_1k_output=0.008,
+    max_context_window=256_000,
+    supports_tools=True,
+    supports_vision=True,
+    # Hybrid thinking model: thinking toggle (default ON) plus effort
+    # levels, both sent via extra_body. The adapter strips these params
+    # fail-open if an endpoint rejects them.
+    supports_thinking_toggle=True,
+    thinking_default=True,
+    supports_reasoning_effort=True,
+    reasoning_efforts=["low", "medium", "high", "max"],
+    priority=5,
+    tags=["qwen", "alibaba", "multimodal", "flagship"],
+)
+
 
 # Default model and provider list
 DEFAULT_PROVIDER = KIMI_K27_CODE
 
 DEFAULT_PROVIDERS: list[ProviderConfig] = [
     KIMI_K3,
+    KIMI_K3_256K,
     KIMI_K27_CODE,
     KIMI_K27_HIGHSPEED,
     DEEPSEEK_V4_PRO,
     DEEPSEEK_V4_FLASH,
     GLM_52_CODE,
+    QWEN_38_MAX,
     QWEN_37_MAX,
     MINIMAX_M3,
 ]
@@ -507,6 +584,20 @@ class HarnessConfig:
                                 (empty = provider default / OPENAI_BASE_URL)
         embedding_api_key_env:  Env var holding the embeddings API key
                                 (default OPENAI_API_KEY)
+        direct_chat_memory_recall: Inject relevant memories into
+                                direct-mode chat system prompts (default
+                                True; False reverts to no memory in chat)
+        direct_chat_history_enabled: Send prior session turns with each
+                                direct-mode prompt (default True)
+        direct_chat_history_max_turns: Max turns kept per chat session
+                                (default 20)
+        direct_chat_memory_proposals: Propose explicit "remember …"
+                                intents as confirmable cards instead of a
+                                model answer (default True)
+        stt_assist_enabled:       Enable the /api/stt/assist dictation
+                                cleanup endpoint (default True)
+        stt_assist_model:         Model used for dictation cleanup/edit
+                                (default "deepseek-chat")
         mcp_servers:    List of MCPServerConfig for MCP satellite servers
                         (empty = no MCP connections; HARNESS_MCP_SERVERS
                         env var is the env-based alternative)
@@ -515,13 +606,33 @@ class HarnessConfig:
     debug: bool = False
     log_level: str = "INFO"
     data_dir: str = "data"
-    default_model: str = "kimi-k2.7-code"
+    default_model: str = "kimi-for-coding"
     providers: list[ProviderConfig] = field(default_factory=lambda: list(DEFAULT_PROVIDERS))
     # Remote (OpenAI-compatible) embeddings endpoint used when the optional
     # local sentence-transformers engine is not installed.
     embedding_model: str = "text-embedding-3-small"
     embedding_base_url: str = ""
     embedding_api_key_env: str = "OPENAI_API_KEY"
+    # Inject relevant memories into direct-mode chat (POST /api/query
+    # without use_agent). Default ON; set False to revert to the pre-fix
+    # behavior (no memory in direct chat) without a code change.
+    direct_chat_memory_recall: bool = True
+    # Server-side conversation history for direct-mode chat: prior turns
+    # of the session are sent with each prompt (default ON, last 20
+    # turns). Set direct_chat_history_enabled=False to revert to
+    # stateless one-shot prompts without a code change.
+    direct_chat_history_enabled: bool = True
+    direct_chat_history_max_turns: int = 20
+    # Detect explicit "remember …" intents in direct-mode chat and propose
+    # the fact with a confirmation card instead of calling the model
+    # (default ON; False treats them as normal prompts).
+    direct_chat_memory_proposals: bool = True
+    # Assisted dictation (POST /api/stt/assist): model-based cleanup of
+    # speech-to-text transcripts and voice edit commands. Default ON with
+    # an inexpensive model; unavailable models degrade fail-open to the
+    # raw transcript.
+    stt_assist_enabled: bool = True
+    stt_assist_model: str = "deepseek-v4-flash"
     # MCP satellite servers to bridge into the tool registry at connect
     # time (see model_harness/mcp/). Empty by default — fully opt-in.
     mcp_servers: list[MCPServerConfig] = field(default_factory=list)
@@ -569,11 +680,17 @@ class HarnessConfig:
             debug=data.get("debug", False),
             log_level=data.get("log_level", "INFO"),
             data_dir=data.get("data_dir", "data"),
-            default_model=data.get("default_model", "kimi-k2.7-code"),
+            default_model=data.get("default_model", "kimi-for-coding"),
             providers=providers or list(DEFAULT_PROVIDERS),
             embedding_model=data.get("embedding_model", "text-embedding-3-small"),
             embedding_base_url=data.get("embedding_base_url", ""),
             embedding_api_key_env=data.get("embedding_api_key_env", "OPENAI_API_KEY"),
+            direct_chat_memory_recall=data.get("direct_chat_memory_recall", True),
+            direct_chat_history_enabled=data.get("direct_chat_history_enabled", True),
+            direct_chat_history_max_turns=data.get("direct_chat_history_max_turns", 20),
+            direct_chat_memory_proposals=data.get("direct_chat_memory_proposals", True),
+            stt_assist_enabled=data.get("stt_assist_enabled", True),
+            stt_assist_model=data.get("stt_assist_model", "deepseek-v4-flash"),
             mcp_servers=mcp_servers,
         )
 
@@ -588,5 +705,11 @@ class HarnessConfig:
             "embedding_model": self.embedding_model,
             "embedding_base_url": self.embedding_base_url,
             "embedding_api_key_env": self.embedding_api_key_env,
+            "direct_chat_memory_recall": self.direct_chat_memory_recall,
+            "direct_chat_history_enabled": self.direct_chat_history_enabled,
+            "direct_chat_history_max_turns": self.direct_chat_history_max_turns,
+            "direct_chat_memory_proposals": self.direct_chat_memory_proposals,
+            "stt_assist_enabled": self.stt_assist_enabled,
+            "stt_assist_model": self.stt_assist_model,
             "mcp_servers": [s.to_dict() for s in self.mcp_servers],
         }

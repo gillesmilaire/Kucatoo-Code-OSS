@@ -37,6 +37,7 @@ from typing import Any, Optional
 
 from model_harness.memory.store_base import MemoryStore
 from model_harness.memory.dtos import (
+    DEFAULT_MIN_SIMILARITY,
     MemoryItem,
     MemoryQuery,
     cosine_similarity,
@@ -57,6 +58,10 @@ class LTMStore(MemoryStore):
         context_summary_threshold: Token count above which summarization triggers.
         harness: Optional ModelHarness for model-based summarization.
         embedding_dim: Dimension for fallback embeddings.
+        min_similarity: Minimum cosine similarity for a semantic hit to be
+            returned; lower-scoring results are dropped so unrelated queries
+            can validly return no memories. (Chroma cosine distance d is
+            converted as similarity = 1 - d.)
         use_vector_db: Maintain a ChromaDB vector index (under
             ``<storage_path>/chroma``) for search/consolidation when
             chromadb is importable. Defaults to True; silently falls back
@@ -74,6 +79,7 @@ class LTMStore(MemoryStore):
         context_summary_threshold: int = 5000,
         harness: Optional[Any] = None,
         embedding_dim: int = 384,
+        min_similarity: float = DEFAULT_MIN_SIMILARITY,
         use_vector_db: bool = True,
     ):
         self.storage_path = Path(storage_path)
@@ -83,6 +89,7 @@ class LTMStore(MemoryStore):
         self.harness = harness
         self._embedder = embedding_provider
         self._fallback_dim = embedding_dim
+        self.min_similarity = min_similarity
 
         # In-memory store: id -> MemoryItem
         self._store: dict[str, MemoryItem] = {}
@@ -235,7 +242,17 @@ class LTMStore(MemoryStore):
         loaded = 0
         for filepath in self.storage_path.glob("*.json"):
             try:
-                data = json.loads(filepath.read_text(encoding="utf-8"))
+                raw = filepath.read_bytes()
+                if not raw.strip():
+                    logger.warning("Skipping empty LTM file: %s", filepath)
+                    continue
+                try:
+                    text = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    # Tolerate stray cp1252 bytes (e.g. smart dashes) from
+                    # non-UTF-8 writers rather than dropping the memory.
+                    text = raw.decode("cp1252")
+                data = json.loads(text)
                 item = MemoryItem.from_dict(data)
                 self._store[item.id] = item
                 if item.embedding:
@@ -349,18 +366,24 @@ class LTMStore(MemoryStore):
                         kwargs: dict[str, Any] = {
                             "query_embeddings": [query_emb],
                             "n_results": max(1, query.top_k),
-                            "include": [],
+                            "include": ["distances"],
                         }
                         where = self._chroma_where(query)
                         if where:
                             kwargs["where"] = where
                         result = self._chroma.query(**kwargs)
                         ids = (result.get("ids") or [[]])[0]
+                        distances = (result.get("distances") or [[]])[0]
+                        # Cosine space: distance d = 1 - cosine_similarity.
+                        # Drop hits below the minimum similarity cutoff so
+                        # unrelated queries return no memories.
                         items = [
-                            self._store[i] for i in ids if i in self._store
+                            self._store[i]
+                            for i, dist in zip(ids, distances)
+                            if i in self._store
+                            and (1.0 - dist) >= self.min_similarity
                         ]
-                        if items:
-                            return items[: query.top_k]
+                        return items[: query.top_k]
                     except Exception as e:
                         logger.warning(
                             "LTM Chroma query failed, using in-memory "
@@ -374,7 +397,8 @@ class LTMStore(MemoryStore):
                     emb = self._indices.get(item.id)
                     if emb:
                         sim = cosine_similarity(query_emb, emb)
-                        scored.append((sim, item))
+                        if sim >= self.min_similarity:
+                            scored.append((sim, item))
 
                 scored.sort(key=lambda x: x[0], reverse=True)
                 return [item for _, item in scored[: query.top_k]]

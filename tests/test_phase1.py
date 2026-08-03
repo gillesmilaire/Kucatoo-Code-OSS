@@ -919,9 +919,9 @@ def test_ac_1_19_provider_configs_load():
 
     model_ids = {p.model_id for p in providers}
     expected_ids = {
-        "kimi-k3",
-        "kimi-k2.7-code",
-        "kimi-k2.7-code-highspeed",
+        "k3",
+        "kimi-for-coding",
+        "kimi-for-coding-highspeed",
         "deepseek-v4-pro",
         "deepseek-v4-flash",
         "glm-5.2",
@@ -947,7 +947,7 @@ def test_ac_1_19_configs_in_registry():
     """AC-1.19: Configs load correctly into harness registry."""
     harness = MockHarness()
     for model_id in [
-        "kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed",
+        "k3", "kimi-for-coding", "kimi-for-coding-highspeed",
         "deepseek-v4-pro", "deepseek-v4-flash", "glm-5.2",
     ]:
         assert model_id in harness.registry

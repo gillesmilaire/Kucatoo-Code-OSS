@@ -45,9 +45,13 @@
                 <li><a href="#agent-trace">4. The Agent trace</a></li>
                 <li><a href="#tools">5. Tools &amp; "Run tool"</a></li>
                 <li><a href="#memory">6. Memory</a></li>
-                <li><a href="#skills">7. Skills</a></li>
-                <li><a href="#status">8. Status</a></li>
-                <li><a href="#tips">9. Tips &amp; shortcuts</a></li>
+                <li><a href="#dictation">7. Assisted dictation</a></li>
+                <li><a href="#skills">8. Skills</a></li>
+                <li><a href="#status">9. Status</a></li>
+                <li><a href="#workspaces">10. Workspaces</a></li>
+                <li><a href="#context-files">11. Context files</a></li>
+                <li><a href="#files-tab">12. The Files tab</a></li>
+                <li><a href="#tips">13. Tips &amp; shortcuts</a></li>
             </ul>
         </nav>
 
@@ -230,11 +234,134 @@
                 Example: after remembering "the user is allergic to nuts", a later
                 agent run asked for a cake recipe will avoid nuts without being told.
             </p>
+
+            <h3>Remembering from chat (memory proposals)</h3>
+            <p>
+                In Direct mode you can store a fact straight from the chat: start your
+                prompt with a trigger phrase like <code>remember that…</code>,
+                <code>remember this…</code>, <code>note that…</code>,
+                <code>don't forget…</code>, <code>memorize…</code>,
+                <code>add … to memory</code>, or <code>keep in mind…</code>.
+                The app detects the intent <em>before</em> calling the model (no tokens
+                are spent), extracts the fact, and shows a confirmation card in the
+                chat with <strong>Remember</strong> and <strong>Dismiss</strong>
+                buttons. Example: typing <code>remember that my editor is
+                Neovim</code> proposes the fact "my editor is Neovim".
+            </p>
+            <ul>
+                <li><strong>Remember</strong> stores the fact via the same endpoint the Memory tab uses — it behaves exactly as if you had typed it there.</li>
+                <li><strong>Dismiss</strong> stores nothing; the card collapses to "Not stored — kept in conversation context." The prompt still lives in your session history, so the model can use it for the rest of the conversation — it just won't survive into future sessions.</li>
+                <li>Each proposal gets its own card, so several remember-prompts in one session can be confirmed or dismissed independently.</li>
+            </ul>
+            <p>
+                Detection is deliberately conservative: the trigger phrase must
+                <em>lead</em> the prompt and yield a usable fact. Questions such as
+                "do you remember my name?" are <em>not</em> intercepted — they go to
+                the model as normal chat. Likewise, indirect phrasings ("hey, could
+                you maybe remember…") intentionally fall through to normal chat
+                rather than risk false positives. To switch proposals off entirely,
+                set <code>direct_chat_memory_proposals: false</code> in the harness
+                YAML config and restart the server.
+            </p>
+            <p>
+                Try it: type <code>remember that my editor is Neovim</code> and click
+                Remember, then recall <code>which text editor does the user
+                like</code> in the Memory tab — semantic search finds it even though
+                the wording differs.
+            </p>
         </section>
 
         <!-- ========================================================= 7 -->
+        <section id="dictation">
+            <h2>7. Voice: dictation, editing &amp; spoken responses (STT/TTS)</h2>
+            <p>
+                You can talk to the app instead of typing, and have it read answers
+                back to you. Two buttons control this: the <strong>mic button</strong>
+                (🎙) in the <strong>Prompt panel</strong> header for dictation
+                (speech&nbsp;to&nbsp;text), and the <strong>Speak toggle</strong> (🔊)
+                in the <strong>Response panel</strong> header for spoken responses
+                (text&nbsp;to&nbsp;speech).
+            </p>
+            <p>
+                Dictation uses the browser's Web Speech API, which is available in
+                <strong>Chrome and Edge</strong> — on other browsers (e.g. Firefox)
+                the mic button stays hidden. The first time you click the mic, the
+                browser asks for <strong>microphone permission</strong>; allow it once
+                and it sticks. Spoken responses use the browser's built-in speech
+                synthesis, which works in most browsers; if it's unavailable, the
+                Speak button stays hidden.
+            </p>
+
+            <h3>A typical dictation workflow</h3>
+            <ol>
+                <li>Click the <strong>mic button</strong> — a red pulsing dot shows you're recording, and the dictation panel opens below the prompt box.</li>
+                <li><strong>Dictate naturally.</strong> Each time you pause, that spoken chunk is cleaned up (filler words, false starts and speech-to-text glitches removed) and appended to the draft.</li>
+                <li>Watch the two panes: <strong>Raw transcript</strong> (everything verbatim) on the left, <strong>Interpreted draft</strong> (the cleaned version) on the right.</li>
+                <li>Fix anything by <strong>hand-editing</strong> the draft, or with a <strong>voice command</strong> (see below) — e.g. "computer, make that more formal".</li>
+                <li>Click <strong>Use as prompt</strong> — the draft is copied into the prompt box. <strong>Clear</strong> empties both panes and closes the panel.</li>
+                <li>Review the prompt and hit <strong>Run</strong> when ready. <em>Nothing is ever sent automatically</em> — your voice only ever fills the prompt box; you always press Run yourself.</li>
+            </ol>
+
+            <h3>How the cleanup works (STT details)</h3>
+            <p>
+                Cleanup is <strong>pause-triggered</strong>, not continuous: each time
+                an utterance finalizes (you pause), that chunk is sent to a small
+                cleanup model which fixes speech-to-text artifacts, disfluencies and
+                false starts, and resolves explicit self-corrections ("born in Hanoi
+                — no wait, Saigon" keeps Saigon). The cleaned text is
+                <em>appended</em> to the interpreted draft, so your manual edits are
+                never overwritten by new utterances — only edit commands replace the
+                draft. The raw pane always preserves the verbatim transcript.
+            </p>
+            <p>
+                If the cleanup model is unreachable, dictation silently falls back to
+                raw transcripts only — nothing breaks. Controlled by
+                <code>stt_assist_enabled</code> (default true) and
+                <code>stt_assist_model</code> (default <code>deepseek-v4-flash</code>) in
+                the harness YAML config; restart the server after changing them.
+            </p>
+
+            <h3>Voice editing</h3>
+            <ul>
+                <li><strong>Wake word</strong> — start an utterance with <code>computer</code> and it becomes an edit instruction applied to the draft instead of dictation content.</li>
+                <li><strong>Push-to-talk command mode</strong> — hold the <kbd>Space</kbd> bar (while <em>not</em> typing in a text box) and everything you say until you release it is an edit instruction. The panel border highlights while command mode is active.</li>
+            </ul>
+            <p>Example instructions:</p>
+            <ul>
+                <li><code>delete the last sentence</code></li>
+                <li><code>make it more formal</code></li>
+                <li><code>change Saigon to Hanoi</code></li>
+                <li><code>start over</code> (clears the draft)</li>
+                <li><code>use as prompt</code> (or <code>send it</code>) — moves the draft into the prompt box, same as the <strong>Use as prompt</strong> button; still never auto-sends</li>
+                <li><code>clear draft</code> / <code>clear raw</code> / <code>clear prompt</code> / <code>clear all</code> — empties the interpreted draft, the raw transcript, the prompt box, or everything (panel stays open)</li>
+            </ul>
+            <p>
+                You can always hand-edit either pane instead — draft edits are kept
+                and new dictated chunks are appended after them.
+            </p>
+
+            <h3>Spoken responses (TTS)</h3>
+            <p>
+                Toggle <strong>Speak</strong> (🔊) in the Response panel header and
+                each finished direct-mode answer is read aloud. Toggling it off — or
+                starting a new query — stops playback immediately. Code blocks are
+                summarized as "code block" rather than read character by character.
+                Voice and quality depend on the speech voices installed in your
+                OS/browser.
+            </p>
+
+            <h3>Tips</h3>
+            <ul>
+                <li>Dictate punctuation explicitly (<code>comma</code>, <code>period</code>, <code>new line</code>) — the cleanup handles the rest.</li>
+                <li>Speak in complete chunks rather than single words — fewer, better cleanups.</li>
+                <li>Use command mode (or the wake word) for edits so instructions don't land in the draft as content.</li>
+                <li><strong>Troubleshooting:</strong> Chrome dictation routes audio through Google's speech service, so VPNs/firewalls can block it (symptom: recording dot pulses but nothing is transcribed) — check <code>chrome://speech-internals</code> for error codes such as <code>network</code> or <code>not-allowed</code>.</li>
+            </ul>
+        </section>
+
+        <!-- ========================================================= 8 -->
         <section id="skills">
-            <h2>7. Skills</h2>
+            <h2>8. Skills</h2>
             <p>
                 Skills are higher-level, pre-built capabilities that combine a model
                 with a prompt and (optionally) tools — e.g. <code>code_review</code>,
@@ -256,9 +383,9 @@
             </p>
         </section>
 
-        <!-- ========================================================= 8 -->
+        <!-- ========================================================= 9 -->
         <section id="status">
-            <h2>8. Status</h2>
+            <h2>9. Status</h2>
             <p>
                 The <strong>Status</strong> tab shows a live snapshot of the whole
                 harness — click <strong>Refresh</strong> to update it. You'll see:
@@ -276,9 +403,95 @@
             </p>
         </section>
 
-        <!-- ========================================================= 9 -->
+        <!-- ========================================================= 10 -->
+        <section id="workspaces">
+            <h2>10. Workspaces</h2>
+            <p>
+                Workspaces are project folders. The <strong>workspace root</strong> is set by
+                <code>WORKSPACE_DIR</code> in the app's <code>.env</code> file — the root itself and
+                every subdirectory of it is a selectable workspace, so you can keep one
+                folder per project and switch between them.
+            </p>
+            <p>
+                The <strong>workspace bar</strong> (second header row) has a dropdown of all
+                workspaces, a <strong>New</strong> button to create a project folder, and a
+                <strong>Stats</strong> button. Switching workspaces changes the root that all
+                file tools, the Files tab, and context files operate on; the choice is
+                remembered across restarts.
+            </p>
+            <h3>Per-workspace stats</h3>
+            <p>
+                Every query is recorded against the active workspace. Click
+                <strong>Stats</strong> to see, for the current workspace: total queries,
+                tokens (prompt / completion / cached), cost in USD, cumulative elapsed
+                time, and a per-provider/model breakdown with first and last activity.
+                Stats persist on disk, so they survive restarts.
+            </p>
+        </section>
+
+        <!-- ========================================================= 11 -->
+        <section id="context-files">
+            <h2>11. Context files</h2>
+            <p>
+                You can attach files from the active workspace to any query — their
+                contents are injected into the prompt as a
+                <code>=== Context files ===</code> block, in both Direct and Agent mode.
+                There are two ways to attach:
+            </p>
+            <ul>
+                <li><strong>Drag &amp; drop</strong> — drop files from your OS anywhere on the
+                    prompt panel (it highlights). Dropped files are uploaded into the
+                    active workspace first, then attached.</li>
+                <li><strong>Attach file button</strong> (📄, next to the image button) — opens a
+                    picker that browses the active workspace; tick multiple files and
+                    choose <em>Attach selected</em>.</li>
+            </ul>
+            <p>
+                Attached files appear as removable chips under the image thumbnails and
+                are cleared after each run. Limits: up to 20 files, 20&nbsp;KB per file,
+                200&nbsp;KB total; binary files are skipped. You can also attach files
+                straight from the Files tab via <strong>Add to context</strong>.
+            </p>
+        </section>
+
+        <!-- ========================================================= 12 -->
+        <section id="files-tab">
+            <h2>12. The Files tab</h2>
+            <p>
+                The <strong>Files</strong> tab is a file explorer for the active workspace.
+                While it is open, the console column widens to four times the width of
+                the Prompt/Response columns (which shrink accordingly) to give you room
+                to work; switching to another tab restores the normal layout.
+            </p>
+            <ul>
+                <li><strong>Browse</strong> — click a directory to enter it, use the breadcrumbs
+                    or <em>Up</em> to go back. <code>.git</code>, <code>venv</code>,
+                    <code>__pycache__</code>, <code>node_modules</code> and backup folders are hidden.</li>
+                <li><strong>View &amp; edit</strong> — click a text file to open it in the editor,
+                    edit, then <strong>Save</strong> (the previous version is backed up
+                    automatically). Image files (PNG, JPG, …) open in an image viewer.</li>
+                <li><strong>Select</strong> — tick individual files or use the <em>all</em>
+                    checkbox to select everything in the current directory, then use the
+                    toolbar:</li>
+            </ul>
+            <ul>
+                <li><strong>Zip</strong> — download the selected files/folders as a zip
+                    (auto-generated and venv content excluded).</li>
+                <li><strong>Backup</strong> — copy the selection into a timestamped backup under
+                    <code>.kucatoo_backups/</code> in the workspace.</li>
+                <li><strong>Restore</strong> — pick a file, choose one of its backups, and revert
+                    to it (the current content is backed up first).</li>
+                <li><strong>Delete</strong>, <strong>New folder</strong> — with a confirmation prompt.</li>
+                <li><strong>+.gitignore / −.gitignore</strong> — add or remove the selected paths
+                    in the workspace's <code>.gitignore</code> (created if missing).</li>
+                <li><strong>Add to context</strong> — attach the selected files to your next query
+                    (see <a href="#context-files">Context files</a>).</li>
+            </ul>
+        </section>
+
+        <!-- ========================================================= 13 -->
         <section id="tips">
-            <h2>9. Tips &amp; shortcuts</h2>
+            <h2>13. Tips &amp; shortcuts</h2>
             <ul>
                 <li><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Enter</kbd> in the prompt box = Run.</li>
                 <li>The <strong>temperature</strong> slider is sent with each query; higher = more creative, lower = more deterministic. (Kimi models require temperature 1.)</li>

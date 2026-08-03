@@ -104,10 +104,10 @@ class TestProfileCRUD:
         await self.profiles.create_profile(
             "user_2",
             display_name="Bob",
-            preferences={"model_preference": "kimi-k2.7-code"},
+            preferences={"model_preference": "kimi-for-coding"},
         )
         pref = self.profiles.get_preference("user_2", "model_preference")
-        assert pref == "kimi-k2.7-code"
+        assert pref == "kimi-for-coding"
 
     @pytest.mark.asyncio
     async def test_create_duplicate_updates(self) -> None:
@@ -419,7 +419,7 @@ class TestInteractionRecording:
             "u1", query="Q1", model_used="deepseek-v4-pro",
         )
         await self.profiles.record_interaction(
-            "u1", query="Q2", model_used="kimi-k2.7-code",
+            "u1", query="Q2", model_used="kimi-for-coding",
         )
         results = self.profiles.search_interactions(
             "u1", model_used="deepseek-v4-pro",
@@ -675,13 +675,13 @@ class TestPreferenceLearning:
     async def test_learn_does_not_override_explicit(self) -> None:
         """AC-8.16: Learning does not overwrite explicit preferences."""
         await self.profiles.create_profile("u1")
-        self.profiles.set_preference("u1", "model_preference", "kimi-k2.7-code")
+        self.profiles.set_preference("u1", "model_preference", "kimi-for-coding")
         await seed_interactions(
             self.profiles, "u1", count=5, model="deepseek-v4-pro",
         )
         self.profiles.learn_preferences("u1")
         # Explicit should remain
-        assert self.profiles.get_preference("u1", "model_preference") == "kimi-k2.7-code"
+        assert self.profiles.get_preference("u1", "model_preference") == "kimi-for-coding"
 
     @pytest.mark.asyncio
     async def test_learn_with_no_history(self) -> None:
@@ -733,7 +733,7 @@ class TestPreferenceLearning:
         await self.profiles.create_profile("u1")
         await seed_interactions(
             self.profiles, "u1", count=10,
-            model="kimi-k2.7-code",  # High temp model
+            model="kimi-for-coding",  # High temp model
         )
         proposals = self.profiles.learn_preferences("u1")
         temp_proposals = [p for p in proposals if p.key == "temperature"]
@@ -839,10 +839,10 @@ class TestSystemPromptPersonalization:
     async def test_context_includes_preferences(self) -> None:
         """Context includes explicit preferences."""
         await self.profiles.create_profile("u1")
-        self.profiles.set_preference("u1", "model_preference", "kimi-k2.7-code")
+        self.profiles.set_preference("u1", "model_preference", "kimi-for-coding")
         self.profiles.set_preference("u1", "response_style", "verbose")
         context = await self.profiles.get_system_prompt_context("u1")
-        assert "kimi-k2.7-code" in context
+        assert "kimi-for-coding" in context
         assert "verbose" in context
 
     @pytest.mark.asyncio

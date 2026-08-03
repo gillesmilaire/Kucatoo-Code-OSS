@@ -486,7 +486,14 @@ class ManagerHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            # The requester (usually the UI's status poll) hung up before we
+            # finished writing — a page refresh, navigation, or client-side
+            # timeout. Harmless; note it in one line instead of a traceback.
+            client = self.client_address[0] if self.client_address else "?"
+            print(f"[manager] client {client} disconnected before response was sent; ignoring.")
 
     def _authorized(self) -> bool:
         """Check MANAGER_TOKEN (when set) against this request."""

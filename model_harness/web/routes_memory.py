@@ -38,6 +38,27 @@ def api_memory():
         return _error_response(exc, status=500)
 
 
+@bp.route("/api/memory/stats")
+def api_memory_stats():
+    """Memory subsystem status, incl. embedding health flags.
+
+    Exposes ``embedding_degraded`` / ``embedding_provider`` so the UI can
+    warn when semantic recall is running in keyword-grade fallback mode.
+    """
+    harness = get_harness()
+    ms = harness.memory_systems
+    if ms is None:
+        return jsonify({"embedding_degraded": True, "embedding_provider": "none"})
+
+    async def _do():
+        return await ms.stats()
+
+    try:
+        return jsonify(jsonify_safe(run(_do())))
+    except Exception as exc:
+        return _error_response(exc, status=500)
+
+
 @bp.route("/api/memory/remember", methods=["POST"])
 def api_memory_remember():
     body = request.get_json(silent=True) or {}

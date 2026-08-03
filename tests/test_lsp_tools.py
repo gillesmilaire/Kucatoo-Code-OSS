@@ -63,7 +63,8 @@ def _restore_workspace_root():
     """Restore the ported common WORKSPACE_ROOT after each test."""
     old = ported_common.WORKSPACE_ROOT
     yield
-    ported_common.WORKSPACE_ROOT = old
+    # Via the setter so the synced builtin WORKSPACE_ROOT is restored too.
+    ported_common.set_workspace_root(old)
 
 
 @pytest.fixture(autouse=True)

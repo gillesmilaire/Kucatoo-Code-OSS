@@ -6,8 +6,10 @@ The route handlers live in per-domain blueprint modules:
 - :mod:`model_harness.web.routes_query` — ``/api/query`` SSE streaming,
   the permission rendezvous, and the module-level stream generators
 - :mod:`model_harness.web.routes_pages` — ``/``, ``/help``, ``/vision``,
-  theme persistence, favicon
+  ``/video``, theme persistence, favicon
 - :mod:`model_harness.web.routes_vision` — image generate/edit + gallery
+- :mod:`model_harness.web.routes_video` — MiniMax-H3 video generation +
+  video serving
 - :mod:`model_harness.web.routes_status` — models, agents, tools,
   aggregate status/cost, guards
 - :mod:`model_harness.web.routes_memory` — memory recall/remember
@@ -80,6 +82,7 @@ from model_harness.web import (
     routes_status,
     routes_stt,
     routes_trace,
+    routes_video,
     routes_vision,
     routes_workflows,
     routes_workspaces,
@@ -145,6 +148,7 @@ def register_routes(app: Flask) -> None:
 
     app.register_blueprint(routes_pages.bp)
     app.register_blueprint(routes_vision.bp)
+    app.register_blueprint(routes_video.bp)
     app.register_blueprint(routes_query.bp)
     app.register_blueprint(routes_status.bp)
     app.register_blueprint(routes_memory.bp)

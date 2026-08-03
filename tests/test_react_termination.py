@@ -400,3 +400,87 @@ class TestLeakedMarkupNudge:
         assert steps[-1].status == AgentStatus.COMPLETED
         # The raw DSML tags are stripped from the final output.
         assert "<\uFF5CDSML\uFF5C" not in steps[-1].output
+
+
+# ================================================================
+# 4. File-action guard + repeat-call cache invalidation
+# ================================================================
+
+
+class TestWriteGuardAndCacheInvalidation:
+    """Editing tools (replace_in_file etc.) count as a "save" for the
+    file-action guard, and a successful file mutation invalidates cached
+    repeat-call results so a re-read returns fresh content."""
+
+    def _add_replace_tool(self, tool_system: MockToolSystem) -> None:
+        tool_system.add_tool(
+            name="replace_in_file",
+            func=lambda filepath, old, new: f"replaced in {filepath}",
+            description="Replace text in a file",
+        )
+
+    def test_replace_in_file_counts_as_save(self, harness, tool_system):
+        """A file goal completed via replace_in_file must NOT trigger the
+        'you have NOT actually called write_file' rejection — the edit is
+        a real save."""
+        self._add_replace_tool(tool_system)
+        adapter = MockChatAdapter([
+            _make_response(
+                content="Editing the file.",
+                tool_calls=[_make_tool_call(
+                    "replace_in_file",
+                    {"filepath": "PRD.md", "old": "1.0", "new": "1.1"},
+                )],
+            ),
+            _make_response(content="FINAL_ANSWER: PRD.md updated to v1.1."),
+        ])
+        harness.set_adapter("test-model", adapter)
+        agent = ReActAgent(harness, tool_system, model_id="test-model", max_steps=10)
+
+        steps = _collect_steps(
+            lambda: agent.run("Save the version bump to the PRD.md file.")
+        )
+
+        assert steps[-1].status == AgentStatus.COMPLETED
+        assert steps[-1].output == "PRD.md updated to v1.1."
+        # No step should carry the guard's rejection observation.
+        assert not any(
+            "NOT actually called" in (s.observation or "")
+            for s in agent.state.steps
+        )
+
+    def test_read_after_write_re_executes(self, harness, tool_system):
+        """read_file → replace_in_file → read_file(same path): the second
+        read must actually execute (the cached first-read result is stale
+        after the write), not be answered with the repeat-call nudge."""
+        self._add_replace_tool(tool_system)
+        adapter = MockChatAdapter([
+            _make_response(
+                content="Read it first.",
+                tool_calls=[_make_tool_call("read_file", {"path": "a.txt"})],
+            ),
+            _make_response(
+                content="Now edit it.",
+                tool_calls=[_make_tool_call(
+                    "replace_in_file",
+                    {"filepath": "a.txt", "old": "x", "new": "y"},
+                )],
+            ),
+            _make_response(
+                content="Re-read to verify.",
+                tool_calls=[_make_tool_call("read_file", {"path": "a.txt"})],
+            ),
+            _make_response(content="Verified the edit."),
+        ])
+        harness.set_adapter("test-model", adapter)
+        agent = ReActAgent(harness, tool_system, model_id="test-model", max_steps=10)
+
+        steps = _collect_steps(lambda: agent.run("Read a.txt, then edit it."))
+
+        # The second read executed instead of hitting the stale cache.
+        assert tool_system.exec_counts["read_file"] == 2
+        assert not any(
+            "already called 'read_file'" in (s.observation or "")
+            for s in agent.state.steps
+        )
+        assert steps[-1].status == AgentStatus.COMPLETED

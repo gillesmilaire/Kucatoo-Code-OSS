@@ -87,7 +87,16 @@ class FakeAdapter:
         ):
             content = self.summary
         elif self._responses:
-            content = self._responses.pop(0)
+            scripted = self._responses.pop(0)
+            # Dict entries are returned (near-)verbatim so a test can
+            # script tool calls; strings are plain text content.
+            if isinstance(scripted, dict):
+                scripted.setdefault(
+                    "token_usage",
+                    {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                )
+                return scripted
+            content = scripted
         else:
             content = "FINAL_ANSWER: done"
         return {
@@ -444,9 +453,23 @@ class TestBudgetInteraction:
             max_steps=6,
             max_token_budget=1_000_000,  # generous: must not fire
         )
-        # Long tool-less replies grow the history fast; the final scripted
-        # response completes the run.
-        fake = FakeAdapter(responses=["thinking " + "y" * 600] * 5)
+        # Long tool-call replies grow the history fast (each call fails —
+        # no tool system is wired — and the error is fed back into the
+        # loop); distinct arguments dodge the repeat-call nudge. The final
+        # (default) response completes the run. Plain text replies would
+        # now terminate immediately as the final answer — see
+        # tests/test_react_termination.py.
+        fake = FakeAdapter(responses=[
+            {
+                "content": "thinking " + "y" * 600,
+                "tool_calls": [{
+                    "id": f"call_{i}",
+                    "type": "function",
+                    "function": {"name": "read_file", "arguments": f'{{"path": "f{i}.txt"}}'},
+                }],
+            }
+            for i in range(5)
+        ])
         agent._get_adapter = lambda model_id: fake  # type: ignore[assignment]
 
         steps = []

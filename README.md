@@ -10,7 +10,7 @@ Licensed under MIT. Python 3.11+.
 ## What it does
 
 - **Provider mesh** — one OpenAI-compatible adapter layer over five providers
-  (Kimi K3/K2.7, DeepSeek V4, GLM 5.2, Qwen 3.7, MiniMax M3) with per-model
+  (Kimi K3/K2.7, DeepSeek V4, GLM 5.2, Qwen 3.8/3.7, MiniMax M3) with per-model
   capability configs, cost/context metadata, routing priorities, and API-key
   fallback env vars.
 - **Multimodal + reasoning controls** — vision input (base64 image parts),
@@ -24,7 +24,8 @@ Licensed under MIT. Python 3.11+.
 - **Tools** — builtin file/web/python tools plus 46 ported tools: file
   operations, code editing (unified diff, snapshots), git operations,
   execution, validation, regex/AST search, environment detection, image
-  generation/editing via DashScope, and LSP-backed
+  generation/editing via DashScope, MiniMax-H3 video generation on the
+  Video page, and LSP-backed
   `lsp_definition` / `lsp_references` / `lsp_diagnostics` (pylsp,
   typescript-language-server, gopls — precise upgrades over the built-in
   AST/regex fallbacks).
@@ -86,7 +87,7 @@ All configuration is via environment variables (`.env` is gitignored;
 | `MANAGER_TOKEN` | Optional token for the :5001 server manager (env only, no .env) |
 | `HARNESS_LSP_*` | LSP server command/args overrides, idle timeout |
 
-Get provider keys from the **international** portals (api.moonshot.ai,
+Get provider keys from the **international** portals (kimi.com/code/console,
 platform.deepseek.com, z.ai, dashscope-intl, platform.minimax.io) — the code
 targets the international endpoints. Language servers are optional external
 binaries; the LSP tools report a clear error when one is missing and never

@@ -10,7 +10,7 @@
 
 | Provider   | Base URL                                                  | Notes |
 |------------|-----------------------------------------------------------|-------|
-| `kimi`     | `https://api.moonshot.ai/v1`                              | Moonshot / Kimi |
+| `kimi`     | `https://api.kimi.com/coding/v1`                        | Kimi Code |
 | `glm`      | `https://api.z.ai/api/coding/paas/v4`                     | Zhipu GLM (智谱) |
 | `minimax`  | `https://api.minimax.io/v1`                               | MiniMax |
 | `qwen`     | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`  | Alibaba Qwen (international) |
@@ -23,20 +23,21 @@
 ### Default Model
 
 ```
-DEFAULT_MODEL = "kimi-k2.7-code"
+DEFAULT_MODEL = "kimi-for-coding"
 ```
 
 ### Registered Models
 
 | model_id               | Display Label        | Provider   | Env Var (API Key)    | Temperature | Description                           |
 |------------------------|----------------------|------------|----------------------|-------------|---------------------------------------|
-| `kimi-k3`              | Kimi K3              | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi K3 1M context, flagship |
-| `kimi-k2.7-code`       | kimi-k2.7-code       | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi 128K context window     |
-| `kimi-k2.7-highspeed`  | Kimi K2.7 Highspeed  | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Moonshot Kimi K2.7 low-latency variant|
+| `k3`                   | Kimi K3              | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Kimi K3 1M context, flagship          |
+| `kimi-for-coding`      | kimi-for-coding      | `kimi`     | `MOONSHOT_API_KEY`   | `1.0`       | Kimi Code K2.7 256K context window    |
+| `kimi-for-coding-highspeed` | Kimi K2.7 HighSpeed | `kimi`   | `MOONSHOT_API_KEY`   | `1.0`       | Kimi Code K2.7 low-latency variant    |
 | `GLM-5.2`              | GLM 5.2              | `glm`      | `GLM_API_KEY`        | `0.2`       | Zhipu GLM 5.2 multimodal model        |
 | `glm-5.2-code`         | GLM 5.2 Code         | `glm`      | `GLM_API_KEY`        | `0.2`       | Zhipu GLM 5.2 optimized for code gen  |
 | `MiniMax-M3`           | MiniMax M3           | `minimax`  | `MINIMAX_API_KEY`    | `0.2`       | MiniMax M3 multimodal model           |
-| `qwen3.7-max`          | Qwen 3.7 Max         | `qwen`     | `QWEN_API_KEY`       | `0.2`       | Alibaba Qwen 3.7 Max multimodal       |
+| `qwen3.7-max`          | Qwen 3.7 Max         | `qwen`     | `DASHSCOPE_API_KEY`  | `0.2`       | Alibaba Qwen 3.7 Max multimodal       |
+| `qwen3.8-max`          | Qwen 3.8 Max         | `qwen`     | `DASHSCOPE_API_KEY`  | `0.2`       | Alibaba Qwen 3.8 Max multimodal flagship (vision, tools, thinking toggle + reasoning effort) |
 | `deepseek-v4-pro`      | DeepSeek V4 Pro      | `deepseek` | `DEEPSEEK_API_KEY`   | `0.2`       | DeepSeek V4 Pro multimodal model      |
 | `deepseek-v4-flash`    | DeepSeek V4 Flash    | `deepseek` | `DEEPSEEK_API_KEY`   | `0.2`       | DeepSeek V4 fast/efficient variant    |
 
@@ -117,10 +118,10 @@ Token counting: reads `chunk.usage.prompt_tokens/completion_tokens/total_tokens`
 
 | Env Variable        | Provider   | Models Unlocked                                       |
 |---------------------|------------|-------------------------------------------------------|
-| `MOONSHOT_API_KEY`  | kimi       | `kimi-k3`, `kimi-k2.7-code`, `kimi-k2.7-highspeed`     |
+| `MOONSHOT_API_KEY`  | kimi       | `k3`, `kimi-for-coding`, `kimi-for-coding-highspeed`     |
 | `GLM_API_KEY`       | glm        | `GLM-5.2`, `glm-5.2-code`                             |
 | `MINIMAX_API_KEY`   | minimax    | `MiniMax-M3`                                          |
-| `QWEN_API_KEY`      | qwen       | `qwen3.7-max`                                         |
+| `DASHSCOPE_API_KEY` | qwen       | `qwen3.7-max`, `qwen3.8-max`                          |
 | `DEEPSEEK_API_KEY`  | deepseek   | `deepseek-v4-pro`, `deepseek-v4-flash`                |
 
 Store these in a `.env` file (loaded via `python-dotenv`) or as system environment variables.

@@ -16,6 +16,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import platform
+import re
 import shlex
 import shutil
 import sys
@@ -55,6 +56,23 @@ def _is_dangerous(cmd: str) -> Optional[str]:
 def _shell_argv(cmd: str) -> list[str]:
     """Wrap a shell command string in the platform's shell."""
     if os.name == "nt":
+        # Route explicit PowerShell invocations straight to PowerShell.
+        # Going through cmd.exe mangles the nested quoting of
+        # `powershell -Command "..."` (observed: only the echoed command
+        # string came back, with no command output).
+        ps = re.match(
+            r"(?is)^\s*(powershell(?:\.exe)?|pwsh(?:\.exe)?)\s+"
+            r"(?:-c(?:ommand)?\s+)?(.*?)\s*$",
+            cmd,
+        )
+        if ps and not ps.group(2).startswith("-"):
+            exe = "pwsh" if ps.group(1).lower().startswith("pwsh") else "powershell"
+            script = ps.group(2)
+            # Strip one pair of wrapping quotes — they were for cmd's
+            # benefit and would be literal characters to PowerShell.
+            if len(script) >= 2 and script[0] == script[-1] and script[0] in "\"'":
+                script = script[1:-1]
+            return [exe, "-NoProfile", "-Command", script]
         return ["cmd.exe", "/c", cmd]
     return ["sh", "-c", cmd]
 

@@ -118,7 +118,7 @@ def _make_summarizer() -> SkillDefinition:
             "Text:\n{{ text }}\n\nSummary:"
         ),
         agent_type="react",
-        model_preference="kimi-k2.7-code",
+        model_preference="kimi-for-coding",
         cost_category="low",
         timeout_sec=60,
     )
@@ -161,7 +161,7 @@ def _make_translator() -> SkillDefinition:
             "Text:\n{{ text }}\n\nTranslation:"
         ),
         agent_type="react",
-        model_preference="kimi-k2.7-code",
+        model_preference="kimi-for-coding",
         cost_category="low",
         timeout_sec=60,
     )

@@ -269,7 +269,17 @@ class BaseAgent(ABC):
         r"\.txt|\.md|\.py|\.json|\.html|\.css|\.js|\.csv|\.yaml|\.yml|\.xml)\b",
         re.IGNORECASE,
     )
-    _WRITE_TOOL_ACTIONS = {"write_file", "create_file", "append_file"}
+    # Any tool that mutates files counts as a "save" for the file-action
+    # guard. Previously only write_file/create_file/append_file counted,
+    # so an agent that edited files via replace_in_file/apply_diff/etc.
+    # was wrongly told it had "NOT actually called write_file yet" and
+    # forced into redundant full-file rewrites.
+    _WRITE_TOOL_ACTIONS = {
+        "write_file", "create_file", "append_file",
+        "append_to_file", "insert_lines", "replace_in_file",
+        "apply_diff", "edit_file_line", "remove_line_range",
+        "move_file", "copy_file",
+    }
 
     def _needs_file_action(self, goal: str) -> bool:
         """True if the goal appears to require creating/writing a file."""
@@ -284,6 +294,40 @@ class BaseAgent(ABC):
                 if not getattr(s, "error", None):
                     return True
         return False
+
+    # ── Repeat-call cache invalidation ─────────────────────────────
+    # The ReAct/Reflective loops cache each executed call (tool + args)
+    # and answer exact repeats with the earlier result. That result goes
+    # STALE when a later tool mutates the file the read was about (an
+    # agent that edited PRD.md and re-read it was handed the pre-edit
+    # content). A successful mutating call therefore drops cached
+    # read-tool entries that reference the mutated path.
+
+    _MUTATING_TOOL_ACTIONS = _WRITE_TOOL_ACTIONS | {"delete_file"}
+    _READ_TOOL_ACTIONS = {
+        "read_file", "read_file_lines", "file_exists", "list_files",
+        "find_files", "file_tree", "grep_search", "compare_file_content",
+    }
+
+    def _invalidate_read_cache(
+        self, executed_calls: dict, action_input: dict | None
+    ) -> None:
+        """Drop cached read-tool results a file mutation may have staled.
+
+        Only entries whose cached call mentions one of the mutated path
+        arguments are dropped; if no path can be extracted, all read-tool
+        entries are dropped to be safe.
+        """
+        paths = [
+            str(v) for v in (action_input or {}).values()
+            if isinstance(v, str) and v and ("/" in v or "\\" in v or "." in v)
+        ]
+        for key in list(executed_calls):
+            tool = key.split("\x00", 1)[0]
+            if tool not in self._READ_TOOL_ACTIONS:
+                continue
+            if not paths or any(p in key for p in paths):
+                del executed_calls[key]
 
     # ── Leaked-markup detection ────────────────────────────────────
     # Some models emit a tool call or reasoning block as *text* in the

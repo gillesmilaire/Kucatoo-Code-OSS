@@ -1,0 +1,125 @@
+{
+  "name": "real-model-suite",
+  "version": "1.0",
+  "description": "Small suite for live-model eval runs (e.g. A/B measurements such as SkillDAG enrichment ON vs OFF). Tasks use the harness's real builtin tools (read_file, list_files, web_search, execute_python) and the pre-existing workspace files; expectations are deterministic (tool set/sequence, substrings, step budgets).",
+  "tasks": [
+    {
+      "id": "t1-fibonacci-python",
+      "query": "Use the execute_python tool to compute the 15th Fibonacci number (with F(0)=0, F(1)=1) and report the number.",
+      "expected_tool_set": [
+        "execute_python"
+      ],
+      "required_substrings": [
+        "610"
+      ],
+      "max_steps": 8
+    },
+    {
+      "id": "t2-python-release-year",
+      "query": "Use the web_search tool to find out in which year the Python programming language was first released, then report the year.",
+      "expected_tool_sequence": [
+        "web_search"
+      ],
+      "required_substrings": [
+        "1991"
+      ],
+      "max_steps": 6
+    },
+    {
+      "id": "t3-read-recipe-fruits",
+      "query": "Read the workspace file 4-Fruit-Pie-1.txt with the read_file tool and tell me which four fruits are used in the pie.",
+      "expected_tool_set": [
+        "read_file"
+      ],
+      "required_substrings": [
+        "strawberr",
+        "blueberr",
+        "raspberr",
+        "blackberr"
+      ],
+      "max_steps": 6
+    },
+    {
+      "id": "t4-list-then-read",
+      "query": "First list the files in the workspace with list_files, then read the file named 4-Fruit-Pie-3.txt with read_file, and tell me the name of the pie it describes.",
+      "expected_tool_set": [
+        "list_files",
+        "read_file"
+      ],
+      "required_substrings": [
+        "Autumn Orchard Harvest"
+      ],
+      "max_steps": 10
+    },
+    {
+      "id": "t5-python-multiplication",
+      "query": "Use the execute_python tool to compute 12345 * 6789 and report the exact product as plain digits (no thousands separators).",
+      "expected_tool_set": [
+        "execute_python"
+      ],
+      "required_substrings": [
+        "83810205"
+      ],
+      "max_steps": 6
+    },
+    {
+      "id": "t6-python-count-primes",
+      "query": "Use the execute_python tool to count how many prime numbers there are below 50, and report the count.",
+      "expected_tool_set": [
+        "execute_python"
+      ],
+      "required_substrings": [
+        "15"
+      ],
+      "max_steps": 6
+    },
+    {
+      "id": "t7-read-tropical-pie",
+      "query": "Read the workspace file 4-Fruit-Pie-2.txt with the read_file tool and tell me which four fruits are used in the pie.",
+      "expected_tool_set": [
+        "read_file"
+      ],
+      "required_substrings": [
+        "Mango",
+        "Pineapple",
+        "Coconut",
+        "Banana"
+      ],
+      "max_steps": 6
+    },
+    {
+      "id": "t8-list-workspace-files",
+      "query": "Use the list_files tool to list the files in the workspace and tell me the name of the Python file you find there.",
+      "expected_tool_set": [
+        "list_files"
+      ],
+      "required_substrings": [
+        "fibonacci.py"
+      ],
+      "max_steps": 6
+    },
+    {
+      "id": "t9-web-moon-landing-year",
+      "query": "Use the web_search tool to find out in which year humans first landed on the Moon, then report the year.",
+      "expected_tool_sequence": [
+        "web_search"
+      ],
+      "required_substrings": [
+        "1969"
+      ],
+      "max_steps": 6
+    },
+    {
+      "id": "t10-read-then-compute-fib",
+      "query": "Read the workspace file fibonacci.py with the read_file tool, then use the execute_python tool to compute F(20) with that same function definition (F(0)=0, F(1)=1), and report the number.",
+      "expected_tool_set": [
+        "read_file",
+        "execute_python"
+      ],
+      "required_substrings": [
+        "6765"
+      ],
+      "max_steps": 8
+    }
+  ]
+}

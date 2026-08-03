@@ -11,6 +11,7 @@ the sync SSE response via :mod:`model_harness.web.runtime`
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from typing import Any
 
@@ -45,6 +46,33 @@ from model_harness.web.streaming import (
 logger = logging.getLogger(__name__)
 
 bp = Blueprint("query", __name__)
+
+
+# Plan mode output files: Plan-N.md in the workspace root, where N is
+# one greater than the highest existing plan number (first file is
+# Plan-0.md).
+_PLAN_FILE_RE = re.compile(r"^Plan-(\d+)\.md$")
+
+
+def _write_plan_file(content: str) -> str | None:
+    """Write plan-mode output to the next ``Plan-N.md`` in the workspace
+    root. Returns the file name written, or None on any filesystem error
+    (fail-open — plan persistence must never break the run)."""
+    from model_harness.tools.ported import common as ported_common
+
+    try:
+        root = ported_common.get_workspace_root()
+        highest = -1
+        for child in root.iterdir():
+            m = _PLAN_FILE_RE.match(child.name)
+            if m:
+                highest = max(highest, int(m.group(1)))
+        name = f"Plan-{highest + 1}.md"
+        (root / name).write_text(content, encoding="utf-8")
+        return name
+    except OSError as e:
+        logger.warning("Could not write plan file: %s", e)
+        return None
 
 
 # Caps for /api/query image uploads: at most 4 images, at most 10 MB of
@@ -836,6 +864,9 @@ async def _agent_run_async(
             # react agent yields the SAME step object twice (ACTING, then
             # OBSERVING) — without dedup we'd emit duplicate tool_call events.
             emitted_tool_calls: set[tuple] = set()
+            # Dedupe bookkeeping for the step/thought feed (see below).
+            emitted_step_status: dict = {}
+            emitted_thoughts: dict = {}
             while True:
                 kind, payload = await q.get()
                 if kind == "done":
@@ -853,12 +884,29 @@ async def _agent_run_async(
                     step_tokens[getattr(step, "step_number", id(step))] = tu
                 status = getattr(step, "status", None)
                 status_val = status.value if hasattr(status, "value") else str(status)
+                step_n = getattr(step, "step_number", None)
                 # AgentStep → events. Emit a thought/observation/step feed.
+                # Steps are yielded several times (ACTING, then OBSERVING
+                # with the result); emitting the full payload each time
+                # duplicated every thought/reflection block in the trace.
+                # So: 'step' events only on status transitions, and
+                # 'thought' events only for content not emitted before
+                # (a grown thought — e.g. an appended reflection — emits
+                # just its new suffix).
                 sd = step.to_dict() if hasattr(step, "to_dict") else None
-                if sd:
+                if sd and emitted_step_status.get(step_n) != status_val:
+                    emitted_step_status[step_n] = status_val
                     yield sse_event("step", sd)
-                if getattr(step, "thought", None):
-                    yield sse_event("thought", step.thought)
+                thought_text = getattr(step, "thought", None)
+                if thought_text and emitted_thoughts.get(step_n) != thought_text:
+                    prev_thought = emitted_thoughts.get(step_n)
+                    if prev_thought and thought_text.startswith(prev_thought):
+                        delta = thought_text[len(prev_thought):].strip()
+                        if delta:
+                            yield sse_event("thought", delta)
+                    else:
+                        yield sse_event("thought", thought_text)
+                    emitted_thoughts[step_n] = thought_text
                 # Only emit tool_call on the ACTING transition (first time we see
                 # this step+action), never on the OBSERVING re-yield.
                 if getattr(step, "action", None):
@@ -971,6 +1019,18 @@ async def _agent_run_async(
             "elapsed_s": round(elapsed, 3),
         })
 
+        # Plan mode: persist the plan as Plan-N.md in the workspace root
+        # (N = highest existing plan number + 1, starting at Plan-0.md).
+        # Only on a successfully completed run with non-empty output.
+        plan_file = None
+        final_text = "".join(final_output_parts).strip()
+        last_status = getattr(last_step, "status", None)
+        last_status_val = (
+            last_status.value if hasattr(last_status, "value") else str(last_status)
+        )
+        if mode == AgentMode.PLAN and last_status_val == "completed" and final_text:
+            plan_file = _write_plan_file(final_text)
+
         yield sse_event("done", {
             "agent_type": agent_type or getattr(af, "default_agent_type", "reflective"),
             "model_used": model_used,
@@ -980,6 +1040,7 @@ async def _agent_run_async(
                        "total": total_tokens},
             "elapsed": round(elapsed, 3),
             "estimated": True,
+            "plan_file": plan_file,
         })
     finally:
         if session_id:

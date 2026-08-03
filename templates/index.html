@@ -67,6 +67,9 @@
                 <a href="/vision" class="btn btn-mode" id="visionBtn"
                    target="_blank" rel="noopener"
                    title="Open the Vision page — Qwen image generation &amp; editing (new tab)">Vision</a>
+                <a href="/video" class="btn btn-mode" id="videoBtn"
+                   target="_blank" rel="noopener"
+                   title="Open the Video page — MiniMax-H3 video generation (new tab)">Video</a>
                 <a href="/help" class="btn btn-mode" id="helpBtn"
                    target="_blank" rel="noopener"
                    title="Open the help guide (new tab)">Help</a>
@@ -590,6 +593,11 @@
             <span class="footer-stat">
                 <span class="footer-label">Status</span>
                 <span class="footer-value" id="footerStatus">idle</span>
+            </span>
+            <span class="footer-stat"
+                  title="Prompt tokens of the last query vs the active model's context window">
+                <span class="footer-label">Context</span>
+                <span class="footer-value" id="footerContext">&mdash;</span>
             </span>
             <span class="footer-stat footer-brand">
                 Kucatoo-Code &middot; port {{ port }}

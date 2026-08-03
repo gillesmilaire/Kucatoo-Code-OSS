@@ -21,9 +21,12 @@ Three presets:
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 from model_harness.core.config import (
     HarnessConfig,
@@ -31,6 +34,37 @@ from model_harness.core.config import (
     DEFAULT_PROVIDERS,
 )
 from model_harness.core.harness import ModelHarness
+
+
+def _resolve_workspace_root(workspace_root: Optional[Path], base: str) -> Path:
+    """Resolve the tool workspace root.
+
+    Precedence: explicit ``workspace_root`` arg > the persisted active
+    workspace (``<base>/active_workspace.json``, written by the web app's
+    POST /api/workspaces/activate — honored only when the path still
+    exists and sits under the WORKSPACE_DIR root) > WORKSPACE_DIR env >
+    <parent of base>/workspace.
+    """
+    if workspace_root is not None:
+        return Path(workspace_root).expanduser()
+    ws_root = (
+        (os.environ.get("WORKSPACE_DIR") and Path(os.environ["WORKSPACE_DIR"]))
+        or Path(base).resolve().parent / "workspace"
+    )
+    ws_root = ws_root.expanduser()
+    try:
+        import json
+        active_file = Path(base) / "active_workspace.json"
+        if active_file.is_file():
+            raw = json.loads(active_file.read_text(encoding="utf-8")).get("path")
+            if raw:
+                active = Path(raw).expanduser().resolve()
+                active.relative_to(ws_root.resolve())
+                if active.is_dir():
+                    return active
+    except Exception:
+        pass  # a stale/corrupt active-workspace file just falls back
+    return ws_root
 
 
 def create_minimal_harness(
@@ -101,12 +135,7 @@ async def create_agent_harness(
         or _os_a.environ.get("HARNESS_DATA_DIR")
         or "data"
     )
-    ws = (
-        workspace_root
-        or (_os_a.environ.get("WORKSPACE_DIR") and Path(_os_a.environ["WORKSPACE_DIR"]))
-        or Path(_agent_base).resolve().parent / "workspace"
-    )
-    ws = ws.expanduser()
+    ws = _resolve_workspace_root(workspace_root, _agent_base)
     ws.mkdir(parents=True, exist_ok=True)
     ts = ToolSystem(workspace_root=ws)
     harness.use(ts)
@@ -174,19 +203,16 @@ async def create_full_harness(
         or getattr(harness.config, "data_dir", "data")
     )
     # The tool workspace (where agent tools like write_file/create_file land).
-    # Precedence: explicit workspace_root arg > WORKSPACE_DIR env var >
-    # <parent of base>/workspace. The workspace holds USER-generated files
+    # Precedence: explicit workspace_root arg > the persisted active
+    # workspace (<base>/active_workspace.json, set via the web app's
+    # workspace switcher) > WORKSPACE_DIR env var > <parent of base>/workspace.
+    # The workspace holds USER-generated files
     # (recipes, code, etc.), which are conceptually distinct from the app's
     # internal state under DATA_DIR (memory DBs, schedules, profiles). So we
     # place it as a SIBLING of the data dir, not nested inside it — e.g.
     # DATA_DIR=D:/app/harness-data → workspace=D:/app/workspace. This keeps
     # user files discoverable and separate from internal app data.
-    ws_root = (
-        workspace_root
-        or (_os.environ.get("WORKSPACE_DIR") and Path(_os.environ["WORKSPACE_DIR"]))
-        or Path(base).resolve().parent / "workspace"
-    )
-    ws_root = ws_root.expanduser()
+    ws_root = _resolve_workspace_root(workspace_root, base)
     ws_root.mkdir(parents=True, exist_ok=True)
 
     # --- 1. Provider mesh ------------------------------------------------

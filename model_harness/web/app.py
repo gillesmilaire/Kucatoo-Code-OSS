@@ -94,9 +94,12 @@ def _resolve_storage_paths() -> dict[str, Path]:
         os.environ.get("RESPONSES_DIR"), data_dir / "responses"
     )
     log_dir = _resolve_path(os.environ.get("LOG_DIR"), data_dir / "logs")
+    traces_dir = _resolve_path(
+        os.environ.get("TRACES_DIR"), data_dir / "traces"
+    )
 
     # Create them all (idempotent). parents=True so nested paths work.
-    for p in (data_dir, prompts_dir, responses_dir, log_dir):
+    for p in (data_dir, prompts_dir, responses_dir, log_dir, traces_dir):
         p.mkdir(parents=True, exist_ok=True)
 
     return {
@@ -104,6 +107,7 @@ def _resolve_storage_paths() -> dict[str, Path]:
         "prompts_dir": prompts_dir,
         "responses_dir": responses_dir,
         "log_dir": log_dir,
+        "traces_dir": traces_dir,
     }
 
 

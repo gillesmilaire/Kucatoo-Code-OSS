@@ -37,6 +37,7 @@ from model_harness.core.config import (
     KIMI_K3,
     MINIMAX_M3,
     QWEN_37_MAX,
+    QWEN_38_MAX,
     ProviderConfig,
 )
 from model_harness.mesh.adapter import OpenAIAdapter
@@ -178,6 +179,23 @@ class TestProviderConfigFields:
         # thinking={"type": "enabled"} + reasoning_effort="high").
         assert GLM_52_CODE.supports_reasoning_effort is True
         assert GLM_52_CODE.reasoning_efforts == ["high", "max"]
+
+    def test_qwen_38_max_preset(self):
+        # Qwen 3.8 Max: full multimodal surface — vision, tools, thinking
+        # toggle (default ON) and the complete effort scale.
+        assert QWEN_38_MAX.model_id == "qwen3.8-max"
+        assert QWEN_38_MAX.provider == "qwen"
+        assert QWEN_38_MAX.supports_tools is True
+        assert QWEN_38_MAX.supports_vision is True
+        assert QWEN_38_MAX.supports_thinking_toggle is True
+        assert QWEN_38_MAX.thinking_default is True
+        assert QWEN_38_MAX.supports_reasoning_effort is True
+        assert QWEN_38_MAX.reasoning_efforts == ["low", "medium", "high", "max"]
+        d = QWEN_38_MAX.to_dict()
+        assert d["supports_vision"] is True
+        assert d["supports_thinking_toggle"] is True
+        assert d["thinking_default"] is True
+        assert d["reasoning_efforts"] == ["low", "medium", "high", "max"]
 
 
 # ================================================================
@@ -453,11 +471,11 @@ class TestModelsEndpoint:
         resp = client.get("/api/models")
         assert resp.status_code == 200
         models = {m["id"]: m for m in resp.get_json()["models"]}
-        k3 = models["kimi-k3"]
+        k3 = models["k3"]
         assert k3["supports_reasoning_effort"] is True
         assert k3["reasoning_efforts"] == ["low", "high", "max"]
         assert k3["supports_vision"] is True
-        k27 = models["kimi-k2.7-code"]
+        k27 = models["kimi-for-coding"]
         assert k27["supports_reasoning_effort"] is False
         assert k27["reasoning_efforts"] == []
 
@@ -466,7 +484,7 @@ class TestQueryValidation:
     def test_images_rejected_on_non_vision_model(self, client):
         resp = client.post("/api/query", json={
             "prompt": "describe",
-            "model": "kimi-k2.7-code",
+            "model": "kimi-for-coding",
             "images": [PNG_DATA_URL],
         })
         assert resp.status_code == 400
@@ -475,7 +493,7 @@ class TestQueryValidation:
     def test_too_many_images_rejected(self, client):
         resp = client.post("/api/query", json={
             "prompt": "describe",
-            "model": "kimi-k3",
+            "model": "k3",
             "images": [PNG_DATA_URL] * 5,
         })
         assert resp.status_code == 400
@@ -485,7 +503,7 @@ class TestQueryValidation:
         big = "data:image/png;base64," + ("A" * (10 * 1024 * 1024))
         resp = client.post("/api/query", json={
             "prompt": "describe",
-            "model": "kimi-k3",
+            "model": "k3",
             "images": [big],
         })
         assert resp.status_code == 400
@@ -494,7 +512,7 @@ class TestQueryValidation:
     def test_reasoning_effort_rejected_on_unsupported_model(self, client):
         resp = client.post("/api/query", json={
             "prompt": "think",
-            "model": "kimi-k2.7-code",
+            "model": "kimi-for-coding",
             "reasoning_effort": "max",
         })
         assert resp.status_code == 400
@@ -503,8 +521,8 @@ class TestQueryValidation:
     def test_reasoning_effort_invalid_value_rejected(self, client):
         resp = client.post("/api/query", json={
             "prompt": "think",
-            "model": "kimi-k3",
-            "reasoning_effort": "medium",  # kimi-k3 allows only low/high/max
+            "model": "k3",
+            "reasoning_effort": "medium",  # k3 allows only low/high/max
         })
         assert resp.status_code == 400
         assert "invalid reasoning_effort" in resp.get_json()["error"]
@@ -512,7 +530,7 @@ class TestQueryValidation:
     def test_non_list_images_rejected(self, client):
         resp = client.post("/api/query", json={
             "prompt": "describe",
-            "model": "kimi-k3",
+            "model": "k3",
             "images": "not-a-list",
         })
         assert resp.status_code == 400
@@ -523,7 +541,7 @@ class StubStreamHarness:
 
     def __init__(self) -> None:
         self.provider_mesh = SimpleNamespace(
-            _last_usage={}, _last_cost=0.0, _last_successful_model="kimi-k3"
+            _last_usage={}, _last_cost=0.0, _last_successful_model="k3"
         )
         self.calls: list[dict] = []
 
@@ -540,7 +558,7 @@ class TestDirectStreamPassthrough:
             async for evt in routes_module._direct_stream_async(
                 harness,
                 "describe",
-                model_id="kimi-k3",
+                model_id="k3",
                 temperature=None,
                 session_id=None,
                 images=[PNG_DATA_URL],
@@ -552,6 +570,296 @@ class TestDirectStreamPassthrough:
         assert call["reasoning_effort"] == "max"
         assert any('"content"' in e for e in events)
         assert any('"done"' in e for e in events)
+
+
+class StubMemorySystems:
+    """Memory-systems stub for direct-mode recall injection tests."""
+
+    def __init__(self, items=None, fail: bool = False) -> None:
+        self._items = items or []
+        self._fail = fail
+        self.calls = 0
+
+    async def retrieve(self, query: str = "", top_k: int = 5):
+        self.calls += 1
+        if self._fail:
+            raise RuntimeError("memory system down (fake)")
+        return self._items
+
+
+class TestDirectStreamMemoryRecall:
+    """Memory injection into the direct-mode system prompt."""
+
+    def _harness(self, *, config_flag, memory):
+        harness = StubStreamHarness()
+        harness.config = SimpleNamespace(
+            direct_chat_memory_recall=config_flag
+        )
+        harness.memory_systems = memory
+        return harness
+
+    async def _run(self, harness, **kwargs):
+        return [
+            evt
+            async for evt in routes_module._direct_stream_async(
+                harness,
+                "what is my name",
+                model_id="k3",
+                temperature=None,
+                session_id=None,
+                **kwargs,
+            )
+        ]
+
+    async def test_memories_injected_when_enabled(self):
+        memory = StubMemorySystems(
+            items=[SimpleNamespace(content="my name is Gilles")]
+        )
+        harness = self._harness(config_flag=True, memory=memory)
+        events = await self._run(harness)
+        call = harness.calls[0]
+        assert "=== Relevant memory ===" in call["system_prompt"]
+        assert "my name is Gilles" in call["system_prompt"]
+        assert memory.calls == 1
+        assert any('"content"' in e for e in events)
+
+    async def test_injection_skipped_when_config_off(self):
+        memory = StubMemorySystems(
+            items=[SimpleNamespace(content="my name is Gilles")]
+        )
+        harness = self._harness(config_flag=False, memory=memory)
+        await self._run(harness)
+        assert "system_prompt" not in harness.calls[0]
+        assert memory.calls == 0
+
+    async def test_per_request_override_disables_injection(self):
+        memory = StubMemorySystems(
+            items=[SimpleNamespace(content="my name is Gilles")]
+        )
+        harness = self._harness(config_flag=True, memory=memory)
+        await self._run(harness, memory_recall=False)
+        assert "system_prompt" not in harness.calls[0]
+        assert memory.calls == 0
+
+    async def test_memory_failure_is_fail_open(self):
+        memory = StubMemorySystems(fail=True)
+        harness = self._harness(config_flag=True, memory=memory)
+        events = await self._run(harness)
+        # Query still streams and completes; no memory block injected.
+        assert "system_prompt" not in harness.calls[0]
+        assert any('"content"' in e for e in events)
+        assert any('"done"' in e for e in events)
+
+    async def test_no_memory_system_means_no_block(self):
+        harness = self._harness(config_flag=True, memory=None)
+        events = await self._run(harness)
+        assert "system_prompt" not in harness.calls[0]
+        assert any('"done"' in e for e in events)
+
+
+class TestDirectStreamHistory:
+    """Server-side session history for direct-mode chat."""
+
+    def _harness(self, *, enabled=True, max_turns=20):
+        harness = StubStreamHarness()
+        harness.config = SimpleNamespace(
+            direct_chat_history_enabled=enabled,
+            direct_chat_history_max_turns=max_turns,
+        )
+        return harness
+
+    @pytest.fixture
+    def store(self, monkeypatch):
+        """Isolate each test with a fresh session store."""
+        from model_harness.web import routes_query
+        from model_harness.web.sessions import ChatSessionStore
+
+        store = ChatSessionStore()
+        monkeypatch.setattr(
+            routes_query, "get_session_store", lambda: store
+        )
+        return store
+
+    async def _run(self, harness, prompt, session_id):
+        return [
+            evt
+            async for evt in routes_module._direct_stream_async(
+                harness,
+                prompt,
+                model_id="k3",
+                temperature=None,
+                session_id=session_id,
+            )
+        ]
+
+    async def test_second_query_includes_first_turn(self, store):
+        harness = self._harness()
+        await self._run(harness, "first question", "s1")
+        await self._run(harness, "second question", "s1")
+        messages = harness.calls[1]["messages"]
+        assert messages[0] == {"role": "user", "content": "first question"}
+        assert messages[1] == {
+            "role": "assistant",
+            "content": "answer chunk",
+        }
+        assert messages[-1] == {"role": "user", "content": "second question"}
+
+    async def test_sessions_are_isolated(self, store):
+        harness = self._harness()
+        await self._run(harness, "session A secret", "A")
+        await self._run(harness, "session B question", "B")
+        messages_b = harness.calls[1]["messages"]
+        assert messages_b == [{"role": "user", "content": "session B question"}]
+
+    async def test_turn_cap_trims_oldest(self, store):
+        harness = self._harness(max_turns=4)
+        for i in range(4):
+            await self._run(harness, f"question {i}", "s1")
+        # After 4 exchanges the store holds only the newest 4 turns
+        turns = store.get_turns("s1")
+        assert len(turns) == 4
+        assert turns[0] == {"role": "user", "content": "question 2"}
+        # The 4th request carried the trimmed history (exchanges 1-2)
+        # plus the new prompt
+        messages = harness.calls[3]["messages"]
+        assert len(messages) == 5
+        assert messages[0]["content"] == "question 1"
+
+    async def test_disabled_config_sends_no_history(self, store):
+        harness = self._harness(enabled=False)
+        await self._run(harness, "first", "s1")
+        await self._run(harness, "second", "s1")
+        for call in harness.calls:
+            assert "messages" not in call
+        assert store.get_turns("s1") == []
+
+    async def test_store_failure_is_fail_open(self, store, monkeypatch):
+        monkeypatch.setattr(
+            store,
+            "get_turns",
+            lambda sid: (_ for _ in ()).throw(RuntimeError("store down")),
+        )
+        harness = self._harness()
+        events = await self._run(harness, "hello", "s1")
+        # Query still streams; messages fall back to just the current prompt
+        assert harness.calls[0]["messages"] == [
+            {"role": "user", "content": "hello"}
+        ]
+        assert any('"content"' in e for e in events)
+        assert any('"done"' in e for e in events)
+
+
+class TestMemoryProposalExtraction:
+    """Heuristic remember-intent extraction (conservative)."""
+
+    @pytest.mark.parametrize("prompt,fact", [
+        ("remember that my editor is Neovim", "my editor is Neovim"),
+        ("Remember: the deploy runs at 3am", "the deploy runs at 3am"),
+        ("remember this, the wifi password is on the fridge",
+         "the wifi password is on the fridge"),
+        ("don't forget the retro is on Tuesday", "the retro is on Tuesday"),
+        ("please note that Anna prefers dark mode",
+         "Anna prefers dark mode"),
+        ("memorize the release tag format vYYYY.MM",
+         "the release tag format vYYYY.MM"),
+        ("add the staging IP is 10.0.4.21 to memory",
+         "the staging IP is 10.0.4.21"),
+        ("keep in mind that Tom commutes by bus", "Tom commutes by bus"),
+    ])
+    def test_explicit_intents_extract_fact(self, prompt, fact):
+        from model_harness.web.memory_proposals import (
+            extract_memory_proposal,
+        )
+        assert extract_memory_proposal(prompt) == fact
+
+    @pytest.mark.parametrize("prompt", [
+        "remember",                       # nothing to extract
+        "remember that x",                # too short to be usable
+        "what should I remember for the exam?",   # question, not intent
+        "do you remember my name?",       # recall, not a write intent
+        "tell me about memory management in Linux",
+        "",
+    ])
+    def test_non_intents_yield_no_proposal(self, prompt):
+        from model_harness.web.memory_proposals import (
+            extract_memory_proposal,
+        )
+        assert extract_memory_proposal(prompt) is None
+
+
+class TestDirectStreamMemoryProposals:
+    """Remember-intent short-circuit in the direct query path."""
+
+    def _harness(self, *, proposals=True, max_turns=20):
+        harness = StubStreamHarness()
+        harness.config = SimpleNamespace(
+            direct_chat_memory_proposals=proposals,
+            direct_chat_history_enabled=True,
+            direct_chat_history_max_turns=max_turns,
+        )
+        return harness
+
+    @pytest.fixture
+    def store(self, monkeypatch):
+        from model_harness.web import routes_query
+        from model_harness.web.sessions import ChatSessionStore
+
+        store = ChatSessionStore()
+        monkeypatch.setattr(
+            routes_query, "get_session_store", lambda: store
+        )
+        return store
+
+    async def _run(self, harness, prompt, session_id="s1"):
+        return [
+            evt
+            async for evt in routes_module._direct_stream_async(
+                harness,
+                prompt,
+                model_id="k3",
+                temperature=None,
+                session_id=session_id,
+            )
+        ]
+
+    async def test_remember_intent_proposes_without_model_call(self, store):
+        harness = self._harness()
+        events = await self._run(harness, "remember that my editor is Neovim")
+        proposal = [e for e in events if '"memory_proposal"' in e]
+        assert len(proposal) == 1
+        assert "my editor is Neovim" in proposal[0]
+        assert harness.calls == []  # model never invoked
+        assert any('"done"' in e for e in events)
+
+    async def test_normal_prompt_calls_model_as_before(self, store):
+        harness = self._harness()
+        events = await self._run(harness, "what is my editor")
+        assert not any('"memory_proposal"' in e for e in events)
+        assert len(harness.calls) == 1
+        assert any('"content"' in e for e in events)
+
+    async def test_disabled_config_processes_normally(self, store):
+        harness = self._harness(proposals=False)
+        events = await self._run(harness, "remember that my editor is Neovim")
+        assert not any('"memory_proposal"' in e for e in events)
+        assert len(harness.calls) == 1
+
+    async def test_bare_remember_processes_normally(self, store):
+        harness = self._harness()
+        events = await self._run(harness, "remember")
+        assert not any('"memory_proposal"' in e for e in events)
+        assert len(harness.calls) == 1
+
+    async def test_proposal_turn_recorded_in_session(self, store):
+        harness = self._harness()
+        await self._run(harness, "remember that my editor is Neovim")
+        turns = store.get_turns("s1")
+        assert turns[0] == {
+            "role": "user",
+            "content": "remember that my editor is Neovim",
+        }
+        assert turns[1]["role"] == "assistant"
+        assert "my editor is Neovim" in turns[1]["content"]
 
 
 # ================================================================
@@ -660,13 +968,13 @@ class TestThinkingToggleWeb:
     def test_models_endpoint_exposes_toggle(self, client):
         resp = client.get("/api/models")
         models = {m["id"]: m for m in resp.get_json()["models"]}
-        assert models["kimi-k2.7-code"]["supports_thinking_toggle"] is True
-        assert models["kimi-k3"]["supports_thinking_toggle"] is False
+        assert models["kimi-for-coding"]["supports_thinking_toggle"] is True
+        assert models["k3"]["supports_thinking_toggle"] is False
 
     def test_thinking_rejected_on_unsupported_model(self, client):
         resp = client.post("/api/query", json={
             "prompt": "think",
-            "model": "kimi-k3",
+            "model": "k3",
             "thinking": True,
         })
         assert resp.status_code == 400
@@ -807,7 +1115,7 @@ class TestDirectStreamReasoningEvents:
             async for evt in routes_module._direct_stream_async(
                 harness,
                 "think",
-                model_id="kimi-k2.7-code",
+                model_id="kimi-for-coding",
                 temperature=None,
                 session_id=None,
             )
@@ -829,7 +1137,7 @@ class TestDirectStreamReasoningEvents:
         async for _ in routes_module._direct_stream_async(
             harness,
             "think",
-            model_id="kimi-k2.7-code",
+            model_id="kimi-for-coding",
             temperature=None,
             session_id=None,
         ):
@@ -843,7 +1151,7 @@ class TestDirectStreamReasoningEvents:
             async for evt in routes_module._direct_stream_async(
                 harness,
                 "hi",
-                model_id="kimi-k3",
+                model_id="k3",
                 temperature=None,
                 session_id=None,
             )
@@ -1025,3 +1333,108 @@ class TestGracefulCapabilityRetry:
         with pytest.raises(RuntimeError, match="rejected the request"):
             await adapter.chat_complete(prompt="hi", thinking=True)
         assert len(completions.calls) == 2
+
+
+# ================================================================
+# STT assist endpoint (/api/stt/assist)
+# ================================================================
+
+
+class _StubAssistMesh:
+    """Provider-mesh stub for the dictation-assist route."""
+
+    def __init__(self, text: str = "cleaned text", fail: bool = False):
+        self._text = text
+        self._fail = fail
+        self.calls: list[dict] = []
+
+    async def query_complete(self, prompt: str, **kwargs):
+        self.calls.append({"prompt": prompt, **kwargs})
+        if self._fail:
+            raise RuntimeError("assist model unavailable (fake)")
+        return SimpleNamespace(
+            message=SimpleNamespace(content=self._text)
+        )
+
+
+class TestSttAssistRoute:
+    """POST /api/stt/assist: cleanup, edit, fallback, disabled, validation."""
+
+    @pytest.fixture
+    def client(self, monkeypatch):
+        import asyncio
+
+        from model_harness.web import routes_stt
+
+        app = Flask(__name__)
+        app.secret_key = "test"
+        register_routes(app)
+        self.harness = StubWebHarness()
+        self.harness.config = SimpleNamespace(
+            stt_assist_enabled=True,
+            stt_assist_model="deepseek-v4-flash",
+        )
+        self.mesh = _StubAssistMesh()
+        self.harness.provider_mesh = self.mesh
+        monkeypatch.setattr(routes_module, "get_harness", lambda: self.harness)
+        # The real run() needs the background runtime loop; execute inline.
+        monkeypatch.setattr(routes_stt, "run", lambda coro: asyncio.run(coro))
+        return app.test_client()
+
+    def test_cleanup_mode(self, client):
+        resp = client.post("/api/stt/assist", json={
+            "transcript": "uh born in hanoi no wait saigon",
+        })
+        assert resp.status_code == 200
+        assert resp.get_json() == {"ok": True, "text": "cleaned text"}
+        call = self.mesh.calls[0]
+        assert call["model_id"] == "deepseek-v4-flash"
+        assert call["prompt"] == "uh born in hanoi no wait saigon"
+        assert "transcription cleaner" in call["system_prompt"]
+
+    def test_edit_mode(self, client):
+        resp = client.post("/api/stt/assist", json={
+            "instruction": "make it shorter",
+            "current_draft": "a very long draft indeed",
+        })
+        assert resp.status_code == 200
+        assert resp.get_json()["ok"] is True
+        call = self.mesh.calls[0]
+        assert "make it shorter" in call["prompt"]
+        assert "a very long draft indeed" in call["prompt"]
+        assert "text editor" in call["system_prompt"]
+
+    def test_model_unavailable_falls_back(self, client):
+        self.mesh._fail = True
+        resp = client.post("/api/stt/assist", json={
+            "transcript": "raw dictated words",
+        })
+        assert resp.status_code == 200
+        assert resp.get_json() == {
+            "ok": False, "fallback": True, "text": "raw dictated words",
+        }
+
+    def test_no_mesh_falls_back(self, client):
+        self.harness.provider_mesh = None
+        resp = client.post("/api/stt/assist", json={
+            "instruction": "shorten",
+            "current_draft": "the draft",
+        })
+        assert resp.get_json() == {
+            "ok": False, "fallback": True, "text": "the draft",
+        }
+
+    def test_disabled_config_returns_404(self, client):
+        self.harness.config.stt_assist_enabled = False
+        resp = client.post("/api/stt/assist", json={"transcript": "hi there"})
+        assert resp.status_code == 404
+        assert self.mesh.calls == []
+
+    def test_validation_requires_input(self, client):
+        assert client.post("/api/stt/assist", json={}).status_code == 400
+
+    def test_validation_rejects_both_modes(self, client):
+        resp = client.post("/api/stt/assist", json={
+            "transcript": "words", "instruction": "shorten",
+        })
+        assert resp.status_code == 400

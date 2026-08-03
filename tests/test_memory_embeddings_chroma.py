@@ -31,6 +31,7 @@ from model_harness.memory import (
     MTMStore,
     STMStore,
 )
+from model_harness.memory.embeddings import FallbackEmbeddingEngine
 
 
 # ------------------------------------------------------------------ #
@@ -438,3 +439,123 @@ class TestMTMCandidateLimit:
             )
         results = await store.search(MemoryQuery(text="common words", top_k=5))
         assert len(results) == 5
+
+
+# ------------------------------------------------------------------ #
+# Runtime degrade: warn once, don't retry failed engines
+# ------------------------------------------------------------------ #
+
+class _BrokenEngine(FallbackEmbeddingEngine):
+    """Real-engine stand-in that always fails at runtime."""
+
+    def __init__(self):
+        super().__init__(dim=8)
+        self.calls = 0
+
+    async def embed(self, text: str) -> list[float]:
+        self.calls += 1
+        raise RuntimeError("backend unavailable (fake)")
+
+
+class TestRuntimeDegrade:
+    """A real engine failing at runtime degrades loudly, once."""
+
+    def _provider_with_broken_engine(self):
+        provider = EmbeddingProvider(prefer_local=False, prefer_remote=False)
+        engine = _BrokenEngine()
+        provider._providers.insert(0, ("broken", engine))
+        return provider, engine
+
+    async def test_degrade_to_fallback_warns_once(self, caplog):
+        provider, _ = self._provider_with_broken_engine()
+        with caplog.at_level(
+            logging.WARNING, logger="model_harness.memory.embeddings"
+        ):
+            await provider.embed("first")
+            await provider.embed("second")
+        warnings = [
+            r for r in caplog.records
+            if r.levelno == logging.WARNING
+            and "All real embedding engines failed" in r.message
+        ]
+        assert len(warnings) == 1
+        assert provider.active_provider == "fallback"
+        assert provider.degraded is True
+
+    async def test_failed_engine_is_not_retried_per_call(self):
+        provider, engine = self._provider_with_broken_engine()
+        await provider.embed("one")
+        await provider.embed("two")
+        await provider.embed("three")
+        assert engine.calls == 1
+
+
+# ------------------------------------------------------------------ #
+# Minimum similarity cutoff (semantic search)
+# ------------------------------------------------------------------ #
+
+class TestMinSimilarityCutoff:
+    """Unrelated queries must return no memories, not low-scoring noise."""
+
+    async def test_mtm_drops_low_similarity_hits(self, tmp_path):
+        store = MTMStore(
+            db_path=str(tmp_path / "mtm.db"),
+            embedding_provider=_FakeEmbedder(),
+        )
+        await store.write(MemoryItem(id="rel", content="apple banana fruit"))
+
+        # Unrelated query: no shared terms → below the cutoff → empty
+        assert await store.search(
+            MemoryQuery(text="xyzzy plugh", top_k=5)
+        ) == []
+        # Related query still ranks
+        hits = await store.search(MemoryQuery(text="banana apple", top_k=5))
+        assert [h.id for h in hits] == ["rel"]
+
+    async def test_ltm_scan_drops_low_similarity_hits(self, tmp_path):
+        store = LTMStore(
+            storage_path=str(tmp_path / "ltm"),
+            embedding_provider=_FakeEmbedder(),
+            use_vector_db=False,
+        )
+        await store.write(MemoryItem(id="rel", content="apple banana fruit"))
+
+        assert await store.search(
+            MemoryQuery(text="xyzzy plugh", top_k=5)
+        ) == []
+        hits = await store.search(MemoryQuery(text="banana apple", top_k=5))
+        assert [h.id for h in hits] == ["rel"]
+
+    async def test_ltm_chroma_drops_low_similarity_hits(self, tmp_path):
+        pytest.importorskip("chromadb")
+        store = LTMStore(
+            storage_path=str(tmp_path / "ltm"),
+            embedding_provider=_FakeEmbedder(),
+        )
+        try:
+            assert store.vector_backend == "chroma"
+            await store.write(
+                MemoryItem(id="rel", content="apple banana fruit")
+            )
+            # Chroma returns nearest neighbours even when unrelated; the
+            # cutoff (similarity = 1 - cosine distance) must drop them.
+            assert await store.search(
+                MemoryQuery(text="xyzzy plugh", top_k=5)
+            ) == []
+            hits = await store.search(
+                MemoryQuery(text="banana apple", top_k=5)
+            )
+            assert [h.id for h in hits] == ["rel"]
+        finally:
+            store.close()
+
+    async def test_cutoff_is_configurable(self, tmp_path):
+        store = MTMStore(
+            db_path=str(tmp_path / "mtm.db"),
+            embedding_provider=_FakeEmbedder(),
+            min_similarity=0.0,
+        )
+        await store.write(MemoryItem(id="noise", content="apple banana"))
+        # With the cutoff disabled, even a zero-similarity hit is returned
+        hits = await store.search(MemoryQuery(text="xyzzy", top_k=5))
+        assert [h.id for h in hits] == ["noise"]

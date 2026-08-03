@@ -86,6 +86,9 @@
         enabledTools: new Set(), // selected tool names for agent runs
         skills: [],            // [{id, name, description, ...}]
         contextFiles: [],      // [workspace-relative paths] attached to the next query
+        // Prompt tokens of the last finished query — the "context used"
+        // figure shown against the active model's window (null = none yet).
+        lastPromptTokens: null,
         workspaces: [],        // [{name, path, active, stats}]
         activeWorkspace: null, // name of the active workspace
         // Usage tab: show zero-query projects in the projects table.
@@ -142,6 +145,7 @@
         footerTokens:   $('footerTokens'),
         footerElapsed:  $('footerElapsed'),
         footerStatus:   $('footerStatus'),
+        footerContext:  $('footerContext'),
         toastContainer: $('toastContainer'),
         // Mode toggle
         modeDirect:     $('modeDirect'),
@@ -510,6 +514,7 @@
         }
         syncTemperatureToModel(id);
         updateCapabilityControls();
+        updateFooterContext();
         // Stale until the next status refresh re-evaluates the new model.
         if (els.cacheStats) els.cacheStats.hidden = true;
         saveLocalPrefs(Object.assign(loadLocalPrefs(), { activeModel: id }));
@@ -2038,6 +2043,8 @@
         clearTrace();
         els.footerTokens.textContent = '—';
         els.footerElapsed.textContent = '—';
+        state.lastPromptTokens = null;
+        updateFooterContext();
         setStatus('idle');
         toast('New session started — context cleared', 'ok');
     }
@@ -2291,8 +2298,11 @@
                 break;
             case 'step': {
                 const d = payload.data || {};
+                // Thought text is delivered via separate (deduped) 'thought'
+                // events — rendering d.thought here as well duplicated every
+                // thought/reflection block in the saved trace.
                 appendTrace(d.status || 'step',
-                    '#' + (d.step_number ?? '?') + ': ' + (d.thought || d.action || ''));
+                    '#' + (d.step_number ?? '?') + (d.action ? ': ' + d.action : ''));
                 break;
             }
             case 'done': {
@@ -2305,7 +2315,11 @@
                     (tokens.completion ?? 0) +
                     (t.estimated ? ' est.' : '') + ')';
                 els.footerElapsed.textContent = (t.elapsed ?? 0) + 's';
+                state.lastPromptTokens = (tokens.prompt == null)
+                    ? null : tokens.prompt;
+                updateFooterContext();
                 setStatus(t.estimated ? 'done (est.)' : 'done');
+                if (t.plan_file) toast('Plan saved: ' + t.plan_file, 'ok');
                 if (state.speakEnabled && state.mode === 'direct')
                     speakResponse(els.responseOutput.value);
                 refreshWorkspaceStats();  // per-workspace totals moved
@@ -2386,6 +2400,38 @@
     }
 
     function setStatus(s) { els.footerStatus.textContent = s; }
+
+    // Compact token count for the footer: 999 -> "999", 12345 -> "12.3K",
+    // 1000000 -> "1M".
+    function formatTokenCount(n) {
+        if (n >= 1000000) {
+            const m = (n / 1000000).toFixed(2).replace(/\.?0+$/, '');
+            return m + 'M';
+        }
+        if (n >= 1000) {
+            const k = (n / 1000).toFixed(1).replace(/\.0$/, '');
+            return k + 'K';
+        }
+        return String(n);
+    }
+
+    // Context stat: prompt tokens of the last finished query vs the active
+    // model's context window (current / total + percentage).
+    function updateFooterContext() {
+        if (!els.footerContext) return;
+        const cfg = state.models[state.activeModel] || {};
+        const total = cfg.max_context_window || 0;
+        if (!total) { els.footerContext.textContent = '—'; return; }
+        const current = state.lastPromptTokens;
+        if (current == null) {
+            els.footerContext.textContent = '— / ' + formatTokenCount(total);
+            return;
+        }
+        const pct = (100 * current / total).toFixed(1);
+        els.footerContext.textContent =
+            formatTokenCount(current) + ' / ' + formatTokenCount(total) +
+            ' (' + pct + '%)';
+    }
 
     // ------------------------------------------------------------- Permission / question flow
     // Agent runs can pause mid-stream: a confirmation-gated tool emits a

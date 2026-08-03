@@ -1,0 +1,113 @@
+{
+  "suite_name": "real-model-suite",
+  "suite_version": "1.0",
+  "total_tasks": 4,
+  "passed_tasks": 1,
+  "pass_rate": 0.25,
+  "per_expectation": {
+    "tool_set": {
+      "checked": 3,
+      "passed": 3,
+      "rate": 1.0
+    },
+    "substrings": {
+      "checked": 4,
+      "passed": 1,
+      "rate": 0.25
+    },
+    "max_steps": {
+      "checked": 4,
+      "passed": 4,
+      "rate": 1.0
+    },
+    "tool_sequence": {
+      "checked": 1,
+      "passed": 1,
+      "rate": 1.0
+    }
+  },
+  "trajectory": {
+    "tasks": 4,
+    "total_tool_calls": 9,
+    "thrash_tasks": 0,
+    "thrash_rate": 0.0,
+    "mean_efficiency": 1.0
+  },
+  "totals": {
+    "tokens": 124235,
+    "steps": 16,
+    "wall_time_sec": 86.9835
+  },
+  "cost_per_success": {
+    "metric": "tokens",
+    "tokens_per_pass": 124235.0,
+    "total_tokens": 124235
+  },
+  "judge": {
+    "graded": 0,
+    "parse_failures": 0,
+    "mean_score": null
+  },
+  "tasks": [
+    {
+      "id": "t1-fibonacci-python",
+      "passed": false,
+      "checks": {
+        "tool_set": true,
+        "substrings": false,
+        "max_steps": true
+      },
+      "steps": 4,
+      "tokens": 32691,
+      "wall_time_sec": 23.1525,
+      "thrash": false,
+      "judge_score": null,
+      "error": null
+    },
+    {
+      "id": "t2-python-release-year",
+      "passed": true,
+      "checks": {
+        "tool_sequence": true,
+        "substrings": true,
+        "max_steps": true
+      },
+      "steps": 2,
+      "tokens": 14069,
+      "wall_time_sec": 8.7076,
+      "thrash": false,
+      "judge_score": null,
+      "error": null
+    },
+    {
+      "id": "t3-read-recipe-fruits",
+      "passed": false,
+      "checks": {
+        "tool_set": true,
+        "substrings": false,
+        "max_steps": true
+      },
+      "steps": 4,
+      "tokens": 28802,
+      "wall_time_sec": 22.8414,
+      "thrash": false,
+      "judge_score": null,
+      "error": null
+    },
+    {
+      "id": "t4-list-then-read",
+      "passed": false,
+      "checks": {
+        "tool_set": true,
+        "substrings": false,
+        "max_steps": true
+      },
+      "steps": 6,
+      "tokens": 48673,
+      "wall_time_sec": 32.2814,
+      "thrash": false,
+      "judge_score": null,
+      "error": null
+    }
+  ]
+}

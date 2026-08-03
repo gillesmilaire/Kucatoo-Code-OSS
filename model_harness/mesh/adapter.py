@@ -73,6 +73,23 @@ class OpenAIAdapter:
                 f"Model '{self.model_id}' does not support the thinking toggle"
             )
 
+    def _resolve_locked_temperature(
+        self,
+        thinking: Optional[bool],
+    ) -> float:
+        """Temperature for lock_temperature models.
+
+        Kimi Code mandates a temperature per thinking state: 1.0 when
+        thinking is enabled/omitted, ``temperature_thinking_disabled``
+        (0.6) when thinking is explicitly disabled.
+        """
+        if (
+            thinking is False
+            and getattr(self.config, "temperature_thinking_disabled", None) is not None
+        ):
+            return self.config.temperature_thinking_disabled
+        return self.config.temperature
+
     @staticmethod
     def _extract_cache_usage(usage: Any) -> dict[str, int]:
         """Read prompt-cache counters from a usage object.
@@ -290,6 +307,7 @@ class OpenAIAdapter:
         prompt: str,
         *,
         system_prompt: Optional[str] = None,
+        messages: Optional[list[dict]] = None,
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
         images: Optional[list[str]] = None,
@@ -303,6 +321,11 @@ class OpenAIAdapter:
         Args:
             prompt: The user prompt.
             system_prompt: Optional system message.
+            messages: Full conversation messages array (e.g. session
+                history for direct chat). If provided, overrides
+                system_prompt; ``prompt`` is still used for capability
+                detection and, with images, for the appended user message
+                (same convention as :meth:`chat_complete`).
             temperature: Override default temperature.
             max_tokens: Override max output tokens.
             images: Optional base64 data-URLs ("data:image/png;base64,...").
@@ -339,15 +362,28 @@ class OpenAIAdapter:
         self._validate_thinking(thinking)
         client = self._get_client()
 
-        messages: list[dict] = []
-        if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
-        messages.append({
-            "role": "user",
-            "content": self._user_content(prompt, images),
-        })
+        if messages is None:
+            messages = []
+            if system_prompt:
+                messages.append({"role": "system", "content": system_prompt})
+            messages.append({
+                "role": "user",
+                "content": self._user_content(prompt, images),
+            })
+        elif images:
+            # Explicit history + images: append a user message carrying the
+            # image content parts (mirrors chat_complete).
+            image_parts: list[dict] = []
+            if prompt:
+                image_parts.append({"type": "text", "text": prompt})
+            for url in images:
+                image_parts.append({"type": "image_url", "image_url": {"url": url}})
+            messages = list(messages) + [{"role": "user", "content": image_parts}]
 
-        temp = temperature if temperature is not None else self.config.temperature
+        if getattr(self.config, "lock_temperature", False):
+            temp = self._resolve_locked_temperature(thinking)
+        else:
+            temp = temperature if temperature is not None else self.config.temperature
         api_kwargs: dict[str, Any] = {"temperature": temp}
         if max_tokens is not None:
             api_kwargs["max_tokens"] = max_tokens
@@ -432,7 +468,10 @@ class OpenAIAdapter:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
 
-        temp = temperature if temperature is not None else self.config.temperature
+        if getattr(self.config, "lock_temperature", False):
+            temp = self._resolve_locked_temperature(None)
+        else:
+            temp = temperature if temperature is not None else self.config.temperature
         api_kwargs: dict[str, Any] = {"temperature": temp}
         if max_tokens is not None:
             api_kwargs["max_tokens"] = max_tokens
@@ -595,7 +634,10 @@ class OpenAIAdapter:
         # Build API kwargs
         api_kwargs: dict[str, Any] = {}
 
-        temp = temperature if temperature is not None else self.config.temperature
+        if getattr(self.config, "lock_temperature", False):
+            temp = self._resolve_locked_temperature(thinking)
+        else:
+            temp = temperature if temperature is not None else self.config.temperature
         if not getattr(self.config, "omit_temperature", False):
             api_kwargs["temperature"] = temp
 

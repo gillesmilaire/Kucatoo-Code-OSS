@@ -28,9 +28,21 @@ MAX_OUTPUT_CHARS = 12000
 
 
 def set_workspace_root(root: Optional[Path]) -> None:
-    """Pin the workspace root for all ported tools (None = dynamic cwd)."""
+    """Pin the workspace root for all ported tools (None = dynamic cwd).
+
+    Also syncs ``tools.builtin.WORKSPACE_ROOT`` — the builtin tool family
+    keeps its OWN global (pinned once at startup by register_builtin_tools),
+    and without this sync workspace switches only moved the ported tools'
+    boundary while builtin write_file kept resolving against the stale
+    startup root (files landing outside the selected workspace).
+    """
     global WORKSPACE_ROOT
     WORKSPACE_ROOT = Path(root).resolve() if root is not None else None
+    try:
+        from model_harness.tools import builtin
+        builtin.WORKSPACE_ROOT = WORKSPACE_ROOT
+    except Exception:
+        pass  # builtin tools not in use in this process
 
 
 def get_workspace_root() -> Path:

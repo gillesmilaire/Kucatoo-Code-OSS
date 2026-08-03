@@ -200,7 +200,7 @@ body {
    `min-height: 0` so the columns can scroll independently. */
 .app-main {
     --col1-w: 260px;   /* model selector */
-    --col4-w: 416px;   /* capability console */
+    --col4-w: 336px;   /* capability console */
     display: grid;
     grid-template-columns: var(--col1-w) 1fr 1fr var(--col4-w);
     gap: 0.75rem;
@@ -209,21 +209,24 @@ body {
 }
 
 /* Large type (font size > 18, toggled by JS via the .font-wide class):
-   the prompt/response columns give up width so the capability console
-   (column 4) has room for its tab bar and tool rows at large sizes —
-   without this the console column was truncated off the right edge.
-   The flexible width is (100% - col1 - col4):
-     col2/col3 -> 0.40 each
+   the prompt/response columns give up a small amount of width so the
+   capability console (column 4) has room for its tab bar and tool rows
+   at large sizes — without this the console column was truncated off
+   the right edge. The flexible width is (100% - col1 - col4):
+     col2      -> 0.40
+     col3      -> 0.45
      col1      -> + 0.05
-     col4      -> + 0.15
+     col4      -> + 0.05
+   (Tracks sum to 0.95: the remaining 5% stays as unused space on the
+   right rather than being re-allocated to another column.)
    Desktop only — tablet/phone collapse the grid entirely. */
 @media (min-width: 1251px) {
     .app-main.font-wide {
         grid-template-columns:
             calc(var(--col1-w) + (100% - var(--col1-w) - var(--col4-w)) * 0.05)
-            calc((100% - var(--col1-w) - var(--col4-w)) * 0.40)
-            calc((100% - var(--col1-w) - var(--col4-w)) * 0.40)
-            calc(var(--col4-w) + (100% - var(--col1-w) - var(--col4-w)) * 0.15);
+            calc((100% - var(--col1-w) - var(--col4-w)) * 0.40 - 5px)
+            calc((100% - var(--col1-w) - var(--col4-w)) * 0.45 - 5px)
+            calc(var(--col4-w) + 74px + (100% - var(--col1-w) - var(--col4-w)) * 0.05);
     }
 }
 
@@ -231,7 +234,9 @@ body {
    prompt/response columns, which shrink proportionally. */
 .app-main.files-active,
 .app-main.usage-active {
-    grid-template-columns: var(--col1-w) 1fr 1fr 4fr;
+    /* Console gets 4/6 of the flexible space (the old `4fr` share),
+       minus 80px to keep the column narrower. */
+    grid-template-columns: var(--col1-w) 1fr 1fr calc((100% - var(--col1-w)) * 0.6667 - 80px);
 }
 .app-col {
     display: flex;

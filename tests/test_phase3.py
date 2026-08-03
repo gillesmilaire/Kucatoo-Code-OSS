@@ -736,8 +736,13 @@ class TestReActAgent:
         assert agent.state is not None
         assert agent.state.status == AgentStatus.FAILED
 
-    def test_react_no_tool_call_prompts_retry(self, mock_harness, mock_tool_system):
-        """When model doesn't call tools, agent prompts it to do so."""
+    def test_react_no_tool_call_completes_as_final_answer(self, mock_harness, mock_tool_system):
+        """A response with no tool call terminates as the final answer.
+
+        (Behavior changed from the original "prompt the model to use
+        tools" retry: plain-text answers without a tool call now end the
+        run — see tests/test_react_termination.py.)
+        """
         adapter = MockChatAdapter([
             _make_response(content="I'm not sure what to do."),  # No tool call
             _make_response(
@@ -1904,7 +1909,7 @@ class TestProviderConfig:
 
     def test_kimi_base_url(self):
         from model_harness.core.config import PROVIDER_BASE_URLS
-        assert PROVIDER_BASE_URLS["kimi"] == "https://api.moonshot.ai/v1"
+        assert PROVIDER_BASE_URLS["kimi"] == "https://api.kimi.com/coding/v1"
 
     def test_glm_base_url(self):
         from model_harness.core.config import PROVIDER_BASE_URLS

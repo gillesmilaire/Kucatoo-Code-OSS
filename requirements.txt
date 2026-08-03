@@ -118,12 +118,12 @@ yarl==1.24.2
 zope.interface==8.5
 
 # ---------------------------------------------------------------------
-# Optional extras (NOT installed by default)
+# Optional extras
 # ---------------------------------------------------------------------
 # sentence-transformers: local embedding model for semantic memory recall
-# (memory/embeddings.py LocalEmbeddingEngine). Heavy (~2 GB with torch),
-# so it is opt-in. Without it, embeddings use the remote OpenAI-compatible
-# endpoint (HarnessConfig.embedding_* / OPENAI_API_KEY); with neither, the
-# harness logs a WARNING and runs in degraded keyword-matching mode.
-# Install with: pip install sentence-transformers
-# sentence-transformers>=3.0
+# (memory/embeddings.py LocalEmbeddingEngine). Heavy (~2 GB with torch).
+# Enabled by default so semantic memory recall works offline; without it,
+# embeddings use the remote OpenAI-compatible endpoint
+# (HarnessConfig.embedding_* / OPENAI_API_KEY); with neither, the harness
+# logs a WARNING and runs in degraded keyword-matching mode.
+sentence-transformers>=3.0

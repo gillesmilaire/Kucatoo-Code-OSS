@@ -1,0 +1,414 @@
+"""
+Workspace routes: list/create/activate workspaces under the
+``WORKSPACE_DIR`` root, plus persistent per-workspace usage stats.
+
+A *workspace* is any subdirectory of the workspaces root (the root itself
+is also selectable). The active workspace is a server-side setting applied
+via :func:`model_harness.tools.ported.common.set_workspace_root` and
+persisted to ``<DATA_DIR>/active_workspace.json`` so it survives restarts
+(the harness factory consults that file before falling back to defaults).
+
+Per-workspace stats are append-only JSONL records under
+``<DATA_DIR>/workspace_stats/<workspace>.jsonl``, written from the query
+``done`` path in :mod:`model_harness.web.routes_query` (one record per
+finished query: tokens, cost, elapsed).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from datetime import datetime
+from pathlib import Path
+
+from flask import Blueprint, jsonify, request
+
+from model_harness.tools.ported import common as ported_common
+from model_harness.web.routes_common import BASE_DIR, _safe_filename
+
+logger = logging.getLogger(__name__)
+
+bp = Blueprint("workspaces", __name__)
+
+
+# Set by register_routes from STORAGE_PATHS (same pattern as the history
+# store in routes_common). Module-level because the stats writer is called
+# from SSE stream generators running outside a request context.
+_DATA_DIR: Path | None = None
+
+
+def set_data_dir(data_dir: Path | None) -> None:
+    """Point workspace persistence at ``data_dir`` (called once per app)."""
+    global _DATA_DIR
+    _DATA_DIR = data_dir or (BASE_DIR / "data")
+
+
+def _data_dir() -> Path:
+    if _DATA_DIR is not None:
+        return _DATA_DIR
+    return Path(
+        os.environ.get("DATA_DIR")
+        or os.environ.get("HARNESS_DATA_DIR")
+        or (BASE_DIR / "data")
+    )
+
+
+def get_workspaces_root() -> Path:
+    """Resolve the workspaces root (the dir whose subdirs are workspaces).
+
+    Same precedence as the harness factory: WORKSPACE_DIR env var >
+    <parent of data dir>/workspace.
+    """
+    env = os.environ.get("WORKSPACE_DIR")
+    if env:
+        return Path(env).expanduser().resolve()
+    return _data_dir().resolve().parent / "workspace"
+
+
+def _active_workspace_file() -> Path:
+    return _data_dir() / "active_workspace.json"
+
+
+def _workspace_rel(path: Path) -> str | None:
+    """Return ``path`` relative to the workspaces root (posix), or None."""
+    try:
+        rel = path.resolve().relative_to(get_workspaces_root())
+    except ValueError:
+        return None
+    rel = rel.as_posix()
+    return rel if rel != "." else "."
+
+
+def _stats_slug(rel: str) -> str:
+    """Filesystem-safe stats filename stub for a workspace rel path."""
+    if rel in ("", "."):
+        return "root"
+    return _safe_filename(rel.replace("/", "__"), default="workspace")
+
+
+def _stats_file(rel: str) -> Path:
+    return _data_dir() / "workspace_stats" / f"{_stats_slug(rel)}.jsonl"
+
+
+def record_workspace_stats(entry: dict) -> None:
+    """Append one query-usage record to the active workspace's JSONL log.
+
+    Fail-open by design: stats are a convenience, never worth breaking
+    a query for.
+    """
+    try:
+        rel = _workspace_rel(ported_common.get_workspace_root())
+        if rel is None:
+            return
+        path = _stats_file(rel)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, default=str) + "\n")
+    except Exception:
+        logger.warning("Failed to record workspace stats", exc_info=True)
+
+
+def _read_stats(rel: str) -> list[dict]:
+    path = _stats_file(rel)
+    if not path.exists():
+        return []
+    records = []
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                try:
+                    records.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+    except Exception:
+        logger.warning("Failed to read workspace stats", exc_info=True)
+    return records
+
+
+def _aggregate_stats(records: list[dict]) -> dict:
+    """Totals + per-provider/model breakdown over raw JSONL records."""
+    totals = {
+        "queries": 0,
+        "tokens": {"prompt": 0, "completion": 0, "cached": 0, "total": 0},
+        "cost_usd": 0.0,
+        "elapsed_s": 0.0,
+        # SkillDAG read-path observability: how often a skill block was
+        # injected and its total size (chars; ~4 chars/token).
+        "skilldag": {"injections": 0, "chars": 0},
+        "by_model": {},
+        "first_activity": None,
+        "last_activity": None,
+    }
+    for rec in records:
+        model = str(rec.get("model") or "unknown")
+        bucket = totals["by_model"].setdefault(model, {
+            "queries": 0,
+            "tokens": {"prompt": 0, "completion": 0, "cached": 0, "total": 0},
+            "cost_usd": 0.0,
+            "elapsed_s": 0.0,
+        })
+        tokens = rec.get("tokens") or {}
+        sd_chars = int(rec.get("skilldag_chars") or 0)
+        if sd_chars:
+            totals["skilldag"]["injections"] += 1
+            totals["skilldag"]["chars"] += sd_chars
+        for target in (totals, bucket):
+            target["queries"] += 1
+            target["cost_usd"] += float(rec.get("cost_usd") or 0.0)
+            target["elapsed_s"] += float(rec.get("elapsed_s") or 0.0)
+            for key in ("prompt", "completion", "cached", "total"):
+                target["tokens"][key] += int(tokens.get(key) or 0)
+        ts = rec.get("ts")
+        if ts:
+            if totals["first_activity"] is None or ts < totals["first_activity"]:
+                totals["first_activity"] = ts
+            if totals["last_activity"] is None or ts > totals["last_activity"]:
+                totals["last_activity"] = ts
+    return totals
+
+
+# Cache of model_id -> provider name resolved from the harness registry.
+# Records written before the `provider` field existed fall back to this;
+# failed lookups are cached as None so we never retry (the harness may not
+# be initialized in offline/test contexts).
+_PROVIDER_CACHE: dict[str, str | None] = {}
+
+
+def _provider_for_model(model: str) -> str | None:
+    """Registry provider for ``model`` (cached, fail-open)."""
+    if model in _PROVIDER_CACHE:
+        return _PROVIDER_CACHE[model]
+    provider = None
+    try:
+        from model_harness.web.routes_common import get_harness
+        cfg = get_harness().registry.get(model)
+        provider = getattr(cfg, "provider", None)
+    except Exception:
+        provider = None
+    _PROVIDER_CACHE[model] = provider
+    return provider
+
+
+def _by_provider(records: list[dict]) -> dict:
+    """Per-provider breakdown; old records fall back to a registry lookup."""
+    breakdown: dict[str, dict] = {}
+    for rec in records:
+        provider = rec.get("provider")
+        if not provider:
+            provider = _provider_for_model(str(rec.get("model") or ""))
+        provider = str(provider or "unknown")
+        bucket = breakdown.setdefault(provider, {
+            "queries": 0,
+            "tokens": {"prompt": 0, "completion": 0, "cached": 0, "total": 0},
+            "cost_usd": 0.0,
+            "elapsed_s": 0.0,
+        })
+        tokens = rec.get("tokens") or {}
+        bucket["queries"] += 1
+        bucket["cost_usd"] += float(rec.get("cost_usd") or 0.0)
+        bucket["elapsed_s"] += float(rec.get("elapsed_s") or 0.0)
+        for key in ("prompt", "completion", "cached", "total"):
+            bucket["tokens"][key] += int(tokens.get(key) or 0)
+    return breakdown
+
+
+def _resolve_under_root(raw: str) -> Path | None:
+    """Resolve ``raw`` (relative or absolute) inside the workspaces root."""
+    root = get_workspaces_root()
+    p = Path(raw)
+    resolved = p.resolve() if p.is_absolute() else (root / raw).resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError:
+        return None
+    return resolved
+
+
+# Directories the workspace tree picker never descends into.
+_TREE_SKIP_DIRS = {
+    ".git", "node_modules", "__pycache__", "venv", ".venv", "dist", "build",
+}
+
+
+@bp.route("/api/workspaces")
+def api_workspaces_list():
+    root = get_workspaces_root()
+    root.mkdir(parents=True, exist_ok=True)
+    active = ported_common.get_workspace_root().resolve()
+
+    workspaces = []
+    candidates = [root] + sorted(
+        (p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")),
+        key=lambda p: p.name.lower(),
+    )
+    for path in candidates:
+        rel = _workspace_rel(path) or "."
+        stats = _aggregate_stats(_read_stats(rel))
+        workspaces.append({
+            "name": rel,
+            "path": str(path),
+            "active": path.resolve() == active,
+            "stats": {
+                "queries": stats["queries"],
+                "tokens": stats["tokens"],
+                "cost_usd": round(stats["cost_usd"], 6),
+                "elapsed_s": round(stats["elapsed_s"], 3),
+            },
+        })
+    return jsonify({
+        "ok": True,
+        "root": str(root),
+        # The active workspace may be a SUBDIRECTORY (not in candidates
+        # above) — ship its rel path so the client can display it anyway.
+        "active_name": _workspace_rel(active),
+        "active_path": str(active),
+        "workspaces": workspaces,
+    })
+
+
+@bp.route("/api/workspaces/tree")
+def api_workspaces_tree():
+    """Directory tree of the workspaces root for the workspace picker.
+
+    Query params: depth (1-5, default 3). Skips hidden dirs and common
+    noise dirs; caps the total node count so huge trees stay snappy.
+    """
+    try:
+        depth = max(1, min(5, int(request.args.get("depth", 3))))
+    except (TypeError, ValueError):
+        depth = 3
+    root = get_workspaces_root()
+    root.mkdir(parents=True, exist_ok=True)
+    active = ported_common.get_workspace_root().resolve()
+    budget = [500]  # remaining nodes (list for mutation inside recursion)
+
+    def build(path: Path, rel: str, d: int) -> dict:
+        node = {
+            "name": rel,
+            "label": "." if rel == "." else path.name,
+            "active": path.resolve() == active,
+            "children": [],
+        }
+        if d <= 0:
+            return node
+        try:
+            subdirs = sorted(
+                (p for p in path.iterdir()
+                 if p.is_dir()
+                 and not p.name.startswith(".")
+                 and p.name not in _TREE_SKIP_DIRS),
+                key=lambda p: p.name.lower(),
+            )
+        except OSError:
+            return node
+        for p in subdirs:
+            if budget[0] <= 0:
+                break
+            budget[0] -= 1
+            child_rel = p.name if rel == "." else rel + "/" + p.name
+            node["children"].append(build(p, child_rel, d - 1))
+        return node
+
+    return jsonify({
+        "ok": True,
+        "root": str(root),
+        "truncated": budget[0] <= 0,
+        "tree": build(root, ".", depth),
+    })
+
+
+@bp.route("/api/workspaces/create", methods=["POST"])
+def api_workspaces_create():
+    body = request.get_json(silent=True) or {}
+    name = (body.get("name") or "").strip()
+    if not name:
+        return jsonify({"ok": False, "error": "name is required."}), 400
+    if name.startswith(".") or ".." in Path(name).parts:
+        return jsonify({"ok": False, "error": "Invalid workspace name."}), 400
+    path = _resolve_under_root(name)
+    if path is None:
+        return jsonify({"ok": False, "error": "Invalid workspace name."}), 400
+    if path.exists():
+        return jsonify({"ok": False, "error": "Workspace already exists."}), 400
+    path.mkdir(parents=True)
+    return jsonify({
+        "ok": True,
+        "name": _workspace_rel(path),
+        "path": str(path),
+    })
+
+
+@bp.route("/api/workspaces/activate", methods=["POST"])
+def api_workspaces_activate():
+    body = request.get_json(silent=True) or {}
+    raw = (body.get("path") or "").strip()
+    if not raw:
+        return jsonify({"ok": False, "error": "path is required."}), 400
+    path = _resolve_under_root(raw)
+    if path is None or not path.is_dir():
+        return jsonify({
+            "ok": False,
+            "error": "Workspace not found under the workspaces root.",
+        }), 400
+
+    ported_common.set_workspace_root(path)
+    try:
+        active_file = _active_workspace_file()
+        active_file.parent.mkdir(parents=True, exist_ok=True)
+        active_file.write_text(
+            json.dumps({"path": str(path)}), encoding="utf-8"
+        )
+    except Exception:
+        logger.warning("Failed to persist active workspace", exc_info=True)
+    return jsonify({
+        "ok": True,
+        "name": _workspace_rel(path),
+        "path": str(path),
+    })
+
+
+@bp.route("/api/workspaces/stats")
+def api_workspaces_stats():
+    raw = request.args.get("workspace", "") or ""
+    path = _resolve_under_root(raw if raw else ".")
+    if path is None:
+        return jsonify({"ok": False, "error": "Unknown workspace."}), 400
+    rel = _workspace_rel(path) or "."
+    stats = _aggregate_stats(_read_stats(rel))
+    stats["ok"] = True
+    stats["workspace"] = rel
+    return jsonify(stats)
+
+
+@bp.route("/api/workspaces/usage")
+def api_workspaces_usage():
+    """Aggregate stats + a newest-first page of raw per-query records."""
+    raw = request.args.get("workspace", "") or ""
+    path = _resolve_under_root(raw if raw else ".")
+    if path is None:
+        return jsonify({"ok": False, "error": "Unknown workspace."}), 400
+    rel = _workspace_rel(path) or "."
+    try:
+        limit = max(1, min(500, int(request.args.get("limit", 50))))
+    except (TypeError, ValueError):
+        limit = 50
+    try:
+        offset = max(0, int(request.args.get("offset", 0)))
+    except (TypeError, ValueError):
+        offset = 0
+    records = _read_stats(rel)
+    aggregate = _aggregate_stats(records)
+    aggregate["by_provider"] = _by_provider(records)
+    # Newest first for the per-query table.
+    ordered = list(reversed(records))
+    return jsonify({
+        "ok": True,
+        "workspace": rel,
+        "aggregate": aggregate,
+        "records": ordered[offset:offset + limit],
+        "total": len(ordered),
+    })
+
+
+__all__ = ["bp", "set_data_dir", "record_workspace_stats", "get_workspaces_root"]

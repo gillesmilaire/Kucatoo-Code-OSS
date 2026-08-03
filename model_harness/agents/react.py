@@ -152,7 +152,7 @@ class ReActAgent(BaseAgent):
         def _count_successful_writes() -> int:
             return sum(
                 1 for s in collected_steps
-                if getattr(s, "action", None) in ("write_file", "create_file", "append_file")
+                if getattr(s, "action", None) in self._WRITE_TOOL_ACTIONS
                 and not getattr(s, "error", None)
             )
 
@@ -472,6 +472,14 @@ class ReActAgent(BaseAgent):
                     # Record the call (success or failure) so an exact
                     # repeat gets the nudge instead of a re-execution.
                     executed_calls[call_key] = (step.observation or "")[:500]
+
+                    # A successful file mutation stales cached read
+                    # results for the affected path — drop them so a
+                    # re-read returns the new content, not the old.
+                    if success and step.action in self._MUTATING_TOOL_ACTIONS:
+                        self._invalidate_read_cache(
+                            executed_calls, step.action_input
+                        )
 
                     yield step
 

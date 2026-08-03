@@ -242,6 +242,10 @@ class EmbeddingProvider:
         self._providers: list[tuple[str, EmbeddingEngine]] = []
         self._active_name: Optional[str] = None
         self._active_dim = fallback_dim
+        # Engines that failed at runtime are cached here and not retried on
+        # every call (avoids e.g. hammering a rate-limited remote API).
+        self._failed: set[str] = set()
+        self._warned_fallback = False
 
         # Build provider chain
         if prefer_local:
@@ -332,13 +336,35 @@ class EmbeddingProvider:
         last_error: Optional[Exception] = None
 
         for name, engine in self._providers:
+            if name in self._failed:
+                continue  # already failed at runtime — don't retry per call
             try:
                 vec = await engine.embed(text)
                 self._active_name = name
                 self._active_dim = len(vec)
+                if (
+                    name == "fallback"
+                    and self._failed
+                    and not self._warned_fallback
+                ):
+                    # Surface degradation ONCE at WARNING (per-call detail
+                    # stays at debug): a real engine failed and recall is
+                    # now keyword-grade.
+                    self._warned_fallback = True
+                    logger.warning(
+                        "All real embedding engines failed (%s); semantic "
+                        "memory search is DEGRADED to the hash-based "
+                        "fallback (approximate keyword matching).",
+                        ", ".join(sorted(self._failed)),
+                    )
                 return vec
             except Exception as e:
-                logger.debug("Embedding provider '%s' failed: %s", name, e)
+                self._failed.add(name)
+                logger.debug(
+                    "Embedding provider '%s' failed (will not retry): %s",
+                    name,
+                    e,
+                )
                 last_error = e
                 continue
 

@@ -36,6 +36,7 @@ from model_harness.core.config import (
     KIMI_K3,
     MINIMAX_M3,
     QWEN_37_MAX,
+    QWEN_38_MAX,
     ModelCapabilities,
     ProviderConfig,
 )
@@ -380,7 +381,7 @@ class TestPromptCacheConfig:
             assert cfg.supports_prompt_cache is True, cfg.model_id
 
     def test_other_presets_do_not_support_prompt_cache(self):
-        for cfg in (GLM_52_CODE, MINIMAX_M3, QWEN_37_MAX):
+        for cfg in (GLM_52_CODE, MINIMAX_M3, QWEN_37_MAX, QWEN_38_MAX):
             assert cfg.supports_prompt_cache is False, cfg.model_id
 
     def test_default_is_false(self):

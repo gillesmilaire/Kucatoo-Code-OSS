@@ -16,6 +16,12 @@ Without --demo the CLI builds a real agent harness (provider mesh, tools)
 and needs configured provider API keys; set EVAL_MODEL_ID to pick the
 model and EVAL_AGENT_TYPE (default "react") to pick the agent type.
 
+SkillDAG prompt enrichment (normally web-layer only, but the agent loop
+also honors it via BaseAgent._think) is gated for evals by EVAL_SKILLDAG:
+set EVAL_SKILLDAG=1 to run the enrichment arm; otherwise enrichment is
+forced OFF for the run so the control arm stays clean even when the
+ambient env or .env enables SkillDAG.
+
 Exit code: 0 when every task passes, 1 otherwise (CI-gate friendly).
 """
 
@@ -32,6 +38,32 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+# Load provider keys / settings from the repo .env (same pattern as the web
+# layer). The SkillDAG gate below runs afterwards, so EVAL_SKILLDAG always
+# has the final say on SKILLDAG_ENABLED for the run.
+from dotenv import load_dotenv
+
+load_dotenv(ROOT / ".env", override=True)
+
+_TRUE_VALUES = ("1", "true", "yes", "on")
+
+
+def _apply_skilldag_gate() -> bool:
+    """Gate SkillDAG prompt enrichment for eval runs via EVAL_SKILLDAG.
+
+    The agent loop enriches the system prompt whenever the SkillDAG config
+    resolves to enabled (see BaseAgent._think and model_harness.skilldag).
+    For evals the toggle is made explicit and deterministic: enrichment
+    runs only when EVAL_SKILLDAG is truthy; otherwise SKILLDAG_ENABLED is
+    forced off so the control arm stays clean even when the ambient env or
+    .env enables SkillDAG.
+
+    Returns True when enrichment is enabled for this run.
+    """
+    enabled = os.environ.get("EVAL_SKILLDAG", "").strip().lower() in _TRUE_VALUES
+    os.environ["SKILLDAG_ENABLED"] = "true" if enabled else "false"
+    return enabled
 
 
 class _MeshJudgeShim:
@@ -107,6 +139,7 @@ async def _run_real(args) -> object:
 
     model_id = os.environ.get("EVAL_MODEL_ID")
     agent_type = os.environ.get("EVAL_AGENT_TYPE", "react")
+    skilldag_enabled = _apply_skilldag_gate()
     harness = await create_agent_harness()
     framework = getattr(harness, "agent_framework", None)
     if framework is None:
@@ -117,7 +150,27 @@ async def _run_real(args) -> object:
             agent_type,
             model_id=model_id,
             max_steps=example.max_steps or 10,
+            # Headless runs have no user to confirm write/execute tools;
+            # auto-confirm them so such tasks can actually run.
+            auto_confirm_tools=True,
         )
+
+    suite = load_suite(args.suite or DEFAULT_SUITE_PATH)
+
+    if skilldag_enabled:
+        # Report the enrichment overhead (chars of SkillDAG context that
+        # will be prepended per task) before the run.
+        from model_harness.skilldag import enrich_with_skilldag
+
+        for example in suite.tasks:
+            block = enrich_with_skilldag(example.query)
+            print(
+                f"skilldag enrichment: {example.id}: "
+                f"{len(block)} chars injected",
+                file=sys.stderr,
+            )
+    else:
+        print("skilldag enrichment: OFF (control arm)", file=sys.stderr)
 
     judge = None
     if args.judge:
@@ -126,7 +179,6 @@ async def _run_real(args) -> object:
             raise RuntimeError("provider_mesh not wired; cannot run the judge")
         judge = RubricJudge(_MeshJudgeShim(mesh, model_id))
 
-    suite = load_suite(args.suite or DEFAULT_SUITE_PATH)
     runner = EvalRunner(factory, judge=judge)
     return await runner.run_suite(suite)
 

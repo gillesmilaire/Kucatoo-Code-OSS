@@ -73,7 +73,7 @@ def _error_response(exc: Exception, status: int = 500) -> Response:
 def _default_model_id(harness) -> str:
     """The model the UI selects on first load."""
     return getattr(harness.config, "default_model", None) or (
-        harness.list_models()[0] if harness.list_models() else "kimi-k2.7-code"
+        harness.list_models()[0] if harness.list_models() else "kimi-for-coding"
     )
 
 
@@ -128,6 +128,39 @@ def _read_history(limit: int = 100) -> list[dict]:
         return []
 
 
+# ──────────────────────────────────────────────────────────────────────
+# Agent traces (one JSON file per run under DATA_DIR/traces)
+# ──────────────────────────────────────────────────────────────────────
+
+_TRACES_DIR: Path | None = None
+
+
+def set_traces_dir(traces_dir: Path | None) -> None:
+    """Point the trace store at ``<data_dir>/traces`` (called once per app)."""
+    global _TRACES_DIR
+    _TRACES_DIR = traces_dir
+
+
+def _record_trace(entry: dict) -> None:
+    """Write one agent run trace as a JSON file.
+
+    Fail-open: traces are diagnostic, never worth breaking a query for.
+    Filename: ``YYYYMMDD_HHMMSS_<agent_type>_<goal_slug>.json``
+    """
+    if _TRACES_DIR is None:
+        return
+    try:
+        _TRACES_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        agent_type = entry.get("agent_type", "agent")
+        goal = entry.get("goal", "")
+        slug = _safe_filename(goal[:60]) if goal else "run"
+        path = _TRACES_DIR / f"{stamp}_{agent_type}_{slug}.json"
+        path.write_text(json_dumps(entry, indent=2), encoding="utf-8")
+    except Exception:
+        logger.warning("Failed to record agent trace", exc_info=True)
+
+
 def _save_text(req, target_dir: Path) -> Response:
     body = req.get_json(silent=True) or {}
     text = (body.get("text") or "").strip()
@@ -159,4 +192,6 @@ __all__ = [
     "BASE_DIR",
     "get_harness",
     "set_history_dir",
+    "set_traces_dir",
+    "_record_trace",
 ]
