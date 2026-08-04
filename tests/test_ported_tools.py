@@ -30,6 +30,7 @@ import pytest
 from model_harness.agents.modes import AgentMode
 from model_harness.tools import builtin as builtin_module
 from model_harness.tools.ported import common as ported_common
+from model_harness.tools.ported import execution as execution_module
 from model_harness.tools.dtos import PathTraversalError
 from model_harness.tools.system import ToolSystem
 
@@ -663,3 +664,55 @@ class TestPathTraversal:
             await tool_system.execute_tool(
                 "git_add", confirm=True, paths=["../secret.txt"],
             )
+
+
+# ================================================================
+# (i) Backgrounding guard on run_command (trace finding #5)
+# ================================================================
+
+
+class TestBackgroundGuard:
+    """A bare '&' backgrounds the process: output is lost and the exit
+    code never propagates, so agents misread the result. run_command
+    refuses it and points at '&&' chaining or separate calls."""
+
+    @pytest.mark.parametrize("cmd", [
+        "sleep 5 &",
+        "python -c \"import flask\" 2>&1 & python -c \"import x\" 2>&1 &",
+        "echo one & echo two",
+        "echo a&echo b",
+        "curl http://example.com/?a=1&b=2",  # unquoted '&' in URL
+        "echo &amp;",  # bare '&' mid-token is still an operator in
+        # POSIX sh and cmd.exe — only quoting makes '&' literal
+    ])
+    def test_flagged(self, cmd):
+        assert execution_module._has_background_operator(cmd)
+
+    @pytest.mark.parametrize("cmd", [
+        "echo one && echo two",               # '&&' chaining
+        "python -c \"import flask\" 2>&1",    # fd redirect
+        "echo hi >&2",                        # redirect to stderr
+        "echo both &> out.txt",               # bash redirect-both
+        "cmd 2>&1 | grep x",                  # redirect then pipe
+        "echo out |& tee log.txt",            # bash pipe-both
+        "echo \"a & b\"",                     # quoted ampersand
+        "echo 'a & b'",
+        "curl \"http://example.com/?a=1&b=2\"",  # quoted URL
+    ])
+    def test_allowed(self, cmd):
+        assert not execution_module._has_background_operator(cmd)
+
+    async def test_run_command_refusal(self, tool_system):
+        r = await tool_system.execute_tool(
+            "run_command", confirm=True, cmd="echo one & echo two",
+        )
+        out = str(r.output if r.success else r.error)
+        assert not r.success or "refused" in out.lower()
+        assert "&&" in out  # error message teaches the alternative
+
+    async def test_run_command_chaining_still_works(self, tool_system):
+        r = await tool_system.execute_tool(
+            "run_command", confirm=True, cmd="echo one && echo two",
+        )
+        assert r.success, r.error
+        assert "one" in r.output and "two" in r.output

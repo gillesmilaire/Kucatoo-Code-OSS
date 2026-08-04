@@ -51,8 +51,9 @@ def index() -> str:
     try:
         css_version = str(int((BASE_DIR / "static" / "css" / "style.css").stat().st_mtime))
         js_version = str(int((BASE_DIR / "static" / "js" / "app.js").stat().st_mtime))
+        vc_version = str(int((BASE_DIR / "static" / "js" / "voice-commands.js").stat().st_mtime))
     except Exception:
-        css_version, js_version = "1", "1"
+        css_version, js_version, vc_version = "1", "1", "1"
     # Token auth state for the UI. The token itself is ONLY injected
     # into the page when this request already presented a valid one
     # (e.g. the user opened http://host:5000/?token=...); otherwise the
@@ -68,6 +69,7 @@ def index() -> str:
         port=current_app.config.get("PORT", 5000),
         css_version=css_version,
         js_version=js_version,
+        vc_version=vc_version,
         auth_required=bool(api_token),
         api_token=token_for_page,
     )

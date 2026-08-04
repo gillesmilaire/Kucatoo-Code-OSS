@@ -80,9 +80,106 @@ def get_session_store() -> ChatSessionStore:
     return _default_store
 
 
+# ── Trace-analysis session store ─────────────────────────────────────
+
+# Fallback model when a session has no state yet and the user has no
+# saved preference (settings file). Registered in core/config.py.
+DEFAULT_ANALYSIS_MODEL = "deepseek-v4-flash"
+
+_default_trace_store: "TraceAnalysisStore | None" = None
+
+
+class TraceAnalysisStore:
+    """Server-side state for the "analyze trace with AI" panel.
+
+    Holds, per ``session_id``: the trace file under discussion, the
+    model in use, and the conversation messages — so a page reload (or
+    a follow-up question that only sends the new question text) picks
+    up where the analysis left off. Same in-memory/TTL/lock discipline
+    as ChatSessionStore above.
+    """
+
+    def __init__(self, ttl_sec: float = DEFAULT_TTL_SEC):
+        self.ttl_sec = ttl_sec
+        self._sessions: dict[str, dict] = {}
+        self._lock = threading.Lock()
+
+    def get_state(self, session_id: str) -> dict | None:
+        """Return a copy of the session state (None if unknown/expired)."""
+        with self._lock:
+            entry = self._sessions.get(session_id)
+            if entry is None:
+                return None
+            if time.time() - entry["touched"] > self.ttl_sec:
+                del self._sessions[session_id]
+                return None
+            entry["touched"] = time.time()
+            return {
+                "trace_path": entry["trace_path"],
+                "model_id": entry["model_id"],
+                "messages": list(entry["messages"]),
+            }
+
+    def set_state(
+        self,
+        session_id: str,
+        *,
+        trace_path: str,
+        model_id: str,
+        messages: list[dict],
+    ) -> None:
+        """Create or replace the session state (e.g. a fresh analysis)."""
+        with self._lock:
+            self._sessions[session_id] = {
+                "trace_path": trace_path,
+                "model_id": model_id,
+                "messages": list(messages),
+                "touched": time.time(),
+            }
+
+    def append_exchange(
+        self,
+        session_id: str,
+        question: str,
+        answer: str,
+    ) -> None:
+        """Append a Q&A exchange to an existing session's messages."""
+        with self._lock:
+            entry = self._sessions.get(session_id)
+            if entry is None:
+                return
+            entry["touched"] = time.time()
+            entry["messages"].append({"role": "user", "content": question})
+            entry["messages"].append({"role": "assistant", "content": answer})
+
+    def get_model(self, session_id: str) -> str | None:
+        """The session's model, or None when no state exists."""
+        state = self.get_state(session_id)
+        return state["model_id"] if state else None
+
+    def set_model(self, session_id: str, model_id: str) -> None:
+        """Update the model on an existing session (UI select changed)."""
+        with self._lock:
+            entry = self._sessions.get(session_id)
+            if entry is not None:
+                entry["touched"] = time.time()
+                entry["model_id"] = model_id
+
+
+def get_trace_analysis_store() -> TraceAnalysisStore:
+    """Shared process-wide store (lazy singleton)."""
+    global _default_trace_store
+    if _default_trace_store is None:
+        _default_trace_store = TraceAnalysisStore()
+    return _default_trace_store
+
+
 __all__ = [
     "ChatSessionStore",
+    "DEFAULT_ANALYSIS_MODEL",
     "DEFAULT_MAX_TURNS",
     "DEFAULT_TTL_SEC",
+    "TraceAnalysisStore",
     "get_session_store",
+    "get_trace_analysis_store",
 ]

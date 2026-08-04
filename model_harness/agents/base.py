@@ -175,6 +175,12 @@ class BaseAgent(ABC):
         #       not answer (timeout/dismissed).
         self.confirmation_handler: Any = None
         self.question_handler: Any = None
+        # Mid-run instruction injection: the web layer (or any caller
+        # holding a reference to the live agent) appends user text here;
+        # the loop drains it into the message history at the start of
+        # each step (see _drain_pending_instructions). Plain list —
+        # append/pop(0) are GIL-atomic across threads.
+        self.pending_instructions: list[str] = []
         self.state: Optional[AgentState] = None
         self._loop_detector = LoopDetector(threshold=loop_threshold)
 
@@ -234,14 +240,166 @@ class BaseAgent(ABC):
             "Linux": "POSIX sh — use 'ls', forward-slash paths",
             "Darwin": "POSIX sh / zsh — use 'ls', forward-slash paths",
         }.get(system, "unknown — probe once with run_command if needed")
-        return (
-            "ENVIRONMENT\n"
-            f"- Operating system: {system} ({platform.machine()})\n"
-            f"- Shell: {shell_hint}\n"
+        lines = [
+            "ENVIRONMENT",
+            f"- Operating system: {system} ({platform.machine()})",
+            f"- Shell: {shell_hint}",
+        ]
+        # Fold in what the detect_shell / detect_package_manager tools
+        # would report. Agents were observed burning their first steps on
+        # environment reconnaissance (detect_shell, detect_package_manager,
+        # file_tree) before writing any code — stating it all up front
+        # makes those probes unnecessary ("lazy recon").
+        try:
+            import shutil
+            import sys
+
+            from model_harness.tools.ported import common
+
+            root = common.get_workspace_root()
+            manifests = [
+                f for f in (
+                    "requirements.txt", "pyproject.toml", "Pipfile",
+                    "package.json", "Cargo.toml", "go.mod",
+                )
+                if (root / f).is_file()
+            ]
+            managers = [
+                b for b in ("pip", "npm", "yarn", "pnpm", "poetry",
+                            "cargo", "go")
+                if shutil.which(b)
+            ]
+            shells = [
+                s for s in ("bash", "sh", "pwsh", "powershell")
+                if shutil.which(s)
+            ]
+            lines += [
+                f"- Python: {sys.version.split()[0]}",
+                f"- Shells on PATH: {', '.join(shells) or 'none detected'}",
+                f"- Workspace root: {root}",
+                f"- Package manifests at root: "
+                f"{', '.join(manifests) or 'none'}",
+                f"- Package managers on PATH: "
+                f"{', '.join(managers) or 'none detected'}",
+                "- The facts above already cover detect_shell and "
+                "detect_package_manager — do NOT spend steps on "
+                "environment reconnaissance unless something here proves "
+                "wrong.",
+            ]
+        except Exception:
+            pass  # environment context is best-effort, never fatal
+        lines.append(
             "- For listing or inspecting files, prefer the list_files and "
             "file_tree tools over run_command — they are faster and "
             "platform-independent."
         )
+        return "\n".join(lines)
+
+    @staticmethod
+    def _step_budget_notices(
+        step_num: int, max_steps: int, writes_done: int
+    ) -> list[tuple[int, str]]:
+        """Budget-awareness messages to inject at this step, if any.
+
+        Returns a list of ``(pct, message)`` tuples for thresholds hit
+        exactly at ``step_num`` (the caller tracks which pcts were already
+        sent). Two kinds:
+
+        - 50% scope checkpoint (runs >= 10 steps): forces an explicit
+          scope reassessment — agents were observed treating oversized
+          multi-milestone plans as one task and exhausting the budget
+          mid-foundation without ever reconsidering scope.
+        - 70%/90% wrap-up warnings (runs >= 15 steps): prioritize the
+          core deliverables, skip polish.
+        """
+        notices: list[tuple[int, str]] = []
+        if max_steps >= 10:
+            threshold = max(1, int(max_steps * 0.5))
+            if step_num == threshold:
+                remaining = max_steps - step_num
+                notices.append((50, (
+                    f"[CHECKPOINT] You have used {step_num}/{max_steps} "
+                    f"steps (50%). {remaining} steps remain; files written "
+                    f"so far: {writes_done}. STOP AND REASSESS SCOPE "
+                    f"before continuing:\n"
+                    f"1. Is the remaining work actually achievable in the "
+                    f"remaining {remaining} steps?\n"
+                    f"2. If not, narrow scope NOW: finish the single most "
+                    f"important deliverable end-to-end and stop — do not "
+                    f"start new milestones or optional work.\n"
+                    f"3. If the goal is too large or ambiguous for this "
+                    f"budget, use the ask_user tool to confirm which slice "
+                    f"to deliver instead of guessing."
+                )))
+        if max_steps >= 15:
+            for pct in (70, 90):
+                threshold = int(max_steps * pct / 100)
+                if step_num == threshold:
+                    remaining = max_steps - step_num
+                    notices.append((pct, (
+                        f"[BUDGET] You have used {step_num}/{max_steps} "
+                        f"steps ({pct}%). {remaining} steps remain. "
+                        f"Files written so far: {writes_done}. "
+                        f"Prioritize completing the most important remaining "
+                        f"work. Skip optional polish (READMEs, docs, extra "
+                        f"validation) if the core deliverables are not done."
+                    )))
+        return notices
+
+    async def _offer_budget_extension(
+        self,
+        goal: str,
+        max_steps: int,
+        steps_done: int,
+    ) -> int:
+        """Ask the user whether to continue when the step budget runs out.
+
+        Uses the same ``question_handler`` plumbing as the ``ask_user``
+        tool (installed by the web layer for all modes), so the prompt
+        arrives as a normal question card in the UI. Returns the number
+        of additional steps granted, or 0 to stop (also the headless
+        behavior — no handler installed — and the timeout/dismiss case).
+        """
+        if self.question_handler is None:
+            return 0
+        try:
+            answer = await self.question_handler(
+                (
+                    f"Step budget exhausted ({max_steps} steps) without "
+                    f"completing the goal: {goal[:200]}\n"
+                    "Continue the run?"
+                ),
+                [
+                    "Continue with 20 more steps",
+                    "Continue with 60 more steps",
+                    "Stop",
+                ],
+                False,
+            )
+        except Exception:
+            return 0  # never fatal — fall back to stopping
+        if answer is None or str(answer).strip().lower() == "stop":
+            return 0
+        m = re.search(r"(\d+)", str(answer))
+        return int(m.group(1)) if m else max_steps
+
+    def _drain_pending_instructions(self, messages: list[dict]) -> None:
+        """Move queued mid-run user instructions into the message history.
+
+        The web layer appends to ``self.pending_instructions`` while the
+        run is in flight (``POST /api/agent/instruct``); the loop calls
+        this at the start of each step so the model sees the instruction
+        on its next THINK call.
+        """
+        while self.pending_instructions:
+            text = self.pending_instructions.pop(0)
+            messages.append({
+                "role": "user",
+                "content": (
+                    f"[MID-RUN INSTRUCTION FROM USER] {text}\n"
+                    "Adjust your current approach accordingly."
+                ),
+            })
 
     def _build_user_content(self, text: str) -> Any:
         """User-message content: plain string, or content parts with images.

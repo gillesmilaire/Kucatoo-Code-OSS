@@ -53,6 +53,38 @@ def _is_dangerous(cmd: str) -> Optional[str]:
     return None
 
 
+def _has_background_operator(cmd: str) -> bool:
+    """True if cmd uses a bare '&' (backgrounding / cmd.exe separator).
+
+    Quote-aware: '&' inside quotes (URLs, echo strings) is fine, as are
+    '&&' chaining, '2>&1' / '>&' fd redirects, '&>' redirect-both, and
+    bash's '|&' pipe. A bare '&' backgrounds the process (or, under
+    cmd.exe, chains commands with only the last exit code kept): the
+    output is lost to the capture and the real exit code never
+    propagates, which agents then misread as success or empty output
+    (trace analysis finding #5).
+    """
+    quote = ""
+    for i, ch in enumerate(cmd):
+        if quote:
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in "\"'":
+            quote = ch
+            continue
+        if ch != "&":
+            continue
+        prev = cmd[i - 1] if i > 0 else ""
+        nxt = cmd[i + 1] if i + 1 < len(cmd) else ""
+        if prev == "&" or nxt == "&":
+            continue  # '&&' chaining — fine
+        if prev in (">", "|") or nxt == ">":
+            continue  # '2>&1' / '>&' / '|&' / '&>' — redirects, fine
+        return True
+    return False
+
+
 def _shell_argv(cmd: str) -> list[str]:
     """Wrap a shell command string in the platform's shell."""
     if os.name == "nt":
@@ -91,7 +123,8 @@ def register_execution_tools(
         description=(
             "Run a shell command in the workspace. Output is captured and "
             "returned. Dangerous commands (disk wipes, fork bombs, "
-            "shutdown, ...) are refused."
+            "shutdown, ...) are refused. Backgrounding with '&' is also "
+            "refused — chain commands with '&&' or make separate calls."
         ),
         tags=["execution", "ported"],
         timeout_sec=90.0,
@@ -105,6 +138,15 @@ def register_execution_tools(
         matched = _is_dangerous(cmd)
         if matched:
             return f"Error: refused to run dangerous command (matched '{matched}')"
+        if _has_background_operator(cmd):
+            return (
+                "Error: refused '&' backgrounding — a backgrounded "
+                "command's output is lost and its exit code never "
+                "propagates, so the result would be unreliable. Chain "
+                "commands with '&&' (stops on first failure), quote any "
+                "literal '&' (e.g. in URLs), or make separate "
+                "run_command calls."
+            )
         if cwd:
             workdir = common.resolve_path(cwd, "run_command")
             if not workdir.is_dir():

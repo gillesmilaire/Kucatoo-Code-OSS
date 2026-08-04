@@ -73,6 +73,13 @@
         images: [],            // [{name, dataUrl}] attached to the next query
         isStreaming: false,
         speakEnabled: false,   // TTS toggle: speak finished responses aloud
+        alertBeep: true,       // beep on approvals/questions (+ finish/error cues)
+        alertSpeech: true,     // spoken cue on approvals/questions (+ finish/error)
+        voiceWakeArmed: false, // always-listening for "computer …" wake word
+        voiceConfirm: null,    // pending spoken "are you sure?" {id, payload, timer}
+        modelHidden: false,    // model column (col 1) hidden via voice command
+        pendingPermission: null, // topmost unanswered approval card {card, answer}
+        pendingQuestion: null,   // topmost unanswered choice question {card, choose}
         isPaused: false,
         pauseResolver: null,
         // Identifies the conversation to the backend (memory scoping). A new
@@ -91,6 +98,8 @@
         lastPromptTokens: null,
         workspaces: [],        // [{name, path, active, stats}]
         activeWorkspace: null, // name of the active workspace
+        wsMode: 'workspaces',  // 'workspaces' | 'projects'
+        projects: [],          // Kucatoo-Sites projects [{name, path, active, ...}]
         // Usage tab: show zero-query projects in the projects table.
         showEmptyProjects: false,
         activeConsoleTab: 'tools', // currently selected console tab
@@ -127,6 +136,8 @@
         promptInput:    $('promptInput'),
         responseOutput: $('responseOutput'),
         speakBtn:       $('speakBtn'),
+        alertBeepBtn:   $('alertBeepBtn'),
+        alertSpeechBtn: $('alertSpeechBtn'),
         thinkingBlock:    $('thinkingBlock'),
         thinkingHeader:   $('thinkingHeader'),
         thinkingIndicator:$('thinkingIndicator'),
@@ -195,8 +206,31 @@
         dictationUseBtn:$('dictationUseBtn'),
         dictationClearBtn: $('dictationClearBtn'),
         dictationHint:  $('dictationHint'),
+        // Phrase review (draft split into keep/remove phrases)
+        phraseReviewBox: $('phraseReviewBox'),
+        phraseReviewList: $('phraseReviewList'),
+        phraseApplyBtn: $('phraseApplyBtn'),
+        phraseCancelBtn: $('phraseCancelBtn'),
+        // Voice commands (wake chip + cheat sheet + status line)
+        voiceWakeChip:  $('voiceWakeChip'),
+        voiceWakeLabel: $('voiceWakeLabel'),
+        voiceHelpBtn:   $('voiceHelpBtn'),
+        voiceCheatSheet: $('voiceCheatSheet'),
+        voiceStatusLine: $('voiceStatusLine'),
+        voiceStatusState: $('voiceStatusState'),
+        voiceStatusHeard: $('voiceStatusHeard'),
+        // Voice commands column (between model selector and prompt)
+        voiceCol:       $('voiceCol'),
+        voiceColState:  $('voiceColState'),
+        voiceColStatusState: $('voiceColStatusState'),
+        voiceColStatusHeard: $('voiceColStatusHeard'),
+        voiceColSheet:  $('voiceColSheet'),
+        voiceCheatSheetBody: $('voiceCheatSheetBody'),
         // Permission / question interaction area
         interactionArea: $('interactionArea'),
+        injectBar:      $('injectBar'),
+        injectInput:    $('injectInput'),
+        injectBtn:      $('injectBtn'),
         autoApproveLabel: $('autoApproveLabel'),
         autoApproveToggle: $('autoApproveToggle'),
         // Console tabs
@@ -254,6 +288,8 @@
         workspaceTreePanel: $('workspaceTreePanel'),
         workspaceTreeLabel: $('workspaceTreeLabel'),
         workspaceStatsPanel: $('workspaceStatsPanel'),
+        wsModeWorkspacesBtn: $('wsModeWorkspacesBtn'),
+        wsModeProjectsBtn: $('wsModeProjectsBtn'),
         // Context files (drop zone + chips + picker dialog)
         promptDropZone:   $('promptDropZone'),
         dropHint:         $('dropHint'),
@@ -269,6 +305,7 @@
         filesUpBtn:       $('filesUpBtn'),
         filesRefreshBtn:  $('filesRefreshBtn'),
         filesNewFolderBtn:$('filesNewFolderBtn'),
+        filesNewFileBtn:  $('filesNewFileBtn'),
         filesSelectAll:   $('filesSelectAll'),
         filesAddContextBtn: $('filesAddContextBtn'),
         filesZipBtn:      $('filesZipBtn'),
@@ -887,6 +924,86 @@
         }
     }
 
+    // -------------------------------------------------- Project roots (Kucatoo-Sites projects.json)
+    // The Projects toggle scopes the whole app (queries + Files tab) to
+    // one of the project directories registered by Kucatoo-Sites, instead
+    // of a workspace under the workspaces root.
+    function setWsMode(mode) {
+        state.wsMode = mode === 'projects' ? 'projects' : 'workspaces';
+        try { localStorage.setItem('kucatoo_ws_mode', state.wsMode); } catch (e) {}
+        const projects = state.wsMode === 'projects';
+        els.wsModeWorkspacesBtn.classList.toggle('active', !projects);
+        els.wsModeProjectsBtn.classList.toggle('active', projects);
+        els.workspaceSelect.hidden = !projects;
+        if (els.workspaceTreeWrap) els.workspaceTreeWrap.hidden = projects;
+        els.workspaceNewBtn.hidden = projects;
+        els.workspaceSubdirBtn.hidden = projects;
+        if (projects) loadProjects();
+        else loadWorkspaces();
+    }
+
+    async function loadProjects() {
+        try {
+            const resp = await apiFetch('/api/projects');
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            state.projects = data.projects || [];
+            renderProjectSelect();
+        } catch (err) {
+            console.error('Failed to load projects:', err);
+        }
+    }
+
+    function renderProjectSelect() {
+        const sel = els.workspaceSelect;
+        sel.innerHTML = '';
+        if (!state.projects.length) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = '(no projects in projects.json)';
+            sel.appendChild(opt);
+            return;
+        }
+        state.projects.forEach((p) => {
+            const opt = document.createElement('option');
+            opt.value = p.path;
+            opt.textContent = p.name +
+                (p.category ? ' — ' + p.category : '') +
+                (p.exists ? '' : ' (missing)');
+            opt.selected = !!p.active;
+            opt.disabled = !p.exists;
+            sel.appendChild(opt);
+        });
+    }
+
+    async function activateProject(path, name) {
+        try {
+            const resp = await apiFetch('/api/projects/activate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path: path }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            state.projects.forEach((p) => { p.active = (p.path === path); });
+            renderProjectSelect();
+            // Same post-switch reset as activateWorkspace: new root, so
+            // drop the file browser state and old-workspace attachments.
+            usageState.workspace = null;
+            state.filesPath = '';
+            state.filesSelected = new Set();
+            state.currentFile = null;
+            clearContextFiles();
+            refreshWorkspaceStats();
+            if (state.activeConsoleTab === 'usage') refreshUsage();
+            refreshFilesPanel();
+            toast('Project root set to ' + name, 'ok');
+        } catch (err) {
+            toast('Switch failed: ' + err.message, 'error');
+            renderProjectSelect();  // snap the dropdown back to reality
+        }
+    }
+
     async function createWorkspace() {
         const name = window.prompt('New workspace name:');
         if (!name || !name.trim()) return;
@@ -1406,6 +1523,13 @@
             size.textContent = entry.type === 'dir' ? '' : formatSize(entry.size);
             row.appendChild(size);
 
+            const modified = document.createElement('span');
+            modified.className = 'files-meta files-date';
+            modified.textContent = entry.modified
+                ? entry.modified.slice(0, 16) : '';
+            modified.title = entry.modified || '';
+            row.appendChild(modified);
+
             row.addEventListener('click', () => {
                 const rel = joinRel(state.filesPath, entry.name);
                 if (entry.type === 'dir') loadFilesDir(rel);
@@ -1568,6 +1692,31 @@
         }
     }
 
+    async function newFileHere() {
+        const name = window.prompt('New file name (relative to ' +
+            (state.filesPath || 'workspace root') + '):');
+        if (!name || !name.trim()) return;
+        const rel = joinRel(state.filesPath, name.trim());
+        const existing = state.filesEntries.find((e) => e.name === name.trim());
+        if (existing && !window.confirm(
+                '"' + name.trim() + '" already exists — overwrite it? ' +
+                '(a backup is taken automatically)')) return;
+        try {
+            const resp = await apiFetch('/api/files/write', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path: rel, content: '' }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            toast('File created', 'ok');
+            await loadFilesDir(state.filesPath);
+            openFile(rel);
+        } catch (err) {
+            toast('Create file failed: ' + err.message, 'error');
+        }
+    }
+
     async function gitignoreSelected(action) {
         const paths = selectedFilePaths(false);
         if (!paths.length) { toast('Select entries first', 'error'); return; }
@@ -1680,6 +1829,7 @@
         els.filesRefreshBtn.addEventListener('click', () =>
             loadFilesDir(state.filesPath));
         els.filesNewFolderBtn.addEventListener('click', mkdirHere);
+        els.filesNewFileBtn.addEventListener('click', newFileHere);
         els.filesSelectAll.addEventListener('change', () => {
             if (els.filesSelectAll.checked) {
                 state.filesSelected =
@@ -1885,7 +2035,11 @@
             return apiFetch('/api/trace/analyze', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ trace_path: d.path, model_id: modelId }),
+                body: JSON.stringify({
+                    trace_path: d.path,
+                    model_id: modelId,
+                    session_id: state.sessionId,
+                }),
             });
         })
         .then((r) => r.json())
@@ -1915,12 +2069,15 @@
         traceAnalysis.messages.push({ role: 'user', content: q });
 
         const modelId = els.traceModelSelect.value || undefined;
+        // Managed session state: the server holds the conversation; we
+        // only send the new question. The local array is render-only.
         apiFetch('/api/trace/ask', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
+                session_id: state.sessionId,
                 trace_path: traceAnalysis.tracePath,
-                messages: traceAnalysis.messages,
+                question: q,
                 model_id: modelId,
             }),
         })
@@ -1948,12 +2105,39 @@
                 opt.textContent = m.model_id;
                 els.traceModelSelect.appendChild(opt);
             });
-            // Restore saved preference.
-            apiFetch('/api/trace/settings').then((r) => r.json()).then((s) => {
-                if (s.ok && s.settings.analysis_model) {
-                    els.traceModelSelect.value = s.settings.analysis_model;
+            // Managed session state first: an in-progress analysis
+            // restores its model and conversation (survives reloads).
+            apiFetch('/api/trace/state?session_id=' + encodeURIComponent(state.sessionId))
+            .then((r) => r.json())
+            .then((s) => {
+                if (s.ok && s.state) {
+                    els.traceModelSelect.value = s.state.model_id;
+                    traceAnalysis.tracePath = s.state.trace_path;
+                    traceAnalysis.messages = s.state.messages || [];
+                    els.tracePanelBody.innerHTML = '';
+                    traceAnalysis.messages.forEach((m) => {
+                        if (m.role === 'user' || m.role === 'assistant') {
+                            appendTracePanelMessage(m.role, m.content);
+                        }
+                    });
+                    if (traceAnalysis.messages.length) {
+                        els.traceAnalysisPanel.hidden = false;
+                    }
+                    return;
                 }
-            }).catch(() => {});
+                // No session state: saved preference, else the server
+                // default (DeepSeek V4 Flash) when present in the list.
+                apiFetch('/api/trace/settings').then((r) => r.json()).then((p) => {
+                    if (p.ok && p.settings.analysis_model) {
+                        els.traceModelSelect.value = p.settings.analysis_model;
+                    } else if (s.default_model &&
+                               els.traceModelSelect.querySelector(
+                                   'option[value="' + s.default_model + '"]')) {
+                        els.traceModelSelect.value = s.default_model;
+                    }
+                }).catch(() => {});
+            })
+            .catch(() => {});
         })
         .catch(() => {});
     }
@@ -2037,6 +2221,10 @@
         setPaused(false);
         state.sessionId = (window.crypto && crypto.randomUUID)
             ? crypto.randomUUID() : String(Date.now());
+        // New session invalidates any pending interaction handlers.
+        state.pendingPermission = null;
+        state.pendingQuestion = null;
+        clearVoiceConfirm();
         els.responseOutput.value = '';
         resetThinking();
         if (els.interactionArea) els.interactionArea.innerHTML = '';
@@ -2319,6 +2507,7 @@
                     ? null : tokens.prompt;
                 updateFooterContext();
                 setStatus(t.estimated ? 'done (est.)' : 'done');
+                alertQueryFinished();
                 if (t.plan_file) toast('Plan saved: ' + t.plan_file, 'ok');
                 if (state.speakEnabled && state.mode === 'direct')
                     speakResponse(els.responseOutput.value);
@@ -2330,6 +2519,8 @@
                 finalizeThinking();
                 appendResponse('\n\n[error] ' + (payload.data || 'unknown'));
                 setStatus('error');
+                alertBeep([[330, 0.18]]);
+                speakAlert('Query failed.');
                 toast('Error: ' + (payload.data || 'unknown'), 'error');
                 break;
             default:
@@ -2397,6 +2588,47 @@
             setPaused(false);
             els.pauseBtn.disabled = true;
         }
+        // Mid-run instruction injection is only meaningful during a run.
+        if (els.injectBar) els.injectBar.hidden = !running;
+    }
+
+    // Queue a user instruction into the live agent (POST /api/agent/instruct).
+    // The agent drains the queue at the start of its next step. Shared by
+    // the inject bar and the "computer inject …" voice command.
+    function postInjectText(text) {
+        apiFetch('/api/agent/instruct', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ session_id: state.sessionId, text: text }),
+        })
+        .then((r) => r.json().then((d) => ({ status: r.status, d: d })))
+        .then(({ status, d }) => {
+            if (status === 404) {
+                toast('No active agent run for this session.', 'error');
+                return;
+            }
+            if (!d.ok) {
+                toast('Inject failed: ' + (d.error || 'unknown'), 'error');
+                return;
+            }
+            // Confirm queueing with a small card in the interaction area.
+            const card = document.createElement('div');
+            card.className = 'interaction-card inject-card';
+            const note = document.createElement('div');
+            note.className = 'interaction-text';
+            note.textContent = 'Instruction queued — the agent sees it at its next step: ' + text;
+            card.appendChild(note);
+            els.interactionArea.appendChild(card);
+            els.interactionArea.scrollIntoView({ block: 'nearest' });
+        })
+        .catch((e) => toast('Inject failed: ' + e.message, 'error'));
+    }
+
+    function sendInject() {
+        const text = els.injectInput.value.trim();
+        if (!text) return;
+        els.injectInput.value = '';
+        postInjectText(text);
     }
 
     function setStatus(s) { els.footerStatus.textContent = s; }
@@ -2438,6 +2670,127 @@
     // permission_request event, a plan-mode ask_user emits a question event.
     // Both are answered via POST /api/permissions/respond; the stream
     // resumes once the backend gets the response.
+
+    // ---- Interaction alerts: auto-scroll + beep + spoken cue ---------
+    // New approval/question cards are appended below the streamed
+    // response, so they can land under the fold mid-run. Every card is
+    // scrolled into view, and blocking cards (approval/question) also
+    // trigger a beep + a short spoken cue so the user notices the stream
+    // is waiting on them even when the tab isn't being watched.
+    function scrollInteractionIntoView(card) {
+        try {
+            card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } catch (e) {
+            card.scrollIntoView();
+        }
+        // Keep the streamed response pinned to the bottom as well.
+        if (els.responseOutput) {
+            els.responseOutput.scrollTop = els.responseOutput.scrollHeight;
+        }
+    }
+
+    let alertAudioCtx = null;
+    function ensureAlertAudio() {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        if (!alertAudioCtx) {
+            try { alertAudioCtx = new AC(); } catch (e) { return null; }
+        }
+        // Browsers suspend AudioContext until a user gesture; resume() is
+        // a no-op once running, so retrying on every alert is fine.
+        if (alertAudioCtx.state === 'suspended') {
+            alertAudioCtx.resume().catch(() => {});
+        }
+        return alertAudioCtx;
+    }
+    // Arm the AudioContext on the first user interaction so alerts fired
+    // later (from SSE events, i.e. outside a gesture) are audible.
+    document.addEventListener('pointerdown', ensureAlertAudio);
+    document.addEventListener('keydown', ensureAlertAudio);
+
+    function beepSequence(notes) {
+        const ctx = ensureAlertAudio();
+        if (!ctx) return;
+        let t = ctx.currentTime + 0.02;
+        notes.forEach((note) => {
+            const freq = note[0];
+            const dur = note[1];
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = freq;
+            gain.gain.setValueAtTime(0.0001, t);
+            gain.gain.exponentialRampToValueAtTime(0.22, t + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(t);
+            osc.stop(t + dur + 0.05);
+            t += dur + 0.09;
+        });
+    }
+
+    function speakAlert(text) {
+        if (!state.alertSpeech) return;   // verbal alerts toggled off
+        if (!speakSupported()) return;
+        cancelSpeech();
+        const utterance = new SpeechSynthesisUtterance(text);
+        setTimeout(() => window.speechSynthesis.speak(utterance), 50);
+    }
+
+    // Beep honoring the alert-beep toggle; used by every alert site
+    // (approval/question, query finished, query failed).
+    function alertBeep(notes) {
+        if (!state.alertBeep) return;
+        beepSequence(notes);
+    }
+
+    function alertNeedsAttention(kind) {
+        // Two short high beeps — distinct from the single finish beep.
+        alertBeep([[880, 0.12], [880, 0.12]]);
+        speakAlert(kind === 'question'
+            ? 'The agent has a question.'
+            : 'Approval needed.');
+    }
+
+    function alertQueryFinished() {
+        alertBeep([[660, 0.14]]);
+        // When spoken responses are ON the whole reply is read aloud
+        // anyway — a "query finished" cue would just collide with it.
+        if (!(state.speakEnabled && state.mode === 'direct')) {
+            speakAlert('Query finished.');
+        }
+    }
+
+    // ---- Alert toggles (Response panel header) ---------------------
+    // Separate beep / verbal switches for the approval-needed and
+    // question alerts (also covers the finish/error cues, which are the
+    // same alert family). Persisted in localStorage prefs; both default
+    // ON. Independent of the Speak toggle, which reads whole responses.
+    function initAlertToggles() {
+        function wire(btn, key, name) {
+            if (!btn) return;
+            function paint() {
+                btn.classList.toggle('active', state[key]);
+                btn.setAttribute('aria-pressed', state[key] ? 'true' : 'false');
+                btn.title = name + ' alerts ' +
+                    (state[key] ? 'ON — click to mute' : 'OFF — click to enable');
+            }
+            paint();
+            btn.addEventListener('click', () => {
+                state[key] = !state[key];
+                paint();
+                saveLocalPrefs(Object.assign(loadLocalPrefs(), {
+                    [key]: state[key],
+                }));
+                if (key === 'alertSpeech' && !state.alertSpeech) cancelSpeech();
+                toast(name + ' alerts ' + (state[key] ? 'on' : 'off'), 'ok');
+            });
+        }
+        wire(els.alertBeepBtn, 'alertBeep', 'Beep');
+        wire(els.alertSpeechBtn, 'alertSpeech', 'Spoken');
+    }
+
     async function respondToRequest(requestId, payload) {
         try {
             const resp = await apiFetch('/api/permissions/respond', {
@@ -2497,18 +2850,39 @@
         actions.appendChild(denyBtn);
         card.appendChild(actions);
 
-        function answer(approved) {
+        function answer(approved, opts) {
             approveBtn.disabled = true;
             denyBtn.disabled = true;
             card.classList.add(approved ? 'answered-approved' : 'answered-denied');
+            const viaVoice = opts && opts.viaVoice;
             waiting.textContent = approved ? 'approved — resuming…' : 'denied — resuming…';
+            if (viaVoice) {
+                const mark = document.createElement('span');
+                mark.className = 'vc-via-voice';
+                mark.textContent = ' (via voice)';
+                waiting.appendChild(mark);
+            }
+            if (state.pendingPermission && state.pendingPermission.card === card) {
+                state.pendingPermission = null;
+            }
             respondToRequest(data.request_id, { approved: approved });
         }
         approveBtn.addEventListener('click', () => answer(true));
         denyBtn.addEventListener('click', () => answer(false));
 
+        // Voice commands act on the topmost pending card.
+        state.pendingPermission = { card: card, answer: answer };
+        if (voiceSupported()) {
+            const hint = document.createElement('div');
+            hint.className = 'vc-card-hint';
+            hint.textContent = '\u{1F3A4} or say "computer approve" / "computer deny"';
+            card.appendChild(hint);
+        }
+
         els.interactionArea.appendChild(card);
         setStatus('waiting for approval…');
+        scrollInteractionIntoView(card);
+        alertNeedsAttention('approval');
     }
 
     // ------------------------------------------------------------- Memory proposals
@@ -2580,6 +2954,8 @@
         });
 
         els.interactionArea.appendChild(card);
+        // Non-blocking card: scroll it into view, but no audible alert.
+        scrollInteractionIntoView(card);
     }
 
     function renderQuestionForm(data) {
@@ -2662,12 +3038,39 @@
             form.querySelectorAll('input').forEach((el) => { el.disabled = true; });
             card.classList.add('answered-approved');
             waiting.textContent = 'answered — resuming…';
+            if (state.pendingQuestion && state.pendingQuestion.card === card) {
+                state.pendingQuestion = null;
+            }
             respondToRequest(data.request_id, { answer: answer });
         });
 
+        // Voice commands can pick an option by number ("computer choose
+        // option two") on choice-cards. choose() returns false when the
+        // index is out of range so the caller can say so.
+        if (choices.length && !multi && voiceSupported()) {
+            state.pendingQuestion = {
+                card: card,
+                choose: (n) => {
+                    const inputs = form.querySelectorAll(
+                        'input[name="' + inputName + '"]');
+                    if (n < 1 || n > inputs.length) return false;
+                    inputs[n - 1].checked = true;
+                    form.requestSubmit();
+                    return true;
+                },
+            };
+            const hint = document.createElement('div');
+            hint.className = 'vc-card-hint';
+            hint.textContent = '\u{1F3A4} or say "computer choose option 1" … "'
+                + choices.length + '"';
+            card.appendChild(hint);
+        }
+
         els.interactionArea.appendChild(card);
         setStatus('waiting for your answer…');
-        if (freeInput) freeInput.focus();
+        scrollInteractionIntoView(card);
+        alertNeedsAttention('question');
+        if (freeInput) freeInput.focus({ preventScroll: true });
     }
 
     // ------------------------------------------------------------- Tools panel
@@ -3029,6 +3432,14 @@
             setPromptTraceView(toTrace);
         });
 
+        // Mid-run instruction injection: queue text into the live agent.
+        if (els.injectBtn && els.injectInput) {
+            els.injectBtn.addEventListener('click', sendInject);
+            els.injectInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') sendInject();
+            });
+        }
+
         // Mid-run auto-approve: flip the flag on the live agent so the next
         // gated tool call (write_file / execute_python) picks it up. When
         // idle the checkbox only feeds the next request body, as before.
@@ -3084,7 +3495,9 @@
         els.pauseBtn.addEventListener('click', () => setPaused(!state.isPaused));
         els.newSessionBtn.addEventListener('click', startNewSession);
         initDictation();
+        initVoiceCommands();
         initSpeak();
+        initAlertToggles();
 
         els.promptInput.addEventListener('keydown', (e) => {
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -3173,10 +3586,20 @@
         // Workspaces
         if (els.workspaceSelect) {
             els.workspaceSelect.addEventListener('change', () => {
+                if (state.wsMode === 'projects') {
+                    const p = state.projects.find(
+                        (x) => x.path === els.workspaceSelect.value);
+                    if (p && !p.active) activateProject(p.path, p.name);
+                    return;
+                }
                 const ws = state.workspaces.find(
                     (w) => w.name === els.workspaceSelect.value);
                 if (ws && !ws.active) activateWorkspace(ws.path, ws.name);
             });
+            els.wsModeWorkspacesBtn.addEventListener('click', () =>
+                setWsMode('workspaces'));
+            els.wsModeProjectsBtn.addEventListener('click', () =>
+                setWsMode('projects'));
             els.workspaceNewBtn.addEventListener('click', createWorkspace);
             els.workspaceSubdirBtn.addEventListener('click', activateSubdir);
             if (els.workspaceTreeBtn) {
@@ -3244,6 +3667,10 @@
         els.dictateBtn.addEventListener('click', toggleDictation);
         els.dictationUseBtn.addEventListener('click', useDictationAsPrompt);
         els.dictationClearBtn.addEventListener('click', clearDictation);
+        if (els.phraseApplyBtn && els.phraseCancelBtn) {
+            els.phraseApplyBtn.addEventListener('click', applyPhraseReview);
+            els.phraseCancelBtn.addEventListener('click', exitPhraseReview);
+        }
         // Push-to-talk command mode: hold Space OUTSIDE text inputs.
         document.addEventListener('keydown', (e) => {
             if (e.key !== ' ' || e.repeat || !dictation.active) return;
@@ -3343,6 +3770,12 @@
         dictation.active = true;
         els.dictateRecDot.hidden = false;
         setCommandMode(false);
+        // Dictation owns the mic now — suspend the always-listening
+        // recognizer (wake commands route through dictation instead).
+        syncWakeRecognizer();
+        paintVoiceUI('armed', dictation.active && state.voiceWakeArmed
+            ? 'listening for "computer"…' : null);
+        syncVoiceColumn();
     }
 
     function stopDictation() {
@@ -3354,6 +3787,10 @@
         }
         els.dictateRecDot.hidden = true;
         // Panel stays visible so the user can still edit / Use as prompt.
+        // Resume always-listening if it was armed before dictation.
+        syncWakeRecognizer();
+        paintVoiceUI(state.voiceWakeArmed ? 'armed' : 'off');
+        syncVoiceColumn();
     }
 
     function handleFinalUtterance(text) {
@@ -3367,7 +3804,7 @@
         // the "computer" wake word. Commands never enter the draft.
         const commandHeld =
             dictation.commandMode || Date.now() < dictation.latchUntil;
-        const wake = /^computer[\s,.:;-]*(.*)$/i.exec(text);
+        const wake = /^computer\b[\s,.:;-]*(.*)$/i.exec(text);
         let instruction = null;
         if (commandHeld) {
             instruction = text;
@@ -3377,20 +3814,30 @@
         }
 
         if (instruction !== null) {
+            // App-wide voice commands get first claim on wake-word
+            // utterances ("computer approve", "computer run query"…).
+            // Space-held command mode stays reserved for edit
+            // instructions, and unmatched wake text falls through to
+            // the edit-command flow below — unchanged from before.
+            if (!commandHeld && wake && window.VoiceCommands
+                    && instruction
+                    && routeVoiceCommand(instruction, { unmatchedFeedback: false })) {
+                return;  // consumed as an app command
+            }
             if (instruction) {
                 console.log('[dictation] command:', instruction);
                 // Local action commands (no model call): commit the draft
                 // to the prompt box, identical to the "Use as prompt"
-                // button. Kept tight so real edit instructions aren't
-                // stolen.
+                // button. The documented command word is "apply prompt"
+                // ("use as prompt" proved error-prone for STT).
                 const LOCAL_COMMANDS = new Set([
-                    'use as prompt', 'use that', 'use this',
+                    'apply prompt', 'apply the prompt',
                     'send it', 'send prompt', 'done',
                 ]);
                 const normalized = instruction
                     .toLowerCase().replace(/[.!?,;:]+$/, '').trim();
                 if (LOCAL_COMMANDS.has(normalized)) {
-                    console.log('[dictation] command: use as prompt');
+                    console.log('[dictation] command: apply prompt');
                     useDictationAsPrompt();
                     return;
                 }
@@ -3503,11 +3950,728 @@
         toast('Draft copied to prompt — review and Run when ready', 'ok');
     }
 
+    // "append prompt" / "prepend prompt": merge the draft into the
+    // existing prompt text instead of replacing it (space-joined;
+    // an empty prompt box behaves like apply).
+    function mergeDraftIntoPrompt(where) {
+        const draft = els.dictationDraft.value.trim();
+        if (!draft) {
+            toast('Nothing to add — dictate something first', 'error');
+            return false;
+        }
+        const cur = els.promptInput.value.trim();
+        els.promptInput.value = !cur ? draft
+            : where === 'prepend' ? draft + ' ' + cur
+            : cur + ' ' + draft;
+        els.promptInput.focus();
+        return true;
+    }
+
     function clearDictation() {
+        exitPhraseReview();
         dictation.committed = '';
         els.dictationRaw.value = '';
         els.dictationDraft.value = '';
         els.dictationPanel.hidden = true;
+    }
+
+    // ------------------------------------------------------------- Phrase review
+    // "computer review draft" splits the interpreted draft into numbered
+    // phrases. The local sentence split always works; the assist model
+    // then re-segments and flags likely-stray phrases (pre-unchecked).
+    // Selection works by voice ("keep 3 5 8", "remove 2 4", "keep all",
+    // "apply review", "cancel review") or by clicking the checkboxes.
+    let phraseReview = null;  // { phrases: [{text, stray, keep}] } | null
+
+    function segmentLocally(text) {
+        return (String(text).match(/[^.!?\n]+[.!?]*/g) || [])
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0);
+    }
+
+    function renderPhraseReview() {
+        if (!phraseReview || !els.phraseReviewList) return;
+        els.phraseReviewList.innerHTML = '';
+        phraseReview.phrases.forEach((p, i) => {
+            const row = document.createElement('label');
+            row.className = 'phrase-row'
+                + (p.stray ? ' stray' : '') + (p.keep ? ' kept' : '');
+            const num = document.createElement('span');
+            num.className = 'phrase-num';
+            num.textContent = String(i + 1);
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = p.keep;
+            cb.addEventListener('change', () => {
+                p.keep = cb.checked;
+                row.classList.toggle('kept', p.keep);
+            });
+            const txt = document.createElement('span');
+            txt.className = 'phrase-text';
+            txt.textContent = p.text;
+            row.appendChild(num);
+            row.appendChild(cb);
+            row.appendChild(txt);
+            els.phraseReviewList.appendChild(row);
+        });
+    }
+
+    async function startPhraseReview() {
+        const draft = els.dictationDraft.value.trim();
+        if (!draft) {
+            voiceError('The draft is empty — dictate something first.');
+            return;
+        }
+        if (els.dictationPanel.hidden) els.dictationPanel.hidden = false;
+        // Local split first so the UI is instant; the assist model then
+        // re-segments and flags strays (fail-open: local split stays).
+        phraseReview = {
+            phrases: segmentLocally(draft)
+                .map((t) => ({ text: t, stray: false, keep: true })),
+        };
+        els.dictationDraft.hidden = true;
+        els.phraseReviewBox.hidden = false;
+        renderPhraseReview();
+        paintVoiceUI('armed', 'phrase review — local split, asking the model…');
+
+        try {
+            const data = await sttAssistPost({ segment: draft });
+            if (phraseReview && data && data.ok
+                    && Array.isArray(data.phrases) && data.phrases.length) {
+                phraseReview.phrases = data.phrases.map((p) => ({
+                    text: String(p.text || '').trim(),
+                    stray: !!p.stray,
+                    keep: !p.stray,
+                })).filter((p) => p.text);
+                renderPhraseReview();
+                const strays = phraseReview.phrases
+                    .filter((p) => p.stray).length;
+                paintVoiceUI('armed', strays
+                    ? `phrase review — ${strays} possible stray(s) pre-unchecked`
+                    : 'phrase review — no strays found');
+            } else if (phraseReview) {
+                paintVoiceUI('armed',
+                    'phrase review — model unavailable, local split');
+            }
+        } catch (err) {
+            console.warn('[phrase-review] segment failed:', err);
+        }
+    }
+
+    function exitPhraseReview() {
+        phraseReview = null;
+        if (els.phraseReviewBox) els.phraseReviewBox.hidden = true;
+        if (els.dictationDraft) els.dictationDraft.hidden = false;
+    }
+
+    function applyPhraseReview() {
+        if (!phraseReview) return false;
+        const kept = phraseReview.phrases
+            .filter((p) => p.keep).map((p) => p.text);
+        if (!kept.length) {
+            voiceError('Nothing selected — keep at least one phrase.');
+            return false;
+        }
+        els.dictationDraft.value = kept.join(' ');
+        exitPhraseReview();
+        toast(`Draft updated — kept ${kept.length} phrase(s)`, 'ok');
+        return true;
+    }
+
+    function requirePhraseReview() {
+        if (phraseReview) return true;
+        voiceError('Not in phrase review — say "computer review draft" first.');
+        return false;
+    }
+
+    // ------------------------------------------------------------- Voice commands
+    // App-wide voice control on top of the dictation infrastructure.
+    // Wake word is "computer" (voice-commands.js does the matching; this
+    // section owns the recognizer lifecycle and all side effects).
+    //
+    // Two listening modes:
+    //   - dictation-scoped: while dictating, "computer …" utterances are
+    //     routed here first (unmatched ones stay edit instructions).
+    //   - always-listening: a separate recognizer armed via the wake
+    //     chip, suspended while dictation owns the mic.
+    const wake = { recognition: null };
+    const VC = window.VoiceCommands || null;
+
+    function voiceSupported() {
+        return !!(VC && dictationSupported());
+    }
+
+    // ---- UI state painting ----------------------------------------
+    // Renders the command sheet from VoiceCommands.CHEAT_SHEET into both
+    // the "?" popover and the voice column (single source of truth).
+    function renderVoiceCheatSheets() {
+        if (!VC || !VC.CHEAT_SHEET) return;
+        let html = '<table>';
+        for (const group of VC.CHEAT_SHEET) {
+            html += '<tr><td colspan="2" class="vc-section">'
+                + escapeHtml(group.section) + '</td></tr>';
+            for (const row of group.rows) {
+                html += '<tr><td>' + escapeHtml(row.cmd) + '</td><td>'
+                    + escapeHtml(row.desc) + '</td></tr>';
+            }
+        }
+        html += '</table>';
+        if (els.voiceCheatSheetBody) els.voiceCheatSheetBody.innerHTML = html;
+        if (els.voiceColSheet) els.voiceColSheet.innerHTML = html;
+    }
+
+    // Show/hide the voice column: visible while voice is in use
+    // (wake-armed or dictating); the console column hides via the
+    // .voice-active grid class.
+    function syncVoiceColumn() {
+        if (!els.voiceCol) return;
+        const on = state.voiceWakeArmed || dictation.active;
+        els.voiceCol.hidden = !on;
+        const appMain = document.getElementById('appMain');
+        if (appMain) appMain.classList.toggle('voice-active', on);
+        paintVoiceHelpBtn();
+    }
+
+    // The "?" button doubles as the voice cockpit preset/reset toggle —
+    // paint whether the voice GUI is currently active.
+    function paintVoiceHelpBtn() {
+        if (!els.voiceHelpBtn) return;
+        const on = state.voiceWakeArmed || dictation.active;
+        els.voiceHelpBtn.classList.toggle('active', on);
+        els.voiceHelpBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        els.voiceHelpBtn.title = on
+            ? 'Reset voice view (hide dictation GUI, restore model column)'
+            : 'Voice commands view: mic + wake-armed + wide command column';
+    }
+
+    // Voice cockpit preset/reset (shared by the "?" button and the
+    // "reset voice view" voice command). Returns the new active state.
+    function toggleVoiceCockpit() {
+        if (state.voiceWakeArmed || dictation.active) {
+            setVoiceWakeArmed(false);
+            if (dictation.active) stopDictation();
+            els.dictationPanel.hidden = true;
+            setModelHidden(false);
+            toast('Voice view reset', 'ok');
+        } else {
+            setVoiceWakeArmed(true);
+            setModelHidden(true);
+            startDictation();
+            toast('Voice commands on — say "computer …"', 'ok');
+        }
+        syncVoiceColumn();
+        paintVoiceHelpBtn();
+        return state.voiceWakeArmed || dictation.active;
+    }
+
+    // Hide/show the model column (column 1). When it's hidden the voice
+    // column widens into the freed space (see .model-hidden rules).
+    function setModelHidden(hidden, opts) {
+        state.modelHidden = !!hidden;
+        if (!opts || opts.persist !== false) {
+            saveLocalPrefs(Object.assign(loadLocalPrefs(), {
+                modelHidden: state.modelHidden,
+            }));
+        }
+        const appMain = document.getElementById('appMain');
+        if (appMain) appMain.classList.toggle('model-hidden', state.modelHidden);
+    }
+
+    function paintVoiceUI(mode, heard, heardIsError) {
+        // mode: 'off' | 'armed' | 'captured' | 'executed' | 'rejected'
+        if (els.voiceWakeChip) {
+            els.voiceWakeChip.className = 'vc-wake-chip'
+                + (mode === 'armed' || mode === 'executed' || mode === 'rejected'
+                    ? ' armed' : '')
+                + (mode === 'captured' ? ' captured' : '');
+            els.voiceWakeChip.setAttribute('aria-pressed',
+                state.voiceWakeArmed ? 'true' : 'false');
+        }
+        if (els.voiceWakeLabel) {
+            els.voiceWakeLabel.textContent =
+                mode === 'off' ? 'Voice: off'
+                : mode === 'captured' ? 'Voice: command…'
+                : 'Voice: wake-armed';
+        }
+        const showLine = els.voiceStatusLine && !els.dictationPanel.hidden
+            && (dictation.active || state.voiceWakeArmed);
+        if (els.voiceStatusLine) els.voiceStatusLine.hidden = !showLine;
+        if (showLine && els.voiceStatusState) {
+            const label =
+                mode === 'off' ? 'Off'
+                : mode === 'captured' ? 'Command heard'
+                : mode === 'executed' ? 'Executed ✓'
+                : mode === 'rejected' ? 'Rejected ✗'
+                : 'Wake-armed';
+            els.voiceStatusState.textContent = label;
+            els.voiceStatusState.className = 'vc-state'
+                + (mode === 'executed' || mode === 'armed' ? ' ok'
+                    : mode === 'rejected' ? ' err' : '');
+        }
+        if (heard != null && els.voiceStatusHeard) {
+            els.voiceStatusHeard.textContent = heard;
+            els.voiceStatusHeard.classList.toggle('err', !!heardIsError);
+        }
+        // Mirror state into the voice column (when it is visible).
+        if (els.voiceColState) {
+            els.voiceColState.textContent =
+                mode === 'off' ? 'Off'
+                : mode === 'captured' ? 'Command heard…'
+                : 'Wake-armed';
+        }
+        if (els.voiceColStatusState && els.voiceStatusState) {
+            els.voiceColStatusState.textContent = els.voiceStatusState.textContent;
+            els.voiceColStatusState.className = els.voiceStatusState.className;
+        }
+        if (heard != null && els.voiceColStatusHeard) {
+            els.voiceColStatusHeard.textContent = heard;
+            els.voiceColStatusHeard.classList.toggle('err', !!heardIsError);
+        }
+    }
+
+    // Transient "captured" flash on the chip, then back to steady state.
+    let voiceFlashTimer = null;
+    function flashVoiceCaptured() {
+        paintVoiceUI('captured');
+        clearTimeout(voiceFlashTimer);
+        voiceFlashTimer = setTimeout(() => {
+            paintVoiceUI(state.voiceWakeArmed || dictation.active ? 'armed' : 'off');
+        }, 1500);
+    }
+
+    // ---- Feedback ---------------------------------------------------
+    function voiceAck(spoken) {
+        alertBeep([[990, 0.08]]);        // short ack, respects 🔔
+        if (spoken) speakAlert(spoken);  // respects 🗣
+    }
+
+    function voiceError(message, heard) {
+        alertBeep([[220, 0.2]]);
+        toast(message, 'error');
+        paintVoiceUI('rejected', heard || message, true);
+    }
+
+    // ---- Wake recognizer (always-listening) -------------------------
+    // Runs only while armed AND dictation is not owning the mic.
+    function syncWakeRecognizer() {
+        const want = state.voiceWakeArmed && !dictation.active;
+        if (!want && wake.recognition) {
+            try { wake.recognition.stop(); } catch (_) { /* ignore */ }
+            wake.recognition = null;
+            return;
+        }
+        if (!want || wake.recognition) return;
+
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const rec = new SR();
+        wake.recognition = rec;
+        rec.continuous = true;
+        rec.interimResults = false;  // commands only need final results
+        rec.onresult = (event) => {
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+                const res = event.results[i];
+                if (res.isFinal) handleWakeUtterance(res[0].transcript.trim());
+            }
+        };
+        rec.onerror = (e) => {
+            if (e.error === 'no-speech' || e.error === 'aborted') return;
+            if (e.error === 'network') {
+                toast('Speech service unreachable — voice commands need '
+                    + "access to Google's speech servers (check VPN/firewall)",
+                    'error');
+            } else if (e.error === 'not-allowed') {
+                toast('Microphone blocked — click the lock/tune icon in the '
+                    + 'address bar and allow the microphone, then re-arm '
+                    + 'voice commands.', 'error');
+            } else {
+                toast('Voice command error: ' + e.error, 'error');
+            }
+            // Fatal errors: disarm so onend doesn't restart into a loop.
+            const fatal = ['not-allowed', 'network', 'audio-capture',
+                'service-not-allowed', 'language-not-supported'];
+            if (fatal.includes(e.error)) setVoiceWakeArmed(false);
+        };
+        rec.onend = () => {
+            // Restart while still wanted (same pattern as dictation).
+            if (state.voiceWakeArmed && !dictation.active
+                    && wake.recognition === rec) {
+                try { rec.start(); } catch (_) { /* already started */ }
+            }
+        };
+        try {
+            rec.start();
+        } catch (err) {
+            toast('Could not start voice commands: ' + err.message, 'error');
+            wake.recognition = null;
+            setVoiceWakeArmed(false);
+        }
+    }
+
+    function setVoiceWakeArmed(armed, opts) {
+        state.voiceWakeArmed = !!armed;
+        if (!opts || opts.persist !== false) {
+            saveLocalPrefs(Object.assign(loadLocalPrefs(), {
+                voiceWakeArmed: state.voiceWakeArmed,
+            }));
+        }
+        syncWakeRecognizer();
+        paintVoiceUI(armed || dictation.active ? 'armed' : 'off',
+            armed ? 'listening for "computer"…' : null);
+        syncVoiceColumn();
+    }
+
+    // ---- Utterance routing ------------------------------------------
+    // Always-listening path: only wake-prefixed utterances are commands;
+    // everything else is ignored (the mic hears the room, not just you).
+    function handleWakeUtterance(text) {
+        if (!text) return;
+        const rest = VC.extractWake(text);
+        if (rest === null) return;  // not addressed to the app
+        flashVoiceCaptured();
+        routeVoiceCommand(rest, { unmatchedFeedback: true });
+    }
+
+    // Returns true when the utterance was consumed as a voice command
+    // (matched, or unmatched-but-reported). With unmatchedFeedback off,
+    // an unmatched utterance returns false so the caller can fall back
+    // to treating it as a dictation edit instruction.
+    function routeVoiceCommand(text, opts) {
+        const unmatchedFeedback = !opts || opts.unmatchedFeedback !== false;
+
+        // A pending "are you sure?" gets first crack at the utterance.
+        if (state.voiceConfirm) {
+            const norm = VC.normalize(text);
+            const pending = state.voiceConfirm;
+            if (['yes', 'yeah', 'yep', 'confirm', 'sure', 'do it'].includes(norm)) {
+                clearVoiceConfirm();
+                executeVoiceCommand(pending.id, pending.payload);
+                return true;
+            }
+            clearVoiceConfirm();
+            if (['no', 'nope', 'cancel', 'never mind', 'nevermind'].includes(norm)) {
+                voiceAck(null);
+                paintVoiceUI('armed', 'cancelled');
+                return true;
+            }
+            // Anything else cancels the confirmation and falls through
+            // to be matched as a fresh command.
+        }
+
+        const match = VC.matchCommand(text);
+        if (!match) {
+            if (!unmatchedFeedback) return false;
+            const guess = VC.suggest(text);
+            voiceError(guess
+                ? 'Heard "' + text + '" — did you mean "' + guess + '"?'
+                : 'Command not recognized: "' + text + '"',
+                '"' + text + '" — not a command' + (guess ? ' (did you mean "' + guess + '"?)' : ''));
+            return true;
+        }
+
+        if (match.confirm) {
+            const timer = setTimeout(() => {
+                state.voiceConfirm = null;
+                paintVoiceUI('armed', 'confirmation expired');
+            }, 10000);
+            state.voiceConfirm = { id: match.id, payload: match.payload, timer: timer };
+            speakAlert((match.ack || 'That') + ' — are you sure? Say yes or no.');
+            paintVoiceUI('captured', '"' + text + '" — awaiting "yes"');
+            return true;
+        }
+
+        executeVoiceCommand(match.id, match.payload, match.ack);
+        return true;
+    }
+
+    function clearVoiceConfirm() {
+        if (state.voiceConfirm && state.voiceConfirm.timer) {
+            clearTimeout(state.voiceConfirm.timer);
+        }
+        state.voiceConfirm = null;
+    }
+
+    // ---- Dispatcher: command id -> existing app action --------------
+    function executeVoiceCommand(id, payload, ack) {
+        console.log('[voice] command:', id, payload || '');
+        switch (id) {
+            case 'run_query':
+                if (state.isStreaming) {
+                    voiceError('A query is already running — say "computer stop" first.');
+                    return;
+                }
+                voiceAck(ack || 'Running query.');
+                runQuery();
+                break;
+            case 'stop':
+                if (state.isStreaming && state.abortController) {
+                    voiceAck(ack || 'Stopped.');
+                    state.abortController.abort();
+                } else {
+                    voiceAck('Nothing is running.');
+                }
+                break;
+            case 'new_session':
+                voiceAck(ack || 'New session.');
+                startNewSession();
+                break;
+            case 'approve':
+            case 'deny': {
+                const pending = state.pendingPermission;
+                if (!pending) {
+                    voiceError('No approval is waiting right now.');
+                    return;
+                }
+                const approved = id === 'approve';
+                voiceAck(ack);
+                pending.answer(approved, { viaVoice: true });
+                break;
+            }
+            case 'approve_all':
+                if (els.autoApproveToggle) {
+                    if (!els.autoApproveToggle.checked) {
+                        els.autoApproveToggle.checked = true;
+                        els.autoApproveToggle.dispatchEvent(new Event('change'));
+                    }
+                    voiceAck(ack || 'Auto-approve on.');
+                }
+                break;
+            case 'choose_option': {
+                const pendingQ = state.pendingQuestion;
+                if (!pendingQ) {
+                    voiceError('No question with options is waiting right now.');
+                    return;
+                }
+                if (!pendingQ.choose(payload)) {
+                    voiceError('Option ' + payload + ' is not available.');
+                    return;
+                }
+                voiceAck('Option ' + payload + ' chosen.');
+                break;
+            }
+            case 'inject':
+                voiceAck(ack || 'Instruction queued.');
+                postInjectText(payload);
+                break;
+            case 'read_response': {
+                const text = els.responseOutput.value;
+                if (!text.trim()) {
+                    voiceError('Nothing to read yet.');
+                    return;
+                }
+                voiceAck(null);
+                speakResponse(text);
+                break;
+            }
+            case 'read_prompt': {
+                const text = els.promptInput.value;
+                if (!text.trim()) {
+                    voiceError('The prompt is empty.');
+                    return;
+                }
+                voiceAck(null);
+                speakResponse(text);
+                break;
+            }
+            case 'stop_reading':
+                cancelSpeech();
+                voiceAck(null);
+                paintVoiceUI('armed', 'speech stopped');
+                break;
+            case 'agent_mode':
+                voiceAck(ack || 'Agent mode.');
+                setMode('agent');
+                break;
+            case 'direct_mode':
+                voiceAck(ack || 'Direct mode.');
+                setMode('direct');
+                break;
+            case 'show_trace':
+                if (state.mode !== 'agent') {
+                    voiceError('The trace is only available in agent mode.');
+                    return;
+                }
+                voiceAck(ack || 'Showing trace.');
+                setPromptTraceView(true);
+                break;
+            case 'hide_trace':
+                setPromptTraceView(false);
+                voiceAck(ack || 'Trace hidden.');
+                break;
+            case 'analyze_trace':
+                voiceAck(ack || 'Analyzing trace.');
+                openTraceAnalysis();
+                break;
+            case 'stop_listening':
+                voiceAck(ack || 'Voice commands off.');
+                setVoiceWakeArmed(false);
+                break;
+            case 'cheat_sheet':
+                voiceAck(ack);
+                els.voiceCheatSheet.hidden = false;
+                break;
+            case 'hide_cheat_sheet':
+                els.voiceCheatSheet.hidden = true;
+                voiceAck(ack);
+                break;
+            case 'apply_prompt':
+                voiceAck(null);
+                useDictationAsPrompt();
+                break;
+            case 'append_prompt':
+            case 'prepend_prompt':
+                if (mergeDraftIntoPrompt(id === 'prepend_prompt'
+                        ? 'prepend' : 'append')) {
+                    voiceAck(ack);
+                }
+                break;
+            case 'clear_prompt':
+                els.promptInput.value = '';
+                voiceAck(ack || 'Prompt cleared.');
+                break;
+            case 'clear_draft':
+                els.dictationDraft.value = '';
+                voiceAck(ack || 'Draft cleared.');
+                break;
+            case 'mic_on':
+                if (dictation.active) {
+                    voiceAck('Dictation is already on.');
+                } else {
+                    voiceAck(ack || 'Dictation on.');
+                    startDictation();
+                }
+                break;
+            case 'mic_off':
+                if (dictation.active) {
+                    voiceAck(ack || 'Dictation off.');
+                    stopDictation();
+                } else {
+                    voiceAck('Dictation is already off.');
+                }
+                break;
+            case 'reset_voice_view': {
+                const nowOn = toggleVoiceCockpit();
+                voiceAck(nowOn ? 'Voice commands on.' : 'Voice view reset.');
+                break;
+            }
+            case 'clear_transcript':
+                dictation.committed = '';
+                els.dictationRaw.value = '';
+                voiceAck(ack || 'Transcript cleared.');
+                break;
+            case 'remove_duplicate_words': {
+                const draft = els.dictationDraft.value;
+                if (!draft.trim()) {
+                    voiceError('The draft is empty — dictate something first.');
+                    return;
+                }
+                const cleaned = VC.dedupeWords(draft);
+                if (cleaned === draft) {
+                    voiceAck('No duplicates found.');
+                } else {
+                    els.dictationDraft.value = cleaned;
+                    voiceAck(ack || 'Duplicates removed.');
+                }
+                break;
+            }
+            case 'hide_model':
+                setModelHidden(true);
+                voiceAck(ack || 'Model column hidden.');
+                break;
+            case 'show_model':
+                setModelHidden(false);
+                voiceAck(ack || 'Model column shown.');
+                break;
+            case 'review_draft':
+                voiceAck(ack);
+                startPhraseReview();
+                break;
+            case 'keep_all':
+                if (!requirePhraseReview()) return;
+                phraseReview.phrases.forEach((p) => { p.keep = true; });
+                renderPhraseReview();
+                voiceAck(ack || 'Keeping everything.');
+                break;
+            case 'keep_phrases':
+            case 'remove_phrases': {
+                if (!requirePhraseReview()) return;
+                const nums = VC.parseNumberList(payload);
+                if (!nums.length) {
+                    voiceError('Which phrases? Say e.g. "keep 3 5 and 8".');
+                    return;
+                }
+                const total = phraseReview.phrases.length;
+                const valid = nums.filter((n) => n >= 1 && n <= total);
+                if (!valid.length) {
+                    voiceError(`Only ${total} phrases — those numbers don't apply.`);
+                    return;
+                }
+                if (id === 'keep_phrases') {
+                    phraseReview.phrases.forEach(
+                        (p, i) => { p.keep = valid.includes(i + 1); });
+                    voiceAck(`Keeping ${valid.length} of ${total} phrases.`);
+                } else {
+                    phraseReview.phrases.forEach((p, i) => {
+                        if (valid.includes(i + 1)) p.keep = false;
+                    });
+                    voiceAck(`Removed ${valid.length} phrase(s).`);
+                }
+                renderPhraseReview();
+                break;
+            }
+            case 'apply_review':
+                if (!requirePhraseReview()) return;
+                if (applyPhraseReview()) voiceAck(ack || 'Draft updated.');
+                break;
+            case 'cancel_review':
+                if (!requirePhraseReview()) return;
+                exitPhraseReview();
+                voiceAck(ack || 'Review cancelled.');
+                break;
+            default:
+                voiceError('Unknown command: ' + id);
+                return;
+        }
+        paintVoiceUI('executed', ack || id);
+    }
+
+    // ---- Wiring -----------------------------------------------------
+    function initVoiceCommands() {
+        if (!els.voiceWakeChip || !els.voiceHelpBtn) return;
+        if (!voiceSupported()) {
+            // Same graceful degradation as dictation (e.g. Firefox).
+            els.voiceWakeChip.hidden = true;
+            els.voiceHelpBtn.hidden = true;
+            return;
+        }
+        els.voiceWakeChip.hidden = false;
+        els.voiceHelpBtn.hidden = false;
+        els.voiceWakeChip.addEventListener('click', () => {
+            setVoiceWakeArmed(!state.voiceWakeArmed);
+            toast(state.voiceWakeArmed
+                ? 'Voice commands armed — say "computer …"'
+                : 'Voice commands off', 'ok');
+        });
+        // "?" = voice cockpit preset / reset. One click turns the full
+        // voice GUI on (voice column + dictation mic + wake armed +
+        // model column hidden so the voice column goes wide); clicking
+        // again resets to the plain layout (no dictation GUI at all).
+        // Shared with the "reset voice view" voice command.
+        els.voiceHelpBtn.addEventListener('click', toggleVoiceCockpit);
+        // Click anywhere else closes the cheat sheet.
+        document.addEventListener('click', (e) => {
+            if (!els.voiceCheatSheet.hidden
+                    && !els.voiceCheatSheet.contains(e.target)
+                    && e.target !== els.voiceHelpBtn) {
+                els.voiceCheatSheet.hidden = true;
+            }
+        });
+        // Restore the armed state saved in prefs (best effort: Chrome
+        // may still ask for mic permission on this first start()).
+        renderVoiceCheatSheets();
+        if (state.voiceWakeArmed) setVoiceWakeArmed(true, { persist: false });
+        else paintVoiceUI('off');
+        setModelHidden(state.modelHidden, { persist: false });
+        syncVoiceColumn();
     }
 
     // ------------------------------------------------------------- Spoken responses (TTS)
@@ -3587,6 +4751,13 @@
         const prefs = loadLocalPrefs();
         applyFontSize(typeof prefs.fontSize === 'number' ? prefs.fontSize : 16);
         state.showEmptyProjects = prefs.showEmptyProjects === true;
+        // Alert toggles default ON; only an explicit false turns them off.
+        state.alertBeep = prefs.alertBeep !== false;
+        state.alertSpeech = prefs.alertSpeech !== false;
+        // Always-listening voice commands default OFF (explicit opt-in).
+        state.voiceWakeArmed = prefs.voiceWakeArmed === true;
+        // Model column visibility (hide model / show model commands).
+        state.modelHidden = prefs.modelHidden === true;
 
         const initialTheme =
             (els.body.classList.contains('theme-light')) ? 'light' : 'dark';
@@ -3601,7 +4772,13 @@
         // isn't empty when the user first opens it.
         loadTools();
         loadSkills();
-        loadWorkspaces();
+        // Workspace source toggle (Workspaces vs Kucatoo-Sites Projects)
+        // — restores the last-used source and loads its list.
+        let savedWsMode = 'workspaces';
+        try {
+            savedWsMode = localStorage.getItem('kucatoo_ws_mode') || 'workspaces';
+        } catch (e) {}
+        setWsMode(savedWsMode);
         setStatus('idle');
 
         // Server status dot: check once now, then keep polling.

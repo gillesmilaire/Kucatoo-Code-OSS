@@ -7,9 +7,15 @@ Covers the MiniMax-H3 video generation backend
 (``model_harness.web.routes_video``):
 
   - video_query: t2v happy path (create payload, task polling, download,
-    save), i2v first/last-frame content parts, input validation, missing
-    API key, create/task errors, cancellation, poll timeout
-  - routes: /api/video/query validation + success mapping, /videos serving
+    save), i2v first/last-frame content parts, r2v reference content
+    parts, input validation (prompt length, reference limits, frames vs
+    references exclusivity), missing API key, create/task errors,
+    cancellation, poll timeout
+  - video_regenerate: 768P→2K payload and validation
+  - h3_context_ir: prompt-enhancement payload and enhanced_prompt result
+  - routes: /api/video/query + /api/video/regenerate +
+    /api/video/enhance-prompt validation + success mapping,
+    /videos serving
 
 All tests run OFFLINE: HTTP is mocked at the module boundary
 (``_post_json`` / ``_get_json`` / ``_download``) and MINIMAX_API_KEY is
@@ -191,6 +197,40 @@ class TestVideoQueryHappyPath:
         assert payload["duration"] == 8
         assert payload["ratio"] == "adaptive"
 
+    def test_r2v_reference_content_parts(
+        self, mock_http, monkeypatch, tmp_path
+    ):
+        monkeypatch.setenv("MINIMAX_API_KEY", "test-key-123")
+        ported_common.set_workspace_root(tmp_path)
+
+        result = videogen.video_query(
+            "keep the subject",
+            reference_images=["data:image/png;base64,REF1",
+                              "data:image/png;base64,REF2"],
+            reference_videos=["data:video/mp4;base64,VID"],
+            reference_audios=["data:audio/wav;base64,AUD"],
+            ratio="adaptive",  # r2v allows adaptive
+            poll_interval=0,
+        )
+
+        assert result["ok"] is True
+        content = mock_http["post"][0]["payload"]["content"]
+        assert content == [
+            {"type": "text", "text": "keep the subject"},
+            {"type": "image_url",
+             "image_url": {"url": "data:image/png;base64,REF1"},
+             "role": "reference_image"},
+            {"type": "image_url",
+             "image_url": {"url": "data:image/png;base64,REF2"},
+             "role": "reference_image"},
+            {"type": "video_url",
+             "video_url": {"url": "data:video/mp4;base64,VID"},
+             "role": "reference_video"},
+            {"type": "audio_url",
+             "audio_url": {"url": "data:audio/wav;base64,AUD"},
+             "role": "reference_audio"},
+        ]
+
 
 # ================================================================
 # video_query — validation and failures
@@ -224,6 +264,66 @@ class TestVideoQueryValidation:
         monkeypatch.setenv("MINIMAX_API_KEY", "test-key-123")
         result = videogen.video_query("   ", ratio="16:9")
         assert result["ok"] is False
+        assert mock_http["post"] == []
+
+    def test_prompt_too_long_rejected(self, mock_http, monkeypatch):
+        monkeypatch.setenv("MINIMAX_API_KEY", "test-key-123")
+        result = videogen.video_query(
+            "x" * (videogen.PROMPT_MAX_CHARS + 1), ratio="16:9"
+        )
+        assert result["ok"] is False
+        assert "7000" in result["message"]
+        assert mock_http["post"] == []
+
+    @pytest.mark.parametrize(
+        "kwargs,fragment",
+        [
+            # frames and references are mutually exclusive
+            (
+                {"first_frame": "data:image/png;base64,F",
+                 "reference_images": ["data:image/png;base64,R"]},
+                "mutually exclusive",
+            ),
+            # reference count limits
+            (
+                {"reference_images": ["data:image/png;base64,R"] * 10,
+                 "ratio": "16:9"},
+                "at most 9 reference images",
+            ),
+            (
+                {"reference_videos": ["data:video/mp4;base64,V"] * 4,
+                 "ratio": "16:9"},
+                "at most 3 reference videos",
+            ),
+            (
+                {"reference_images": ["data:image/png;base64,R"],
+                 "reference_audios": ["data:audio/wav;base64,A"] * 4,
+                 "ratio": "16:9"},
+                "at most 3 reference audios",
+            ),
+            # 12 files total
+            (
+                {"reference_images": ["data:image/png;base64,R"] * 9,
+                 "reference_videos": ["data:video/mp4;base64,V"] * 3,
+                 "reference_audios": ["data:audio/wav;base64,A"],
+                 "ratio": "16:9"},
+                "12 reference files in total",
+            ),
+            # audio cannot be sent alone
+            (
+                {"reference_audios": ["data:audio/wav;base64,A"],
+                 "ratio": "16:9"},
+                "reference audio cannot be sent alone",
+            ),
+        ],
+    )
+    def test_reference_validation_rejected_before_http(
+        self, mock_http, monkeypatch, kwargs, fragment
+    ):
+        monkeypatch.setenv("MINIMAX_API_KEY", "test-key-123")
+        result = videogen.video_query("a prompt", **kwargs)
+        assert result["ok"] is False
+        assert fragment in result["message"]
         assert mock_http["post"] == []
 
     def test_missing_api_key(self, mock_http, monkeypatch):
@@ -305,6 +405,130 @@ class TestVideoQueryFailures:
 
 
 # ================================================================
+# video_regenerate (768P → 2K)
+# ================================================================
+
+
+class TestVideoRegenerate:
+    def test_happy_path(self, mock_http, monkeypatch, tmp_path):
+        monkeypatch.setenv("MINIMAX_API_KEY", "test-key-123")
+        ported_common.set_workspace_root(tmp_path)
+
+        result = videogen.video_regenerate(
+            "a red panda",
+            base_video="https://cdn.example.com/h3-768p.mp4",
+            poll_interval=0,
+        )
+
+        assert result["ok"] is True
+        post = mock_http["post"][0]
+        assert post["url"] == videogen._REGEN_CREATE_ENDPOINT
+        assert post["payload"] == {
+            "model": "MiniMax-H3",
+            "content": [
+                {"type": "text", "text": "a red panda"},
+                {"type": "video_url",
+                 "video_url": {"url": "https://cdn.example.com/h3-768p.mp4"},
+                 "role": "base_video"},
+            ],
+            "resolution": "2K",
+        }
+        assert mock_http["download"] == [FAKE_VIDEO_URL]
+        assert result["filename"]
+
+    @pytest.mark.parametrize(
+        "kwargs,fragment",
+        [
+            ({"base_video": ""}, "base_video"),
+            ({"base_video": "https://x/v.mp4",
+              "prompt_override": "x" * 7001}, "7000"),
+        ],
+    )
+    def test_validation(self, mock_http, monkeypatch, kwargs, fragment):
+        monkeypatch.setenv("MINIMAX_API_KEY", "test-key-123")
+        prompt = kwargs.pop("prompt_override", "a prompt")
+        result = videogen.video_regenerate(prompt, **kwargs)
+        assert result["ok"] is False
+        assert fragment in result["message"]
+        assert mock_http["post"] == []
+
+    def test_missing_api_key(self, mock_http, monkeypatch):
+        monkeypatch.delenv("MINIMAX_API_KEY", raising=False)
+        result = videogen.video_regenerate("p", base_video="https://x/v.mp4")
+        assert result["ok"] is False
+        assert "MINIMAX_API_KEY" in result["message"]
+
+
+# ================================================================
+# h3_context_ir (prompt enhancement)
+# ================================================================
+
+
+class TestH3ContextIR:
+    def test_happy_path(self, mock_http, monkeypatch, tmp_path):
+        monkeypatch.setenv("MINIMAX_API_KEY", "test-key-123")
+        ported_common.set_workspace_root(tmp_path)
+        mock_http["set_task_responses"]([
+            _task_response(
+                "succeeded",
+                content={"prompt": "ENRICHED: a red panda, cinematic"},
+                task_type="h3_context_ir",
+            ),
+        ])
+
+        result = videogen.h3_context_ir(
+            "a red panda", duration=8, ratio="16:9", poll_interval=0
+        )
+
+        assert result["ok"] is True
+        assert result["enhanced_prompt"] == "ENRICHED: a red panda, cinematic"
+        assert result["saved_path"] is None
+        post = mock_http["post"][0]
+        assert post["url"] == videogen._IR_CREATE_ENDPOINT
+        assert post["payload"] == {
+            "model": "MiniMax-H3",
+            "content": [{"type": "text", "text": "a red panda"}],
+            "duration": 8,
+            "ratio": "16:9",
+        }
+        # No video is downloaded for IR tasks.
+        assert mock_http["download"] == []
+
+    def test_optional_fields_omitted(self, mock_http, monkeypatch, tmp_path):
+        monkeypatch.setenv("MINIMAX_API_KEY", "test-key-123")
+        ported_common.set_workspace_root(tmp_path)
+        mock_http["set_task_responses"]([
+            _task_response("succeeded", content={"prompt": "enriched"}),
+        ])
+        result = videogen.h3_context_ir("a prompt", poll_interval=0)
+        assert result["ok"] is True
+        payload = mock_http["post"][0]["payload"]
+        assert "duration" not in payload
+        assert "ratio" not in payload
+
+    def test_succeeded_without_prompt(self, mock_http, monkeypatch, tmp_path):
+        monkeypatch.setenv("MINIMAX_API_KEY", "test-key-123")
+        ported_common.set_workspace_root(tmp_path)
+        mock_http["set_task_responses"]([
+            _task_response("succeeded", content={}),
+        ])
+        result = videogen.h3_context_ir("a prompt", poll_interval=0)
+        assert result["ok"] is False
+        assert "no enhanced prompt" in result["message"]
+
+    def test_media_validation_applies(self, mock_http, monkeypatch):
+        monkeypatch.setenv("MINIMAX_API_KEY", "test-key-123")
+        result = videogen.h3_context_ir(
+            "a prompt",
+            first_frame="data:image/png;base64,F",
+            reference_images=["data:image/png;base64,R"],
+        )
+        assert result["ok"] is False
+        assert "mutually exclusive" in result["message"]
+        assert mock_http["post"] == []
+
+
+# ================================================================
 # Web routes
 # ================================================================
 
@@ -338,7 +562,7 @@ class TestVideoRoutes:
             ({"prompt": "p", "ratio": "2:1"}, "ratio"),
             (
                 {"prompt": "p", "images": ["a", "b", "c"]},
-                "At most 2 images",
+                "At most 2 frame images",
             ),
             ({"prompt": "p", "images": "not-a-list"}, "images"),
         ],
@@ -424,3 +648,132 @@ class TestVideoRoutes:
         resp = app.test_client().get("/videos/clip.mp4")
         assert resp.status_code == 200
         assert resp.data == FAKE_MP4_BYTES
+
+    def test_query_reference_passthrough(self, app, monkeypatch, tmp_path):
+        ported_common.set_workspace_root(tmp_path)
+        seen = {}
+
+        def fake_video_query(prompt, **kwargs):
+            seen.update(kwargs)
+            return {
+                "ok": True, "model": "MiniMax-H3", "message": "saved",
+                "saved_path": "w/videos/h3_1.mp4", "filename": "h3_1.mp4",
+                "task_id": "t", "ratio": "16:9", "duration": 5,
+                "usage": {}, "enhanced_prompt": None,
+            }
+
+        monkeypatch.setattr(
+            "model_harness.tools.ported.videogen.video_query",
+            fake_video_query,
+        )
+        resp = app.test_client().post("/api/video/query", json={
+            "prompt": "p",
+            "reference_images": ["data:image/png;base64,R"],
+            "reference_videos": ["data:video/mp4;base64,V"],
+            "reference_audios": ["data:audio/wav;base64,A"],
+            "ratio": "16:9",
+        })
+        assert resp.status_code == 200
+        assert resp.get_json()["ok"] is True
+        assert seen["reference_images"] == ["data:image/png;base64,R"]
+        assert seen["reference_videos"] == ["data:video/mp4;base64,V"]
+        assert seen["reference_audios"] == ["data:audio/wav;base64,A"]
+
+    @pytest.mark.parametrize(
+        "body,fragment",
+        [
+            ({"prompt": "p", "reference_images": ["r"] * 10},
+             "At most 9"),
+            ({"prompt": "p", "reference_videos": ["v"] * 4},
+             "At most 3"),
+            ({"prompt": "p", "reference_audios": ["a"] * 4},
+             "At most 3"),
+            ({"prompt": "p", "reference_images": ["r"] * 9,
+              "reference_videos": ["v"] * 3, "reference_audios": ["a"]},
+             "12 reference files in total"),
+            ({"prompt": "p", "reference_images": "nope"},
+             "reference_images"),
+            ({"prompt": "x" * 7001}, "7000"),
+        ],
+    )
+    def test_query_reference_validation(self, app, body, fragment):
+        resp = app.test_client().post("/api/video/query", json=body)
+        assert resp.status_code == 400
+        assert fragment in resp.get_json()["error"]
+
+
+class TestVideoRegenerateRoute:
+    def test_requires_base_video(self, app):
+        resp = app.test_client().post(
+            "/api/video/regenerate", json={"prompt": "p"}
+        )
+        assert resp.status_code == 400
+        assert "base_video" in resp.get_json()["error"]
+
+    def test_success_mapping(self, app, monkeypatch, tmp_path):
+        ported_common.set_workspace_root(tmp_path)
+        seen = {}
+
+        def fake_regenerate(prompt, **kwargs):
+            seen["prompt"] = prompt
+            seen.update(kwargs)
+            return {
+                "ok": True, "model": "MiniMax-H3", "message": "saved",
+                "saved_path": "w/videos/h3_2.mp4", "filename": "h3_2.mp4",
+                "task_id": "t2", "ratio": "", "duration": 0,
+                "usage": {"output_seconds": 5}, "enhanced_prompt": None,
+            }
+
+        monkeypatch.setattr(
+            "model_harness.tools.ported.videogen.video_regenerate",
+            fake_regenerate,
+        )
+        resp = app.test_client().post("/api/video/regenerate", json={
+            "prompt": "p",
+            "base_video": "https://cdn.example.com/clip-768p.mp4",
+        })
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["ok"] is True
+        assert data["video_url"] == "/videos/h3_2.mp4"
+        assert seen["base_video"] == "https://cdn.example.com/clip-768p.mp4"
+
+
+class TestEnhancePromptRoute:
+    def test_success_mapping(self, app, monkeypatch):
+        seen = {}
+
+        def fake_ir(prompt, **kwargs):
+            seen["prompt"] = prompt
+            seen.update(kwargs)
+            return {
+                "ok": True, "model": "MiniMax-H3",
+                "message": "Prompt enhanced by H3-Context-IR",
+                "saved_path": None, "filename": None, "task_id": "t3",
+                "ratio": "16:9", "duration": 5,
+                "usage": {"total_tokens": 100},
+                "enhanced_prompt": "ENRICHED PROMPT",
+            }
+
+        monkeypatch.setattr(
+            "model_harness.tools.ported.videogen.h3_context_ir",
+            fake_ir,
+        )
+        resp = app.test_client().post("/api/video/enhance-prompt", json={
+            "prompt": "p",
+            "duration": 5,
+            "ratio": "16:9",
+        })
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["ok"] is True
+        assert data["enhanced_prompt"] == "ENRICHED PROMPT"
+        assert "video_url" not in data
+        assert seen["duration"] == 5
+        assert seen["ratio"] == "16:9"
+
+    def test_requires_prompt(self, app):
+        resp = app.test_client().post(
+            "/api/video/enhance-prompt", json={"prompt": " "}
+        )
+        assert resp.status_code == 400

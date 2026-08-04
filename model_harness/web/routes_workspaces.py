@@ -411,4 +411,71 @@ def api_workspaces_usage():
     })
 
 
+@bp.route("/api/projects")
+def api_projects_list():
+    """List the Kucatoo-Sites projects registry (projects.json)."""
+    from model_harness.core import projects as projects_mod
+
+    active = ported_common.get_workspace_root().resolve()
+    entries = []
+    for project in projects_mod.load_projects():
+        path = Path(project["path"]).expanduser()
+        entries.append({
+            "name": project["name"],
+            "path": str(path),
+            "category": project["category"],
+            "description": project["description"],
+            "exists": path.is_dir(),
+            "active": path.resolve() == active,
+        })
+    return jsonify({
+        "ok": True,
+        "projects_file": str(projects_mod.projects_file()),
+        "projects": entries,
+    })
+
+
+@bp.route("/api/projects/activate", methods=["POST"])
+def api_projects_activate():
+    """Scope the app to a Kucatoo-Sites project root.
+
+    The path must be one of the registered projects.json entries — this
+    is deliberately NOT a general "set any directory" endpoint.
+    """
+    from model_harness.core import projects as projects_mod
+
+    body = request.get_json(silent=True) or {}
+    raw = (body.get("path") or "").strip()
+    if not raw:
+        return jsonify({"ok": False, "error": "path is required."}), 400
+    project = projects_mod.find_project(Path(raw))
+    if project is None:
+        return jsonify({
+            "ok": False,
+            "error": "Not a registered project (must be listed in "
+                     "projects.json).",
+        }), 400
+    path = Path(project["path"]).expanduser().resolve()
+    if not path.is_dir():
+        return jsonify({
+            "ok": False,
+            "error": f"Project directory does not exist: {path}",
+        }), 400
+
+    ported_common.set_workspace_root(path)
+    try:
+        active_file = _active_workspace_file()
+        active_file.parent.mkdir(parents=True, exist_ok=True)
+        active_file.write_text(
+            json.dumps({"path": str(path)}), encoding="utf-8"
+        )
+    except Exception:
+        logger.warning("Failed to persist active workspace", exc_info=True)
+    return jsonify({
+        "ok": True,
+        "name": project["name"],
+        "path": str(path),
+    })
+
+
 __all__ = ["bp", "set_data_dir", "record_workspace_stats", "get_workspaces_root"]

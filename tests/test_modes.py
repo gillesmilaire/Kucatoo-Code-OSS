@@ -309,7 +309,7 @@ class TestPermissionManager:
 
 
 # ================================================================
-# (e) PLAN-mode ask_user registration filtering
+# (e) ask_user registration filtering (handler-gated, all modes)
 # ================================================================
 
 
@@ -320,16 +320,24 @@ class TestAskUserFiltering:
             for t in agent._get_available_tools()
         ]
 
-    def test_ask_user_present_in_plan_mode(self, tool_system):
+    @pytest.mark.parametrize("mode", list(AgentMode))
+    def test_ask_user_present_with_question_handler(self, tool_system, mode):
+        """ask_user is exposed in EVERY mode once a question handler is
+        installed (the web layer installs one) — agents in write modes
+        may also need to ask clarifying questions."""
+        async def handler(question, choices, multi):
+            return None
+
         agent = ReActAgent(
-            StubHarness(), tool_system, model_id="test-model", mode=AgentMode.PLAN
+            StubHarness(), tool_system, model_id="test-model", mode=mode
         )
+        agent.question_handler = handler
         assert "ask_user" in self._tool_names(agent)
 
-    @pytest.mark.parametrize(
-        "mode", [AgentMode.EXPLORE, AgentMode.WRITE_TEST, AgentMode.WRITE_NO_TEST]
-    )
-    def test_ask_user_absent_in_other_modes(self, tool_system, mode):
+    @pytest.mark.parametrize("mode", list(AgentMode))
+    def test_ask_user_absent_without_question_handler(self, tool_system, mode):
+        """Headless runs (no question handler) never see ask_user — it
+        would have nothing to route to."""
         agent = ReActAgent(
             StubHarness(), tool_system, model_id="test-model", mode=mode
         )

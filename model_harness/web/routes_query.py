@@ -352,6 +352,30 @@ def api_agent_auto_approve():
     return jsonify({"ok": True, "enabled": enabled})
 
 
+@bp.route("/api/agent/instruct", methods=["POST"])
+def api_agent_instruct():
+    """Queue a user instruction into a currently-running agent.
+
+    The agent drains ``pending_instructions`` at the start of every
+    step (see ``BaseAgent._drain_pending_instructions``), so the text
+    lands in the model's message history on the next THINK call.
+    With no live run for the session there is nothing to queue into —
+    return 404 like the auto-approve toggle does.
+    """
+    body = request.get_json(silent=True) or {}
+    session_id = body.get("session_id")
+    text = (body.get("text") or "").strip()
+    if not session_id:
+        return _error_response(ValueError("'session_id' is required."), status=400)
+    if not text:
+        return _error_response(ValueError("'text' is required."), status=400)
+    agent = live_agent_runs.get(session_id)
+    if agent is None:
+        return jsonify({"ok": False, "error": "no live agent run for session"}), 404
+    agent.pending_instructions.append(text)
+    return jsonify({"ok": True, "queued": len(agent.pending_instructions)})
+
+
 # ──────────────────────────────────────────────────────────────────────
 # Module-level streaming generators
 # ──────────────────────────────────────────────────────────────────────

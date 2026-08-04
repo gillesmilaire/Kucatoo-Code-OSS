@@ -139,8 +139,9 @@ class ReActAgent(BaseAgent):
         # at the earlier result instead (see the ACT section below).
         executed_calls: dict[str, str] = {}
 
-        # Step-budget awareness: inject progress nudges at 70% and 90%
-        # of the step budget so the agent can prioritise remaining work.
+        # Step-budget awareness: inject a 50% scope checkpoint (runs
+        # >=10 steps) and 70%/90% wrap-up nudges (runs >=15) so the
+        # agent can reassess scope and prioritise remaining work.
         _budget_warned: set[int] = set()
 
         # Leaked-markup nudges: how many times we've asked the model to
@@ -170,32 +171,53 @@ class ReActAgent(BaseAgent):
         yield step_0
 
         # ── Main ReAct loop ──────────────────────────────────────
-        for step_num in range(1, override_max_steps + 1):
+        # while-loop (not for/range) so the budget can grow mid-run:
+        # when the steps run out, the user may grant an extension
+        # (see _offer_budget_extension) and the loop keeps going.
+        step_num = 0
+        while True:
+            if step_num >= override_max_steps:
+                # Budget exhausted. Completion and token-budget exits
+                # `return` from inside the body and never reach here.
+                if (collected_steps
+                        and collected_steps[-1].status == AgentStatus.COMPLETED):
+                    break
+                extension = await self._offer_budget_extension(
+                    goal, override_max_steps, len(collected_steps)
+                )
+                if extension <= 0:
+                    break
+                override_max_steps += extension
+                # Re-arm wrap-up notices against the new budget.
+                _budget_warned.clear()
+                messages.append({
+                    "role": "user",
+                    "content": (
+                        f"The user granted {extension} more steps "
+                        f"({override_max_steps} total). Focus on completing "
+                        f"the most important remaining work."
+                    ),
+                })
+            step_num += 1
             step_start = time.time()
             step = AgentStep(step_number=step_num, status=AgentStatus.THINKING)
 
             try:
                 # ═══ Step-budget awareness ═══
-                # Only nudge for longer runs (>=15 steps); short runs
-                # don't benefit and the extra messages perturb tests.
-                if override_max_steps >= 15:
-                    for pct in (70, 90):
-                        threshold = int(override_max_steps * pct / 100)
-                        if step_num == threshold and pct not in _budget_warned:
-                            _budget_warned.add(pct)
-                            remaining = override_max_steps - step_num
-                            writes = _count_successful_writes()
-                            messages.append({
-                                "role": "user",
-                                "content": (
-                                    f"[BUDGET] You have used {step_num}/{override_max_steps} "
-                                    f"steps ({pct}%). {remaining} steps remain. "
-                                    f"Files written so far: {writes}. "
-                                    f"Prioritize completing the most important remaining "
-                                    f"work. Skip optional polish (READMEs, docs, extra "
-                                    f"validation) if the core deliverables are not done."
-                                ),
-                            })
+                # 50% scope checkpoint for runs >=10 steps; 70%/90%
+                # wrap-up warnings for runs >=15. Short runs don't
+                # benefit and the extra messages perturb tests.
+                for pct, text in self._step_budget_notices(
+                    step_num, override_max_steps, _count_successful_writes()
+                ):
+                    if pct not in _budget_warned:
+                        _budget_warned.add(pct)
+                        messages.append({"role": "user", "content": text})
+
+                # ═══ Mid-run user instructions ═══
+                # Anything queued via POST /api/agent/instruct becomes a
+                # user message the model sees on this THINK call.
+                self._drain_pending_instructions(messages)
 
                 # ═══ THINK ═══
                 think_result = await self._think(messages, tools)
@@ -525,7 +547,8 @@ class ReActAgent(BaseAgent):
                         ),
                     })
                     continue
-                break
+                # At the cap: fall through — the top-of-loop check
+                # offers the user a budget extension before failing.
 
         # ── Max steps exhausted ──────────────────────────────────
         if not collected_steps or collected_steps[-1].status != AgentStatus.COMPLETED:

@@ -114,3 +114,56 @@ class TestAutoApproveRoute:
         )
         assert resp.status_code == 404
         assert agent.auto_confirm_tools is False
+
+
+class TestInstructRoute:
+    """``POST /api/agent/instruct`` queues mid-run user instructions."""
+
+    @pytest.fixture
+    def instruct_agent(self):
+        return SimpleNamespace(pending_instructions=[])
+
+    def test_queues_instruction_on_live_agent(self, client, instruct_agent):
+        live_agent_runs.register("s1", instruct_agent)
+        try:
+            resp = client.post(
+                "/api/agent/instruct",
+                json={"session_id": "s1", "text": "Prefer pathlib"},
+            )
+            assert resp.status_code == 200
+            assert resp.get_json() == {"ok": True, "queued": 1}
+            assert instruct_agent.pending_instructions == ["Prefer pathlib"]
+
+            resp = client.post(
+                "/api/agent/instruct",
+                json={"session_id": "s1", "text": "And keep it short"},
+            )
+            assert resp.get_json() == {"ok": True, "queued": 2}
+            assert instruct_agent.pending_instructions == [
+                "Prefer pathlib", "And keep it short",
+            ]
+        finally:
+            live_agent_runs.unregister("s1")
+
+    def test_unknown_session_returns_404(self, client):
+        resp = client.post(
+            "/api/agent/instruct",
+            json={"session_id": "no-such-session", "text": "hello"},
+        )
+        assert resp.status_code == 404
+        assert resp.get_json()["ok"] is False
+
+    def test_missing_text_returns_400(self, client, instruct_agent):
+        live_agent_runs.register("s1", instruct_agent)
+        try:
+            resp = client.post(
+                "/api/agent/instruct", json={"session_id": "s1", "text": "  "},
+            )
+            assert resp.status_code == 400
+            assert instruct_agent.pending_instructions == []
+        finally:
+            live_agent_runs.unregister("s1")
+
+    def test_missing_session_id_returns_400(self, client):
+        resp = client.post("/api/agent/instruct", json={"text": "hello"})
+        assert resp.status_code == 400

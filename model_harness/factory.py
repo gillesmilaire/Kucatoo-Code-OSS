@@ -41,8 +41,9 @@ def _resolve_workspace_root(workspace_root: Optional[Path], base: str) -> Path:
 
     Precedence: explicit ``workspace_root`` arg > the persisted active
     workspace (``<base>/active_workspace.json``, written by the web app's
-    POST /api/workspaces/activate — honored only when the path still
-    exists and sits under the WORKSPACE_DIR root) > WORKSPACE_DIR env >
+    POST /api/workspaces/activate or /api/projects/activate — honored
+    when the path still exists and either sits under the WORKSPACE_DIR
+    root or is a registered Kucatoo-Sites project) > WORKSPACE_DIR env >
     <parent of base>/workspace.
     """
     if workspace_root is not None:
@@ -59,9 +60,17 @@ def _resolve_workspace_root(workspace_root: Optional[Path], base: str) -> Path:
             raw = json.loads(active_file.read_text(encoding="utf-8")).get("path")
             if raw:
                 active = Path(raw).expanduser().resolve()
-                active.relative_to(ws_root.resolve())
                 if active.is_dir():
-                    return active
+                    try:
+                        active.relative_to(ws_root.resolve())
+                        return active
+                    except ValueError:
+                        pass
+                    # Outside the workspaces root: only honor registered
+                    # Kucatoo-Sites project roots.
+                    from model_harness.core.projects import is_project_path
+                    if is_project_path(active):
+                        return active
     except Exception:
         pass  # a stale/corrupt active-workspace file just falls back
     return ws_root

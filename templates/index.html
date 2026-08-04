@@ -129,6 +129,15 @@
         <div class="workspace-bar">
             <div class="header-section">
                 <label class="ws-label" for="workspaceSelect">Workspace</label>
+                <div class="ws-mode-toggle" role="group"
+                     aria-label="Workspace source">
+                    <button type="button" class="btn btn-mode active"
+                            id="wsModeWorkspacesBtn"
+                            title="Workspaces under the workspace root">Workspaces</button>
+                    <button type="button" class="btn btn-mode"
+                            id="wsModeProjectsBtn"
+                            title="Project roots from Kucatoo-Sites projects.json">Projects</button>
+                </div>
                 <select id="workspaceSelect" class="ws-select" hidden
                         title="Active workspace (queries and the Files tab operate here)"></select>
                 <div class="ws-tree-wrap" id="workspaceTreeWrap">
@@ -199,6 +208,28 @@
         </section>
 
         <!-- ----- Column 2: Prompt (agent runs: switchable to Agent trace) ----- -->
+        <!-- Voice commands column: appears between the model selector and
+             the Prompt column while voice is in use (wake-armed or
+             dictating); the capability console (column 4) hides to make
+             room. Shows the FULL command sheet — no scrolling. -->
+        <section class="app-col app-col-voice" id="voiceCol" aria-label="Voice commands" hidden>
+            <div class="card panel-card">
+                <div class="card-header panel-header">
+                    <h2 class="card-title">Voice</h2>
+                    <div class="panel-actions">
+                        <span class="vc-col-state" id="voiceColState">Off</span>
+                    </div>
+                </div>
+                <div class="card-body panel-body vc-col-body">
+                    <div class="vc-status-line vc-col-status">
+                        <span class="vc-state" id="voiceColStatusState">Off</span>
+                        <span class="vc-heard" id="voiceColStatusHeard"></span>
+                    </div>
+                    <div class="vc-sheet" id="voiceColSheet"></div>
+                </div>
+            </div>
+        </section>
+
         <section class="app-col app-col-prompt" id="promptCol" aria-label="Prompt">
             <div class="card panel-card">
                 <div class="card-header panel-header">
@@ -216,11 +247,6 @@
                                 title="New session: clear response/trace and start with a clean context">
                             <span aria-hidden="true">&#10010;</span>
                         </button>
-                        <button type="button"
-                                class="btn"
-                                id="pauseQueryBtn"
-                                title="Pause the streaming response"
-                                disabled>Pause</button>
                         <button type="button"
                                 class="btn btn-icon"
                                 id="copyPromptBtn"
@@ -242,6 +268,39 @@
                                 title="">
                             <span aria-hidden="true">&#128193;</span>
                         </button>
+                        <!-- Voice commands: wake-state chip (toggles
+                             always-listening) + cheat-sheet popover.
+                             Hidden unless Web Speech API is available. -->
+                        <button type="button"
+                                class="vc-wake-chip"
+                                id="voiceWakeChip"
+                                aria-pressed="false"
+                                title="Voice commands: click to arm/disarm always-listening for 'computer …'"
+                                hidden>
+                            <span class="vc-dot" aria-hidden="true"></span>
+                            <span id="voiceWakeLabel">Voice: off</span>
+                        </button>
+                        <button type="button"
+                                class="btn btn-icon vc-help-btn"
+                                id="voiceHelpBtn"
+                                aria-label="Toggle the voice commands view"
+                                aria-pressed="false"
+                                title="Voice commands view: mic + wake-armed + wide command column"
+                                hidden>
+                            <span aria-hidden="true">?</span>
+                        </button>
+                        <div class="vc-popover" id="voiceCheatSheet" hidden>
+                            <h3>Voice commands <span class="vc-popover-sub">(say "computer …")</span></h3>
+                            <!-- Filled by renderVoiceCheatSheets() from
+                                 VoiceCommands.CHEAT_SHEET (single source,
+                                 shared with the voice column) -->
+                            <div class="vc-sheet" id="voiceCheatSheetBody"></div>
+                            <div class="vc-note">
+                                Ack beeps follow 🔔, spoken replies follow 🗣
+                                (Response panel header). The wake word is
+                                "computer".
+                            </div>
+                        </div>
                         <button type="button"
                                 class="btn btn-icon"
                                 id="dictateBtn"
@@ -282,6 +341,11 @@
                     <!-- Assisted dictation (shown while the mic is active or
                          holds content; Chrome/Edge Web Speech API) -->
                     <div class="dictation-panel" id="dictationPanel" hidden>
+                        <!-- Voice command status: state + last heard + outcome -->
+                        <div class="vc-status-line" id="voiceStatusLine" hidden>
+                            <span class="vc-state" id="voiceStatusState">Off</span>
+                            <span class="vc-heard" id="voiceStatusHeard"></span>
+                        </div>
                         <div class="dictation-panes">
                             <div class="dictation-pane">
                                 <label class="dictation-label" for="dictationRaw">Raw transcript</label>
@@ -290,11 +354,26 @@
                             <div class="dictation-pane">
                                 <label class="dictation-label" for="dictationDraft">Interpreted draft</label>
                                 <textarea id="dictationDraft" class="form-control dictation-text" rows="4"></textarea>
+                                <!-- Phrase review: numbered phrases with keep/remove
+                                     selection ("computer review draft") -->
+                                <div class="phrase-review" id="phraseReviewBox" hidden>
+                                    <div class="phrase-review-head">
+                                        <span class="phrase-review-title">Phrase review</span>
+                                        <span class="phrase-review-hint">say "keep 3 5 8" · "remove 2 4" · "apply review"</span>
+                                    </div>
+                                    <div class="phrase-review-list" id="phraseReviewList"></div>
+                                    <div class="phrase-review-actions">
+                                        <button type="button" class="btn btn-primary" id="phraseApplyBtn"
+                                                title="Keep the checked phrases as the new draft">Apply</button>
+                                        <button type="button" class="btn" id="phraseCancelBtn"
+                                                title="Exit review without changing the draft">Cancel</button>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                         <div class="dictation-actions">
                             <button type="button" class="btn btn-primary" id="dictationUseBtn"
-                                    title="Copy the interpreted draft into the prompt (does not send)">Use as prompt</button>
+                                    title="Copy the interpreted draft into the prompt (does not send)">Apply prompt</button>
                             <button type="button" class="btn" id="dictationClearBtn"
                                     title="Clear both panes and close dictation">Clear</button>
                             <span class="dictation-hint" id="dictationHint">Say "computer …" for edit commands, or hold Space while speaking.</span>
@@ -343,6 +422,27 @@
                 <div class="card-header panel-header">
                     <h2 class="card-title">Response</h2>
                     <div class="panel-actions">
+                        <button type="button"
+                                class="btn"
+                                id="pauseQueryBtn"
+                                title="Pause the streaming response"
+                                disabled>Pause</button>
+                        <button type="button"
+                                class="btn btn-icon alert-toggle active"
+                                id="alertBeepBtn"
+                                aria-label="Toggle beep alerts for approvals and questions"
+                                aria-pressed="true"
+                                title="Beep alerts ON — approvals/questions beep; click to mute">
+                            <span aria-hidden="true">&#128276;</span>
+                        </button>
+                        <button type="button"
+                                class="btn btn-icon alert-toggle active"
+                                id="alertSpeechBtn"
+                                aria-label="Toggle spoken alerts for approvals and questions"
+                                aria-pressed="true"
+                                title="Spoken alerts ON — approvals/questions are announced; click to mute">
+                            <span aria-hidden="true">&#128483;</span>
+                        </button>
                         <button type="button"
                                 class="btn btn-icon"
                                 id="speakBtn"
@@ -395,6 +495,16 @@
                               placeholder="Response will stream here…"
                               aria-label="Response output"
                               readonly></textarea>
+
+                    <!-- Mid-run instruction injection: visible only while a
+                         query is running; queued into the live agent -->
+                    <div class="inject-bar" id="injectBar" hidden>
+                        <input type="text" id="injectInput" class="form-control"
+                               placeholder="Inject an instruction into the running query…"
+                               aria-label="Inject instruction into running query">
+                        <button type="button" id="injectBtn" class="btn btn-primary"
+                                title="Send instruction to the running agent">Send</button>
+                    </div>
 
                     <!-- Inline permission cards + question forms (agent runs);
                          kept here so approvals stay visible next to the response -->
@@ -473,6 +583,7 @@
                             <button type="button" class="btn" id="filesUpBtn" title="Go to parent directory">&uarr; Up</button>
                             <button type="button" class="btn" id="filesRefreshBtn" title="Reload the current directory">Refresh</button>
                             <button type="button" class="btn" id="filesNewFolderBtn" title="Create a folder here">New folder</button>
+                            <button type="button" class="btn" id="filesNewFileBtn" title="Create an empty file here and open it in the editor">New file</button>
                             <label class="files-select-all" title="Select / deselect all entries">
                                 <input type="checkbox" id="filesSelectAll"> all
                             </label>
@@ -667,6 +778,7 @@
         window.__AUTH_REQUIRED__ = {{ (auth_required | default(false)) | tojson }};
         window.__API_TOKEN__ = {{ (api_token | default(none)) | tojson }};
     </script>
+    <script src="{{ url_for('static', filename='js/voice-commands.js') }}?v={{ vc_version }}"></script>
     <script src="{{ url_for('static', filename='js/app.js') }}?v={{ js_version }}"></script>
 </body>
 </html>

@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<!--
+  MOCKUP — Voice Command System UI (design discussion only, no real wiring)
+  Open directly in a browser:  F:\dev\Kucatoo\Kucatoo-Code\docs\voice-commands-mockup.html
+  Uses the app's real stylesheet (../static/css/style.css) so proposed
+  elements are shown in the real look. Mock-only styles are scoped under
+  .mock / .vc- prefixes — nothing here touches the app.
+
+  Numbered badges (①…) refer to the legend at the bottom of the page.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup — Voice Commands</title>
+<link rel="stylesheet" href="../static/css/style.css?v=3">
+<style>
+  /* ---- mock scaffolding only ---- */
+  body { padding: 1rem; }
+  .mock-banner {
+    border: 2px dashed var(--accent);
+    border-radius: 6px;
+    padding: 0.5rem 0.75rem;
+    margin-bottom: 1rem;
+    font-size: 0.9rem;
+  }
+  .mock-controls { display: flex; gap: 0.4rem; flex-wrap: wrap; margin: 0.5rem 0 0; }
+  .mock-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
+  .mock-col-label { font-size: 0.75rem; opacity: 0.6; margin-bottom: 0.25rem; }
+  .mock-legend { margin-top: 1.5rem; font-size: 0.9rem; line-height: 1.6; }
+  .mock-legend li { margin-bottom: 0.35rem; }
+  .badge {
+    display: inline-block; min-width: 1.1em; text-align: center;
+    background: var(--accent); color: #fff; border-radius: 50%;
+    font-size: 0.7rem; line-height: 1.5; vertical-align: super;
+    margin-left: 2px; padding: 0 2px;
+  }
+
+  /* ---- proposed voice-command elements (.vc- prefix) ---- */
+  /* ② wake-state chip in the Prompt header */
+  .vc-wake-chip {
+    display: inline-flex; align-items: center; gap: 0.3rem;
+    border: 1px solid var(--border); border-radius: 999px;
+    padding: 0.1rem 0.55rem; font-size: 0.75rem; cursor: pointer;
+    background: transparent; color: inherit;
+  }
+  .vc-wake-chip .vc-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--border);
+  }
+  .vc-wake-chip.armed { border-color: var(--accent); color: var(--accent); }
+  .vc-wake-chip.armed .vc-dot { background: var(--accent); animation: thinking-pulse 1.6s infinite; }
+  .vc-wake-chip.captured { border-color: var(--danger); color: var(--danger); }
+  .vc-wake-chip.captured .vc-dot { background: var(--danger); }
+
+  /* ③ help link button in the Prompt header */
+  .vc-help-btn { position: relative; }
+  /* anchor for the cheat-sheet popover (real app would put this on
+     .panel-actions or wrap the button+popover) */
+  .panel-actions { position: relative; }
+
+  /* ④ voice status line inside the dictation panel */
+  .vc-status-line {
+    display: flex; align-items: center; gap: 0.5rem;
+    font-size: 0.8rem; padding: 0.25rem 0.1rem 0.5rem;
+  }
+  .vc-status-line .vc-state { font-weight: 600; }
+  .vc-status-line .vc-state.ok { color: var(--accent); }
+  .vc-status-line .vc-state.err { color: var(--danger); }
+  .vc-status-line .vc-heard { opacity: 0.7; font-style: italic; }
+
+  /* ⑤ voice hint on interaction cards */
+  .vc-card-hint {
+    font-size: 0.78rem; opacity: 0.75; margin-top: 0.3rem;
+    display: flex; align-items: center; gap: 0.3rem;
+  }
+
+  /* cheat-sheet popover (opened via the ? button) */
+  .vc-popover {
+    position: absolute; z-index: 60; top: 2.2rem; right: 0;
+    width: 340px; max-height: 420px; overflow: auto;
+    background: var(--bg-elev); border: 1px solid var(--border);
+    border-radius: 6px; padding: 0.6rem 0.75rem;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.35); font-size: 0.82rem;
+  }
+  .vc-popover h3 { margin: 0.2rem 0 0.4rem; font-size: 0.9rem; }
+  .vc-popover table { width: 100%; border-collapse: collapse; }
+  .vc-popover td { padding: 0.15rem 0.3rem; vertical-align: top; }
+  .vc-popover td:first-child { white-space: nowrap; color: var(--accent); }
+  .vc-popover .vc-note { opacity: 0.7; margin-top: 0.4rem; }
+  /* mock variant: rendered as a plain always-visible block, no absolute
+     positioning, so nothing can hide it */
+  .vc-popover-inline {
+    position: static; width: auto; max-height: none;
+    margin: 0.5rem; box-shadow: none;
+  }
+</style>
+</head>
+<body class="theme-dark">
+
+<div class="mock-banner">
+  <strong>MOCKUP v3 — for discussion only.</strong> <em>(If you don't see "v3" here, your browser is showing a cached copy — press Ctrl+F5.)</em>
+  Proposed voice-command UI on top of the existing dictation feature.
+  Try the state switcher below.
+  <div class="mock-controls">
+    Listening state preview:
+    <button class="btn" onclick="setState('off')">Off</button>
+    <button class="btn" onclick="setState('armed')">Wake-armed (always-listening)</button>
+    <button class="btn" onclick="setState('captured')">Command captured</button>
+    <button class="btn" onclick="setState('executed')">Executed ✓</button>
+    <button class="btn" onclick="setState('rejected')">Rejected ✗</button>
+  </div>
+</div>
+
+<div class="mock-grid">
+
+  <!-- ================= Column 2: Prompt ================= -->
+  <div>
+    <div class="mock-col-label">Column 2 — Prompt panel (voice commands live here)</div>
+    <section class="app-col app-col-prompt">
+      <div class="card panel-card">
+        <div class="card-header panel-header">
+          <h2 class="card-title">Prompt</h2>
+          <div class="panel-actions">
+            <!-- ② NEW: wake-state chip — shows + toggles always-listening -->
+            <button type="button" class="vc-wake-chip" id="vcWakeChip"
+                    title="Voice commands: click to arm/disarm always-listening">
+              <span class="vc-dot"></span>
+              <span id="vcWakeLabel">Voice: off</span>
+            </button><span class="badge">2</span>
+            <!-- existing dictate button -->
+            <button type="button" class="btn btn-icon" title="Dictate: speech to text with assisted cleanup">
+              <span aria-hidden="true">&#127908;</span>
+              <span class="rec-dot" aria-hidden="true"></span>
+            </button><span class="badge">1</span>
+            <!-- ③ NEW: voice-command cheat sheet (pops over the table
+                 shown below; in this mock the table is always visible) -->
+            <button type="button" class="btn btn-icon vc-help-btn" id="vcHelpBtn"
+                    title="Voice commands cheat sheet"
+                    onclick="document.getElementById('vcPopover').scrollIntoView({behavior:'smooth'})">
+              <span aria-hidden="true">?</span>
+            </button><span class="badge">3</span>
+            <button type="button" class="btn btn-primary btn-run" title="Run query (Ctrl/Cmd+Enter)">
+              <span class="run-label">Run</span>
+            </button>
+          </div>
+        </div>
+        <div class="card-body panel-body">
+          <!-- ③ CHEAT SHEET — always visible in this mock so it can't be
+               missed. In the real app this exact table is what the "?"
+               button in the header above would pop over. -->
+          <div class="vc-popover vc-popover-inline" id="vcPopover">
+            <h3>Voice commands cheat sheet <span style="opacity:0.6">(say “computer …”)</span> <span class="badge">3</span></h3>
+            <table>
+              <tr><td>run query</td><td>send the prompt</td></tr>
+              <tr><td>stop</td><td>stop the running query</td></tr>
+              <tr><td>new session</td><td>clean context</td></tr>
+              <tr><td>approve / deny</td><td>answer the pending approval card</td></tr>
+              <tr><td>approve all</td><td>toggle auto-approve for this run</td></tr>
+              <tr><td>choose option 1–3</td><td>answer a question card</td></tr>
+              <tr><td>inject …</td><td>queue a mid-run instruction</td></tr>
+              <tr><td>read response</td><td>speak the last response aloud</td></tr>
+              <tr><td>stop reading</td><td>silence speech</td></tr>
+              <tr><td>agent / direct mode</td><td>switch mode</td></tr>
+              <tr><td>show trace / analyze trace</td><td>trace column + AI analysis</td></tr>
+              <tr><td>use as prompt · clear draft</td><td>dictation panel (existing)</td></tr>
+            </table>
+            <div class="vc-note">
+              Wake word is “computer” (configurable in settings later).
+              Feedback follows your 🔔/🗣 toggles. Destructive commands ask
+              for a spoken “yes” first.
+            </div>
+          </div>
+          <div class="prompt-view">
+            <textarea class="form-control panel-textarea" rows="4"
+                      placeholder="Enter your prompt here…">Create five files named note1.txt …</textarea>
+
+            <!-- existing dictation panel, extended with ④ voice status line -->
+            <div class="dictation-panel">
+              <!-- ④ NEW: status line above the panes -->
+              <div class="vc-status-line">
+                <span class="vc-state ok" id="vcStatusState">Wake-armed</span>
+                <span class="vc-heard" id="vcStatusHeard">last heard: “computer approve” → approved ✓</span>
+              </div><span class="badge">4</span>
+              <div class="dictation-panes">
+                <div class="dictation-pane">
+                  <label class="dictation-label">Raw transcript</label>
+                  <textarea class="form-control dictation-text" rows="3">computer approve</textarea>
+                </div>
+                <div class="dictation-pane">
+                  <label class="dictation-label">Interpreted draft</label>
+                  <textarea class="form-control dictation-text" rows="3">(command — not added to draft)</textarea>
+                </div>
+              </div>
+              <div class="dictation-actions">
+                <button type="button" class="btn btn-primary">Use as prompt</button>
+                <button type="button" class="btn">Clear</button>
+                <span class="dictation-hint">Say “computer …” for commands, or hold Space while speaking.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ================= Column 3: Response ================= -->
+  <div>
+    <div class="mock-col-label">Column 3 — Response panel (voice acts on these cards)</div>
+    <section class="app-col app-col-response">
+      <div class="card panel-card">
+        <div class="card-header panel-header">
+          <h2 class="card-title">Response</h2>
+          <div class="panel-actions">
+            <button type="button" class="btn btn-icon alert-toggle active" title="Beep alerts ON — click to mute">&#128276;</button>
+            <button type="button" class="btn btn-icon alert-toggle active" title="Spoken alerts ON — click to mute">&#128483;</button>
+            <button type="button" class="btn btn-icon" title="Speak responses aloud when they finish">&#128266;</button>
+          </div>
+        </div>
+        <div class="card-body panel-body">
+          <textarea class="form-control panel-textarea" rows="4" readonly>Writing note3.txt…</textarea>
+
+          <div class="interaction-area">
+            <div class="interaction-card permission-card">
+              <div class="interaction-title">Approval required</div>
+              <div class="interaction-text">The agent wants to run: write_file</div>
+              <pre class="interaction-detail">{"path": "note4.txt", "content": "NOTE NUMBER 4."}</pre>
+              <div class="interaction-waiting">stream paused — waiting for your decision…</div>
+              <!-- ⑤ NEW: voice hint on the card -->
+              <div class="vc-card-hint">&#127908; or say “computer approve” / “computer deny”</div><span class="badge">5</span>
+              <div class="interaction-actions">
+                <button type="button" class="btn btn-primary">Approve</button>
+                <button type="button" class="btn btn-deny">Deny</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- ================= Legend ================= -->
+<ol class="mock-legend">
+  <li><span class="badge">1</span> <strong>Existing</strong> — mic button + rec-dot, unchanged. Dictation keeps working exactly as today (wake-scoped commands stay available while dictating).</li>
+  <li><span class="badge">2</span> <strong>NEW: wake-state chip.</strong> Shows the listening state (off / wake-armed / captured) and toggles always-listening on click. Pulsing accent dot = mic hot, listening only for the wake word; state persists in prefs. This is the always-listening opt-in — default OFF.</li>
+  <li><span class="badge">3</span> <strong>NEW: “?” cheat-sheet popover</strong> (click it in the mock). Every command, one table. Also the discovery answer — no docs hunting.</li>
+  <li><span class="badge">4</span> <strong>NEW: voice status line</strong> in the dictation panel: current state + last heard command + outcome (✓/✗ with reason). This is your audit trail for “did it hear me right?”.</li>
+  <li><span class="badge">5</span> <strong>NEW: voice hint on approval/question cards</strong> — the hands-free loop: alert sounds → you say “computer approve” → card resolves. Voice-answered cards would also show a small “via voice” marker after resolving (not pictured).</li>
+</ol>
+
+<div class="mock-legend">
+  <strong>Feedback rules (per the design):</strong> command captured → short ack beep (respects 🔔);
+  executed → optional spoken ack (respects 🗣); unrecognized command → low error beep + status line shows the closest match (“did you mean ‘approve’?”);
+  destructive commands (clear all, stop mid-write) → spoken “are you sure?” → “yes/no”.
+</div>
+
+<script>
+  // Mock-only state switcher — previews the chip + status line states.
+  const STATES = {
+    off:      { chip: '',          label: 'Voice: off',        state: 'Off',          cls: '',    heard: 'say “computer” + a command to begin' },
+    armed:    { chip: 'armed',     label: 'Voice: wake-armed', state: 'Wake-armed',   cls: 'ok',  heard: 'listening for “computer”…' },
+    captured: { chip: 'captured',  label: 'Voice: command…',   state: 'Command heard',cls: 'ok',  heard: '“computer approve” — matching…' },
+    executed: { chip: 'armed',     label: 'Voice: wake-armed', state: 'Executed ✓',   cls: 'ok',  heard: 'last heard: “computer approve” → approved ✓' },
+    rejected: { chip: 'armed',     label: 'Voice: wake-armed', state: 'Rejected ✗',   cls: 'err', heard: '“computer improve” — did you mean “approve”?' },
+  };
+  function setState(name) {
+    const s = STATES[name];
+    const chip = document.getElementById('vcWakeChip');
+    chip.className = 'vc-wake-chip' + (s.chip ? ' ' + s.chip : '');
+    document.getElementById('vcWakeLabel').textContent = s.label;
+    const st = document.getElementById('vcStatusState');
+    st.textContent = s.state;
+    st.className = 'vc-state' + (s.cls ? ' ' + s.cls : '');
+    document.getElementById('vcStatusHeard').textContent = s.heard;
+  }
+  setState('armed');
+</script>
+</body>
+</html>

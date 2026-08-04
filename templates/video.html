@@ -35,6 +35,12 @@
         .vision-dropzone { border: 2px dashed rgba(128,128,128,.5); border-radius: .5rem; padding: 1rem; text-align: center; opacity: .85; transition: border-color .15s, background-color .15s; }
         .vision-dropzone.dragover { border-color: #0d6efd; background-color: rgba(13,110,253,.12); opacity: 1; }
         .vision-dropzone.disabled { opacity: .45; pointer-events: none; }
+
+        /* File chips for video/audio reference attachments */
+        .file-chip { display: inline-flex; align-items: center; gap: .4rem; border: 1px solid rgba(128,128,128,.4); border-radius: 1rem; padding: .2rem .4rem .2rem .8rem; font-size: .85rem; }
+        .file-chip button { width: 20px; height: 20px; line-height: 1; padding: 0; font-size: 12px; }
+        .prompt-counter { font-size: .8rem; opacity: .7; float: right; }
+        .prompt-counter.over { color: #dc3545; opacity: 1; }
     </style>
 </head>
 <body class="theme-{{ theme }} video-page">
@@ -58,8 +64,9 @@
 
         <h1>Video — MiniMax-H3 video generation</h1>
         <p class="vision-lede">
-            Describe a video to create one from text, or attach a first
-            frame (and optionally a last frame) for image-to-video.
+            Describe a video to create one from text, attach a first frame
+            (and optionally a last frame) for image-to-video, or attach
+            reference images/videos/audio for reference-to-video.
             Requires <code>MINIMAX_API_KEY</code> in <code>.env</code>.
             Generation typically takes 1–5 minutes.
         </p>
@@ -71,6 +78,11 @@
             <h2>Prompt <span id="modeBadge" class="vision-mode-badge">t2v · MiniMax-H3</span></h2>
             <textarea id="prompt" class="form-control" rows="3"
                       placeholder="A boy playing basketball by the sea…"></textarea>
+            <div class="mt-1">
+                <span id="promptCounter" class="prompt-counter">0 / 7000</span>
+                <button type="button" id="enhanceBtn" class="btn btn-sm"
+                        title="H3-Context-IR: deeply understands your prompt and attachments and rewrites it as a structured, enriched prompt (takes ~30s, costs tokens, no video is generated)">Enhance prompt (H3-Context-IR)</button>
+            </div>
 
             <div class="mt-3">
                 <label class="form-label mb-1">First frame (optional — switches to image-to-video)</label>
@@ -90,6 +102,43 @@
                     <label for="lastFrameInput" class="btn btn-primary btn-sm mb-0">Choose File</label>
                 </div>
                 <div id="lastFramePreview" class="vision-previews"></div>
+            </div>
+        </div>
+
+        <div class="vision-card">
+            <h2>Reference media <span class="vision-mode-badge">r2v · optional</span></h2>
+            <p class="vision-lede mb-2">
+                Reference-to-video: keep a subject, style, motion or sound
+                consistent with reference material. Cannot be combined with
+                first/last frames. Limits: ≤ 9 images, ≤ 3 videos, ≤ 3 audio
+                clips (audio needs at least one image or video), 12 files total.
+            </p>
+            <div class="mt-2">
+                <label class="form-label mb-1">Reference images (max 9)</label>
+                <div id="refImageZone" class="vision-dropzone">
+                    <p class="mb-2">Drag &amp; drop images here, or</p>
+                    <input type="file" id="refImageInput" accept="image/*" multiple hidden>
+                    <label for="refImageInput" class="btn btn-primary btn-sm mb-0">Choose Files</label>
+                </div>
+                <div id="refImagePreview" class="vision-previews"></div>
+            </div>
+            <div class="mt-3">
+                <label class="form-label mb-1">Reference videos (max 3, 2–15 s each)</label>
+                <div id="refVideoZone" class="vision-dropzone">
+                    <p class="mb-2">Drag &amp; drop videos here, or</p>
+                    <input type="file" id="refVideoInput" accept="video/mp4,video/quicktime" multiple hidden>
+                    <label for="refVideoInput" class="btn btn-primary btn-sm mb-0">Choose Files</label>
+                </div>
+                <div id="refVideoPreview" class="vision-previews"></div>
+            </div>
+            <div class="mt-3">
+                <label class="form-label mb-1">Reference audio (max 3, requires an image or video)</label>
+                <div id="refAudioZone" class="vision-dropzone">
+                    <p class="mb-2">Drag &amp; drop audio here, or</p>
+                    <input type="file" id="refAudioInput" accept="audio/wav,audio/x-wav,audio/mpeg,audio/mp3" multiple hidden>
+                    <label for="refAudioInput" class="btn btn-primary btn-sm mb-0">Choose Files</label>
+                </div>
+                <div id="refAudioPreview" class="vision-previews"></div>
             </div>
         </div>
 
@@ -125,6 +174,19 @@
 
         <button id="runBtn" class="btn btn-primary">Generate video</button>
         <span id="statusLine" class="ms-2"></span>
+
+        <div class="vision-card mt-3">
+            <h2>Regenerate 768P → 2K</h2>
+            <p class="vision-lede mb-2">
+                Re-render a clip previously generated by MiniMax-H3 at 768P
+                as 2K. Paste its URL (must be reachable by MiniMax — a
+                public link, not a local file) and reuse the prompt above.
+            </p>
+            <input type="text" id="baseVideoUrl" class="form-control"
+                   placeholder="https://…/h3-768p.mp4">
+            <button id="regenBtn" class="btn btn-primary mt-2">Regenerate as 2K</button>
+            <span id="regenStatusLine" class="ms-2"></span>
+        </div>
 
         <div id="errorBox" class="alert alert-danger vision-error mt-3" style="display:none"></div>
 
@@ -165,18 +227,30 @@
             "token=" + encodeURIComponent(token);
     }
 
-    var MAX_FRAME_BYTES = 10 * 1024 * 1024;  // matches the server-side cap
+    var MAX_FRAME_BYTES = 10 * 1024 * 1024;   // per frame image
+    var MAX_REF_IMAGE_BYTES = 20 * 1024 * 1024;
+    var MAX_REF_VIDEO_BYTES = 40 * 1024 * 1024;
+    var MAX_REF_AUDIO_BYTES = 12 * 1024 * 1024;
+    var PROMPT_MAX = 7000;
+    var REF_IMAGE_MAX = 9, REF_VIDEO_MAX = 3, REF_AUDIO_MAX = 3, REF_TOTAL_MAX = 12;
 
     var promptEl = document.getElementById("prompt");
+    var promptCounter = document.getElementById("promptCounter");
     var modeBadge = document.getElementById("modeBadge");
     var runBtn = document.getElementById("runBtn");
+    var regenBtn = document.getElementById("regenBtn");
+    var enhanceBtn = document.getElementById("enhanceBtn");
     var statusLine = document.getElementById("statusLine");
+    var regenStatusLine = document.getElementById("regenStatusLine");
     var errorBox = document.getElementById("errorBox");
     var resultBox = document.getElementById("resultBox");
     var ratioEl = document.getElementById("ratio");
 
     var firstFrame = null;  // base64 data URL (or null)
     var lastFrame = null;
+    var refImages = [];     // [{name, dataUrl}]
+    var refVideos = [];
+    var refAudios = [];
 
     /* ---------------- persist option selections ---------------- */
 
@@ -206,16 +280,36 @@
         });
     })();
 
+    /* ---------------- prompt counter ---------------- */
+
+    function updateCounter() {
+        var n = promptEl.value.length;
+        promptCounter.textContent = n + " / " + PROMPT_MAX;
+        promptCounter.classList.toggle("over", n > PROMPT_MAX);
+    }
+    promptEl.addEventListener("input", updateCounter);
+    updateCounter();
+
     /* ---------------- mode + ratio coupling ----------------
        t2v: ratio is required and cannot be adaptive.
-       i2v: the API always uses adaptive (any other value is ignored). */
+       i2v: the API always uses adaptive (any other value is ignored).
+       r2v: ratio optional — adaptive or any concrete value.
+       i2v and r2v inputs are mutually exclusive (API rule). */
+
+    function hasRefs() {
+        return refImages.length + refVideos.length + refAudios.length > 0;
+    }
 
     function updateMode() {
         var i2v = firstFrame !== null;
+        var r2v = hasRefs();
         if (i2v) {
             modeBadge.textContent = "i2v · MiniMax-H3";
             ratioEl.value = "adaptive";
             ratioEl.disabled = true;
+        } else if (r2v) {
+            modeBadge.textContent = "r2v · MiniMax-H3";
+            ratioEl.disabled = false;
         } else {
             modeBadge.textContent = "t2v · MiniMax-H3";
             ratioEl.disabled = false;
@@ -226,6 +320,12 @@
             lastFrame = null;
             renderFramePreview("lastFramePreview", null, null);
         }
+        // Mutual exclusion: frames vs reference media.
+        var blockFrames = r2v && !i2v;
+        document.getElementById("firstFrameZone").classList.toggle("disabled", blockFrames);
+        ["refImageZone", "refVideoZone", "refAudioZone"].forEach(function (id) {
+            document.getElementById(id).classList.toggle("disabled", i2v);
+        });
     }
 
     /* ---------------- frame uploads ---------------- */
@@ -313,6 +413,129 @@
     wireFrameZone("firstFrameZone", "firstFrameInput", "first");
     wireFrameZone("lastFrameZone", "lastFrameInput", "last");
 
+    /* ---------------- reference media uploads ---------------- */
+
+    function renderRefImagePreviews() {
+        var box = document.getElementById("refImagePreview");
+        box.innerHTML = "";
+        refImages.forEach(function (item, idx) {
+            var thumb = document.createElement("div");
+            thumb.className = "vision-thumb";
+            var img = document.createElement("img");
+            img.src = item.dataUrl;
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn btn-sm btn-danger";
+            btn.textContent = "×";
+            btn.title = "Remove " + item.name;
+            btn.addEventListener("click", function () {
+                refImages.splice(idx, 1);
+                renderRefImagePreviews();
+                updateMode();
+            });
+            thumb.appendChild(img);
+            thumb.appendChild(btn);
+            box.appendChild(thumb);
+        });
+    }
+
+    function renderRefFileChips(list, containerId) {
+        var box = document.getElementById(containerId);
+        box.innerHTML = "";
+        list.forEach(function (item, idx) {
+            var chip = document.createElement("span");
+            chip.className = "file-chip";
+            var label = document.createElement("span");
+            label.textContent = item.name;
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn btn-sm btn-danger";
+            btn.textContent = "×";
+            btn.title = "Remove";
+            btn.addEventListener("click", function () {
+                list.splice(idx, 1);
+                renderRefFileChips(list, containerId);
+                updateMode();
+            });
+            chip.appendChild(label);
+            chip.appendChild(btn);
+            box.appendChild(chip);
+        });
+    }
+
+    function addRefFiles(files, cfg) {
+        for (var i = 0; i < files.length; i++) {
+            var file = files[i];
+            if (cfg.mimePrefix && file.type.indexOf(cfg.mimePrefix) !== 0) continue;
+            if (cfg.mimes && cfg.mimes.indexOf(file.type) === -1) continue;
+            if (file.size > cfg.maxBytes) {
+                showError(file.name + " exceeds the " +
+                    Math.round(cfg.maxBytes / 1024 / 1024) + " MB limit.");
+                continue;
+            }
+            if (cfg.list.length >= cfg.maxCount) {
+                showError("At most " + cfg.maxCount + " " + cfg.label + ".");
+                break;
+            }
+            if (refImages.length + refVideos.length + refAudios.length >= REF_TOTAL_MAX) {
+                showError("At most " + REF_TOTAL_MAX + " reference files in total.");
+                break;
+            }
+            (function (f) {
+                var reader = new FileReader();
+                reader.onload = function () {
+                    cfg.list.push({ name: f.name, dataUrl: reader.result });
+                    cfg.render();
+                    updateMode();
+                };
+                reader.readAsDataURL(f);
+            })(file);
+        }
+    }
+
+    function wireRefZone(zoneId, inputId, cfg) {
+        var zone = document.getElementById(zoneId);
+        var input = document.getElementById(inputId);
+        input.addEventListener("change", function () {
+            addRefFiles(input.files || [], cfg);
+            input.value = "";
+        });
+        ["dragenter", "dragover"].forEach(function (evt) {
+            zone.addEventListener(evt, function (e) {
+                e.preventDefault();
+                zone.classList.add("dragover");
+            });
+        });
+        ["dragleave", "drop"].forEach(function (evt) {
+            zone.addEventListener(evt, function (e) {
+                e.preventDefault();
+                zone.classList.remove("dragover");
+            });
+        });
+        zone.addEventListener("drop", function (e) {
+            if (e.dataTransfer && e.dataTransfer.files) {
+                addRefFiles(e.dataTransfer.files, cfg);
+            }
+        });
+    }
+
+    wireRefZone("refImageZone", "refImageInput", {
+        list: refImages, maxCount: REF_IMAGE_MAX, maxBytes: MAX_REF_IMAGE_BYTES,
+        mimePrefix: "image/", label: "reference images",
+        render: renderRefImagePreviews,
+    });
+    wireRefZone("refVideoZone", "refVideoInput", {
+        list: refVideos, maxCount: REF_VIDEO_MAX, maxBytes: MAX_REF_VIDEO_BYTES,
+        mimes: ["video/mp4", "video/quicktime"], label: "reference videos",
+        render: function () { renderRefFileChips(refVideos, "refVideoPreview"); },
+    });
+    wireRefZone("refAudioZone", "refAudioInput", {
+        list: refAudios, maxCount: REF_AUDIO_MAX, maxBytes: MAX_REF_AUDIO_BYTES,
+        mimes: ["audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3"],
+        label: "reference audio clips",
+        render: function () { renderRefFileChips(refAudios, "refAudioPreview"); },
+    });
+
     /* ---------------- output helpers ---------------- */
 
     function showError(msg) {
@@ -333,6 +556,47 @@
             : "";
     }
 
+    function showResult(data) {
+        var video = document.getElementById("resultVideo");
+        video.src = data.video_url;
+        video.load();
+        var usage = data.usage || {};
+        var bits = ["Model: " + data.model];
+        if (data.ratio) bits.push("ratio " + data.ratio);
+        if (data.duration) bits.push(data.duration + "s");
+        if (usage.output_seconds) bits.push(usage.output_seconds + "s billed");
+        document.getElementById("resultModel").textContent = bits.join(" · ");
+        document.getElementById("resultPath").textContent =
+            data.saved_path || data.message;
+        var dl = document.getElementById("resultDownload");
+        dl.href = data.video_url;
+        dl.download = (data.saved_path || "video.mp4").split(/[\\/]/).pop();
+        resultBox.style.display = "block";
+        document.getElementById("resultPlaceholder").style.display = "none";
+    }
+
+    function postJson(url, payload) {
+        return fetch(apiUrl(url), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        }).then(function (resp) {
+            return resp.json().then(function (data) {
+                return { status: resp.status, data: data };
+            });
+        });
+    }
+
+    function mediaPayload() {
+        return {
+            images: (firstFrame !== null ? [firstFrame] : [])
+                .concat(lastFrame !== null ? [lastFrame] : []),
+            reference_images: refImages.map(function (i) { return i.dataUrl; }),
+            reference_videos: refVideos.map(function (i) { return i.dataUrl; }),
+            reference_audios: refAudios.map(function (i) { return i.dataUrl; }),
+        };
+    }
+
     /* ---------------- run ---------------- */
 
     runBtn.addEventListener("click", function () {
@@ -342,35 +606,24 @@
             showError("Please enter a prompt.");
             return;
         }
+        if (prompt.length > PROMPT_MAX) {
+            showError("Prompt exceeds the " + PROMPT_MAX + "-character limit.");
+            return;
+        }
         var duration = parseInt(document.getElementById("duration").value, 10);
         if (isNaN(duration) || duration < 4 || duration > 15) {
             showError("Duration must be an integer between 4 and 15 seconds.");
             return;
         }
 
-        var images = [];
-        if (firstFrame !== null) images.push(firstFrame);
-        if (lastFrame !== null) images.push(lastFrame);
-
-        var payload = {
-            prompt: prompt,
-            images: images,
-            resolution: document.getElementById("resolution").value,
-            duration: duration,
-            ratio: firstFrame !== null ? "adaptive" : ratioEl.value
-        };
+        var payload = mediaPayload();
+        payload.prompt = prompt;
+        payload.resolution = document.getElementById("resolution").value;
+        payload.duration = duration;
+        payload.ratio = firstFrame !== null ? "adaptive" : ratioEl.value;
 
         setBusy(true);
-        fetch(apiUrl("/api/video/query"), {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload)
-        })
-            .then(function (resp) {
-                return resp.json().then(function (data) {
-                    return { status: resp.status, data: data };
-                });
-            })
+        postJson("/api/video/query", payload)
             .then(function (r) {
                 setBusy(false);
                 var data = r.data || {};
@@ -378,25 +631,83 @@
                     showError(data.error || ("Request failed (HTTP " + r.status + ")"));
                     return;
                 }
-                var video = document.getElementById("resultVideo");
-                video.src = data.video_url;
-                video.load();
-                var usage = data.usage || {};
-                var bits = ["Model: " + data.model];
-                if (data.ratio) bits.push("ratio " + data.ratio);
-                if (data.duration) bits.push(data.duration + "s");
-                if (usage.output_seconds) bits.push(usage.output_seconds + "s billed");
-                document.getElementById("resultModel").textContent = bits.join(" · ");
-                document.getElementById("resultPath").textContent =
-                    data.saved_path || data.message;
-                var dl = document.getElementById("resultDownload");
-                dl.href = data.video_url;
-                dl.download = (data.saved_path || "video.mp4").split(/[\\/]/).pop();
-                resultBox.style.display = "block";
-                document.getElementById("resultPlaceholder").style.display = "none";
+                showResult(data);
             })
             .catch(function (err) {
                 setBusy(false);
+                showError("Request failed: " + err);
+            });
+    });
+
+    /* ---------------- regenerate 768P → 2K ---------------- */
+
+    regenBtn.addEventListener("click", function () {
+        var prompt = promptEl.value.trim();
+        var baseVideo = document.getElementById("baseVideoUrl").value.trim();
+        clearOutput();
+        if (!prompt) {
+            showError("Please enter the prompt used for the 768P clip.");
+            return;
+        }
+        if (!baseVideo) {
+            showError("Paste the URL of the MiniMax-H3 768P clip to regenerate.");
+            return;
+        }
+        regenBtn.disabled = true;
+        regenStatusLine.innerHTML =
+            '<span class="vision-spinner"></span>Regenerating as 2K — this can take several minutes…';
+        postJson("/api/video/regenerate", {
+            prompt: prompt,
+            base_video: baseVideo
+        })
+            .then(function (r) {
+                regenBtn.disabled = false;
+                regenStatusLine.innerHTML = "";
+                var data = r.data || {};
+                if (!data.ok) {
+                    showError(data.error || ("Request failed (HTTP " + r.status + ")"));
+                    return;
+                }
+                showResult(data);
+            })
+            .catch(function (err) {
+                regenBtn.disabled = false;
+                regenStatusLine.innerHTML = "";
+                showError("Request failed: " + err);
+            });
+    });
+
+    /* ---------------- enhance prompt (H3-Context-IR) ---------------- */
+
+    enhanceBtn.addEventListener("click", function () {
+        var prompt = promptEl.value.trim();
+        clearOutput();
+        if (!prompt) {
+            showError("Please enter a prompt to enhance.");
+            return;
+        }
+        enhanceBtn.disabled = true;
+        var payload = mediaPayload();
+        payload.prompt = prompt;
+        payload.duration = parseInt(document.getElementById("duration").value, 10);
+        if (isNaN(payload.duration)) delete payload.duration;
+        var ratio = firstFrame !== null ? "adaptive" : ratioEl.value;
+        if (ratio) payload.ratio = ratio;
+        postJson("/api/video/enhance-prompt", payload)
+            .then(function (r) {
+                enhanceBtn.disabled = false;
+                var data = r.data || {};
+                if (!data.ok) {
+                    showError(data.error || ("Request failed (HTTP " + r.status + ")"));
+                    return;
+                }
+                if (data.enhanced_prompt) {
+                    promptEl.value = data.enhanced_prompt;
+                    updateCounter();
+                }
+            })
+            .catch(function (err) {
+                enhanceBtn.disabled = false;
                 showError("Request failed: " + err);
             });
     });

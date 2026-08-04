@@ -537,3 +537,121 @@ def test_set_workspace_root_syncs_builtin(ws_env):
     finally:
         ported_common.set_workspace_root(None)
         builtin.WORKSPACE_ROOT = prev
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Kucatoo-Sites project roots (projects.json)
+# ──────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def projects_env(ws_env, monkeypatch, tmp_path):
+    """A throwaway projects.json with one real and one missing project."""
+    real = tmp_path / "project-a"
+    real.mkdir()
+    registry = tmp_path / "projects.json"
+    registry.write_text(json.dumps([
+        {"name": "Project A", "path": str(real),
+         "category": "Tools", "description": "real project"},
+        {"name": "Ghost", "path": str(tmp_path / "ghost"),
+         "category": "", "description": ""},
+    ]), encoding="utf-8")
+    monkeypatch.setenv("KUCATOO_PROJECTS_JSON", str(registry))
+    return {"real": real, "registry": registry}
+
+
+class TestProjectsRoutes:
+    def test_list_projects(self, client, projects_env, ws_env):
+        resp = client.get("/api/projects")
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["ok"] is True
+        assert data["projects_file"] == str(projects_env["registry"])
+        by_name = {p["name"]: p for p in data["projects"]}
+        assert by_name["Project A"]["exists"] is True
+        assert by_name["Project A"]["category"] == "Tools"
+        # ws_env sets the active root to the workspaces root, not a project.
+        assert by_name["Project A"]["active"] is False
+        assert by_name["Ghost"]["exists"] is False
+
+    def test_activate_project(self, client, projects_env, ws_env):
+        resp = client.post("/api/projects/activate", json={
+            "path": str(projects_env["real"]),
+        })
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["ok"] is True
+        assert data["name"] == "Project A"
+        assert ported_common.get_workspace_root() == \
+            projects_env["real"].resolve()
+        # Persisted like a workspace activation.
+        persisted = json.loads(
+            (ws_env["data_dir"] / "active_workspace.json").read_text(
+                encoding="utf-8")
+        )
+        assert persisted["path"] == str(projects_env["real"].resolve())
+        # And /api/projects now flags it active.
+        data = client.get("/api/projects").get_json()
+        by_name = {p["name"]: p for p in data["projects"]}
+        assert by_name["Project A"]["active"] is True
+
+    def test_activate_rejects_unregistered_path(self, client, projects_env):
+        resp = client.post("/api/projects/activate", json={
+            "path": "C:/Windows",
+        })
+        assert resp.status_code == 400
+        assert "registered project" in resp.get_json()["error"]
+
+    def test_activate_rejects_missing_dir(self, client, projects_env):
+        resp = client.post("/api/projects/activate", json={
+            "path": "ghost",
+        })
+        # "ghost" isn't the registered path string — resolve via the list.
+        ghost = [p for p in client.get("/api/projects").get_json()["projects"]
+                 if p["name"] == "Ghost"][0]
+        resp = client.post("/api/projects/activate", json={
+            "path": ghost["path"],
+        })
+        assert resp.status_code == 400
+        assert "does not exist" in resp.get_json()["error"]
+
+    def test_missing_registry_gives_empty_list(self, client, ws_env,
+                                               monkeypatch, tmp_path):
+        monkeypatch.setenv("KUCATOO_PROJECTS_JSON",
+                           str(tmp_path / "nope.json"))
+        resp = client.get("/api/projects")
+        assert resp.status_code == 200
+        assert resp.get_json()["projects"] == []
+
+
+class TestFactoryProjectRoot:
+    def test_persisted_project_root_honored(self, projects_env, ws_env,
+                                            tmp_path):
+        """A persisted active workspace OUTSIDE the workspaces root is
+        honored when it's a registered project directory."""
+        from model_harness.factory import _resolve_workspace_root
+
+        base = tmp_path / "data2"
+        base.mkdir()
+        (base / "active_workspace.json").write_text(
+            json.dumps({"path": str(projects_env["real"].resolve())}),
+            encoding="utf-8",
+        )
+        assert _resolve_workspace_root(None, str(base)) == \
+            projects_env["real"].resolve()
+
+    def test_persisted_outside_root_rejected_when_not_project(
+            self, projects_env, ws_env, tmp_path):
+        """Outside-root paths that are NOT registered projects fall back."""
+        from model_harness.factory import _resolve_workspace_root
+
+        outsider = tmp_path / "outsider"
+        outsider.mkdir()
+        base = tmp_path / "data3"
+        base.mkdir()
+        (base / "active_workspace.json").write_text(
+            json.dumps({"path": str(outsider)}), encoding="utf-8",
+        )
+        resolved = _resolve_workspace_root(None, str(base))
+        assert resolved != outsider
+        assert resolved == Path(
+            os.environ["WORKSPACE_DIR"]).expanduser()

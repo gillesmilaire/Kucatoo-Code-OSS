@@ -238,6 +238,31 @@ body {
        minus 80px to keep the column narrower. */
     grid-template-columns: var(--col1-w) 1fr 1fr calc((100% - var(--col1-w)) * 0.6667 - 80px);
 }
+
+/* Voice commands in use (wake-armed or dictating): a voice column the
+   width of the capability console slots in between the model selector
+   and the prompt; the console hides to make room. */
+.app-main.voice-active {
+    grid-template-columns: var(--col1-w) var(--col4-w) 1fr 1fr;
+}
+.app-main.voice-active .app-col-console {
+    display: none;
+}
+
+/* Model column hidden ("hide model" voice command): its track drops
+   out of the grid… */
+.app-main.model-hidden {
+    grid-template-columns: 1fr 1fr var(--col4-w);
+}
+.app-main.model-hidden .app-col-models {
+    display: none;
+}
+/* …and when the voice column is visible it widens into the freed
+   space (col1 width + its own), shrinking back when the model column
+   returns. */
+.app-main.voice-active.model-hidden {
+    grid-template-columns: calc(var(--col1-w) + var(--col4-w)) 1fr 1fr;
+}
 .app-col {
     display: flex;
     flex-direction: column;
@@ -383,6 +408,10 @@ body {
     display: flex;
     gap: 0.4rem;
     align-items: center;
+    position: relative;  /* anchor for the voice cheat-sheet popover */
+    /* When the panel header has no title element (e.g. Prompt), keep
+       the actions hugging the right edge as they did with space-between. */
+    margin-left: auto;
 }
 
 .panel-body {
@@ -1197,6 +1226,17 @@ body.theme-light .loader-timer {
 /* ---- Interaction area (permission cards + question forms) ---- */
 .interaction-area { margin-top: 0.5rem; }
 .interaction-area:empty { display: none; }
+
+/* ---- Mid-run instruction injection bar ---- */
+.inject-bar {
+    display: flex;
+    gap: 0.4rem;
+    margin-top: 0.5rem;
+    align-items: center;
+}
+.inject-bar[hidden] { display: none; }
+.inject-bar input { flex: 1; }
+
 .interaction-card {
     border: 2px solid var(--border);
     border-radius: 6px;
@@ -1427,6 +1467,182 @@ body.theme-light .loader-timer {
 #speakBtn.active {
     color: var(--accent);
 }
+/* Alert toggles (beep / verbal) in the Response header: accent when on,
+   dimmed when off. */
+.alert-toggle.active {
+    color: var(--accent);
+}
+.alert-toggle:not(.active) {
+    opacity: 0.4;
+}
+
+/* =============================================================
+   Voice commands (wake chip, status line, cheat sheet, card hints)
+   ============================================================= */
+.vc-wake-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 0.1rem 0.55rem;
+    font-size: 0.75rem;
+    cursor: pointer;
+    background: transparent;
+    color: inherit;
+    white-space: nowrap;
+}
+.vc-wake-chip .vc-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--border);
+}
+.vc-wake-chip.armed {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+.vc-wake-chip.armed .vc-dot {
+    background: var(--accent);
+    animation: thinking-pulse 1.6s infinite;
+}
+.vc-wake-chip.captured {
+    border-color: var(--danger);
+    color: var(--danger);
+}
+.vc-wake-chip.captured .vc-dot {
+    background: var(--danger);
+}
+
+/* status line at the top of the dictation panel */
+.vc-status-line {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.8rem;
+    padding: 0.25rem 0.1rem 0.5rem;
+}
+.vc-status-line .vc-state { font-weight: 600; }
+.vc-status-line .vc-state.ok { color: var(--accent); }
+.vc-status-line .vc-state.err { color: var(--danger); }
+.vc-status-line .vc-heard { opacity: 0.7; font-style: italic; }
+
+/* cheat-sheet popover (Prompt header "?" button) */
+.vc-popover {
+    position: absolute;
+    z-index: 60;
+    top: 2.2rem;
+    right: 0;
+    width: 340px;
+    max-height: 420px;
+    overflow: auto;
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.6rem 0.75rem;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+    font-size: 0.82rem;
+}
+.vc-popover h3 { margin: 0.2rem 0 0.4rem; font-size: 0.9rem; }
+.vc-popover .vc-popover-sub { opacity: 0.6; font-weight: normal; }
+.vc-popover .vc-note { opacity: 0.7; margin-top: 0.4rem; }
+
+/* command sheet table — shared by the "?" popover and the voice column
+   (content rendered from VoiceCommands.CHEAT_SHEET) */
+.vc-sheet table { width: 100%; border-collapse: collapse; }
+.vc-sheet td { padding: 0.08rem 0.3rem; vertical-align: top; line-height: 1.25; }
+.vc-sheet td:first-child { white-space: nowrap; color: var(--accent); }
+/* Section cells are also td:first-child (same specificity class), so
+   this selector must include the element to win source order. */
+.vc-sheet td.vc-section {
+    color: var(--warning);
+    font-weight: 700;
+    font-size: 0.95rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding-top: 0.45rem;
+}
+
+/* voice commands column (between model selector and prompt) */
+.vc-col-body {
+    padding: 0.5rem 0.6rem;
+    overflow: auto;  /* last resort only — the sheet is sized to fit */
+}
+.vc-col-state { font-size: 0.78rem; opacity: 0.75; }
+.vc-col-status {
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 0.4rem;
+    flex-wrap: wrap;
+}
+.vc-col-sheet td { font-size: 0.77rem; }
+
+/* "?" button doubles as the voice-view preset/reset toggle */
+.vc-help-btn.active {
+    color: var(--accent);
+}
+
+/* ---- Phrase review (draft split into keep/remove phrases) ---- */
+.phrase-review {
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    padding: 0.4rem 0.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    min-height: 0;
+}
+.phrase-review-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    font-size: 0.78rem;
+}
+.phrase-review-title { color: var(--accent); font-weight: 600; }
+.phrase-review-hint { opacity: 0.65; font-style: italic; }
+.phrase-review-list {
+    overflow-y: auto;
+    max-height: 12rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+.phrase-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.4rem;
+    font-size: 0.85rem;
+    padding: 0.15rem 0.2rem;
+    border-radius: 4px;
+}
+.phrase-row:hover { background: var(--bg-hover); }
+.phrase-row .phrase-num {
+    color: var(--warning);
+    font-weight: 700;
+    min-width: 1.4em;
+    text-align: right;
+}
+.phrase-row .phrase-text { flex: 1; }
+.phrase-row.stray .phrase-text { opacity: 0.55; font-style: italic; }
+.phrase-row.stray .phrase-num::after {
+    content: ' ⚠';
+    font-size: 0.75em;
+}
+.phrase-row input[type="checkbox"] { margin-top: 0.2rem; }
+.phrase-row:not(.kept) .phrase-text { text-decoration: line-through; opacity: 0.45; }
+.phrase-review-actions { display: flex; gap: 0.4rem; }
+
+/* voice hint on approval/question cards */
+.vc-card-hint {
+    font-size: 0.78rem;
+    opacity: 0.75;
+    margin-top: 0.3rem;
+}
+/* marker when a card was answered by voice */
+.interaction-card .vc-via-voice {
+    color: var(--accent);
+    font-weight: 600;
+}
 #dictateBtn .rec-dot {
     position: absolute;
     top: 2px;
@@ -1624,6 +1840,14 @@ body.theme-light .loader-timer {
     font-size: 0.85rem;
     max-width: 260px;
 }
+.ws-mode-toggle {
+    display: inline-flex;
+    gap: 2px;
+}
+.ws-mode-toggle .btn.active {
+    border-color: var(--accent);
+    color: var(--accent);
+}
 .ws-stats-panel {
     display: flex;
     flex-wrap: wrap;
@@ -1817,6 +2041,10 @@ body.theme-light .loader-timer {
     flex: 0 0 auto;
     font-size: 0.72rem;
     color: var(--text-muted);
+}
+.files-meta.files-date {
+    min-width: 7.2rem;
+    text-align: right;
 }
 .files-viewer {
     flex: 1 1 55%;

@@ -6,10 +6,14 @@ Endpoints:
   POST /api/trace/analyze     — summarize + analyze a trace with a configurable LLM
   POST /api/trace/ask         — follow-up Q&A on a trace (multi-turn)
   POST /api/trace/save        — save the current query's trace text (floppy icon)
+  GET  /api/trace/state       — per-session analysis state (trace, model, messages)
   GET  /api/trace/settings    — read trace-analysis LLM preference
   POST /api/trace/settings    — write trace-analysis LLM preference
 
 The analysis conversation is fully independent of the live query stream.
+When the client passes its ``session_id``, conversation state is managed
+server-side (TraceAnalysisStore): reloads resume the discussion, and a
+session with no state yet defaults to DEFAULT_ANALYSIS_MODEL.
 """
 
 from __future__ import annotations
@@ -27,6 +31,10 @@ from model_harness.web.routes_common import (
     get_harness,
 )
 from model_harness.web.runtime import run
+from model_harness.web.sessions import (
+    DEFAULT_ANALYSIS_MODEL,
+    get_trace_analysis_store,
+)
 from model_harness.web.streaming import json_dumps
 
 logger = logging.getLogger(__name__)
@@ -142,8 +150,16 @@ Be specific. Reference step numbers. Don't repeat the trace back — analyze it.
 """
 
 
-def _get_analysis_model() -> str:
-    """Read the preferred analysis model from settings, or fall back."""
+def _get_analysis_model(session_id: str | None = None) -> str:
+    """Resolve the analysis model.
+
+    Order: per-session state → saved settings preference →
+    DEFAULT_ANALYSIS_MODEL (DeepSeek V4 Flash when no state exists).
+    """
+    if session_id:
+        model = get_trace_analysis_store().get_model(session_id)
+        if model:
+            return model
     if _SETTINGS_PATH and _SETTINGS_PATH.is_file():
         try:
             data = json.loads(_SETTINGS_PATH.read_text(encoding="utf-8"))
@@ -152,8 +168,7 @@ def _get_analysis_model() -> str:
                 return model
         except Exception:
             pass
-    harness = get_harness()
-    return harness.config.default_model if harness else "kimi-for-coding"
+    return DEFAULT_ANALYSIS_MODEL
 
 
 async def _llm_query(
@@ -212,6 +227,7 @@ def analyze_trace():
     trace_path = body.get("trace_path", "")
     question = body.get("question", "")
     model_id = body.get("model_id")
+    session_id = body.get("session_id") or None
 
     raw = _load_trace(trace_path)
     if raw is None:
@@ -236,13 +252,27 @@ def analyze_trace():
         {"role": "user", "content": user_content},
     ]
 
+    model = model_id or _get_analysis_model(session_id)
     try:
-        analysis = run(_llm_query(messages, model_id))
+        analysis = run(_llm_query(messages, model))
     except Exception as e:
         logger.warning("Trace analysis failed", exc_info=True)
         return Response(
             json_dumps({"ok": False, "error": str(e)}),
             status=500, mimetype="application/json",
+        )
+
+    if session_id:
+        # Managed session state: this analysis becomes the conversation
+        # baseline for follow-ups and reloads.
+        get_trace_analysis_store().set_state(
+            session_id,
+            trace_path=trace_path,
+            model_id=model,
+            messages=[
+                {"role": "user", "content": "(initial analysis request)"},
+                {"role": "assistant", "content": analysis},
+            ],
         )
 
     return Response(
@@ -251,7 +281,7 @@ def analyze_trace():
             "analysis": analysis,
             "summary_chars": len(summary),
             "raw_chars": len(raw),
-            "model": model_id or _get_analysis_model(),
+            "model": model,
         }),
         mimetype="application/json",
     )
@@ -259,12 +289,73 @@ def analyze_trace():
 
 @bp.route("/api/trace/ask", methods=["POST"])
 def ask_trace():
-    """Follow-up Q&A on a trace (multi-turn conversation)."""
+    """Follow-up Q&A on a trace (multi-turn conversation).
+
+    With ``session_id`` the conversation is managed server-side: the
+    client sends only the new ``question`` and the store holds the
+    history. Without it the legacy client-supplied ``messages`` array
+    is used (backwards compatible).
+    """
     body = request.get_json(silent=True) or {}
     trace_path = body.get("trace_path", "")
-    messages = body.get("messages", [])
     model_id = body.get("model_id")
+    session_id = body.get("session_id") or None
+    store = get_trace_analysis_store()
 
+    if session_id:
+        question = (body.get("question") or "").strip()
+        if not question:
+            return Response(
+                json_dumps({"ok": False, "error": "No question provided."}),
+                status=400, mimetype="application/json",
+            )
+        state = store.get_state(session_id)
+        if state is not None:
+            trace_path = trace_path or state["trace_path"]
+            history = state["messages"]
+        else:
+            # No state yet (e.g. store evicted): start a fresh history.
+            history = []
+        raw = _load_trace(trace_path)
+        summary = summarize_trace(raw) if raw else "(trace not found)"
+        model = model_id or (state["model_id"] if state else None) \
+            or _get_analysis_model(session_id)
+        if model_id and state is not None and model_id != state["model_id"]:
+            # User switched the panel select mid-session — persist it so
+            # a reload restores the model they actually chose.
+            store.set_model(session_id, model_id)
+        full_messages = [
+            {"role": "system", "content": (
+                _ANALYSIS_SYSTEM_PROMPT
+                + f"\n\n## Trace under discussion\n\n```\n{summary}\n```"
+            )},
+        ] + history + [{"role": "user", "content": question}]
+        try:
+            answer = run(_llm_query(full_messages, model))
+        except Exception as e:
+            logger.warning("Trace Q&A failed", exc_info=True)
+            return Response(
+                json_dumps({"ok": False, "error": str(e)}),
+                status=500, mimetype="application/json",
+            )
+        if state is not None:
+            store.append_exchange(session_id, question, answer)
+        else:
+            store.set_state(
+                session_id,
+                trace_path=trace_path,
+                model_id=model,
+                messages=[
+                    {"role": "user", "content": question},
+                    {"role": "assistant", "content": answer},
+                ],
+            )
+        return Response(
+            json_dumps({"ok": True, "answer": answer, "model": model}),
+            mimetype="application/json",
+        )
+
+    messages = body.get("messages", [])
     if not messages:
         return Response(
             json_dumps({"ok": False, "error": "No messages provided."}),
@@ -292,6 +383,31 @@ def ask_trace():
 
     return Response(
         json_dumps({"ok": True, "answer": answer}),
+        mimetype="application/json",
+    )
+
+
+@bp.route("/api/trace/state", methods=["GET"])
+def get_trace_state():
+    """Return the managed trace-analysis state for a session.
+
+    The frontend calls this when opening the analysis panel: existing
+    state restores the conversation and model after a reload; ``null``
+    means no state yet — the panel should then offer default_model.
+    """
+    session_id = request.args.get("session_id", "")
+    if not session_id:
+        return Response(
+            json_dumps({"ok": False, "error": "'session_id' is required."}),
+            status=400, mimetype="application/json",
+        )
+    state = get_trace_analysis_store().get_state(session_id)
+    return Response(
+        json_dumps({
+            "ok": True,
+            "state": state,
+            "default_model": DEFAULT_ANALYSIS_MODEL,
+        }),
         mimetype="application/json",
     )
 
