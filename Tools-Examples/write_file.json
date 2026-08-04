@@ -1,0 +1,7 @@
+{
+  "args": {
+    "filepath": "Tools-Examples/scratchpad.txt",
+    "content": "Written by the write_file example.\n"
+  },
+  "note": "Overwrites scratchpad.txt (a disposable fixture)."
+}

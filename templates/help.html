@@ -127,10 +127,12 @@
         <section id="agent-trace">
             <h2>4. The Agent trace</h2>
             <p>
-                In <strong>Agent mode</strong>, an <strong>Agent trace</strong>
-                panel appears under the Response box. It shows the agent's
+                In <strong>Agent mode</strong>, a <strong>Trace</strong> button
+                appears in the Prompt column header. Click it to swap the prompt
+                editor for the <strong>Agent trace</strong>: the agent's
                 reasoning loop live, one row per event, auto-scrolling as it
-                runs. Each row has a coloured label on the left:
+                runs (the button becomes <strong>Prompt</strong> — click again
+                to switch back). Each row has a coloured label on the left:
             </p>
             <ul>
                 <li><strong>thought</strong> (grey) — the agent's reasoning about what to do next.</li>
@@ -146,7 +148,54 @@
                 <li><strong>steps</strong> input — maximum reasoning steps (3&ndash;60, default 30) before the agent stops, as a guard against runaway loops.</li>
                 <li><strong>Auto-approve writes/tests</strong> checkbox — when ticked, tools that modify disk or run code (<code>write_file</code>, <code>execute_python</code>) run immediately without asking. When unticked, each such call pauses the run and shows an <strong>Approve / Deny</strong> card above the trace — the run waits until you answer.</li>
                 <li><strong>&times;</strong> button — clears the trace. The trace is also cleared automatically when you start a new run.</li>
+                <li><strong><span class="ic">&#128190;</span></strong> button — saves the trace to disk (the traces directory) on its own, without saving the response.</li>
+                <li><strong><span class="ic">&#128269;</span></strong> button — analyzes the trace with AI (see below).</li>
             </ul>
+
+            <h3>Analyzing the trace with AI</h3>
+            <p>
+                The <span class="ic">&#128269;</span> (analyze) icon in the trace
+                header saves the current trace and opens the
+                <strong>Trace Analysis</strong> panel at the side of the window.
+                The trace is summarized, sent to an LLM, and the panel shows a
+                read-out of the run: what the agent did, where it struggled,
+                and how it reached its answer.
+            </p>
+            <ul>
+                <li><strong>Model dropdown</strong> — which LLM performs the analysis. Your choice is remembered for the session; the default comes from the saved analysis-model preference.</li>
+                <li><strong>Ask about this trace&hellip;</strong> — the input at the bottom of the panel asks follow-up questions (<em>why did the agent call delete_file?</em>); the conversation keeps the trace as context.</li>
+                <li><strong>Copy / Save icons</strong> — export the analysis transcript as Markdown, to the clipboard or as a downloaded <code>trace_analysis_*.md</code> file.</li>
+                <li><strong>&times;</strong> — closes the panel. The conversation is kept for the session and restored when you reopen the analysis.</li>
+            </ul>
+
+            <h3>Analyzing prompts &amp; responses</h3>
+            <p>
+                The same panel analyzes more than traces. The
+                <span class="ic">&#128269;</span> icon in the <strong>Response</strong>
+                column header analyzes the current <strong>prompt + response</strong>
+                pair — does the answer actually address the prompt, where it falls
+                short, and how to improve it. When the run has an agent trace, an
+                <strong>Include trace</strong> checkbox appears in the panel
+                (on by default) so all three — prompt, response, and trace — are
+                analyzed together for deeper process insight; untick it and the
+                analysis re-runs on the pair alone.
+            </p>
+            <p>
+                The <strong>History</strong> tab has an <strong>Analyze series</strong>
+                button: it reviews the sequence of prompt/response pairs recorded
+                under the <em>active workspace</em> — recurring themes, repeated
+                failure modes, and how the work is evolving. Only runs made under
+                workspace tagging count, so the series builds up as you use the app.
+            </p>
+            <p class="note">
+                <strong>Quantified improvement:</strong> every analysis ends with a
+                machine-readable <code>SCORES:</code> line (1&ndash;10 ratings) and is
+                appended with objective metrics (steps, tool calls, failures, tokens,
+                run counts) to <code>analysis_log.jsonl</code> in the data directory.
+                <code>GET /api/analysis/log</code> returns the records plus mean-score
+                aggregates, so you — or an LLM — can diff two periods and measure
+                whether things are actually getting better.
+            </p>
 
             <h3>Saving the trace</h3>
             <p>

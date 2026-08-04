@@ -1,0 +1,7 @@
+{
+  "args": {
+    "filepath": "Tools-Examples/sample.txt",
+    "new_content": "Tools-Examples sample file\n--------------------------\nThis file exists so the tool examples have something safe to read.\nThe word MARKER on this line gives grep_search and replace_in_file a target.\nFeel free to edit or delete anything in Tools-Examples \u2014 the Reset examples\nbutton restores the originals.\nLast line, edited for the compare example.\n"
+  },
+  "note": "Diff sample.txt against a slightly edited copy."
+}

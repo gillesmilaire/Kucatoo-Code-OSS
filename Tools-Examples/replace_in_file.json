@@ -1,0 +1,8 @@
+{
+  "args": {
+    "filepath": "Tools-Examples/sample.txt",
+    "old_string": "MARKER",
+    "new_string": "MARKER (edited)"
+  },
+  "note": "Replaces the MARKER word in sample.txt."
+}

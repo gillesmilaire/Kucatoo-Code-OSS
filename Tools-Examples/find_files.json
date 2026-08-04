@@ -1,0 +1,8 @@
+{
+  "args": {
+    "pattern": "*.txt",
+    "directory": "Tools-Examples",
+    "max_depth": 2
+  },
+  "note": "Glob for text fixtures under Tools-Examples."
+}

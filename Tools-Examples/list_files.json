@@ -1,0 +1,8 @@
+{
+  "args": {
+    "directory": "Tools-Examples",
+    "pattern": "*",
+    "recursive": false
+  },
+  "note": "List the examples directory itself."
+}

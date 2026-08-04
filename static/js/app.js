@@ -91,6 +91,10 @@
         abortController: null,
         tools: [],             // [{name, description, requires_confirmation, ...}]
         enabledTools: new Set(), // selected tool names for agent runs
+        toolExamples: {},      // tool name -> {args, note} from Tools-Examples/
+        toolExamplesOn: false, // Examples toggle: click a tool name to fill the runner
+        skillExamples: {},     // skill id -> {args, note} from Skills-Examples/
+        skillExamplesOn: false, // Examples toggle: click a skill name to fill the runner
         skills: [],            // [{id, name, description, ...}]
         contextFiles: [],      // [workspace-relative paths] attached to the next query
         // Prompt tokens of the last finished query — the "context used"
@@ -171,7 +175,11 @@
         clearTraceBtn:  $('clearTraceBtn'),
         saveTraceBtn:   $('saveTraceBtn'),
         analyzeTraceBtn:$('analyzeTraceBtn'),
-        // Trace analysis side panel
+        analyzeResponseBtn: $('analyzeResponseBtn'),
+        analyzeSeriesBtn: $('analyzeSeriesBtn'),
+        tracePanelTitle: $('tracePanelTitle'),
+        includeTraceWrap: $('includeTraceWrap'),
+        includeTraceChk: $('includeTraceChk'),        // Trace analysis side panel
         traceAnalysisPanel: $('traceAnalysisPanel'),
         tracePanelBody: $('tracePanelBody'),
         traceQuestionInput: $('traceQuestionInput'),
@@ -243,6 +251,13 @@
         toolArgsInput:  $('toolArgsInput'),
         runToolBtn:     $('runToolBtn'),
         toolOutput:     $('toolOutput'),
+        toolsPanel:     $('toolsPanel'),
+        toolExamplesToggle: $('toolExamplesToggle'),
+        resetToolExamplesBtn: $('resetToolExamplesBtn'),
+        toolExamplesBar: $('toolExamplesBar'),
+        toolRunner:     $('toolRunner'),
+        toolRunCol:     $('toolRunCol'),
+        toolRunBody:    $('toolRunBody'),
         // Memory
         memoryQueryInput: $('memoryQueryInput'),
         recallBtn:      $('recallBtn'),
@@ -267,6 +282,15 @@
         skillParamsInput:$('skillParamsInput'),
         runSkillBtn:    $('runSkillBtn'),
         skillOutput:    $('skillOutput'),
+        skillsPanel:    $('skillsPanel'),
+        skillExamplesToggle: $('skillExamplesToggle'),
+        resetSkillExamplesBtn: $('resetSkillExamplesBtn'),
+        skillExamplesBar: $('skillExamplesBar'),
+        skillRunner:    $('skillRunner'),
+        skillRunCol:    $('skillRunCol'),
+        skillRunBody:   $('skillRunBody'),
+        skillLoaderOverlay: $('skillLoaderOverlay'),
+        skillLoaderTimer: $('skillLoaderTimer'),
         // Status
         refreshStatusBtn: $('refreshStatusBtn'),
         statusOutput:   $('statusOutput'),
@@ -1963,6 +1987,29 @@
         }
     }
 
+    // Skill-run spinner: same rainbow badge, independent timer so it never
+    // clashes with the main query loader.
+    function showSkillLoader() {
+        if (!els.skillLoaderOverlay) return;  // stale page without the badge markup
+        els.skillLoaderOverlay.hidden = false;
+        state.skillLoaderStartedAt = performance.now();
+        els.skillLoaderTimer.textContent = '0.0s';
+        if (state.skillLoaderTimerId) clearInterval(state.skillLoaderTimerId);
+        state.skillLoaderTimerId = setInterval(() => {
+            const sec = (performance.now() - state.skillLoaderStartedAt) / 1000;
+            els.skillLoaderTimer.textContent = sec.toFixed(1) + 's';
+        }, 100);
+    }
+
+    function hideSkillLoader() {
+        if (!els.skillLoaderOverlay) return;
+        els.skillLoaderOverlay.hidden = true;
+        if (state.skillLoaderTimerId) {
+            clearInterval(state.skillLoaderTimerId);
+            state.skillLoaderTimerId = null;
+        }
+    }
+
     // ------------------------------------------------------------- Agent trace
     function appendTrace(kind, text) {
         const row = document.createElement('div');
@@ -1986,7 +2033,19 @@
     // ------------------------------------------------------------- Trace save + analysis
 
     // Independent conversation state for the trace analysis panel.
-    const traceAnalysis = { messages: [], tracePath: '' };
+    const traceAnalysis = { messages: [], tracePath: '', kind: 'trace', lastPair: null };
+
+    // The side panel covers three subjects: a single trace, a prompt/response
+    // pair (optionally with its trace), and the workspace run series.
+    function setAnalysisKind(kind, traceIncluded) {
+        traceAnalysis.kind = kind;
+        if (!els.tracePanelTitle) return;  // stale cached page without the id
+        const title = kind === 'series' ? 'Workspace Analysis'
+            : kind === 'response'
+                ? (traceIncluded ? 'Prompt + Response + Trace' : 'Response Analysis')
+                : 'Trace Analysis';
+        els.tracePanelTitle.textContent = title;
+    }
 
     function saveTraceToFile() {
         const text = collectTraceText();
@@ -2015,6 +2074,8 @@
     function openTraceAnalysis() {
         const text = collectTraceText();
         if (!text) { toast('No trace to analyze.', 'error'); return; }
+        setAnalysisKind('trace');
+        els.includeTraceWrap.hidden = true;
 
         // Save the trace first so the backend has a file to read.
         apiFetch('/api/trace/save', {
@@ -2061,9 +2122,119 @@
         });
     }
 
+    // Single prompt/response pair analysis (Response header magnifier).
+    // When the run has a trace it is saved and offered via the panel's
+    // "Include trace" checkbox so all three can be analyzed together.
+    function openResponseAnalysis() {
+        const prompt = els.promptInput.value.trim();
+        const response = els.responseOutput.value.trim();
+        if (!prompt || !response) {
+            toast('Need both a prompt and a response to analyze.', 'error');
+            return;
+        }
+        const traceText = collectTraceText();
+        const saveTrace = traceText
+            ? apiFetch('/api/trace/save', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ trace_text: traceText, name: 'for_response_analysis' }),
+            }).then((r) => r.json()).then((d) => {
+                if (!d.ok) throw new Error(d.error || 'trace save failed');
+                return d.path;
+            })
+            : Promise.resolve('');
+        saveTrace.then((tracePath) => {
+            traceAnalysis.lastPair = { prompt: prompt, response: response, tracePath: tracePath };
+            els.includeTraceWrap.hidden = !tracePath;
+            els.includeTraceChk.checked = !!tracePath;
+            runResponseAnalysis();
+        }).catch((e) => toast('Analysis failed: ' + e.message, 'error'));
+    }
+
+    function runResponseAnalysis() {
+        const pair = traceAnalysis.lastPair;
+        if (!pair) return;
+        const includeTrace = !!pair.tracePath && els.includeTraceChk.checked;
+        setAnalysisKind('response', includeTrace);
+        traceAnalysis.tracePath = includeTrace ? pair.tracePath : '';
+        els.traceAnalysisPanel.hidden = false;
+        els.tracePanelBody.innerHTML = '';
+        appendTracePanelMessage('system',
+            'Analyzing prompt + response' + (includeTrace ? ' + trace' : '') + '…');
+        apiFetch('/api/analysis/response', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                prompt: pair.prompt,
+                response: pair.response,
+                include_trace: includeTrace,
+                trace_path: pair.tracePath,
+                model_id: els.traceModelSelect.value || undefined,
+                session_id: state.sessionId,
+            }),
+        })
+        .then((r) => r.json())
+        .then((d) => {
+            els.tracePanelBody.innerHTML = '';
+            if (d.ok) {
+                appendTracePanelMessage('assistant', d.analysis);
+                traceAnalysis.messages = [
+                    { role: 'user', content: '(initial analysis request)' },
+                    { role: 'assistant', content: d.analysis },
+                ];
+            } else {
+                appendTracePanelMessage('system', 'Error: ' + (d.error || 'unknown'));
+            }
+        })
+        .catch((e) => {
+            els.tracePanelBody.innerHTML = '';
+            appendTracePanelMessage('system', 'Error: ' + e.message);
+        });
+    }
+
+    // Workspace series analysis (History tab button).
+    function openSeriesAnalysis() {
+        setAnalysisKind('series');
+        traceAnalysis.tracePath = '';
+        traceAnalysis.lastPair = null;
+        els.includeTraceWrap.hidden = true;
+        els.traceAnalysisPanel.hidden = false;
+        els.tracePanelBody.innerHTML = '';
+        appendTracePanelMessage('system', 'Analyzing this workspace\'s run series…');
+        apiFetch('/api/analysis/series', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                model_id: els.traceModelSelect.value || undefined,
+                session_id: state.sessionId,
+            }),
+        })
+        .then((r) => r.json())
+        .then((d) => {
+            els.tracePanelBody.innerHTML = '';
+            if (d.ok) {
+                appendTracePanelMessage('assistant', d.analysis);
+                traceAnalysis.messages = [
+                    { role: 'user', content: '(initial series analysis request)' },
+                    { role: 'assistant', content: d.analysis },
+                ];
+            } else {
+                appendTracePanelMessage('system', 'Error: ' + (d.error || 'unknown'));
+            }
+        })
+        .catch((e) => {
+            els.tracePanelBody.innerHTML = '';
+            appendTracePanelMessage('system', 'Error: ' + e.message);
+        });
+    }
+
     function sendTraceQuestion() {
         const q = els.traceQuestionInput.value.trim();
-        if (!q || !traceAnalysis.tracePath) return;
+        if (!q) return;
+        // Trace analyses keep their endpoint; response/series analyses use
+        // the general one (context is held server-side either way).
+        const isTrace = traceAnalysis.kind === 'trace';
+        if (isTrace && !traceAnalysis.tracePath) return;
         els.traceQuestionInput.value = '';
         appendTracePanelMessage('user', q);
         traceAnalysis.messages.push({ role: 'user', content: q });
@@ -2071,12 +2242,12 @@
         const modelId = els.traceModelSelect.value || undefined;
         // Managed session state: the server holds the conversation; we
         // only send the new question. The local array is render-only.
-        apiFetch('/api/trace/ask', {
+        apiFetch(isTrace ? '/api/trace/ask' : '/api/analysis/ask', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 session_id: state.sessionId,
-                trace_path: traceAnalysis.tracePath,
+                trace_path: isTrace ? traceAnalysis.tracePath : undefined,
                 question: q,
                 model_id: modelId,
             }),
@@ -2114,6 +2285,12 @@
                     els.traceModelSelect.value = s.state.model_id;
                     traceAnalysis.tracePath = s.state.trace_path;
                     traceAnalysis.messages = s.state.messages || [];
+                    setAnalysisKind(s.state.kind || 'trace',
+                                  !!(s.state.kind === 'response' && s.state.trace_path));
+                    if (els.includeTraceWrap) {
+                        els.includeTraceWrap.hidden = !(
+                            s.state.kind === 'response' && s.state.trace_path);
+                    }
                     els.tracePanelBody.innerHTML = '';
                     traceAnalysis.messages.forEach((m) => {
                         if (m.role === 'user' || m.role === 'assistant') {
@@ -2153,7 +2330,8 @@
 
     // Build a readable transcript of the whole analysis conversation.
     function traceAnalysisTranscript() {
-        const header = '# Trace Analysis\n\nTrace: ' + (traceAnalysis.tracePath || '(unsaved)') + '\n';
+        const header = '# ' + els.tracePanelTitle.textContent + '\n\nSubject: ' +
+            (traceAnalysis.tracePath || traceAnalysis.kind) + '\n';
         const body = traceAnalysis.messages
             .filter((m) => m.content && m.content !== '(initial analysis request)')
             .map((m) => '## ' + (m.role === 'user' ? 'Question' : 'Analysis') + '\n\n' + m.content)
@@ -3111,10 +3289,99 @@
                 if (cb.checked) state.enabledTools.add(t.name);
                 else state.enabledTools.delete(t.name);
             });
+            // Examples mode: clicking the tool name fills the runner with the
+            // example from Tools-Examples instead of toggling the checkbox.
+            const nameSpan = item.querySelector('.tool-name');
+            nameSpan.addEventListener('click', (ev) => {
+                if (!state.toolExamplesOn) return;
+                ev.preventDefault();
+                applyToolExample(t.name);
+            });
             fragment.appendChild(item);
         });
         els.toolList.innerHTML = '';
         els.toolList.appendChild(fragment);
+    }
+
+    // Fetch the example map from the server (seeds <workspace>/Tools-Examples
+    // on first call). Best-effort: the panel still works without examples.
+    async function loadToolExamples() {
+        try {
+            const resp = await apiFetch('/api/tools/examples');
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const data = await resp.json();
+            state.toolExamples = data.examples || {};
+        } catch (err) {
+            console.error('Failed to load tool examples:', err);
+            state.toolExamples = {};
+        }
+    }
+
+    function applyToolExample(name) {
+        const example = state.toolExamples[name];
+        if (!example) {
+            toast('No example for "' + name + '" — add ' + name + '.json to Tools-Examples', 'error');
+            return;
+        }
+        els.toolNameInput.value = name;
+        els.toolArgsInput.value = JSON.stringify(example.args, null, 2);
+        els.toolOutput.textContent = example.note
+            ? 'Example loaded (' + example.note + ') — press Run tool.'
+            : 'Example loaded — press Run tool.';
+    }
+
+    async function resetToolExamples() {
+        if (!window.confirm(
+            'Reset Tools-Examples to the bundled defaults?\n' +
+            'Your edits in that directory will be lost.')) return;
+        try {
+            const resp = await apiFetch('/api/tools/examples/reset', { method: 'POST' });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error((data.error && data.error.message) || ('HTTP ' + resp.status));
+            state.toolExamples = data.examples || {};
+            toast('Examples reset (' + Object.keys(state.toolExamples).length + ' tools)', 'ok');
+        } catch (err) {
+            toast('Examples reset failed: ' + err.message, 'error');
+        }
+    }
+
+    function setToolExamplesOn(on) {
+        // Tools and Skills examples share the freed Response-column space —
+        // only one runner side panel can be out at a time.
+        if (on && state.skillExamplesOn) setSkillExamplesOn(false);
+        state.toolExamplesOn = on;
+        els.toolExamplesToggle.checked = on;
+        els.toolsPanel.classList.toggle('examples-on', on);
+        try { localStorage.setItem('kucatoo_tool_examples', on ? '1' : '0'); } catch (e) {}
+        moveToolRunner(on);
+    }
+
+    // Examples mode layout: the Response column hides (CSS .examples-active)
+    // and the examples bar + runner + output move into the #toolRunCol side
+    // panel to the right of the console column. A comment marker remembers
+    // their original spot inside the tools tab so they can move back.
+    let toolRunnerHomeMarker = null;
+    function moveToolRunner(out) {
+        if (!els.toolRunCol || !els.toolRunBody) return;
+        const appMain = document.getElementById('appMain');
+        const nodes = [els.toolExamplesBar, els.toolRunner, els.toolOutput];
+        if (out) {
+            if (!toolRunnerHomeMarker) {
+                toolRunnerHomeMarker = document.createComment('tool-runner-home');
+                els.toolExamplesBar.parentNode.insertBefore(
+                    toolRunnerHomeMarker, els.toolExamplesBar);
+            }
+            nodes.forEach((n) => els.toolRunBody.appendChild(n));
+            els.toolRunCol.hidden = false;
+            if (appMain) appMain.classList.add('examples-active');
+        } else {
+            if (toolRunnerHomeMarker && toolRunnerHomeMarker.parentNode) {
+                nodes.forEach((n) => toolRunnerHomeMarker.parentNode.insertBefore(
+                    n, toolRunnerHomeMarker));
+            }
+            els.toolRunCol.hidden = true;
+            if (appMain) appMain.classList.remove('examples-active');
+        }
     }
 
     async function runTool() {
@@ -3251,7 +3518,7 @@
 
         els.skillList.innerHTML = state.skills.map((s) =>
             '<div class="skill-item">' +
-                '<div class="skill-name">' + escapeHtml(s.name || s.id) +
+                '<div class="skill-name" data-skill="' + escapeHtml(s.id) + '">' + escapeHtml(s.name || s.id) +
                 ' <span class="model-temp">' + escapeHtml(s.skill_type || '') + '</span></div>' +
                 '<div class="tool-desc">' + escapeHtml(s.description || '') + '</div>' +
             '</div>').join('');
@@ -3267,6 +3534,7 @@
             catch (e) { toast('Params must be valid JSON: ' + e.message, 'error'); return; }
         }
         els.skillOutput.textContent = 'running…';
+        showSkillLoader();
         try {
             const resp = await apiFetch('/api/skills/execute', {
                 method: 'POST',
@@ -3279,6 +3547,88 @@
         } catch (err) {
             els.skillOutput.textContent = 'error: ' + err.message;
             toast('Skill request failed: ' + err.message, 'error');
+        } finally {
+            hideSkillLoader();
+        }
+    }
+
+    // Fetch the skill example map from the server (seeds
+    // <workspace>/Skills-Examples on first call). Best-effort.
+    async function loadSkillExamples() {
+        try {
+            const resp = await apiFetch('/api/skills/examples');
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const data = await resp.json();
+            state.skillExamples = data.examples || {};
+        } catch (err) {
+            console.error('Failed to load skill examples:', err);
+            state.skillExamples = {};
+        }
+    }
+
+    function applySkillExample(id) {
+        const example = state.skillExamples[id];
+        if (!example) {
+            toast('No example for "' + id + '" — add ' + id + '.json to Skills-Examples', 'error');
+            return;
+        }
+        els.skillIdInput.value = id;
+        els.skillParamsInput.value = JSON.stringify(example.args, null, 2);
+        els.skillOutput.textContent = example.note
+            ? 'Example loaded (' + example.note + ') — press Run skill.'
+            : 'Example loaded — press Run skill.';
+    }
+
+    async function resetSkillExamples() {
+        if (!window.confirm(
+            'Reset Skills-Examples to the bundled defaults?\n' +
+            'Your edits in that directory will be lost.')) return;
+        try {
+            const resp = await apiFetch('/api/skills/examples/reset', { method: 'POST' });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error((data.error && data.error.message) || ('HTTP ' + resp.status));
+            state.skillExamples = data.examples || {};
+            toast('Skill examples reset (' + Object.keys(state.skillExamples).length + ' skills)', 'ok');
+        } catch (err) {
+            toast('Skill examples reset failed: ' + err.message, 'error');
+        }
+    }
+
+    function setSkillExamplesOn(on) {
+        // Tools and Skills examples share the freed Response-column space —
+        // only one runner side panel can be out at a time.
+        if (on && state.toolExamplesOn) setToolExamplesOn(false);
+        state.skillExamplesOn = on;
+        els.skillExamplesToggle.checked = on;
+        els.skillsPanel.classList.toggle('examples-on', on);
+        try { localStorage.setItem('kucatoo_skill_examples', on ? '1' : '0'); } catch (e) {}
+        moveSkillRunner(on);
+    }
+
+    // Same Examples-mode layout as the tool runner: the Response column
+    // hides (CSS .skill-examples-active) and the examples bar + runner +
+    // output move into the #skillRunCol side panel.
+    let skillRunnerHomeMarker = null;
+    function moveSkillRunner(out) {
+        if (!els.skillRunCol || !els.skillRunBody) return;
+        const appMain = document.getElementById('appMain');
+        const nodes = [els.skillExamplesBar, els.skillRunner, els.skillOutput];
+        if (out) {
+            if (!skillRunnerHomeMarker) {
+                skillRunnerHomeMarker = document.createComment('skill-runner-home');
+                els.skillExamplesBar.parentNode.insertBefore(
+                    skillRunnerHomeMarker, els.skillExamplesBar);
+            }
+            nodes.forEach((n) => els.skillRunBody.appendChild(n));
+            els.skillRunCol.hidden = false;
+            if (appMain) appMain.classList.add('skill-examples-active');
+        } else {
+            if (skillRunnerHomeMarker && skillRunnerHomeMarker.parentNode) {
+                nodes.forEach((n) => skillRunnerHomeMarker.parentNode.insertBefore(
+                    n, skillRunnerHomeMarker));
+            }
+            els.skillRunCol.hidden = true;
+            if (appMain) appMain.classList.remove('skill-examples-active');
         }
     }
 
@@ -3415,6 +3765,12 @@
         els.clearTraceBtn.addEventListener('click', clearTrace);
         els.saveTraceBtn.addEventListener('click', saveTraceToFile);
         els.analyzeTraceBtn.addEventListener('click', openTraceAnalysis);
+        // Newer markup: guard so a stale cached page (pre-restart) still works.
+        if (els.analyzeResponseBtn) {
+            els.analyzeResponseBtn.addEventListener('click', openResponseAnalysis);
+            els.analyzeSeriesBtn.addEventListener('click', openSeriesAnalysis);
+            els.includeTraceChk.addEventListener('change', runResponseAnalysis);
+        }
         els.closeTracePanelBtn.addEventListener('click', () => {
             els.traceAnalysisPanel.hidden = true;
         });
@@ -3528,6 +3884,9 @@
 
         // Tools
         els.runToolBtn.addEventListener('click', runTool);
+        els.toolExamplesToggle.addEventListener('change', () =>
+            setToolExamplesOn(els.toolExamplesToggle.checked));
+        els.resetToolExamplesBtn.addEventListener('click', resetToolExamples);
 
         // Memory
         els.recallBtn.addEventListener('click', recallMemory);
@@ -3547,6 +3906,17 @@
 
         // Skills
         els.runSkillBtn.addEventListener('click', runSkill);
+        els.skillExamplesToggle.addEventListener('change', () =>
+            setSkillExamplesOn(els.skillExamplesToggle.checked));
+        els.resetSkillExamplesBtn.addEventListener('click', resetSkillExamples);
+        // Examples mode: clicking a skill name fills the runner (delegated —
+        // the list re-renders from innerHTML on every loadSkills()).
+        els.skillList.addEventListener('click', (ev) => {
+            if (!state.skillExamplesOn) return;
+            const nameEl = ev.target.closest('.skill-name');
+            if (!nameEl || !els.skillList.contains(nameEl)) return;
+            applySkillExample(nameEl.dataset.skill);
+        });
 
         // Status
         els.refreshStatusBtn.addEventListener('click', refreshStatus);
@@ -4771,7 +5141,16 @@
         // Load capability panel data lazily but immediately so the console
         // isn't empty when the user first opens it.
         loadTools();
+        loadToolExamples();
+        // Restore the Examples toggle (click tool name → fill runner).
+        let savedExamplesOn = false;
+        try { savedExamplesOn = localStorage.getItem('kucatoo_tool_examples') === '1'; } catch (e) {}
+        setToolExamplesOn(savedExamplesOn);
         loadSkills();
+        loadSkillExamples();
+        let savedSkillExamplesOn = false;
+        try { savedSkillExamplesOn = localStorage.getItem('kucatoo_skill_examples') === '1'; } catch (e) {}
+        setSkillExamplesOn(savedSkillExamplesOn);
         // Workspace source toggle (Workspaces vs Kucatoo-Sites Projects)
         // — restores the last-used source and loads its list.
         let savedWsMode = 'workspaces';

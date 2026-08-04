@@ -1,0 +1,7 @@
+{
+  "args": {
+    "directory": "Skills-Examples",
+    "strategy": "type"
+  },
+  "note": "Built-in composite is currently a skeleton \u2014 returns a plan stub."
+}

@@ -45,6 +45,7 @@ html[data-theme="dark"] body {
     --text:          #ffffff;
     --text-muted:    #cccccc;
     --accent:        #00ff7f;
+    --accent-text:   #000000;
     --accent-glow:   rgba(0, 255, 127, 0.85);
     --danger:        #ff4d4d;
     --warning:       #ffd24d;
@@ -72,6 +73,7 @@ html[data-theme="light"] body {
     --text:          #000000;
     --text-muted:    #333333;
     --accent:        #006400;
+    --accent-text:   #ffffff;
     --accent-glow:   rgba(0, 100, 0, 0.85);
     --danger:        #b00020;
     --warning:       #8a6d00;
@@ -262,6 +264,26 @@ body {
    returns. */
 .app-main.voice-active.model-hidden {
     grid-template-columns: calc(var(--col1-w) + var(--col4-w)) 1fr 1fr;
+}
+
+/* Examples mode (Tools/Skills panels): the Response column (col 3) hides
+   and the runner side panel takes a flexible track to the right of the
+   capability console (col 4). fr tracks absorb grid gaps and padding
+   automatically, so the row fits the viewport at any font size (calc()
+   with fr units is invalid CSS — keep the fr tracks plain). Shares of
+   the flexible space: prompt 4fr, runner 3fr (25% narrower); the console
+   is widened by a fixed 74px (same idiom as .font-wide). */
+.app-main.examples-active,
+.app-main.skill-examples-active {
+    grid-template-columns:
+        var(--col1-w)
+        4fr
+        calc(var(--col4-w) + 74px)
+        3fr;
+}
+.app-main.examples-active .app-col-response,
+.app-main.skill-examples-active .app-col-response {
+    display: none;
 }
 .app-col {
     display: flex;
@@ -756,7 +778,9 @@ body.theme-light .loader-timer {
 @media (max-width: 900px) {
     .app-main,
     .app-main.files-active,
-    .app-main.usage-active {
+    .app-main.usage-active,
+    .app-main.examples-active,
+    .app-main.skill-examples-active {
         grid-template-columns: 1fr;
         grid-auto-rows: minmax(180px, auto);
     }
@@ -806,7 +830,7 @@ body.theme-light .loader-timer {
 .btn-mode:hover { background: var(--bg-hover); }
 .btn-mode.active {
     background: var(--accent);
-    color: #000;
+    color: var(--accent-text);
 }
 
 /* ---- Agent trace feed ---- */
@@ -1011,6 +1035,26 @@ body.theme-light .loader-timer {
     font-size: 0.82rem;
     color: var(--text);
 }
+/* Examples mode: tool names become clickable example loaders. */
+.tool-examples-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.5rem;
+    font-size: 0.82rem;
+}
+.tool-examples-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    cursor: pointer;
+    color: var(--text);
+}
+.tool-examples-toggle input[type="checkbox"] { accent-color: var(--accent); }
+#toolsPanel.examples-on .tool-name { color: var(--accent); cursor: pointer; }
+#toolsPanel.examples-on .tool-name:hover { text-decoration: underline; }
+#skillsPanel.examples-on .skill-name { color: var(--accent); cursor: pointer; }
+#skillsPanel.examples-on .skill-name:hover { text-decoration: underline; }
 .tool-desc {
     font-size: 0.72rem;
     color: var(--text-muted);
@@ -1022,6 +1066,8 @@ body.theme-light .loader-timer {
     gap: 0.3rem;
     margin-bottom: 0.4rem;
 }
+/* Anchor for the skill-run spinner badge (.loader-overlay is absolute). */
+.skill-runner { position: relative; }
 .tool-runner .form-control, .skill-runner .form-control {
     width: 100%;
     font-size: 0.78rem;
@@ -1037,7 +1083,7 @@ body.theme-light .loader-timer {
     color: var(--text);
     white-space: pre-wrap;
     word-break: break-word;
-    max-height: 200px;
+    max-height: 600px;
     overflow-y: auto;
     margin: 0;
 }
@@ -1398,6 +1444,23 @@ body.theme-light .loader-timer {
     text-decoration: none;
 }
 .help-toc a:hover { text-decoration: underline; }
+
+/* Wide viewports: the Contents floats as a fixed column on the right of the
+   main content so it stays in view while scrolling. The content column is
+   max 820px and centered, so a 240px fixed panel only fits without overlap
+   above ~1350px — below that the TOC stays in the normal flow (above). */
+@media (min-width: 1350px) {
+    .help-toc {
+        position: fixed;
+        top: 5rem;   /* level with the content, below the header */
+        right: 1rem;
+        width: 240px;
+        max-height: calc(100vh - 6.5rem);
+        overflow-y: auto;
+        margin: 0;
+        z-index: 20;
+    }
+}
 
 /* Inline tags (like the "default" / "confirm" badges) */
 .tag {
@@ -1846,7 +1909,7 @@ body.theme-light .loader-timer {
 }
 .ws-mode-toggle .btn.active {
     border-color: var(--accent);
-    color: var(--accent);
+    color: var(--accent-text);
 }
 .ws-stats-panel {
     display: flex;
@@ -2253,6 +2316,16 @@ body.theme-light .loader-timer {
     border: 1px solid var(--border-color, #555);
     border-radius: 4px;
 }
+.trace-include {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.72rem;
+    color: var(--text-primary, #eee);
+    white-space: nowrap;
+    cursor: pointer;
+}
+.trace-include input { accent-color: var(--accent); }
 .trace-panel-body {
     flex: 1;
     overflow-y: auto;

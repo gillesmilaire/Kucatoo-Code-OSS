@@ -1,0 +1,7 @@
+{
+  "args": {
+    "source": "Tools-Examples/scratchpad.txt",
+    "destination": "Tools-Examples/scratchpad-copy.txt"
+  },
+  "note": "Creates scratchpad-copy.txt \u2014 the move_file example moves it."
+}

@@ -1,0 +1,6 @@
+{
+  "args": {
+    "script_path": "Tools-Examples/sample.py"
+  },
+  "note": "Run the sample.py fixture with the detected interpreter."
+}

@@ -18,6 +18,8 @@
 - Tool flags are enforced by tests: new tools must be added to `EXPECTED_FLAGS` in `tests/test_ported_tools.py`. `read_only=True` only for pure queries; `requires_confirmation=True` for writes/commands/cost.
 - `execute_python` runs in a restricted sandbox (`SAFE_BUILTINS`) — no imports, no file I/O, no network.
 - `web_search` requires `TAVILY_API_KEY`. Image generation requires `DASHSCOPE_API_KEY`.
+- The Tools panel (console column 4) has an Examples toggle: clicking a tool name fills the runner from `<workspace>/Tools-Examples/<tool>.json` (`{"args": ..., "note": ...}`). Seeded lazily by `GET /api/tools/examples`, restored by `POST /api/tools/examples/reset` (both in `model_harness/web/routes_tool_examples.py`). Bundled examples live in `DEFAULT_EXAMPLES` there; new tools with a demo-worthy call should get an entry — `tests/test_tool_examples_api.py` enforces that example args match the tool signature.
+- The Skills panel mirrors this: `<workspace>/Skills-Examples/<skill-id>.json` (`"args"` holds the skill's params), `GET /api/skills/examples` + `POST /api/skills/examples/reset` in `model_harness/web/routes_skill_examples.py`, drift guard in `tests/test_skill_examples_api.py`. Seed/load logic is shared in `model_harness/web/example_store.py`. Both toggles move their runner into a side panel that hides the Response column; they are mutually exclusive (only one side panel at a time).
 
 ## Testing
 - 1292 tests, fully offline — no API keys, no network. Never add a test that needs live API access.

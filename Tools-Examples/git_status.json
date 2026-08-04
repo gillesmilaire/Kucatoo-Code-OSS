@@ -1,0 +1,4 @@
+{
+  "args": {},
+  "note": "Only works when the active workspace is a git repository."
+}

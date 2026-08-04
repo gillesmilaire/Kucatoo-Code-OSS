@@ -1,0 +1,6 @@
+{
+  "args": {
+    "filepath": "Tools-Examples/scratchpad-moved.txt"
+  },
+  "note": "Run the move_file example first to create scratchpad-moved.txt."
+}

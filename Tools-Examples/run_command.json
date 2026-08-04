@@ -1,0 +1,6 @@
+{
+  "args": {
+    "cmd": "echo hello from run_command"
+  },
+  "note": "Trivial shell command (requires confirmation)."
+}

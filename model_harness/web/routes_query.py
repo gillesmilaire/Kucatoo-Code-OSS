@@ -54,6 +54,18 @@ bp = Blueprint("query", __name__)
 _PLAN_FILE_RE = re.compile(r"^Plan-(\d+)\.md$")
 
 
+def _history_workspace() -> str:
+    """Workspace tag for history entries: the active workspace's path
+    relative to the workspaces root ("" when unknown). Fail-open — history
+    recording must never break a query."""
+    try:
+        from model_harness.tools.ported import common as ported_common
+        from model_harness.web.routes_workspaces import _workspace_rel
+        return _workspace_rel(ported_common.get_workspace_root()) or ""
+    except Exception:
+        return ""
+
+
 def _write_plan_file(content: str) -> str | None:
     """Write plan-mode output to the next ``Plan-N.md`` in the workspace
     root. Returns the file name written, or None on any filesystem error
@@ -521,6 +533,7 @@ async def _direct_stream_async(
                     "ts": datetime.now().isoformat(timespec="seconds"),
                     "mode": "direct",
                     "model": model_id or "",
+                    "workspace": _history_workspace(),
                     "prompt": prompt,
                     "response": proposal_text,
                     "elapsed": round(elapsed, 3),
@@ -709,6 +722,7 @@ async def _direct_stream_async(
         "ts": datetime.now().isoformat(timespec="seconds"),
         "mode": "direct",
         "model": model_used,
+        "workspace": _history_workspace(),
         "prompt": prompt,
         "response": "".join(collected),
         "elapsed": round(elapsed, 3),
@@ -994,6 +1008,7 @@ async def _agent_run_async(
             "mode": "agent",
             "agent_type": agent_type or getattr(af, "default_agent_type", "reflective"),
             "model": model_used,
+            "workspace": _history_workspace(),
             "prompt": prompt,
             "response": "".join(final_output_parts),
             "elapsed": round(elapsed, 3),

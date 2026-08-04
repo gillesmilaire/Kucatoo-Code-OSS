@@ -12,6 +12,10 @@ The route handlers live in per-domain blueprint modules:
   video serving
 - :mod:`model_harness.web.routes_status` — models, agents, tools,
   aggregate status/cost, guards
+- :mod:`model_harness.web.routes_tool_examples` — runnable per-tool
+  examples stored under ``<workspace>/Tools-Examples/``
+- :mod:`model_harness.web.routes_skill_examples` — runnable per-skill
+  examples stored under ``<workspace>/Skills-Examples/``
 - :mod:`model_harness.web.routes_memory` — memory recall/remember
 - :mod:`model_harness.web.routes_skills` — skills + domains
 - :mod:`model_harness.web.routes_workflows` — workflow executions +
@@ -78,9 +82,11 @@ from model_harness.web import (
     routes_pages,
     routes_query,
     routes_server,
+    routes_skill_examples,
     routes_skills,
     routes_status,
     routes_stt,
+    routes_tool_examples,
     routes_trace,
     routes_video,
     routes_vision,
@@ -151,9 +157,11 @@ def register_routes(app: Flask) -> None:
     app.register_blueprint(routes_video.bp)
     app.register_blueprint(routes_query.bp)
     app.register_blueprint(routes_status.bp)
+    app.register_blueprint(routes_tool_examples.bp)
     app.register_blueprint(routes_memory.bp)
     app.register_blueprint(routes_stt.bp)
     app.register_blueprint(routes_skills.bp)
+    app.register_blueprint(routes_skill_examples.bp)
     app.register_blueprint(routes_workflows.bp)
     app.register_blueprint(routes_workspaces.bp)
     app.register_blueprint(routes_files.bp)

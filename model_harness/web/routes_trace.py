@@ -9,15 +9,27 @@ Endpoints:
   GET  /api/trace/state       — per-session analysis state (trace, model, messages)
   GET  /api/trace/settings    — read trace-analysis LLM preference
   POST /api/trace/settings    — write trace-analysis LLM preference
+  POST /api/analysis/response — analyze a prompt/response pair (optionally with
+                                its trace — all three together)
+  POST /api/analysis/series   — analyze the prompt/response series recorded
+                                under the active workspace
+  POST /api/analysis/ask      — follow-up Q&A for response/series analyses
+  GET  /api/analysis/log      — scored analysis log + aggregates (quantified
+                                improvement over time)
 
 The analysis conversation is fully independent of the live query stream.
 When the client passes its ``session_id``, conversation state is managed
 server-side (TraceAnalysisStore): reloads resume the discussion, and a
 session with no state yet defaults to DEFAULT_ANALYSIS_MODEL.
+
+Every initial analysis is appended to ``<data_dir>/analysis_log.jsonl`` with
+deterministic subject metrics and a parsed SCORES block (the prompts ask the
+LLM for 1-10 ratings), so improvement can be quantified by diffing windows.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -27,6 +39,7 @@ from pathlib import Path
 from flask import Blueprint, Response, request
 
 from model_harness.web.routes_common import (
+    _read_history,
     _safe_filename,
     get_harness,
 )
@@ -149,6 +162,121 @@ Focus on:
 Be specific. Reference step numbers. Don't repeat the trace back — analyze it.
 """
 
+#: Appended to every analysis system prompt: the LLM must finish with a
+#: machine-readable scores line so analyses can be compared quantitatively.
+_SCORES_INSTRUCTION = (
+    "\n\nEnd your answer with a final line exactly of the form:\n"
+    'SCORES: {"quality": N, "efficiency": N, "process": N}\n'
+    "where each N is an integer 1-10 (10 = best)."
+)
+
+_PAIR_ANALYSIS_SYSTEM_PROMPT = """\
+You are an analyst for an AI assistant's prompt/response exchanges. You \
+receive a user's prompt and the assistant's response (sometimes also the \
+agent trace that produced it) and help the user judge and improve quality.
+
+Focus on:
+- Does the response actually answer the prompt? (correctness, completeness)
+- Clarity and structure of the response
+- When a trace is included: how the process shaped the answer (wasted \
+steps, wrong turns, good recoveries)
+- Concrete, actionable improvements to the prompt, harness, or workflow
+
+Be specific. Don't repeat the exchange back — analyze it.
+"""
+
+_SERIES_ANALYSIS_SYSTEM_PROMPT = """\
+You are an analyst reviewing a chronological series of prompt/response \
+pairs from one workspace of an AI assistant. Identify how the work is \
+evolving and where the harness or workflow helps or hinders.
+
+Focus on:
+- Recurring themes and repeated failure modes across the runs
+- Whether responses are getting better or worse over the series
+- Token/time efficiency trends visible in the runs
+- Concrete, actionable recommendations
+
+Be specific. Reference run numbers. Don't repeat the series back — analyze it.
+"""
+
+
+# ── Analysis log (quantified improvement over time) ──────────────────
+#: Append-only JSONL, one record per initial analysis.
+_ANALYSIS_LOG_NAME = "analysis_log.jsonl"
+
+#: Lenient extractor for the trailing SCORES: {...} line.
+_SCORES_RE = re.compile(r"SCORES:\s*(\{[^{}]*\})", re.IGNORECASE)
+
+
+def _analysis_log_path() -> Path | None:
+    # _SETTINGS_PATH is <data_dir>/trace_analysis_settings.json.
+    return (_SETTINGS_PATH.parent / _ANALYSIS_LOG_NAME) if _SETTINGS_PATH else None
+
+
+def _active_workspace_rel() -> str:
+    """Active workspace relative to the workspaces root ("" when unknown)."""
+    try:
+        from model_harness.tools.ported import common as ported_common
+        from model_harness.web.routes_workspaces import _workspace_rel
+        return _workspace_rel(ported_common.get_workspace_root()) or ""
+    except Exception:
+        return ""
+
+
+def _log_analysis(record: dict) -> None:
+    """Append one analysis record to the JSONL log (fail-open)."""
+    path = _analysis_log_path()
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json_dumps(record) + "\n")
+    except Exception:
+        logger.warning("Failed to log analysis", exc_info=True)
+
+
+def _read_analysis_log(limit: int = 500) -> list[dict]:
+    """Read up to ``limit`` most recent analysis records, newest first."""
+    path = _analysis_log_path()
+    if path is None or not path.exists():
+        return []
+    try:
+        entries = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                entries.append(json.loads(line))
+        return entries[-limit:][::-1]
+    except Exception:
+        logger.warning("Failed to read analysis log", exc_info=True)
+        return []
+
+
+def _parse_scores(answer: str) -> dict:
+    """Extract the trailing ``SCORES: {...}`` block (numeric fields only)."""
+    matches = _SCORES_RE.findall(answer or "")
+    if not matches:
+        return {}
+    try:
+        data = json.loads(matches[-1])
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, (int, float))}
+
+
+def _trace_metrics(raw: str) -> dict:
+    """Deterministic trace stats — no LLM needed to compare runs."""
+    lines = [l.strip() for l in raw.splitlines()]
+    return {
+        "steps": sum(1 for l in lines if l.startswith("[thought]")),
+        "tool_calls": sum(1 for l in lines if l.startswith("[tool]")),
+        "failures": sum(1 for l in lines if l.lower().startswith("[failed")),
+        "retries": sum(1 for l in lines if l.startswith("[Retry")),
+        "chars": len(raw),
+    }
+
 
 def _get_analysis_model(session_id: str | None = None) -> str:
     """Resolve the analysis model.
@@ -248,7 +376,7 @@ def analyze_trace():
         )
 
     messages = [
-        {"role": "system", "content": _ANALYSIS_SYSTEM_PROMPT},
+        {"role": "system", "content": _ANALYSIS_SYSTEM_PROMPT + _SCORES_INSTRUCTION},
         {"role": "user", "content": user_content},
     ]
 
@@ -261,6 +389,19 @@ def analyze_trace():
             json_dumps({"ok": False, "error": str(e)}),
             status=500, mimetype="application/json",
         )
+
+    scores = _parse_scores(analysis)
+    _log_analysis({
+        "ts": datetime.now().isoformat(timespec="seconds"),
+        "kind": "trace",
+        "workspace": _active_workspace_rel(),
+        "model": model,
+        "session_id": session_id or "",
+        "subject": {"trace_path": trace_path},
+        "metrics": _trace_metrics(raw),
+        "scores": scores,
+        "analysis_chars": len(analysis),
+    })
 
     if session_id:
         # Managed session state: this analysis becomes the conversation
@@ -282,6 +423,7 @@ def analyze_trace():
             "summary_chars": len(summary),
             "raw_chars": len(raw),
             "model": model,
+            "scores": scores,
         }),
         mimetype="application/json",
     )
@@ -383,6 +525,348 @@ def ask_trace():
 
     return Response(
         json_dumps({"ok": True, "answer": answer}),
+        mimetype="application/json",
+    )
+
+
+@bp.route("/api/analysis/response", methods=["POST"])
+def analyze_response():
+    """Analyze a prompt/response pair, optionally with its agent trace.
+
+    The pair text comes from the client (the live panels); the trace is
+    saved first via /api/trace/save and referenced by path.
+    """
+    body = request.get_json(silent=True) or {}
+    prompt = (body.get("prompt") or "").strip()
+    response_text = (body.get("response") or "").strip()
+    if not prompt or not response_text:
+        return Response(
+            json_dumps({"ok": False, "error": "'prompt' and 'response' are required."}),
+            status=400, mimetype="application/json",
+        )
+    include_trace = bool(body.get("include_trace"))
+    trace_path = body.get("trace_path") or ""
+    model_id = body.get("model_id")
+    session_id = body.get("session_id") or None
+
+    sections = [f"## Prompt\n\n{prompt}", f"## Response\n\n{response_text}"]
+    raw_trace = None
+    if include_trace and trace_path:
+        raw_trace = _load_trace(trace_path)
+        if raw_trace:
+            sections.append(
+                f"## Agent Trace Summary\n\n```\n{summarize_trace(raw_trace)}\n```"
+            )
+    instruction = (
+        "Analyze this prompt/response exchange. Does the response actually "
+        "answer the prompt? Identify correctness, completeness, and clarity "
+        "issues, and suggest concrete improvements to the prompt or the "
+        "harness."
+    )
+    if raw_trace:
+        instruction += (
+            " The trace shows how the answer was produced — use it to "
+            "explain how the process shaped the response (wasted steps, "
+            "wrong turns, good recoveries)."
+        )
+    user_content = "\n\n".join(sections) + "\n\n" + instruction
+
+    messages = [
+        {"role": "system", "content": _PAIR_ANALYSIS_SYSTEM_PROMPT + _SCORES_INSTRUCTION},
+        {"role": "user", "content": user_content},
+    ]
+    model = model_id or _get_analysis_model(session_id)
+    try:
+        analysis = run(_llm_query(messages, model))
+    except Exception as e:
+        logger.warning("Response analysis failed", exc_info=True)
+        return Response(
+            json_dumps({"ok": False, "error": str(e)}),
+            status=500, mimetype="application/json",
+        )
+
+    scores = _parse_scores(analysis)
+    metrics: dict = {
+        "prompt_chars": len(prompt),
+        "response_chars": len(response_text),
+        "trace_included": bool(raw_trace),
+    }
+    tokens = body.get("tokens")
+    if isinstance(tokens, dict) and isinstance(tokens.get("total"), (int, float)):
+        metrics["tokens_total"] = tokens["total"]
+    if isinstance(body.get("elapsed"), (int, float)):
+        metrics["elapsed"] = body["elapsed"]
+    if raw_trace:
+        metrics.update(_trace_metrics(raw_trace))
+
+    workspace = _active_workspace_rel()
+    _log_analysis({
+        "ts": datetime.now().isoformat(timespec="seconds"),
+        "kind": "response",
+        "workspace": workspace,
+        "model": model,
+        "session_id": session_id or "",
+        "subject": {
+            "prompt_sha1": hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:12],
+            "trace_path": trace_path if raw_trace else "",
+        },
+        "metrics": metrics,
+        "scores": scores,
+        "analysis_chars": len(analysis),
+    })
+
+    if session_id:
+        get_trace_analysis_store().set_state(
+            session_id,
+            trace_path=trace_path if raw_trace else "",
+            model_id=model,
+            messages=[
+                {"role": "user", "content": "(initial analysis request)"},
+                {"role": "assistant", "content": analysis},
+            ],
+            kind="response",
+            context=user_content,
+        )
+
+    return Response(
+        json_dumps({
+            "ok": True,
+            "analysis": analysis,
+            "model": model,
+            "scores": scores,
+            "trace_included": bool(raw_trace),
+        }),
+        mimetype="application/json",
+    )
+
+
+@bp.route("/api/analysis/series", methods=["POST"])
+def analyze_series():
+    """Analyze the prompt/response series recorded under the active workspace."""
+    body = request.get_json(silent=True) or {}
+    model_id = body.get("model_id")
+    session_id = body.get("session_id") or None
+
+    workspace = _active_workspace_rel()
+    entries = [e for e in _read_history(500) if e.get("workspace") == workspace]
+    if not entries:
+        return Response(
+            json_dumps({
+                "ok": False,
+                "error": "No history recorded for this workspace yet "
+                         "(only runs made since workspace tagging was added qualify).",
+            }),
+            status=404, mimetype="application/json",
+        )
+    # Newest 15, presented oldest → newest.
+    recent = entries[:15][::-1]
+
+    parts = []
+    total_tokens = 0
+    elapsed_values = []
+    model_counts: dict = {}
+    for i, e in enumerate(recent, 1):
+        prompt = (e.get("prompt") or "")[:800]
+        response = (e.get("response") or "")[:1200]
+        parts.append(
+            f"### Run {i} — {e.get('ts', '?')} ({e.get('mode', '?')}, {e.get('model', '?')})\n"
+            f"Prompt: {prompt}\nResponse: {response}"
+        )
+        tok = (e.get("tokens") or {}).get("total")
+        if isinstance(tok, (int, float)):
+            total_tokens += tok
+        if isinstance(e.get("elapsed"), (int, float)):
+            elapsed_values.append(e["elapsed"])
+        model_counts[e.get("model", "?")] = model_counts.get(e.get("model", "?"), 0) + 1
+
+    metrics = {
+        "run_count": len(recent),
+        "total_tokens": total_tokens,
+        "mean_elapsed": round(sum(elapsed_values) / len(elapsed_values), 3) if elapsed_values else None,
+        "models": model_counts,
+    }
+
+    # Prior series record for this workspace → quantify movement.
+    prior_section = ""
+    prior = next(
+        (r for r in _read_analysis_log(200)
+         if r.get("kind") == "series" and r.get("workspace") == workspace),
+        None,
+    )
+    if prior:
+        prior_section = (
+            "\n\n## Previous analysis of this workspace\n\n"
+            f"At {prior.get('ts', '?')} the scores were "
+            f"{json_dumps(prior.get('scores') or {})} and the metrics were "
+            f"{json_dumps(prior.get('metrics') or {})}.\n"
+            "State explicitly what improved or regressed since then, with numbers."
+        )
+
+    instruction = (
+        "Analyze this chronological series of prompt/response pairs from one "
+        "workspace. Identify recurring themes, repeated failure modes, and how "
+        "the usage is evolving. Suggest concrete workflow or harness "
+        "improvements."
+    )
+    user_content = (
+        f"## Run series (workspace: {workspace or 'root'}, {len(recent)} runs)\n\n"
+        + "\n\n".join(parts)
+        + prior_section
+        + "\n\n" + instruction
+    )
+
+    messages = [
+        {"role": "system", "content": _SERIES_ANALYSIS_SYSTEM_PROMPT + _SCORES_INSTRUCTION},
+        {"role": "user", "content": user_content},
+    ]
+    model = model_id or _get_analysis_model(session_id)
+    try:
+        analysis = run(_llm_query(messages, model))
+    except Exception as e:
+        logger.warning("Series analysis failed", exc_info=True)
+        return Response(
+            json_dumps({"ok": False, "error": str(e)}),
+            status=500, mimetype="application/json",
+        )
+
+    scores = _parse_scores(analysis)
+    _log_analysis({
+        "ts": datetime.now().isoformat(timespec="seconds"),
+        "kind": "series",
+        "workspace": workspace,
+        "model": model,
+        "session_id": session_id or "",
+        "subject": {
+            "workspace": workspace,
+            "window": [recent[0].get("ts", ""), recent[-1].get("ts", "")],
+        },
+        "metrics": metrics,
+        "scores": scores,
+        "analysis_chars": len(analysis),
+    })
+
+    if session_id:
+        get_trace_analysis_store().set_state(
+            session_id,
+            trace_path="",
+            model_id=model,
+            messages=[
+                {"role": "user", "content": "(initial series analysis request)"},
+                {"role": "assistant", "content": analysis},
+            ],
+            kind="series",
+            context=user_content,
+        )
+
+    return Response(
+        json_dumps({
+            "ok": True,
+            "analysis": analysis,
+            "model": model,
+            "scores": scores,
+            "run_count": len(recent),
+            "workspace": workspace,
+        }),
+        mimetype="application/json",
+    )
+
+
+@bp.route("/api/analysis/ask", methods=["POST"])
+def analysis_ask():
+    """Follow-up Q&A for response/series analyses (managed session state).
+
+    The initial analysis stored its assembled context server-side, so the
+    client sends only the new question.
+    """
+    body = request.get_json(silent=True) or {}
+    session_id = body.get("session_id") or None
+    question = (body.get("question") or "").strip()
+    model_id = body.get("model_id")
+    if not session_id or not question:
+        return Response(
+            json_dumps({"ok": False, "error": "'session_id' and 'question' are required."}),
+            status=400, mimetype="application/json",
+        )
+    store = get_trace_analysis_store()
+    state = store.get_state(session_id)
+    if state is None or not state.get("context"):
+        return Response(
+            json_dumps({"ok": False, "error": "No analysis in progress — run one first."}),
+            status=400, mimetype="application/json",
+        )
+
+    model = model_id or state["model_id"] or _get_analysis_model(session_id)
+    if model_id and model_id != state["model_id"]:
+        store.set_model(session_id, model_id)
+    system = _SERIES_ANALYSIS_SYSTEM_PROMPT if state.get("kind") == "series" \
+        else _PAIR_ANALYSIS_SYSTEM_PROMPT
+    full_messages = [
+        {"role": "system", "content": (
+            system + _SCORES_INSTRUCTION
+            + f"\n\n## Under discussion\n\n{state['context']}"
+        )},
+    ] + state["messages"] + [{"role": "user", "content": question}]
+    try:
+        answer = run(_llm_query(full_messages, model))
+    except Exception as e:
+        logger.warning("Analysis Q&A failed", exc_info=True)
+        return Response(
+            json_dumps({"ok": False, "error": str(e)}),
+            status=500, mimetype="application/json",
+        )
+    store.append_exchange(session_id, question, answer)
+    return Response(
+        json_dumps({"ok": True, "answer": answer, "model": model}),
+        mimetype="application/json",
+    )
+
+
+@bp.route("/api/analysis/log", methods=["GET"])
+def analysis_log_read():
+    """Recent analysis records plus aggregates — for quantified improvement.
+
+    Query params: ``workspace`` (rel path; omit for all), ``kind``
+    (trace|response|series; omit for all), ``limit`` (default 50).
+    Aggregates: record count, mean of each numeric score, and mean trace
+    failure rate — diff two windows to measure movement.
+    """
+    workspace = request.args.get("workspace")
+    kind = request.args.get("kind")
+    try:
+        limit = max(1, min(int(request.args.get("limit", 50)), 500))
+    except ValueError:
+        limit = 50
+
+    records = _read_analysis_log(500)
+    if workspace is not None:
+        records = [r for r in records if r.get("workspace") == workspace]
+    if kind:
+        records = [r for r in records if r.get("kind") == kind]
+    records = records[:limit]
+
+    score_sums: dict = {}
+    score_counts: dict = {}
+    failure_rates = []
+    for r in records:
+        for k, v in (r.get("scores") or {}).items():
+            if isinstance(v, (int, float)):
+                score_sums[k] = score_sums.get(k, 0) + v
+                score_counts[k] = score_counts.get(k, 0) + 1
+        m = r.get("metrics") or {}
+        if r.get("kind") == "trace" and m.get("steps"):
+            failure_rates.append(m.get("failures", 0) / m["steps"])
+
+    aggregates = {
+        "count": len(records),
+        "mean_scores": {
+            k: round(score_sums[k] / score_counts[k], 2) for k in score_sums
+        },
+        "mean_trace_failure_rate": (
+            round(sum(failure_rates) / len(failure_rates), 3) if failure_rates else None
+        ),
+    }
+    return Response(
+        json_dumps({"ok": True, "records": records, "aggregates": aggregates}),
         mimetype="application/json",
     )
 

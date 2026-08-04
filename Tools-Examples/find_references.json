@@ -1,0 +1,7 @@
+{
+  "args": {
+    "symbol": "greet",
+    "path": "Tools-Examples"
+  },
+  "note": "Every reference to greet across the fixtures."
+}

@@ -1,0 +1,6 @@
+{
+  "args": {
+    "filepath": "Tools-Examples/sample.py"
+  },
+  "note": "sample.py is clean \u2014 expect 'no orphans'."
+}

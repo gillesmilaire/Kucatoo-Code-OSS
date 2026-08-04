@@ -118,6 +118,10 @@ class TraceAnalysisStore:
                 "trace_path": entry["trace_path"],
                 "model_id": entry["model_id"],
                 "messages": list(entry["messages"]),
+                # Analysis-panel subjects beyond traces ("response" /
+                # "series") carry a kind and the assembled baseline context.
+                "kind": entry.get("kind", "trace"),
+                "context": entry.get("context", ""),
             }
 
     def set_state(
@@ -127,6 +131,8 @@ class TraceAnalysisStore:
         trace_path: str,
         model_id: str,
         messages: list[dict],
+        kind: str = "trace",
+        context: str = "",
     ) -> None:
         """Create or replace the session state (e.g. a fresh analysis)."""
         with self._lock:
@@ -134,6 +140,8 @@ class TraceAnalysisStore:
                 "trace_path": trace_path,
                 "model_id": model_id,
                 "messages": list(messages),
+                "kind": kind,
+                "context": context,
                 "touched": time.time(),
             }
 
