@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Optional
 
 _DEFAULT_PROJECTS_JSON = Path(
-    r"F:\dev\Kucatoo\Kucatoo-Sites\data\projects.json"
+    r"F:\Kucatoo\Sites\Kucatoo-Code\Kucatoo-Sites\dev\data\projects.json"
 )
 
 
