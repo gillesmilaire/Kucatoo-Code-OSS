@@ -103,10 +103,13 @@
                 {% endif %}
                 <!-- Server controls: talk to server_manager.py on :5001,
                      so they keep working (from a stale page) even when
-                     this Flask server is down. -->
+                     this Flask server is down. Hidden in remote deployments
+                     (KUCATOO_REMOTE=1): no supervisor exists there and
+                     127.0.0.1 would mean the visitor's own machine. -->
                 <div class="mode-group server-control-group" id="serverControlGroup"
                      role="group" aria-label="Server controls"
-                     title="Start / stop / restart the web server (via the supervisor on port 5001)">
+                     title="Start / stop / restart the web server (via the supervisor on port 5001)"
+                     {% if remote_mode %}hidden{% endif %}>
                     <button type="button" class="btn btn-mode" id="serverStartBtn"
                             title="Start the web server">Start</button>
                     <button type="button" class="btn btn-mode" id="serverStopBtn"
@@ -115,7 +118,8 @@
                             title="Restart the web server">Restart</button>
                 </div>
                 <span class="server-status-dot" id="serverStatusDot"
-                      title="server status unknown"></span>
+                      title="server status unknown"
+                      {% if remote_mode %}hidden{% endif %}></span>
                 <span class="logo-chip">
                 <img src="{{ url_for('static', filename='kucatoo_logo.png') }}"
                      alt="Kucatoo-Code" class="header-logo">

@@ -8,6 +8,10 @@ primary_region = "fra"
 
 [env]
   ENVIRONMENT = "production"
+  # Remote deployment: hide the header Start/Stop/Restart controls (the
+  # :5001 supervisor doesn't exist here; 127.0.0.1 would mean the visitor's
+  # machine) and disable the in-app stop route.
+  KUCATOO_REMOTE = "1"
 
 [http_service]
   internal_port = 8080

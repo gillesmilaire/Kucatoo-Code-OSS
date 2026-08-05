@@ -3848,6 +3848,9 @@
     }
 
     async function pollServerStatus() {
+        // Remote deployments hide the controls (KUCATOO_REMOTE=1) — never
+        // probe 127.0.0.1:5001 there: it would be the visitor's machine.
+        if (els.serverControlGroup && els.serverControlGroup.hidden) return;
         try {
             const resp = await apiFetch(MANAGER_BASE + '/server/status');
             const data = await resp.json();

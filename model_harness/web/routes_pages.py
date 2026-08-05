@@ -7,6 +7,7 @@ favicon.
 from __future__ import annotations
 
 import logging
+import os
 
 from flask import (
     Blueprint,
@@ -72,6 +73,9 @@ def index() -> str:
         vc_version=vc_version,
         auth_required=bool(api_token),
         api_token=token_for_page,
+        # Remote deployments (e.g. Fly): the :5001 supervisor doesn't exist
+        # and 127.0.0.1 would mean the visitor's machine — hide the controls.
+        remote_mode=os.environ.get("KUCATOO_REMOTE") == "1",
     )
 
 
