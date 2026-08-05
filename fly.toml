@@ -12,6 +12,9 @@ primary_region = "fra"
   # :5001 supervisor doesn't exist here; 127.0.0.1 would mean the visitor's
   # machine) and disable the in-app stop route.
   KUCATOO_REMOTE = "1"
+  # Site registry for the Projects/Sites views, synced onto the volume via
+  # the Files API (workspace root).
+  KUCATOO_PROJECTS_JSON = "/data/workspace/projects.json"
 
 [http_service]
   internal_port = 8080
