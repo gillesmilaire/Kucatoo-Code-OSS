@@ -87,6 +87,7 @@
         sessionId: (window.crypto && crypto.randomUUID)
             ? crypto.randomUUID() : String(Date.now()),
         loaderTimerId: null,
+        sitesLoaderTimerId: null,  // Sites-panel spinner interval
         loaderStartedAt: 0,
         abortController: null,
         tools: [],             // [{name, description, requires_confirmation, ...}]
@@ -263,6 +264,8 @@
         sitesBackupBtn: $('sitesBackupBtn'),
         sitesList:      $('sitesList'),
         sitesOutput:    $('sitesOutput'),
+        sitesLoaderOverlay: $('sitesLoaderOverlay'),
+        sitesLoaderTimer: $('sitesLoaderTimer'),
         // Memory
         memoryQueryInput: $('memoryQueryInput'),
         recallBtn:      $('recallBtn'),
@@ -3431,7 +3434,31 @@
     }
 
     // ------------------------------------------------------------- Sites panel
+    // Sites-action spinner: same rainbow badge, independent timer so it never
+    // clashes with the main query loader or the skill runner's.
+    function showSitesLoader() {
+        if (!els.sitesLoaderOverlay) return;
+        els.sitesLoaderOverlay.hidden = false;
+        state.sitesLoaderStartedAt = performance.now();
+        els.sitesLoaderTimer.textContent = '0.0s';
+        if (state.sitesLoaderTimerId) clearInterval(state.sitesLoaderTimerId);
+        state.sitesLoaderTimerId = setInterval(() => {
+            const sec = (performance.now() - state.sitesLoaderStartedAt) / 1000;
+            els.sitesLoaderTimer.textContent = sec.toFixed(1) + 's';
+        }, 100);
+    }
+
+    function hideSitesLoader() {
+        if (!els.sitesLoaderOverlay) return;
+        els.sitesLoaderOverlay.hidden = true;
+        if (state.sitesLoaderTimerId) {
+            clearInterval(state.sitesLoaderTimerId);
+            state.sitesLoaderTimerId = null;
+        }
+    }
+
     async function loadSites() {
+        showSitesLoader();
         try {
             const resp = await apiFetch('/api/sites');
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
@@ -3440,6 +3467,8 @@
         } catch (err) {
             console.error('Failed to load sites:', err);
             els.sitesList.innerHTML = '<div class="model-meta">Failed to load sites.</div>';
+        } finally {
+            hideSitesLoader();
         }
     }
 
@@ -3495,6 +3524,7 @@
     async function siteAction(s, url, body, confirmMsg) {
         if (confirmMsg && !window.confirm(confirmMsg)) return;
         showSitesOutput((body.action || url.split('/').pop()) + ' ' + s.name + '…');
+        showSitesLoader();
         try {
             const resp = await apiFetch(url, {
                 method: 'POST',
@@ -3508,6 +3538,8 @@
         } catch (err) {
             showSitesOutput('error: ' + err.message);
             toast('Request failed: ' + err.message, 'error');
+        } finally {
+            hideSitesLoader();
         }
         loadSites();
     }
@@ -3530,18 +3562,22 @@
     }
     async function showSiteLog(s) {
         showSitesOutput('loading log…');
+        showSitesLoader();
         try {
             const resp = await apiFetch('/api/sites/log?name=' + encodeURIComponent(s.name));
             const data = await resp.json();
             showSitesOutput((data.lines || []).join('\n') || '(log is empty)');
         } catch (err) {
             showSitesOutput('error: ' + err.message);
+        } finally {
+            hideSitesLoader();
         }
     }
 
     async function runSitesBackup() {
         if (!window.confirm('Run the backup mirrors now (Sites + Data + customers → D:\\Backups\\Kucatoo)?')) return;
         showSitesOutput('running backup mirrors… (can take a few minutes)');
+        showSitesLoader();
         try {
             const resp = await apiFetch('/api/sites/backup', { method: 'POST' });
             const data = await resp.json();
@@ -3553,6 +3589,8 @@
         } catch (err) {
             showSitesOutput('error: ' + err.message);
             toast('Backup request failed: ' + err.message, 'error');
+        } finally {
+            hideSitesLoader();
         }
     }
 
@@ -3852,12 +3890,12 @@
             t.classList.toggle('active', t.dataset.tab === name));
         els.tabPanels.forEach((p) =>
             p.classList.toggle('active', p.dataset.tab === name));
-        // Files/Usage tabs: widen the console column (4x) at the
+        // Files/Sites/Usage tabs: widen the console column (4x) at the
         // prompt/response columns' expense; restore the default layout on
         // other tabs.
         const appMain = document.getElementById('appMain');
         if (appMain) {
-            appMain.classList.toggle('files-active', name === 'files');
+            appMain.classList.toggle('files-active', name === 'files' || name === 'sites');
             appMain.classList.toggle('usage-active', name === 'usage');
         }
         state.activeConsoleTab = name;

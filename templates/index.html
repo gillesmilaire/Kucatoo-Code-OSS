@@ -561,7 +561,7 @@
                     </div>
 
                     <!-- Sites panel: run control + dev/beta/prod staging + backups -->
-                    <div class="tab-panel" data-tab="sites">
+                    <div class="tab-panel" data-tab="sites" id="sitesPanel">
                         <p class="panel-hint">All registered sites. Start/stop by port, stage releases with git worktrees (dev → beta → prod), and run the backup mirrors.</p>
                         <div class="sites-toolbar">
                             <button type="button" class="btn" id="sitesRefreshBtn" title="Reload the site list and live status">Refresh</button>
@@ -570,6 +570,46 @@
                         </div>
                         <div class="sites-list" id="sitesList"></div>
                         <pre class="tool-output" id="sitesOutput" hidden></pre>
+                        <!-- Sites-action spinner: same rainbow badge as the main
+                             loader, owned by this panel so slow actions (backup,
+                             start/stop, worktrees) show progress. -->
+                        <div class="loader-overlay" id="sitesLoaderOverlay" hidden>
+                            <div class="loader-stage">
+                                <svg class="loader-svg" viewBox="-90 -60 180 120"
+                                     preserveAspectRatio="xMidYMid meet"
+                                     aria-hidden="true">
+                                    <defs>
+                                        <linearGradient id="rainbow-sites" x1="0" y1="0"
+                                                        x2="1" y2="1">
+                                            <stop offset="0%"   stop-color="#ff0000"/>
+                                            <stop offset="14%"  stop-color="#ff7f00"/>
+                                            <stop offset="28%"  stop-color="#ffff00"/>
+                                            <stop offset="42%"  stop-color="#00ff00"/>
+                                            <stop offset="56%"  stop-color="#00ffff"/>
+                                            <stop offset="70%"  stop-color="#0066ff"/>
+                                            <stop offset="84%"  stop-color="#8b00ff"/>
+                                            <stop offset="100%" stop-color="#ff0000"/>
+                                        </linearGradient>
+                                    </defs>
+                                    <g class="spin-cw">
+                                        <ellipse cx="0" cy="0" rx="78" ry="44"
+                                                 fill="none"
+                                                 stroke="url(#rainbow-sites)"
+                                                 stroke-width="8"
+                                                 stroke-linecap="round"/>
+                                    </g>
+                                    <g class="spin-ccw">
+                                        <ellipse cx="0" cy="0" rx="48" ry="26"
+                                                 fill="none"
+                                                 stroke="url(#rainbow-sites)"
+                                                 stroke-width="7"
+                                                 stroke-linecap="round"
+                                                 opacity="0.92"/>
+                                    </g>
+                                </svg>
+                                <div class="loader-timer" id="sitesLoaderTimer">0.0s</div>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- Memory panel -->

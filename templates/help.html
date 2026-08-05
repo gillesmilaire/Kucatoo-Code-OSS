@@ -543,27 +543,117 @@
             <h2>13. The Sites tab</h2>
             <p>
                 The <strong>Sites</strong> tab is the control panel for the whole
-                Kucatoo site family (the registry in Kucatoo-Sites'
-                <code>projects.json</code>). Each row shows the site's group, port,
-                live status (green dot = its port answers), and which stage
-                directories exist.
+                Kucatoo site family. It reads the registry (Kucatoo-Sites'
+                <code>projects.json</code>) and merges in live status, so one row
+                per site shows everything at a glance:
             </p>
             <ul>
-                <li><strong>Start / Stop</strong> — launches the site's start script
-                    (log goes to <code>data/site_logs/</code>, readable via
-                    <strong>Log</strong>), or stops the process listening on its port.
-                    Kucatoo-Code itself is protected — manage it with the server
-                    controls in the header.</li>
-                <li><strong>+beta / +prod</strong> — creates the stage as a git
-                    <em>worktree</em> next to <code>dev\</code> (a checkout that
-                    shares the repo's history — no copies).</li>
-                <li><strong>Promote</strong> — tags <code>dev</code> HEAD (e.g.
-                    <code>v1.0.0</code>) and points the <code>prod</code> worktree at
-                    that tag. Rollback = promote an older tag again.</li>
-                <li><strong>Run backup</strong> — mirrors Sites, Data, and customers
-                    to <code>D:\Backups\Kucatoo\</code> (venvs and dependency dirs
-                    excluded) and shows the robocopy summary.</li>
+                <li><strong>Status dot</strong> — green: something answers HTTP on the
+                    site's registered port. Grey: offline. The check is done live each
+                    time the list loads, so <strong>Refresh</strong> re-probes every port.</li>
+                <li><strong>Group</strong> — the harness folder the site lives under
+                    (<code>Qwen-Code</code>, <code>Kucatoo-Code</code>, <code>Legacy</code>,
+                    <code>Archive</code>), per the file-structure layout.</li>
+                <li><strong>Stage badges</strong> — <code>dev</code> is always present;
+                    <code>beta</code>/<code>prod</code> light up once those worktrees
+                    exist. When prod exists, the row also shows the tag it sits on
+                    (e.g. <code>prod@v1.0.0</code>).</li>
             </ul>
+            <p>
+                Slow actions (starting a big site, running the backup mirrors) show
+                the rainbow spinner with a timer in the corner of the panel.
+            </p>
+
+            <h3>Start / Stop / Log</h3>
+            <ul>
+                <li><strong>Start</strong> runs the site's registered start script
+                    (<code>start.bat</code> / <code>run.bat</code>) detached, with output
+                    appended to <code>data\site_logs\&lt;site&gt;.log</code>. If the port
+                    already answers, Start refuses — that's your signal it's already up.</li>
+                <li><strong>Stop</strong> finds the process that owns the site's port and
+                    kills its whole process tree (after a confirmation). Use it instead of
+                    hunting PIDs.</li>
+                <li><strong>Log</strong> shows the tail of the launch log — the first
+                    place to look when a site won't come up.</li>
+                <li>Kucatoo-Code itself is <strong>protected</strong>: its row has no
+                    Start/Stop buttons. Manage it with the server controls in the
+                    header, so the console can't saw off the branch it's sitting on.</li>
+            </ul>
+
+            <h3>Staging: what beta and prod are</h3>
+            <p>
+                Each site is a git repo checked out at
+                <code>Sites\&lt;Group&gt;\&lt;Site&gt;\dev</code>. The
+                <strong>+beta</strong> and <strong>+prod</strong> buttons create the
+                other stages as git <em>worktrees</em> — additional working
+                directories that share the same repository history. A worktree is not
+                a copy: there is one <code>.git</code>, and each stage directory simply
+                has a different commit checked out. This makes staging cheap and exact:
+                <code>prod\</code> can sit on a release tag while <code>dev\</code>
+                moves ahead.
+            </p>
+            <ul>
+                <li><strong>+beta</strong> creates <code>beta\</code> on a
+                    <code>stage-beta</code> branch at dev's current HEAD — a
+                    release-candidate sandbox you can run and test in parallel.</li>
+                <li><strong>+prod</strong> creates <code>prod\</code> the same way.
+                    You normally don't need to click it by hand — Promote creates the
+                    prod worktree automatically on first use.</li>
+            </ul>
+
+            <h3>Promote, in detail</h3>
+            <p>
+                Promote is the release button: it takes whatever is <em>committed</em>
+                on dev right now and makes it the production version. Clicking it asks
+                for a tag name, then does exactly this:
+            </p>
+            <ol>
+                <li><strong>Validates</strong> the tag name and refuses if the tag
+                    already exists (so you can't silently overwrite a release).</li>
+                <li><strong>Tags dev HEAD</strong> — an annotated git tag (e.g.
+                    <code>v1.0.0</code>) is created on the latest commit of the site's
+                    <code>dev</code> checkout. <em>Only committed work is tagged</em> —
+                    uncommitted edits in dev are not included, so commit first.</li>
+                <li><strong>Points prod at the tag</strong> — if there is no
+                    <code>prod\</code> worktree yet, it is created as a checkout of the
+                    tag; if one exists, it is switched (<code>git checkout</code>) to
+                    the new tag. Either way, <code>prod\</code> afterwards contains
+                    exactly the tagged code.</li>
+            </ol>
+            <p>
+                The row then shows <code>prod@v1.0.0</code> (or whatever the tag is),
+                which is read live from the prod worktree on every Refresh.
+            </p>
+            <ul>
+                <li><strong>Typical flow:</strong> work in <code>dev\</code> → commit →
+                    optionally test in <code>beta\</code> → Promote
+                    <code>v1.1.0</code> → run the site from <code>prod\</code>.</li>
+                <li><strong>Rollback:</strong> point prod at an older tag with git —
+                    <code>git -C prod checkout v1.0.0</code> (Promote deliberately
+                    refuses existing tags, so rollback is a git command, or you
+                    promote a fix forward as a new tag). Promote never deletes or
+                    rewrites tags.</li>
+                <li><strong>Failure modes are explicit:</strong> a duplicate tag name is
+                    rejected up front; if the prod checkout fails after tagging, the
+                    error says so and the tag remains (safe to retry after fixing the
+                    checkout problem, e.g. uncommitted edits inside
+                    <code>prod\</code>).</li>
+                <li><strong>Never edit inside <code>prod\</code></strong> — it is a
+                    checkout of a tag; changes there are detached from any branch and
+                    will block the next promote.</li>
+            </ul>
+
+            <h3>Run backup</h3>
+            <p>
+                Mirrors <code>F:\Kucatoo\Sites</code>, <code>F:\Kucatoo\Data</code>, and
+                <code>F:\customers</code> to <code>D:\Backups\Kucatoo\</code> with
+                robocopy (venvs, <code>node_modules</code>, model weights excluded —
+                they're reproducible). The summary of each job appears in the panel
+                output, and the full log is appended to
+                <code>data\site_logs\backup.log</code>. The spinner runs for the
+                duration — the first full mirror can take minutes, later ones only
+                copy changes.
+            </p>
             <p class="note">
                 <strong>Rule of thumb:</strong> edit only in <code>dev\</code>;
                 <code>prod\</code> should always sit on a tag.

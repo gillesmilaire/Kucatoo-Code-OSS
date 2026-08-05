@@ -1037,6 +1037,9 @@ body.theme-light .loader-timer {
 }
 /* Examples mode: tool names become clickable example loaders. */
 
+/* Anchor for the Sites-panel spinner badge (.loader-overlay is absolute). */
+#sitesPanel { position: relative; }
+
 /* ---- Sites panel (run control + staging) ---- */
 .sites-toolbar {
     display: flex;
