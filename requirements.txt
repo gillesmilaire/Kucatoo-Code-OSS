@@ -33,7 +33,7 @@ hf-xet==1.5.1
 httpcore==1.0.9
 httptools==0.8.0
 httpx==0.28.1
-huggingface_hub==1.21.0
+huggingface_hub>=1.21
 hyperlink==21.0.0
 idna==3.18
 importlib_resources==7.1.0
@@ -50,7 +50,7 @@ MarkupSafe==3.0.3
 mdurl==0.1.2
 mmh3==5.2.1
 multidict==6.7.1
-numpy==2.5.0
+numpy>=2.5
 oauthlib==3.3.1
 onnxruntime==1.27.0
 openai==2.44.0
@@ -98,7 +98,7 @@ sortedcontainers==2.4.0
 structlog==26.1.0
 tenacity==9.1.4
 tiktoken==0.13.0
-tokenizers==0.23.1
+tokenizers>=0.22
 tornado==6.5.7
 tqdm==4.68.3
 trio==0.33.0
@@ -126,4 +126,4 @@ zope.interface==8.5
 # embeddings use the remote OpenAI-compatible endpoint
 # (HarnessConfig.embedding_* / OPENAI_API_KEY); with neither, the harness
 # logs a WARNING and runs in degraded keyword-matching mode.
-sentence-transformers>=3.0
+sentence-transformers>=5.0
