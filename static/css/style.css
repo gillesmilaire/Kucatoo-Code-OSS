@@ -1035,6 +1035,47 @@ body.theme-light .loader-timer {
     font-size: 0.82rem;
     color: var(--text);
 }
+/* ---- Role/quota badges + Guests card ---- */
+.role-badge, .quota-badge {
+    margin-left: 0.5rem;
+    padding: 0.1rem 0.5rem;
+    border: 1px solid var(--border-soft);
+    border-radius: 10px;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+.role-badge.owner { color: var(--accent); border-color: var(--accent); }
+.quota-badge { color: var(--warning); }
+.guests-card {
+    margin-top: 1rem;
+    border-top: 1px solid var(--border-soft);
+    padding-top: 0.6rem;
+}
+.guests-title { font-size: 0.95rem; color: var(--accent); margin: 0.3rem 0; }
+.guests-form {
+    display: grid;
+    grid-template-columns: 2fr 0.7fr 0.9fr 1fr auto;
+    gap: 0.4rem;
+    margin-bottom: 0.6rem;
+}
+.guests-form .form-control { font-size: 0.78rem; padding: 0.3rem; }
+.guest-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.3rem 0.4rem;
+    border: 1px solid var(--border-soft);
+    border-radius: 4px;
+    background: var(--bg-input);
+    font-size: 0.78rem;
+    margin-bottom: 0.3rem;
+}
+.guest-row .guest-label { font-weight: 600; color: var(--text); }
+.guest-row .guest-usage { color: var(--text-muted); font-size: 0.72rem; flex: 1; }
+.guest-row .guest-expired { color: var(--danger); font-size: 0.72rem; }
+.guest-row .btn { padding: 0.1rem 0.45rem; font-size: 0.72rem; }
+
 /* Examples mode: tool names become clickable example loaders. */
 
 /* Anchor for the Sites-panel spinner badge (.loader-overlay is absolute). */

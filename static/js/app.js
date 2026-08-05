@@ -264,6 +264,16 @@
         sitesBackupBtn: $('sitesBackupBtn'),
         sitesList:      $('sitesList'),
         sitesOutput:    $('sitesOutput'),
+        // Auth / guests
+        roleBadge:      $('roleBadge'),
+        quotaBadge:     $('quotaBadge'),
+        guestsCard:     $('guestsCard'),
+        guestLabelInput: $('guestLabelInput'),
+        guestDaysInput: $('guestDaysInput'),
+        guestQueriesInput: $('guestQueriesInput'),
+        guestTokensInput: $('guestTokensInput'),
+        guestCreateBtn: $('guestCreateBtn'),
+        guestsList:     $('guestsList'),
         sitesLoaderOverlay: $('sitesLoaderOverlay'),
         sitesLoaderTimer: $('sitesLoaderTimer'),
         // Memory
@@ -2624,6 +2634,8 @@
             setRunning(false);
             state.isStreaming = false;
             state.abortController = null;
+            // Guests: refresh the quota badge after each run.
+            if (state.userRole === 'guest') loadAuthMe();
         }
     }
 
@@ -3594,6 +3606,119 @@
         }
     }
 
+    // ------------------------------------------------------------- Auth / guests
+    async function loadAuthMe() {
+        try {
+            const resp = await apiFetch('/api/auth/me');
+            if (!resp.ok) return;
+            const data = await resp.json();
+            state.userRole = data.role || null;
+            if (!els.roleBadge) return;
+            if (state.userRole) {
+                els.roleBadge.hidden = false;
+                els.roleBadge.textContent = state.userRole === 'owner'
+                    ? (data.email || 'owner') : state.userRole;
+                els.roleBadge.classList.toggle('owner', state.userRole === 'owner');
+            }
+            if (state.userRole === 'guest') {
+                ['visionBtn', 'videoBtn'].forEach((id) => {
+                    const el = document.getElementById(id);
+                    if (el) el.hidden = true;
+                });
+                updateQuotaBadge(data.guest);
+                if (els.guestsCard) els.guestsCard.hidden = true;
+            } else if (state.userRole === 'owner' && els.guestsCard) {
+                els.guestsCard.hidden = false;
+                loadGuests();
+            }
+        } catch (err) { /* auth display is best-effort */ }
+    }
+
+    function updateQuotaBadge(usage) {
+        if (!els.quotaBadge) return;
+        if (!usage) { els.quotaBadge.hidden = true; return; }
+        const qLeft = Math.max(0, usage.max_queries - usage.queries_used);
+        const tLeft = Math.max(0, usage.max_tokens - usage.tokens_used);
+        els.quotaBadge.hidden = false;
+        els.quotaBadge.textContent =
+            'guest: ' + qLeft + '/' + usage.max_queries + ' queries, ' +
+            Math.round(tLeft / 1000) + 'k/' + Math.round(usage.max_tokens / 1000) + 'k tokens left';
+        els.quotaBadge.title = 'Guest link expires ' + usage.expires_at;
+    }
+
+    async function loadGuests() {
+        try {
+            const resp = await apiFetch('/api/guests');
+            if (!resp.ok) return;
+            const data = await resp.json();
+            renderGuests(data.guests || []);
+        } catch (err) { /* owner-only card; fail quiet */ }
+    }
+
+    function renderGuests(list) {
+        if (!els.guestsList) return;
+        if (!list.length) {
+            els.guestsList.innerHTML = '<div class="model-meta">No guest links yet.</div>';
+            return;
+        }
+        els.guestsList.innerHTML = '';
+        list.forEach((g) => {
+            const row = document.createElement('div');
+            row.className = 'guest-row';
+            const status = g.revoked ? 'revoked' : (g.expired ? 'expired' : 'active');
+            row.innerHTML =
+                '<span class="guest-label">' + escapeHtml(g.label || '(no label)') + '</span>' +
+                '<span class="guest-usage">' + g.queries_used + '/' + g.max_queries + ' queries, ' +
+                Math.round(g.tokens_used / 1000) + 'k/' + Math.round(g.max_tokens / 1000) +
+                'k tokens · expires ' + escapeHtml(g.expires_at.slice(0, 10)) + '</span>' +
+                '<span class="' + (status === 'active' ? 'guest-usage' : 'guest-expired') + '">' +
+                status + '</span>';
+            const copyBtn = document.createElement('button');
+            copyBtn.className = 'btn';
+            copyBtn.textContent = 'Copy link';
+            copyBtn.addEventListener('click', () => {
+                copyToClipboard(location.origin + '/?token=' + g.token, 'Guest link');
+            });
+            row.appendChild(copyBtn);
+            if (status === 'active') {
+                const revokeBtn = document.createElement('button');
+                revokeBtn.className = 'btn';
+                revokeBtn.textContent = 'Revoke';
+                revokeBtn.addEventListener('click', async () => {
+                    await apiFetch('/api/guests/' + encodeURIComponent(g.token) + '/revoke',
+                        { method: 'POST' });
+                    loadGuests();
+                });
+                row.appendChild(revokeBtn);
+            }
+            els.guestsList.appendChild(row);
+        });
+    }
+
+    async function createGuest() {
+        const body = {
+            label: els.guestLabelInput.value.trim(),
+            days: parseInt(els.guestDaysInput.value, 10) || undefined,
+            max_queries: parseInt(els.guestQueriesInput.value, 10) || undefined,
+            max_tokens: parseInt(els.guestTokensInput.value, 10) || undefined,
+        };
+        try {
+            const resp = await apiFetch('/api/guests', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) { toast('Create failed: ' + (data.error || resp.status), 'error'); return; }
+            copyToClipboard(data.link, 'Guest link');
+            toast('Guest link created and copied', 'ok');
+            els.guestLabelInput.value = '';
+            loadGuests();
+        } catch (err) {
+            toast('Create failed: ' + err.message, 'error');
+        }
+    }
+
     // ------------------------------------------------------------- Memory panel
     async function loadMemoryStatus() {
         // Surface embedding degradation (keyword-grade fallback) near the
@@ -4064,6 +4189,9 @@
         if (els.sitesRefreshBtn) {
             els.sitesRefreshBtn.addEventListener('click', loadSites);
             els.sitesBackupBtn.addEventListener('click', runSitesBackup);
+        }
+        if (els.guestCreateBtn) {
+            els.guestCreateBtn.addEventListener('click', createGuest);
         }
 
         // Memory
@@ -5329,6 +5457,7 @@
         let savedSkillExamplesOn = false;
         try { savedSkillExamplesOn = localStorage.getItem('kucatoo_skill_examples') === '1'; } catch (e) {}
         setSkillExamplesOn(savedSkillExamplesOn);
+        loadAuthMe();
         // Workspace source toggle (Workspaces vs Kucatoo-Sites Projects)
         // — restores the last-used source and loads its list.
         let savedWsMode = 'workspaces';

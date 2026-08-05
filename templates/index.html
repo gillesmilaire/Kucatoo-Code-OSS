@@ -125,6 +125,8 @@
                      alt="Kucatoo-Code" class="header-logo">
                 </span>
                 <span class="header-title">Kucatoo-Code</span>
+                <span class="role-badge" id="roleBadge" hidden title="Your access role"></span>
+                <span class="quota-badge" id="quotaBadge" hidden title="Guest quota remaining"></span>
             </div>
 
         </div>
@@ -753,6 +755,20 @@
                         <button type="button" class="btn btn-primary" id="refreshStatusBtn">Refresh</button>
                         <p class="panel-hint" id="cacheStats" hidden></p>
                         <pre class="tool-output" id="statusOutput"></pre>
+
+                        <!-- Owner only: guest token issuance (marketing demo links) -->
+                        <div class="guests-card" id="guestsCard" hidden>
+                            <h3 class="guests-title">Guest access links</h3>
+                            <p class="panel-hint">Shareable trial links: guest sandbox dir, cheapest models, no video/vision, capped queries/tokens, expiring.</p>
+                            <div class="guests-form">
+                                <input type="text" id="guestLabelInput" class="form-control" placeholder="label (e.g. demo for Sam)">
+                                <input type="number" id="guestDaysInput" class="form-control" placeholder="days" title="days valid" min="1" value="2">
+                                <input type="number" id="guestQueriesInput" class="form-control" placeholder="queries" title="max queries" min="1" value="10">
+                                <input type="number" id="guestTokensInput" class="form-control" placeholder="tokens" title="max LLM tokens" min="1000" step="1000" value="50000">
+                                <button type="button" class="btn btn-primary" id="guestCreateBtn">Create link</button>
+                            </div>
+                            <div class="guests-list" id="guestsList"></div>
+                        </div>
                     </div>
 
                     <!-- History panel -->
