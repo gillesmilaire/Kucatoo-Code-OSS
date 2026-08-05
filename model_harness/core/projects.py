@@ -54,6 +54,8 @@ def load_projects() -> list[dict]:
             "path": path,
             "category": str(entry.get("category") or ""),
             "description": str(entry.get("description") or ""),
+            "port": entry.get("port"),
+            "command": str(entry.get("command") or ""),
         })
     return projects
 

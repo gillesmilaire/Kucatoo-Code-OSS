@@ -258,6 +258,11 @@
         toolRunner:     $('toolRunner'),
         toolRunCol:     $('toolRunCol'),
         toolRunBody:    $('toolRunBody'),
+        // Sites
+        sitesRefreshBtn: $('sitesRefreshBtn'),
+        sitesBackupBtn: $('sitesBackupBtn'),
+        sitesList:      $('sitesList'),
+        sitesOutput:    $('sitesOutput'),
         // Memory
         memoryQueryInput: $('memoryQueryInput'),
         recallBtn:      $('recallBtn'),
@@ -3425,6 +3430,132 @@
         }
     }
 
+    // ------------------------------------------------------------- Sites panel
+    async function loadSites() {
+        try {
+            const resp = await apiFetch('/api/sites');
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const data = await resp.json();
+            renderSites(data.sites || []);
+        } catch (err) {
+            console.error('Failed to load sites:', err);
+            els.sitesList.innerHTML = '<div class="model-meta">Failed to load sites.</div>';
+        }
+    }
+
+    function renderSites(sites) {
+        if (!sites.length) {
+            els.sitesList.innerHTML = '<div class="model-meta">No sites in the registry.</div>';
+            return;
+        }
+        const fragment = document.createDocumentFragment();
+        sites.forEach((s) => {
+            const row = document.createElement('div');
+            row.className = 'site-row';
+            const stageBadges = ['dev', 'beta', 'prod'].map((st) =>
+                '<span class="site-stage-badge' + (s.stages.includes(st) ? ' present' : '') +
+                '">' + st + '</span>').join('');
+            row.innerHTML =
+                '<span class="site-status' + (s.running ? ' on' : '') + '" title="' +
+                    (s.running ? 'port answers' : 'offline') + '"></span>' +
+                '<span class="site-name">' + escapeHtml(s.name) + '</span>' +
+                '<span class="site-meta" title="' + escapeHtml(s.path) + '">' +
+                    escapeHtml(s.group || '') + (s.port ? ' :' + s.port : '') +
+                    (s.prod_ref ? ' prod@' + escapeHtml(s.prod_ref) : '') + '</span>' +
+                stageBadges;
+            const mkBtn = (label, title, fn) => {
+                const b = document.createElement('button');
+                b.className = 'btn';
+                b.textContent = label;
+                b.title = title;
+                b.addEventListener('click', fn);
+                row.appendChild(b);
+            };
+            if (!s.self && s.exists && s.port) {
+                if (s.running) mkBtn('Stop', 'Stop the process on port ' + s.port, () => stopSite(s));
+                else mkBtn('Start', 'Run ' + s.command + ' in ' + s.path, () => startSite(s));
+                mkBtn('Log', 'Show the launch log', () => showSiteLog(s));
+                if (!s.stages.includes('beta'))
+                    mkBtn('+beta', 'Create the beta worktree', () => createWorktree(s, 'beta'));
+                if (!s.stages.includes('prod'))
+                    mkBtn('+prod', 'Create the prod worktree', () => createWorktree(s, 'prod'));
+                mkBtn('Promote', 'Tag dev HEAD and point prod at the tag', () => promoteSite(s));
+            }
+            fragment.appendChild(row);
+        });
+        els.sitesList.innerHTML = '';
+        els.sitesList.appendChild(fragment);
+    }
+
+    function showSitesOutput(text) {
+        els.sitesOutput.hidden = false;
+        els.sitesOutput.textContent = text;
+    }
+
+    async function siteAction(s, url, body, confirmMsg) {
+        if (confirmMsg && !window.confirm(confirmMsg)) return;
+        showSitesOutput((body.action || url.split('/').pop()) + ' ' + s.name + '…');
+        try {
+            const resp = await apiFetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            const data = await resp.json();
+            showSitesOutput(JSON.stringify(data, null, 2));
+            if (!resp.ok || !data.ok) toast((data.error || 'Action failed'), 'error');
+            else toast(s.name + ': done', 'ok');
+        } catch (err) {
+            showSitesOutput('error: ' + err.message);
+            toast('Request failed: ' + err.message, 'error');
+        }
+        loadSites();
+    }
+
+    function startSite(s) {
+        siteAction(s, '/api/sites/start', { name: s.name });
+    }
+    function stopSite(s) {
+        siteAction(s, '/api/sites/stop', { name: s.name },
+                   'Stop ' + s.name + ' (kills the process on port ' + s.port + ')?');
+    }
+    function createWorktree(s, stage) {
+        siteAction(s, '/api/sites/worktree', { name: s.name, stage: stage });
+    }
+    function promoteSite(s) {
+        const tag = window.prompt('Tag dev HEAD as (e.g. v1.0.0) and point prod at it:', '');
+        if (!tag) return;
+        siteAction(s, '/api/sites/promote', { name: s.name, tag: tag.trim() },
+                   'Tag ' + s.name + ' dev HEAD as ' + tag.trim() + ' and promote to prod?');
+    }
+    async function showSiteLog(s) {
+        showSitesOutput('loading log…');
+        try {
+            const resp = await apiFetch('/api/sites/log?name=' + encodeURIComponent(s.name));
+            const data = await resp.json();
+            showSitesOutput((data.lines || []).join('\n') || '(log is empty)');
+        } catch (err) {
+            showSitesOutput('error: ' + err.message);
+        }
+    }
+
+    async function runSitesBackup() {
+        if (!window.confirm('Run the backup mirrors now (Sites + Data + customers → D:\\Backups\\Kucatoo)?')) return;
+        showSitesOutput('running backup mirrors… (can take a few minutes)');
+        try {
+            const resp = await apiFetch('/api/sites/backup', { method: 'POST' });
+            const data = await resp.json();
+            const text = (data.jobs || []).map((j) =>
+                j.job + ': ' + (j.ok ? 'ok' : 'FAILED') + ' (rc=' + j.rc + ')\n' + j.tail
+            ).join('\n\n');
+            showSitesOutput(text || JSON.stringify(data, null, 2));
+            toast(data.ok ? 'Backup complete' : 'Backup had failures', data.ok ? 'ok' : 'error');
+        } catch (err) {
+            showSitesOutput('error: ' + err.message);
+            toast('Backup request failed: ' + err.message, 'error');
+        }
+    }
+
     // ------------------------------------------------------------- Memory panel
     async function loadMemoryStatus() {
         // Surface embedding degradation (keyword-grade fallback) near the
@@ -3730,6 +3861,7 @@
             appMain.classList.toggle('usage-active', name === 'usage');
         }
         state.activeConsoleTab = name;
+        if (name === 'sites') loadSites();
         if (name === 'history') loadHistory();
         if (name === 'memory') loadMemoryStatus();
         if (name === 'usage') refreshUsage();
@@ -3887,6 +4019,11 @@
         els.toolExamplesToggle.addEventListener('change', () =>
             setToolExamplesOn(els.toolExamplesToggle.checked));
         els.resetToolExamplesBtn.addEventListener('click', resetToolExamples);
+        // Sites
+        if (els.sitesRefreshBtn) {
+            els.sitesRefreshBtn.addEventListener('click', loadSites);
+            els.sitesBackupBtn.addEventListener('click', runSitesBackup);
+        }
 
         // Memory
         els.recallBtn.addEventListener('click', recallMemory);

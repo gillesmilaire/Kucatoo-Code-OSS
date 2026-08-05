@@ -16,6 +16,8 @@ The route handlers live in per-domain blueprint modules:
   examples stored under ``<workspace>/Tools-Examples/``
 - :mod:`model_harness.web.routes_skill_examples` — runnable per-skill
   examples stored under ``<workspace>/Skills-Examples/``
+- :mod:`model_harness.web.routes_sites` — site registry run control,
+  git-worktree staging (beta/prod promotion), backup runner
 - :mod:`model_harness.web.routes_memory` — memory recall/remember
 - :mod:`model_harness.web.routes_skills` — skills + domains
 - :mod:`model_harness.web.routes_workflows` — workflow executions +
@@ -83,6 +85,7 @@ from model_harness.web import (
     routes_query,
     routes_server,
     routes_skill_examples,
+    routes_sites,
     routes_skills,
     routes_status,
     routes_stt,
@@ -162,6 +165,7 @@ def register_routes(app: Flask) -> None:
     app.register_blueprint(routes_stt.bp)
     app.register_blueprint(routes_skills.bp)
     app.register_blueprint(routes_skill_examples.bp)
+    app.register_blueprint(routes_sites.bp)
     app.register_blueprint(routes_workflows.bp)
     app.register_blueprint(routes_workspaces.bp)
     app.register_blueprint(routes_files.bp)

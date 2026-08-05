@@ -51,7 +51,8 @@
                 <li><a href="#workspaces">10. Workspaces</a></li>
                 <li><a href="#context-files">11. Context files</a></li>
                 <li><a href="#files-tab">12. The Files tab</a></li>
-                <li><a href="#tips">13. Tips &amp; shortcuts</a></li>
+                <li><a href="#sites-tab">13. The Sites tab</a></li>
+                <li><a href="#tips">14. Tips &amp; shortcuts</a></li>
             </ul>
         </nav>
 
@@ -168,8 +169,7 @@
                 <li><strong>&times;</strong> — closes the panel. The conversation is kept for the session and restored when you reopen the analysis.</li>
             </ul>
 
-            <h3>Analyzing prompts &amp; responses</h3>
-            <p>
+            <h3>Analyzing prompts &amp; responses</h3>            <p>
                 The same panel analyzes more than traces. The
                 <span class="ic">&#128269;</span> icon in the <strong>Response</strong>
                 column header analyzes the current <strong>prompt + response</strong>
@@ -539,8 +539,40 @@
         </section>
 
         <!-- ========================================================= 13 -->
+        <section id="sites-tab">
+            <h2>13. The Sites tab</h2>
+            <p>
+                The <strong>Sites</strong> tab is the control panel for the whole
+                Kucatoo site family (the registry in Kucatoo-Sites'
+                <code>projects.json</code>). Each row shows the site's group, port,
+                live status (green dot = its port answers), and which stage
+                directories exist.
+            </p>
+            <ul>
+                <li><strong>Start / Stop</strong> — launches the site's start script
+                    (log goes to <code>data/site_logs/</code>, readable via
+                    <strong>Log</strong>), or stops the process listening on its port.
+                    Kucatoo-Code itself is protected — manage it with the server
+                    controls in the header.</li>
+                <li><strong>+beta / +prod</strong> — creates the stage as a git
+                    <em>worktree</em> next to <code>dev\</code> (a checkout that
+                    shares the repo's history — no copies).</li>
+                <li><strong>Promote</strong> — tags <code>dev</code> HEAD (e.g.
+                    <code>v1.0.0</code>) and points the <code>prod</code> worktree at
+                    that tag. Rollback = promote an older tag again.</li>
+                <li><strong>Run backup</strong> — mirrors Sites, Data, and customers
+                    to <code>D:\Backups\Kucatoo\</code> (venvs and dependency dirs
+                    excluded) and shows the robocopy summary.</li>
+            </ul>
+            <p class="note">
+                <strong>Rule of thumb:</strong> edit only in <code>dev\</code>;
+                <code>prod\</code> should always sit on a tag.
+            </p>
+        </section>
+
+        <!-- ========================================================= 14 -->
         <section id="tips">
-            <h2>13. Tips &amp; shortcuts</h2>
+            <h2>14. Tips &amp; shortcuts</h2>
             <ul>
                 <li><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Enter</kbd> in the prompt box = Run.</li>
                 <li>The <strong>temperature</strong> slider is sent with each query; higher = more creative, lower = more deterministic. (Kimi models require temperature 1.)</li>

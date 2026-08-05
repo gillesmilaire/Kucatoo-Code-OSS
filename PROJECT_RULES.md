@@ -21,6 +21,9 @@
 - The Tools panel (console column 4) has an Examples toggle: clicking a tool name fills the runner from `<workspace>/Tools-Examples/<tool>.json` (`{"args": ..., "note": ...}`). Seeded lazily by `GET /api/tools/examples`, restored by `POST /api/tools/examples/reset` (both in `model_harness/web/routes_tool_examples.py`). Bundled examples live in `DEFAULT_EXAMPLES` there; new tools with a demo-worthy call should get an entry — `tests/test_tool_examples_api.py` enforces that example args match the tool signature.
 - The Skills panel mirrors this: `<workspace>/Skills-Examples/<skill-id>.json` (`"args"` holds the skill's params), `GET /api/skills/examples` + `POST /api/skills/examples/reset` in `model_harness/web/routes_skill_examples.py`, drift guard in `tests/test_skill_examples_api.py`. Seed/load logic is shared in `model_harness/web/example_store.py`. Both toggles move their runner into a side panel that hides the Response column; they are mutually exclusive (only one side panel at a time).
 
+## Sites Tab (STAGE manager)
+- The Sites console tab (`model_harness/web/routes_sites.py`) manages the Kucatoo site family: start/stop by registry port, launch logs under `<DATA_DIR>/site_logs/`, beta/prod as git worktrees of the site's `dev` repo, promote = tag dev HEAD + point prod at the tag. All routes resolve sites through the projects.json registry by name — never accept client paths. The `Kucatoo-Code` entry is self-protected (managed via the header server controls).
+
 ## Testing
 - 1292 tests, fully offline — no API keys, no network. Never add a test that needs live API access.
 - Run: `venv\Scripts\python.exe -m pytest tests/ -q`. `asyncio_mode = auto` (no decorator needed). Slow tests: `-m "not slow"`.

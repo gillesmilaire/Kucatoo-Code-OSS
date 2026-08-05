@@ -1036,7 +1036,62 @@ body.theme-light .loader-timer {
     color: var(--text);
 }
 /* Examples mode: tool names become clickable example loaders. */
-.tool-examples-bar {
+
+/* ---- Sites panel (run control + staging) ---- */
+.sites-toolbar {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+.sites-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    max-height: 320px;
+    overflow-y: auto;
+    margin-bottom: 0.5rem;
+}
+.site-row {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.3rem 0.4rem;
+    border: 1px solid var(--border-soft);
+    border-radius: 4px;
+    background: var(--bg-input);
+    font-size: 0.8rem;
+}
+.site-row:hover { background: var(--bg-hover); }
+.site-status {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--text-muted);   /* grey: offline */
+    flex-shrink: 0;
+}
+.site-status.on {
+    background: var(--accent);       /* green: port answers */
+    box-shadow: 0 0 4px 1px var(--accent-glow);
+}
+.site-name { font-weight: 600; color: var(--text); white-space: nowrap; }
+.site-meta {
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.site-stage-badge {
+    padding: 0 0.3rem;
+    border: 1px solid var(--border-soft);
+    border-radius: 8px;
+    font-size: 0.68rem;
+    color: var(--text-muted);
+}
+.site-stage-badge.present { color: var(--accent); border-color: var(--accent); }
+.site-row .btn { padding: 0.1rem 0.45rem; font-size: 0.75rem; }.tool-examples-bar {
     display: flex;
     align-items: center;
     gap: 0.75rem;
