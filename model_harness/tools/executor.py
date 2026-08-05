@@ -155,9 +155,15 @@ class ToolExecutor:
                 )
             else:
                 loop = asyncio.get_event_loop()
+                # Sync tools run on a raw ThreadPoolExecutor — contextvars
+                # (e.g. the guest-scoped workspace root) do not cross the
+                # boundary by default, so carry the context explicitly.
+                import contextvars as _ctx
+                ctx = _ctx.copy_context()
                 output = await asyncio.wait_for(
                     loop.run_in_executor(
-                        self._thread_pool, lambda: tool.fn(**arguments)
+                        self._thread_pool,
+                        lambda: ctx.run(lambda: tool.fn(**arguments)),
                     ),
                     timeout=tool.timeout_sec,
                 )

@@ -135,6 +135,9 @@ def create_app() -> Flask:
     # The factory reads harness.config.data_dir; we set the env var so a
     # single DATA_DIR knob controls everything.
     os.environ.setdefault("HARNESS_DATA_DIR", str(paths["data_dir"]))
+    app.config["DATA_DIR_PATH"] = paths["data_dir"]
+    from model_harness.web import guests as _guests
+    _guests.set_db_path(paths["data_dir"])
 
     logger.info(
         "Storage paths: data=%s prompts=%s responses=%s logs=%s",
@@ -142,8 +145,10 @@ def create_app() -> Flask:
         paths["responses_dir"], paths["log_dir"],
     )
 
-    # Optional API token auth: when API_TOKEN is set, every /api/* route
-    # requires it (Bearer header or ?token=); unset = open (local default).
+    # Role-based auth: owner (Google OAuth, when configured), API_TOKEN
+    # bearer (toggleable convenience path), guest tokens (sandboxed trial).
+    from model_harness.web.auth_google import init_google_auth
+    init_google_auth(app)
     init_auth(app)
 
     # Warn loudly when the bind address exposes an unauthenticated API.

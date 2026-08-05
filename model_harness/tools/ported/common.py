@@ -23,6 +23,17 @@ from model_harness.tools.dtos import PathTraversalError
 # pattern and rationale).
 WORKSPACE_ROOT: Optional[Path] = None
 
+# Request-scoped override (contextvar): when set, get_workspace_root() returns
+# it instead of the global. web/auth.py sets it per guest request to sandbox
+# guests into their own subdirectory. The ToolExecutor runs sync tools via
+# run_in_executor on a thread pool, where contextvars do NOT propagate by
+# default — model_harness/tools/executor.py wraps the call in copy_context()
+# so the scoped root reaches tool code.
+import contextvars as _contextvars
+
+_SCOPED_ROOT: _contextvars.ContextVar[Optional[Path]] = _contextvars.ContextVar(
+    "workspace_scoped_root", default=None)
+
 # Cap on tool output so a runaway command cannot flood the agent context.
 MAX_OUTPUT_CHARS = 12000
 
@@ -46,10 +57,18 @@ def set_workspace_root(root: Optional[Path]) -> None:
 
 
 def get_workspace_root() -> Path:
-    """Return the current workspace root (pinned or dynamic cwd)."""
+    """Return the current workspace root (scoped override > pinned > cwd)."""
+    scoped = _SCOPED_ROOT.get()
+    if scoped is not None:
+        return scoped
     if WORKSPACE_ROOT is not None:
         return WORKSPACE_ROOT
     return Path.cwd().resolve()
+
+
+def set_scoped_root(root: Optional[Path]) -> None:
+    """Set the request-scoped workspace root (None clears the override)."""
+    _SCOPED_ROOT.set(Path(root).resolve() if root is not None else None)
 
 
 def resolve_path(filepath: str, tool_name: str) -> Path:

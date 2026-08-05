@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import logging
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 
+from model_harness.web import auth as web_auth
+from model_harness.web import guests
 from model_harness.web.routes_common import (
     _default_model_id,
     _error_response,
@@ -26,6 +28,8 @@ bp = Blueprint("status", __name__)
 # ── Models ──────────────────────────────────────────────────────────
 @bp.route("/api/models")
 def api_models():
+    from flask import g
+
     harness = get_harness()
     models = []
     for model_id, cfg in harness.registry.items():
@@ -34,9 +38,16 @@ def api_models():
         entry = cfg.to_dict()
         entry["id"] = model_id
         models.append(entry)
+    default = _default_model_id(harness)
+    if getattr(g, "user_role", None) == "guest":
+        # Guests: cheapest tiers only (GUEST_MODELS env); guest default = first.
+        allowed = guests.guest_models()
+        models = [m for m in models if m["id"] in allowed]
+        if allowed:
+            default = allowed[0]
     return jsonify({
         "models": models,
-        "default": _default_model_id(harness),
+        "default": default,
     })
 
 
@@ -99,6 +110,69 @@ def api_tools_execute():
         return jsonify(jsonify_safe(result))
     except Exception as exc:
         return _error_response(exc, status=400)
+
+
+# ── Auth introspection + guest token management ────────────────────────
+@bp.route("/api/auth/me")
+def api_auth_me():
+    from flask import g, session
+
+    role = getattr(g, "user_role", None)
+    payload = {"ok": True, "role": role,
+               "token_enabled": web_auth.token_auth_enabled(
+                   current_app.config.get("DATA_DIR_PATH"))}
+    if role == "owner":
+        payload["email"] = (session.get("user") or {}).get("email")
+    elif role == "guest":
+        record = g.get("guest_record") or {}
+        payload["guest"] = guests.usage(record.get("token", ""))
+    return jsonify(payload)
+
+
+@bp.route("/api/auth/settings", methods=["GET", "POST"])
+def api_auth_settings():
+    from flask import g
+
+    if getattr(g, "user_role", None) != "owner":
+        return jsonify({"ok": False, "error": "owner role required."}), 403
+    data_dir = current_app.config.get("DATA_DIR_PATH")
+    if request.method == "GET":
+        return jsonify({"ok": True, "settings": {
+            "token_enabled": web_auth.token_auth_enabled(data_dir)}})
+    body = request.get_json(silent=True) or {}
+    if "token_enabled" in body:
+        web_auth.set_token_auth_enabled(bool(body["token_enabled"]), data_dir)
+    return jsonify({"ok": True, "settings": {
+        "token_enabled": web_auth.token_auth_enabled(data_dir)}})
+
+
+@bp.route("/api/guests", methods=["GET", "POST"])
+def api_guests():
+    from flask import g
+
+    if getattr(g, "user_role", None) != "owner":
+        return jsonify({"ok": False, "error": "owner role required."}), 403
+    if request.method == "GET":
+        return jsonify({"ok": True, "guests": guests.list_all()})
+    body = request.get_json(silent=True) or {}
+    record = guests.create(
+        str(body.get("label") or ""),
+        days=body.get("days"),
+        max_queries=body.get("max_queries"),
+        max_tokens=body.get("max_tokens"),
+    )
+    link = request.host_url.rstrip("/") + "/?token=" + record["token"]
+    return jsonify({"ok": True, "guest": record, "link": link})
+
+
+@bp.route("/api/guests/<token>/revoke", methods=["POST"])
+def api_guest_revoke(token):
+    from flask import g
+
+    if getattr(g, "user_role", None) != "owner":
+        return jsonify({"ok": False, "error": "owner role required."}), 403
+    revoked = guests.revoke(token)
+    return jsonify({"ok": True, "revoked": revoked})
 
 
 # ── Aggregate status (health, cost, capabilities) ───────────────────

@@ -15,11 +15,12 @@ import re
 from datetime import datetime
 from typing import Any
 
-from flask import Blueprint, Response, jsonify, request, stream_with_context
+from flask import Blueprint, Response, g, jsonify, request, stream_with_context
 
 from model_harness.agents.modes import AgentMode, parse_mode
 from model_harness.core.interfaces import HarnessError
 from model_harness.skilldag import enrich_with_skilldag, schedule_mining
+from model_harness.web import guests
 from model_harness.web.permissions import (
     DEFAULT_TIMEOUT_SEC,
     live_agent_runs,
@@ -250,6 +251,26 @@ def api_query():
             json_dumps({"event": "error", "data": "Prompt is required."}),
             status=400, mimetype="application/json",
         )
+
+    # Guest role: model allowlist + quota gates before any tokens are spent.
+    if getattr(g, "user_role", None) == "guest":
+        record = g.get("guest_record") or {}
+        allowed = guests.guest_models()
+        if model_id and model_id not in allowed:
+            return Response(
+                json_dumps({"event": "error", "data":
+                    "Guest tokens are limited to: " + ", ".join(allowed)}),
+                status=400, mimetype="application/json",
+            )
+        if not model_id:
+            model_id = allowed[0]
+        if not guests.within_quota(record):
+            return Response(
+                json_dumps({"event": "error", "data": "quota_exceeded",
+                            "usage": guests.usage(record.get("token", ""))}),
+                status=429, mimetype="application/json",
+            )
+        guests.record_query(record["token"])
 
     harness = get_harness()
     if model_id and model_id not in harness.registry:
@@ -710,6 +731,10 @@ async def _direct_stream_async(
         prompt_tokens = max(1, len(prompt) // 4)
         total_tokens = prompt_tokens + completion_tokens
 
+    # Guest accounting: charge the run against the guest's token budget.
+    if getattr(g, "user_role", None) == "guest" and getattr(g, "guest_record", None):
+        guests.record_tokens(g.guest_record["token"], total_tokens)
+
     # SkillDAG mining (optional sidecar, fail-open, fire-and-forget):
     # mine reusable skills from the finished exchange.
     try:
@@ -984,6 +1009,9 @@ async def _agent_run_async(
         )
         if not total_tokens:
             total_tokens = run_prompt_tokens + run_completion_tokens
+        # Guest accounting: charge the agent run against the guest's budget.
+        if getattr(g, "user_role", None) == "guest" and getattr(g, "guest_record", None):
+            guests.record_tokens(g.guest_record["token"], total_tokens)
         model_used = model_id or getattr(agent, "model_id", "")
         # Cost is estimated from the registry per-1K rates — agent steps bypass
         # the mesh cost tracker.

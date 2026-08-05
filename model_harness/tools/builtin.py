@@ -34,10 +34,16 @@ WORKSPACE_ROOT: Optional[Path] = None
 def _get_workspace_root() -> Path:
     """Get the current workspace root.
 
-    If WORKSPACE_ROOT was explicitly set (via register_builtin_tools),
-    return that path. Otherwise, return the current working directory
-    dynamically — this allows test fixtures to chdir for isolation.
+    Request-scoped override (guest sandbox) first, then the explicit
+    WORKSPACE_ROOT global (via register_builtin_tools), otherwise the
+    current working directory dynamically — this allows test fixtures to
+    chdir for isolation.
     """
+    from model_harness.tools.ported import common as _ported_common
+
+    scoped = _ported_common._SCOPED_ROOT.get()
+    if scoped is not None:
+        return scoped
     if WORKSPACE_ROOT is not None:
         return WORKSPACE_ROOT.resolve()
     return Path.cwd().resolve()

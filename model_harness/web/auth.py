@@ -1,41 +1,56 @@
 """
-Optional bearer-token authentication for the ``/api/*`` routes.
+Role-based access control for the web app.
 
-**Disabled by default.** When the ``API_TOKEN`` environment variable is
-unset the app behaves exactly as before (no authentication) — the intended
-local single-user setup stays friction-free. When ``API_TOKEN`` is set,
-every ``/api/*`` route requires the token, presented either as::
+Roles:
+  owner  — a signed-in Google account from ALLOWED_EMAILS (auth_google.py)
+  token  — the convenience bearer token (``API_TOKEN`` env), toggleable
+  guest  — a guest token from the guests store (guests.py): sandboxed,
+           rate-limited, expiring trial access
+  none   — anything else
 
-    Authorization: Bearer <token>     (header)
-    ?token=<token>                    (query parameter)
+**Local default stays friction-free**: with ``API_TOKEN`` unset and OAuth
+unconfigured, everything behaves as before (no authentication). When either
+is configured, ``/api/*`` requires a valid role; pages render a gate only
+when Google OAuth is configured (auth_google.py) — token-only local use
+keeps pages open so the in-app token field works.
 
-The query-parameter form exists for clients that cannot set headers — e.g.
-SSE ``EventSource`` — and for opening the UI directly via
-``http://<host>:<port>/?token=<token>``.
+Guest restrictions: prefixes in ``GUEST_BLOCKED_PREFIXES`` are refused with
+403 ``guest_forbidden``; query/model/sandbox limits are enforced downstream
+(routes_query, routes_status, ported/common via the contextvar set in
+:func:`guest_scoped_root`).
 
-Pages (``/``, ``/help``, ``/vision``) and static assets intentionally stay
-open so the UI can load and let the user enter the token; the token itself
-is only injected into the page when the page request already carried a
-valid token (see ``routes.index``).
-
-Token comparison uses :func:`hmac.compare_digest` (constant time) so the
-check does not leak the prefix length via timing.
+Token comparison uses :func:`hmac.compare_digest` (constant time).
 """
 
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import os
+from pathlib import Path
 from typing import Optional
 
-from flask import Flask, jsonify, request
+from flask import Flask, g, jsonify, request, session
+
+from model_harness.web import guests
 
 logger = logging.getLogger(__name__)
+
+ROLE_OWNER = "owner"
+ROLE_TOKEN = "token"
+ROLE_GUEST = "guest"
+
+#: API prefixes guests may not use (video/vision generation).
+GUEST_BLOCKED_PREFIXES = ("/api/vision", "/api/video")
 
 # Bind addresses considered local-only (no warning when auth is off).
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
+_SETTINGS_NAME = "auth_settings.json"
+
+
+# ── token (convenience) configuration ──────────────────────────────────
 
 def configured_token() -> Optional[str]:
     """The token from the ``API_TOKEN`` env var, or None when unset/blank."""
@@ -44,6 +59,50 @@ def configured_token() -> Optional[str]:
         return raw.strip()
     return None
 
+
+def _settings_path(data_dir) -> Path | None:
+    if data_dir is None:
+        data_dir = os.environ.get("DATA_DIR") or os.environ.get("HARNESS_DATA_DIR")
+    return Path(data_dir) / _SETTINGS_NAME if data_dir else None
+
+
+def _read_settings(data_dir) -> dict:
+    path = _settings_path(data_dir)
+    if path and path.is_file():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+    return {}
+
+
+def _write_settings(data_dir, data: dict) -> None:
+    path = _settings_path(data_dir)
+    if path is None:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def token_auth_enabled(data_dir=None) -> bool:
+    """Whether the convenience API_TOKEN path is active.
+
+    Boot default: ``AUTH_TOKEN_ENABLED`` env (default true). Runtime override:
+    ``token_enabled`` in the auth settings file (owner-toggleable).
+    """
+    settings = _read_settings(data_dir)
+    if "token_enabled" in settings:
+        return bool(settings["token_enabled"])
+    return os.environ.get("AUTH_TOKEN_ENABLED", "true").lower() not in ("0", "false", "off")
+
+
+def set_token_auth_enabled(enabled: bool, data_dir=None) -> None:
+    settings = _read_settings(data_dir)
+    settings["token_enabled"] = bool(enabled)
+    _write_settings(data_dir, settings)
+
+
+# ── presented credentials ──────────────────────────────────────────────
 
 def extract_token(
     auth_header: Optional[str],
@@ -77,41 +136,108 @@ def request_authenticated(expected: str) -> bool:
     return token_matches(provided, expected)
 
 
-def init_auth(app: Flask) -> None:
-    """Configure token auth on ``app`` and register the /api/* guard.
+# ── role resolution ────────────────────────────────────────────────────
 
-    Reads ``API_TOKEN`` from the environment (``.env`` is already loaded by
-    the time :func:`model_harness.web.app.create_app` calls this) and stores
-    it in ``app.config["API_TOKEN"]`` so tests can also set it directly.
+def resolve_role(app: Flask) -> tuple[str | None, dict | None]:
+    """(role, guest_record) for the current request.
+
+    owner > token > guest. guest_record is the guests-table row when
+    role == "guest".
     """
+    if session.get("user"):
+        return ROLE_OWNER, None
+    presented = extract_token(
+        request.headers.get("Authorization"),
+        request.args.get("token"),
+    )
+    expected = app.config.get("API_TOKEN")
+    if expected and token_auth_enabled(app.config.get("DATA_DIR_PATH")) \
+            and presented and token_matches(presented, expected):
+        return ROLE_TOKEN, None
+    record = guests.lookup(presented) if presented else None
+    if record is not None:
+        return ROLE_GUEST, record
+    return None, None
+
+
+def oauth_configured() -> bool:
+    """True when Google OAuth is set up (gate page + owner login available)."""
+    return bool(os.environ.get("GOOGLE_CLIENT_ID"))
+
+
+def any_auth_configured(app: Flask) -> bool:
+    return bool(app.config.get("API_TOKEN")) or oauth_configured()
+
+
+# ── guest sandbox root (request-scoped workspace) ─────────────────────
+
+def guest_scoped_root(app: Flask, record: dict) -> None:
+    """Point this request's workspace at the guest's sandbox directory."""
+    from model_harness.tools.ported import common as ported_common
+
+    root = ported_common.get_workspace_root() / "guests" / record["token"][:12]
+    root.mkdir(parents=True, exist_ok=True)
+    ported_common.set_scoped_root(root)
+
+
+# ── app wiring ─────────────────────────────────────────────────────────
+
+def init_auth(app: Flask) -> None:
+    """Configure role-based auth on ``app`` and register the guards."""
     app.config["API_TOKEN"] = configured_token()
 
     @app.before_request
-    def _require_api_token():  # type: ignore[return-value]
-        expected = app.config.get("API_TOKEN")
-        if not expected:
-            return None  # auth disabled — behave exactly as before
+    def _require_role():  # type: ignore[return-value]
+        role, record = resolve_role(app)
+        g.user_role = role
+        g.guest_record = record
+
         if not request.path.startswith("/api/"):
-            return None  # pages/static stay open so the UI can load
-        if request_authenticated(expected):
-            return None
-        return jsonify({
-            "ok": False,
-            "error": (
-                "unauthorized: a valid API token is required "
-                "(Authorization: Bearer <token> or ?token=<token>)"
-            ),
-        }), 401
+            # Page gating: with Google OAuth configured, unauthenticated page
+            # requests go to the gate (/auth/login) instead of the app —
+            # except auth/static/favicon, which must stay reachable. With
+            # only API_TOKEN set (local convenience), pages stay open so the
+            # in-app token field works — the historical behavior.
+            if not oauth_configured() or role is not None:
+                return None
+            if (request.path.startswith("/auth/")
+                    or request.path.startswith("/static/")
+                    or request.path == "/favicon.ico"):
+                return None
+            from flask import redirect
+            return redirect("/auth/login")
+
+        if not any_auth_configured(app):
+            return None  # fully local setup — behave exactly as before
+        if role is None:
+            return jsonify({
+                "ok": False,
+                "error": (
+                    "unauthorized: sign in, or present a valid token "
+                    "(Authorization: Bearer <token> or ?token=<token>)"
+                ),
+            }), 401
+        if role == ROLE_GUEST:
+            for prefix in GUEST_BLOCKED_PREFIXES:
+                if request.path.startswith(prefix):
+                    return jsonify({
+                        "ok": False,
+                        "error": "guest_forbidden",
+                        "detail": "Guest tokens do not include video or image generation.",
+                    }), 403
+            guest_scoped_root(app, record)
+        return None
 
     if app.config["API_TOKEN"]:
         logger.info(
-            "API token authentication ENABLED — all /api/* routes require "
-            "the API_TOKEN bearer token"
+            "Auth configured: API_TOKEN %s, Google OAuth %s — /api/* requires a role",
+            "enabled" if token_auth_enabled() else "DISABLED",
+            "configured" if oauth_configured() else "not configured",
         )
     else:
         logger.info(
             "API token authentication disabled (API_TOKEN unset) — "
-            "/api/* routes are open"
+            "/api/* routes are open unless OAuth is configured"
         )
 
 
@@ -119,8 +245,8 @@ def warn_if_exposed(host: str, token: Optional[str]) -> Optional[str]:
     """A prominent warning when binding non-localhost with no token.
 
     Returns the warning message, or None when the setup is fine (localhost
-    bind, or a token is configured). Never hard-fails: the user may be on
-    a trusted network.
+    bind, or a token is configured). Never hard-fails: the user may be on a
+    trusted network.
     """
     if token:
         return None

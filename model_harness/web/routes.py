@@ -156,6 +156,8 @@ def register_routes(app: Flask) -> None:
     routes_workspaces.set_data_dir(storage.get("data_dir"))
 
     app.register_blueprint(routes_pages.bp)
+    from model_harness.web.auth_google import bp as auth_google_bp
+    app.register_blueprint(auth_google_bp)
     app.register_blueprint(routes_vision.bp)
     app.register_blueprint(routes_video.bp)
     app.register_blueprint(routes_query.bp)
