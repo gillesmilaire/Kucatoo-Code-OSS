@@ -1,0 +1,22 @@
+# Build context exclusions — keep secrets, environments, and local state out
+# of the image. requirements.txt stays (needed by the Dockerfile).
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/
+logs/
+uploads/
+backups/
+eval_results/
+workspace/
+tests/
+.pytest_cache/
+*.log
+kucatoo_logo.png.bak

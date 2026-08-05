@@ -1,0 +1,34 @@
+# Kucatoo-Code — Fly.io app config.
+# First-time setup (once):   fly volumes create data --size 10 -a kucatoo-code
+# Secrets (never in git):    fly secrets set KIMI_API_KEY=... GLM_API_KEY=... FLASK_SECRET=... -a kucatoo-code
+app = "kucatoo-code"
+primary_region = "fra"
+
+[build]
+
+[env]
+  ENVIRONMENT = "production"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+[[http_service.checks]]
+  grace_period = "30s"
+  interval = "30s"
+  method = "GET"
+  path = "/"
+  timeout = "10s"
+
+[[vm]]
+  memory = "2gb"
+  cpu_kind = "shared"
+  cpus = 1
+
+[mounts]
+  source = "data"
+  destination = "/data"
