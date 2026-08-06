@@ -53,6 +53,7 @@
                 <li><a href="#files-tab">12. The Files tab</a></li>
                 <li><a href="#sites-tab">13. The Sites tab</a></li>
                 <li><a href="#tips">14. Tips &amp; shortcuts</a></li>
+                <li><a href="#memory-landscape">15. Memory landscape &amp; the coder-memory docs</a></li>
             </ul>
         </nav>
 
@@ -671,6 +672,144 @@
                 <li>If a model errors with <em>402 Insufficient Balance</em> or <em>no key</em>, it's an account/config issue — see the Status tab and your <code>.env</code>.</li>
                 <li>The <strong>History</strong> tab (console column) records every completed run automatically — prompt, response, model, elapsed time. Click an entry to reload it into the Prompt/Response boxes.</li>
                 <li>Help opens in a new browser tab, so you can keep it next to the app.</li>
+            </ul>
+        </section>
+
+        <!-- ========================================================= 15 -->
+        <section id="memory-landscape">
+            <h2>15. Memory landscape &amp; the coder-memory docs</h2>
+            <p>
+                There are <strong>three distinct memory systems</strong> around
+                Kucatoo-Code. They are easy to conflate, so here is the full map:
+                what each one is, whether it has a GUI, where it lives, how to
+                access it, and how to populate it.
+            </p>
+            <table class="table table-sm table-bordered">
+                <thead>
+                    <tr><th>#</th><th>System</th><th>GUI?</th><th>Where it lives</th></tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>1</td>
+                        <td>In-app harness memory (STM/MTM/LTM)</td>
+                        <td><strong>Yes</strong> — Memory tab</td>
+                        <td><code>data/memory/</code> (<code>mtm.db</code>, <code>ltm/</code>)</td>
+                    </tr>
+                    <tr>
+                        <td>2</td>
+                        <td>Coder-memory doc pair</td>
+                        <td>No — markdown files</td>
+                        <td><code>D:\kucatoo-code\kucatoo-coder-memory*.md</code></td>
+                    </tr>
+                    <tr>
+                        <td>3</td>
+                        <td>Qwen assistant memory</td>
+                        <td>No — markdown files</td>
+                        <td><code>C:\Users\gille\.qwen\memories\</code> and <code>C:\Users\gille\.qwen\projects\c--users-gille\memory\</code></td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <h3>In-app harness memory — short / medium / long term</h3>
+            <p>
+                The harness remembers across runs in three tiers modeled on human
+                cognition (this is what the <strong>Memory tab</strong> talks to):
+            </p>
+            <ul>
+                <li><strong>STM — Short-Term:</strong> in-memory ring buffer; current-session context; lost on restart (RAM only).</li>
+                <li><strong>MTM — Medium-Term:</strong> SQLite + embeddings; survives restarts (<code>data/memory/mtm.db</code>).</li>
+                <li><strong>LTM — Long-Term:</strong> vector store with automatic summarization of long content (<code>data/memory/ltm/</code>).</li>
+            </ul>
+            <p>
+                Plus <strong>AUTO</strong> routing: the memory manager decides which
+                tiers an item lands in based on importance, and can
+                consolidate/promote items between tiers over time.
+            </p>
+            <ul>
+                <li><strong>Access (GUI):</strong> Memory tab → <strong>Recall</strong> box — semantic search across all tiers.</li>
+                <li><strong>Populate (GUI):</strong> Memory tab → <strong>Remember</strong> box; or in Direct chat, start a prompt with a trigger phrase (<code>remember that…</code> etc.) and confirm the proposal card (see <a href="#memory">Memory</a>).</li>
+                <li><strong>Populate (automatic):</strong> in Agent mode, relevant memories are pulled into context automatically; high-importance outcomes are promoted to higher tiers.</li>
+            </ul>
+
+            <h3>Coder-memory doc pair (owner + assistant versions)</h3>
+            <p>
+                A versioned pair of living documents recording how the owner uses
+                Kucatoo-Code and how an AI assistant should help — with a
+                verification quiz that catches stale instructions:
+            </p>
+            <ul>
+                <li><code>D:\kucatoo-code\kucatoo-coder-memory.md</code> — <strong>assistant version</strong>: structured how-to entries, UI map, troubleshooting, owner preferences; each entry carries confidence/source metadata.</li>
+                <li><code>D:\kucatoo-code\kucatoo-coder-memory-owner.md</code> — <strong>owner version</strong>: the answer key and verification quiz; ground truth when the two disagree.</li>
+            </ul>
+            <ul>
+                <li><strong>GUI:</strong> none — markdown files, not an app feature; the running app does not read them.</li>
+                <li><strong>Access:</strong> open in any text editor, or hand them to an AI session.</li>
+                <li><strong>Populate:</strong> the owner edits the owner file freely (it wins conflicts); the assistant file changes only via propose → owner-approve → version-bump, logged in its §10.</li>
+            </ul>
+
+            <h3>Qwen assistant memory (MEMORY.md &amp; friends)</h3>
+            <ul>
+                <li><strong><code>MEMORY.md</code> is only an index</strong> — one line per memory (<code>- [Title](file.md) — hook</code>); the content lives in the linked files under typed folders (<code>user/</code>, <code>feedback/</code>, <code>project/</code>, <code>reference/</code>).</li>
+                <li><strong>GUI:</strong> none — plain markdown files.</li>
+                <li><strong>Access:</strong> open the files directly, or ask the assistant to recall/check its memory.</li>
+                <li><strong>Populate:</strong> ask the assistant to remember something and it saves the file + index line; or edit by hand.</li>
+            </ul>
+
+            <h3>Working with the indexes day-to-day</h3>
+            <ul>
+                <li><strong>Read:</strong> open a <code>MEMORY.md</code> — each line is a pointer; the real content lives in the linked file. Both indexes are auto-loaded into every assistant session.</li>
+                <li><strong>Add:</strong> tell the assistant <code>remember that…</code> — it writes the memory file <em>and</em> the index line. Manual alternative: create the file under its type folder and add one pointer line.</li>
+                <li><strong>Change:</strong> edit the linked file; keep the index line accurate and under ~150 characters.</li>
+                <li><strong>Remove:</strong> say <code>forget X</code> (assistant removes file + line) or delete both yourself. Each directory keeps its own index — no cross-linking.</li>
+                <li><strong>Everyday shortcut:</strong> talk to the assistant (<code>remember…</code>, <code>forget…</code>, <code>what do you know about X?</code>) and open the files only when auditing.</li>
+            </ul>
+
+            <h3>Example: a realistic memory conversation</h3>
+            <p>A worked example showing the habits that make the memory system work well:</p>
+            <blockquote>
+                <p><strong>You:</strong> Remember that Kucatoo-Code's deploy source is <code>F:\Kucatoo\Sites\Kucatoo-Code\Kucatoo-Code\dev</code> — the D: drive copy is stale and I keep losing time when tools look there first.</p>
+                <p><strong>Assistant:</strong> Saved as workspace feedback memory → <code>feedback/kucatoo-code-source-location.md</code>, with the reason included, and added the index line. Future sessions will check F: first.</p>
+                <p><em>— skill: give the fact AND the why. A memory with a reason survives edge cases; a bare fact gets misapplied. —</em></p>
+            </blockquote>
+            <blockquote>
+                <p><strong>You:</strong> Also remember that we're fixing the Sites tab bug this afternoon.</p>
+                <p><strong>Assistant:</strong> That's current-task state, not durable memory — it belongs in the session's todo list, not the memory files. I've tracked it there instead.</p>
+                <p><em>— skill: memory is for things future sessions need. In-progress work lives in todos/plans, or it becomes stale noise. —</em></p>
+            </blockquote>
+            <blockquote>
+                <p><strong>You:</strong> Show me what you actually saved.</p>
+                <p><strong>Assistant:</strong> <em>(reads the file back — rule, reason, how-to-apply)</em></p>
+                <p><em>— skill: audit anytime. Every memory is a plain file you can open and read. —</em></p>
+            </blockquote>
+            <blockquote>
+                <p><strong>You:</strong> That's slightly wrong — the path gained a new folder level last week.</p>
+                <p><strong>Assistant:</strong> Updated the existing memory in place and fixed the index line. No duplicate created.</p>
+                <p><em>— skill: correct freely. Memories update in place; corrections are as valuable as the original save. —</em></p>
+            </blockquote>
+            <blockquote>
+                <p><strong>You (a different session, days later):</strong> Where should I look for the Kucatoo-Code source?</p>
+                <p><strong>Assistant:</strong> F:\Kucatoo\Sites\Kucatoo-Code\Kucatoo-Code\dev — per a saved memory; the D: copy is stale. <em>(verifies the path still exists before recommending it)</em></p>
+                <p><em>— skill: this is the payoff. Memories surface automatically when relevant, and the assistant verifies before acting on them. —</em></p>
+            </blockquote>
+            <blockquote>
+                <p><strong>You:</strong> We don't use that F: path anymore — forget it.</p>
+                <p><strong>Assistant:</strong> Removed the memory file and its index line.</p>
+                <p><em>— skill: prune. A deleted fact is better than a stale one; "forget X" removes both the file and the pointer. —</em></p>
+            </blockquote>
+            <p>
+                <strong>The habits in one list:</strong> save facts with their
+                <em>why</em> · keep in-progress work out of memory · audit by reading
+                the files · correct in place instead of stacking new entries · let
+                memories surface, but expect verification · forget what's no longer
+                true.
+            </p>
+
+            <h3>The rules they run on</h3>
+            <ul>
+                <li>Real, current features only — future ideas are parked, never written as real.</li>
+                <li>No secrets, ever.</li>
+                <li>"I don't know" is a valid answer — it starts an exploration, logged with its dead ends, instead of a guessed entry.</li>
+                <li>Corrections are confirmed visually before saving (voice may dictate, never silently write).</li>
             </ul>
         </section>
 

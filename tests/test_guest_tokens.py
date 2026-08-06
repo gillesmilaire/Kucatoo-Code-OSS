@@ -5,7 +5,7 @@ Covers:
 - guests.py store: create/lookup/expiry/revoke/quota accounting.
 - Workspace sandbox: the contextvar override confines tools to the guest dir
   and cannot escape; builtin tools honor it too.
-- Guest issuance routes (owner-only) with usage listing.
+- Guest issuance routes (owner or token role) with usage listing.
 """
 
 from __future__ import annotations
@@ -143,12 +143,17 @@ def _app(tmp_path, monkeypatch):
 
 
 class TestIssuance:
-    def test_create_requires_owner(self, tmp_path, monkeypatch):
+    def test_create_allows_token_role(self, tmp_path, monkeypatch):
         app = _app(tmp_path, monkeypatch)
         resp = app.test_client().post(
             "/api/guests", json={"label": "x"},
             headers={"Authorization": f"Bearer {TOKEN}"})
-        assert resp.status_code == 403
+        assert resp.status_code == 200
+
+    def test_create_requires_auth(self, tmp_path, monkeypatch):
+        app = _app(tmp_path, monkeypatch)
+        resp = app.test_client().post("/api/guests", json={"label": "x"})
+        assert resp.status_code == 401
 
     def test_create_and_list_and_revoke(self, tmp_path, monkeypatch):
         app = _app(tmp_path, monkeypatch)
@@ -177,3 +182,12 @@ class TestIssuance:
             "/api/guests", json={"label": "nested"},
             headers={"Authorization": f"Bearer {record['token']}"})
         assert resp.status_code == 403
+
+    def test_scoped_root_cleared_after_request(self, tmp_path, monkeypatch):
+        app = _app(tmp_path, monkeypatch)
+        record = web_guests.create()
+        resp = app.test_client().get(
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {record['token']}"})
+        assert resp.status_code == 200
+        assert ported_common._SCOPED_ROOT.get() is None

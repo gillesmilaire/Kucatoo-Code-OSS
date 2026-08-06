@@ -113,6 +113,8 @@ def api_tools_execute():
 
 
 # ── Auth introspection + guest token management ────────────────────────
+# Guest management requires owner or token role; /api/auth/settings stays
+# owner-only (it controls whether the token role exists at all).
 @bp.route("/api/auth/me")
 def api_auth_me():
     from flask import g, session
@@ -150,8 +152,10 @@ def api_auth_settings():
 def api_guests():
     from flask import g
 
-    if getattr(g, "user_role", None) != "owner":
-        return jsonify({"ok": False, "error": "owner role required."}), 403
+    # The API_TOKEN role already carries full API power (incl. tool execution
+    # and server controls), so guest management is owner OR token.
+    if getattr(g, "user_role", None) not in ("owner", "token"):
+        return jsonify({"ok": False, "error": "owner or token role required."}), 403
     if request.method == "GET":
         return jsonify({"ok": True, "guests": guests.list_all()})
     body = request.get_json(silent=True) or {}
@@ -169,8 +173,8 @@ def api_guests():
 def api_guest_revoke(token):
     from flask import g
 
-    if getattr(g, "user_role", None) != "owner":
-        return jsonify({"ok": False, "error": "owner role required."}), 403
+    if getattr(g, "user_role", None) not in ("owner", "token"):
+        return jsonify({"ok": False, "error": "owner or token role required."}), 403
     revoked = guests.revoke(token)
     return jsonify({"ok": True, "revoked": revoked})
 

@@ -27,3 +27,7 @@ venv/
 # Archives / local backups (not source)
 Refactored.zip
 backups/
+
+# Guest sandboxes / pinned workspace (runtime data)
+guests/
+workspace/

@@ -65,6 +65,13 @@ def app_oauth(monkeypatch, tmp_path):
 
 
 @pytest.fixture
+def app_local(monkeypatch, tmp_path):
+    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+    monkeypatch.delenv("API_TOKEN", raising=False)
+    return _make_app(tmp_path)
+
+
+@pytest.fixture
 def client(app_token):
     return app_token.test_client()
 
@@ -211,3 +218,21 @@ class TestOAuthCallback:
         monkeypatch.setattr(auth_google.oauth, "google", FakeGoogle())
         resp = app_oauth.test_client().get("/auth/callback")
         assert resp.status_code == 403
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Fully local mode (no API_TOKEN, no OAuth) resolves as owner
+# ──────────────────────────────────────────────────────────────────────
+
+class TestLocalMode:
+    def test_local_resolves_owner(self, app_local):
+        resp = app_local.test_client().get("/api/auth/me")
+        assert resp.status_code == 200
+        assert resp.get_json()["role"] == "owner"
+
+    def test_local_can_manage_guests(self, app_local):
+        client = app_local.test_client()
+        resp = client.post("/api/guests", json={"label": "loc"})
+        assert resp.status_code == 200
+        listing = client.get("/api/guests").get_json()["guests"]
+        assert len(listing) == 1

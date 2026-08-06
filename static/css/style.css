@@ -202,7 +202,7 @@ body {
    `min-height: 0` so the columns can scroll independently. */
 .app-main {
     --col1-w: 260px;   /* model selector */
-    --col4-w: 336px;   /* capability console */
+    --col4-w: 420px;   /* capability console */
     display: grid;
     grid-template-columns: var(--col1-w) 1fr 1fr var(--col4-w);
     gap: 0.75rem;
@@ -232,13 +232,14 @@ body {
     }
 }
 
-/* Files/Usage tabs active: the console column gets 4x the width of the
-   prompt/response columns, which shrink proportionally. */
+/* Files/Sites/Usage/Status tabs active: the console column gets a wider
+   share of the flexible space while the prompt/response columns shrink
+   proportionally. */
 .app-main.files-active,
 .app-main.usage-active {
-    /* Console gets 4/6 of the flexible space (the old `4fr` share),
-       minus 80px to keep the column narrower. */
-    grid-template-columns: var(--col1-w) 1fr 1fr calc((100% - var(--col1-w)) * 0.6667 - 80px);
+    /* Console gets 0.5333 of the flexible space (the 4/6 share reduced
+       by 20%), minus 80px to keep the column narrower. */
+    grid-template-columns: var(--col1-w) 1fr 1fr calc((100% - var(--col1-w)) * 0.5333 - 80px);
 }
 
 /* Voice commands in use (wake-armed or dictating): a voice column the

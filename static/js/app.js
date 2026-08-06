@@ -3645,6 +3645,18 @@
                 els.roleBadge.textContent = state.userRole === 'owner'
                     ? (data.email || 'owner') : state.userRole;
                 els.roleBadge.classList.toggle('owner', state.userRole === 'owner');
+                // Owner/token: badge doubles as a shortcut to the guest-links
+                // card on the Status tab.
+                if (state.userRole !== 'guest') {
+                    els.roleBadge.style.cursor = 'pointer';
+                    els.roleBadge.title = 'Your access role — click for guest access links';
+                    els.roleBadge.addEventListener('click', () => {
+                        activateTab('status');
+                        if (els.guestsCard) {
+                            els.guestsCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }
+                    });
+                }
             }
             if (state.userRole === 'guest') {
                 ['visionBtn', 'videoBtn'].forEach((id) => {
@@ -3653,7 +3665,7 @@
                 });
                 updateQuotaBadge(data.guest);
                 if (els.guestsCard) els.guestsCard.hidden = true;
-            } else if (state.userRole === 'owner' && els.guestsCard) {
+            } else if ((state.userRole === 'owner' || state.userRole === 'token') && els.guestsCard) {
                 els.guestsCard.hidden = false;
                 loadGuests();
             }
@@ -4044,12 +4056,12 @@
             t.classList.toggle('active', t.dataset.tab === name));
         els.tabPanels.forEach((p) =>
             p.classList.toggle('active', p.dataset.tab === name));
-        // Files/Sites/Usage tabs: widen the console column (4x) at the
+        // Files/Sites/Usage/Status tabs: widen the console column at the
         // prompt/response columns' expense; restore the default layout on
         // other tabs.
         const appMain = document.getElementById('appMain');
         if (appMain) {
-            appMain.classList.toggle('files-active', name === 'files' || name === 'sites');
+            appMain.classList.toggle('files-active', name === 'files' || name === 'sites' || name === 'status');
             appMain.classList.toggle('usage-active', name === 'usage');
         }
         state.activeConsoleTab = name;

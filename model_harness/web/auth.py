@@ -6,10 +6,11 @@ Roles:
   token  — the convenience bearer token (``API_TOKEN`` env), toggleable
   guest  — a guest token from the guests store (guests.py): sandboxed,
            rate-limited, expiring trial access
-  none   — anything else
+  none   — anything else (only possible once auth is configured)
 
 **Local default stays friction-free**: with ``API_TOKEN`` unset and OAuth
-unconfigured, everything behaves as before (no authentication). When either
+unconfigured, everything behaves as before (no authentication) — requests
+resolve as ``owner`` so owner-only routes and UI stay usable locally. When either
 is configured, ``/api/*`` requires a valid role; pages render a gate only
 when Google OAuth is configured (auth_google.py) — token-only local use
 keeps pages open so the in-app token field works.
@@ -141,8 +142,9 @@ def request_authenticated(expected: str) -> bool:
 def resolve_role(app: Flask) -> tuple[str | None, dict | None]:
     """(role, guest_record) for the current request.
 
-    owner > token > guest. guest_record is the guests-table row when
-    role == "guest".
+    owner > token > guest. With no auth configured at all (fully local
+    mode) every request resolves as owner — all routes are open anyway.
+    guest_record is the guests-table row when role == "guest".
     """
     if session.get("user"):
         return ROLE_OWNER, None
@@ -157,6 +159,8 @@ def resolve_role(app: Flask) -> tuple[str | None, dict | None]:
     record = guests.lookup(presented) if presented else None
     if record is not None:
         return ROLE_GUEST, record
+    if not any_auth_configured(app):
+        return ROLE_OWNER, None
     return None, None
 
 
@@ -227,6 +231,14 @@ def init_auth(app: Flask) -> None:
                     }), 403
             guest_scoped_root(app, record)
         return None
+
+    @app.teardown_request
+    def _clear_guest_scoped_root(exc):  # type: ignore[no-untyped-def]
+        # guest_scoped_root() sets a contextvar on the serving thread. On a
+        # thread-pooled server the thread is reused, so without this clear
+        # the next request it serves would inherit the guest's sandbox.
+        from model_harness.tools.ported import common as ported_common
+        ported_common.set_scoped_root(None)
 
     if app.config["API_TOKEN"]:
         logger.info(
