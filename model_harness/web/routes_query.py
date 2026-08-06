@@ -35,6 +35,7 @@ from model_harness.web.routes_common import (
     _record_history,
     _record_trace,
     get_harness,
+    self_workspace_active,
 )
 from model_harness.web.routes_workspaces import record_workspace_stats
 from model_harness.web.streaming import (
@@ -222,6 +223,12 @@ def api_query():
     # Absent/invalid values fall back to EXPLORE (safest, read-only) via
     # parse_mode.
     mode = parse_mode(body.get("mode"))
+    # Self-reflection: when the workspace root is the app's own source tree
+    # (the registered Kucatoo-Code project), every run is clamped to
+    # EXPLORE (read-only) regardless of the requested mode, so an agent can
+    # never modify the running app.
+    if self_workspace_active():
+        mode = AgentMode.EXPLORE
     # Per-request auto-confirm for write/execute tools. Default False:
     # confirmation-gated tools pause the run and ask the user via SSE
     # permission_request events.
@@ -1009,6 +1016,16 @@ async def _agent_run_async(
         )
         if not total_tokens:
             total_tokens = run_prompt_tokens + run_completion_tokens
+        # Context size for the footer stat: the LAST step's prompt tokens.
+        # The summed figure above is billing (each step re-sends the whole
+        # conversation, so the sum counts the context N times); the last
+        # step's prompt is the actual context the model saw — and it drops
+        # when the agent compacts its context mid-run.
+        last_tu = getattr(last_step, "token_usage", None) if last_step else None
+        context_prompt = int(last_tu.get("prompt_tokens", 0) or 0) if last_tu else 0
+        if not context_prompt and step_tokens:
+            context_prompt = int(
+                list(step_tokens.values())[-1].get("prompt_tokens", 0) or 0)
         # Guest accounting: charge the agent run against the guest's budget.
         if getattr(g, "user_role", None) == "guest" and getattr(g, "guest_record", None):
             guests.record_tokens(g.guest_record["token"], total_tokens)
@@ -1104,7 +1121,8 @@ async def _agent_run_async(
             "cost_usd": cost,
             "tokens": {"prompt": run_prompt_tokens,
                        "completion": run_completion_tokens,
-                       "total": total_tokens},
+                       "total": total_tokens,
+                       "context_prompt": context_prompt},
             "elapsed": round(elapsed, 3),
             "estimated": True,
             "plan_file": plan_file,

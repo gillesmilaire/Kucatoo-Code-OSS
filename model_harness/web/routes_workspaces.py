@@ -80,6 +80,24 @@ def _workspace_rel(path: Path) -> str | None:
     return rel if rel != "." else "."
 
 
+def _usage_rel_for(path: Path) -> str | None:
+    """Stats key for ``path``: the workspace-relative name, or
+    ``project:<name>`` for a registered Kucatoo-Sites project root.
+
+    Project roots live outside the workspaces root, so without this their
+    stats were silently dropped and the Usage tab reported "Unknown
+    workspace." None for anything not a workspace or project.
+    """
+    rel = _workspace_rel(path)
+    if rel is not None:
+        return rel
+    from model_harness.core import projects as projects_mod
+    project = projects_mod.find_project(path)
+    if project is not None:
+        return "project:" + project["name"]
+    return None
+
+
 def _stats_slug(rel: str) -> str:
     """Filesystem-safe stats filename stub for a workspace rel path."""
     if rel in ("", "."):
@@ -98,7 +116,7 @@ def record_workspace_stats(entry: dict) -> None:
     a query for.
     """
     try:
-        rel = _workspace_rel(ported_common.get_workspace_root())
+        rel = _usage_rel_for(ported_common.get_workspace_root())
         if rel is None:
             return
         path = _stats_file(rel)
@@ -223,6 +241,25 @@ def _resolve_under_root(raw: str) -> Path | None:
     except ValueError:
         return None
     return resolved
+
+
+def _resolve_usage_rel(raw: str) -> str | None:
+    """Resolve a stats/usage ``workspace`` query param to a stats key.
+
+    Workspaces resolve under the workspaces root; absolute paths that match
+    a registered projects.json entry map to ``project:<name>`` (registry
+    discipline — never an arbitrary path). None when neither matches.
+    """
+    raw = (raw or "").strip()
+    path = _resolve_under_root(raw if raw else ".")
+    if path is not None:
+        return _workspace_rel(path) or "."
+    if raw:
+        from model_harness.core import projects as projects_mod
+        project = projects_mod.find_project(Path(raw))
+        if project is not None:
+            return "project:" + project["name"]
+    return None
 
 
 # Directories the workspace tree picker never descends into.
@@ -370,11 +407,9 @@ def api_workspaces_activate():
 
 @bp.route("/api/workspaces/stats")
 def api_workspaces_stats():
-    raw = request.args.get("workspace", "") or ""
-    path = _resolve_under_root(raw if raw else ".")
-    if path is None:
+    rel = _resolve_usage_rel(request.args.get("workspace", ""))
+    if rel is None:
         return jsonify({"ok": False, "error": "Unknown workspace."}), 400
-    rel = _workspace_rel(path) or "."
     stats = _aggregate_stats(_read_stats(rel))
     stats["ok"] = True
     stats["workspace"] = rel
@@ -384,11 +419,9 @@ def api_workspaces_stats():
 @bp.route("/api/workspaces/usage")
 def api_workspaces_usage():
     """Aggregate stats + a newest-first page of raw per-query records."""
-    raw = request.args.get("workspace", "") or ""
-    path = _resolve_under_root(raw if raw else ".")
-    if path is None:
+    rel = _resolve_usage_rel(request.args.get("workspace", ""))
+    if rel is None:
         return jsonify({"ok": False, "error": "Unknown workspace."}), 400
-    rel = _workspace_rel(path) or "."
     try:
         limit = max(1, min(500, int(request.args.get("limit", 50))))
     except (TypeError, ValueError):
@@ -415,8 +448,10 @@ def api_workspaces_usage():
 def api_projects_list():
     """List the Kucatoo-Sites projects registry (projects.json)."""
     from model_harness.core import projects as projects_mod
+    from model_harness.web.routes_common import BASE_DIR
 
     active = ported_common.get_workspace_root().resolve()
+    self_root = os.path.normcase(str(BASE_DIR))
     entries = []
     for project in projects_mod.load_projects():
         path = Path(project["path"]).expanduser()
@@ -427,6 +462,9 @@ def api_projects_list():
             "description": project["description"],
             "exists": path.is_dir(),
             "active": path.resolve() == active,
+            # The app's own source tree: the UI locks agent mode to
+            # explore (read-only) while this project is active.
+            "self": os.path.normcase(str(path.resolve())) == self_root,
         })
     return jsonify({
         "ok": True,

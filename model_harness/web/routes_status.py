@@ -10,12 +10,14 @@ import logging
 
 from flask import Blueprint, Response, current_app, jsonify, request
 
+from model_harness.agents.modes import AgentMode
 from model_harness.web import auth as web_auth
 from model_harness.web import guests
 from model_harness.web.routes_common import (
     _default_model_id,
     _error_response,
     get_harness,
+    self_workspace_active,
 )
 from model_harness.web.runtime import run
 from model_harness.web.streaming import json_dumps, jsonify_safe
@@ -101,7 +103,10 @@ def api_tools_execute():
         )
 
     async def _do():
-        result = await ts.execute_tool(name, confirm=confirmed, **args)
+        # Self-reflection: while the app's own source tree is the workspace,
+        # manual tool execution gets the same read-only policy as EXPLORE mode.
+        mode = AgentMode.EXPLORE if self_workspace_active() else None
+        result = await ts.execute_tool(name, confirm=confirmed, mode=mode, **args)
         # ToolExecutionResult.to_dict(); output is Any → sanitize.
         return result.to_dict()
 

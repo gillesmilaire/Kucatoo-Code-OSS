@@ -509,15 +509,25 @@
 
     function updateAgentModeAvailability() {
         // Modes only affect Agent runs; grey the selector out in Direct mode.
+        // Self-reflection (Kucatoo-Code as the active project) locks the
+        // selector to explore — querying the app's own codebase is read-only.
         const direct = state.mode !== 'agent';
+        const selfLock = !!state.selfReflection;
         [els.agentModeExplore, els.agentModePlan, els.agentModeWrite, els.agentModeWriteNoTest].forEach((btn) => {
             if (!btn) return;
-            btn.disabled = direct;
-            btn.title = direct ? 'modes apply to Agent runs' : '';
+            const isExplore = btn.dataset.agentMode === 'explore';
+            btn.disabled = direct || (selfLock && !isExplore);
+            btn.title = direct ? 'modes apply to Agent runs'
+                : (selfLock && !isExplore)
+                    ? 'Read-only while the active project is Kucatoo-Code itself'
+                    : '';
         });
         if (els.agentModeGroup) {
             els.agentModeGroup.classList.toggle('disabled', direct);
-            els.agentModeGroup.title = direct ? 'modes apply to Agent runs' : '';
+            els.agentModeGroup.title = direct ? 'modes apply to Agent runs'
+                : selfLock
+                    ? 'Self-reflection: querying the app\'s own codebase is read-only (explore only)'
+                    : '';
         }
     }
 
@@ -1011,11 +1021,20 @@
             opt.value = p.path;
             opt.textContent = p.name +
                 (p.category ? ' — ' + p.category : '') +
-                (p.exists ? '' : ' (missing)');
+                (p.exists ? '' : ' (missing)') +
+                (p.self ? ' (this app — read-only)' : '');
             opt.selected = !!p.active;
             opt.disabled = !p.exists;
             sel.appendChild(opt);
         });
+        // Self-reflection: Kucatoo-Code itself as the active project is
+        // read-only — lock the agent mode to explore (the backend clamps
+        // to EXPLORE as well).
+        state.selfReflection = state.projects.some((p) => p.self && p.active);
+        if (state.selfReflection && state.agentMode !== 'explore') {
+            setAgentMode('explore');
+        }
+        updateAgentModeAvailability();
     }
 
     async function activateProject(path, name) {
@@ -1039,7 +1058,8 @@
             refreshWorkspaceStats();
             if (state.activeConsoleTab === 'usage') refreshUsage();
             refreshFilesPanel();
-            toast('Project root set to ' + name, 'ok');
+            toast('Project root set to ' + name +
+                  (state.selfReflection ? ' — self-reflection: read-only (explore mode)' : ''), 'ok');
         } catch (err) {
             toast('Switch failed: ' + err.message, 'error');
             renderProjectSelect();  // snap the dropdown back to reality
@@ -1979,7 +1999,8 @@
                 throw new Error(data.error || ('HTTP ' + resp.status));
             }
             toast(okLabel + ' saved: ' + data.filename +
-                  (data.trace_filename ? ' (+ trace: ' + data.trace_filename + ')' : ''), 'ok');
+                  (data.trace_filename ? ' (+ trace: ' + data.trace_filename + ')' : '') +
+                  (data.thinking_filename ? ' (+ thinking: ' + data.thinking_filename + ')' : ''), 'ok');
         } catch (err) {
             toast('Save failed: ' + err.message, 'error');
         }
@@ -2702,7 +2723,7 @@
                     (t.estimated ? ' est.' : '') + ')';
                 els.footerElapsed.textContent = (t.elapsed ?? 0) + 's';
                 state.lastPromptTokens = (tokens.prompt == null)
-                    ? null : tokens.prompt;
+                    ? null : (tokens.context_prompt || tokens.prompt);
                 updateFooterContext();
                 setStatus(t.estimated ? 'done (est.)' : 'done');
                 alertQueryFinished();
@@ -2845,8 +2866,11 @@
         return String(n);
     }
 
-    // Context stat: prompt tokens of the last finished query vs the active
-    // model's context window (current / total + percentage).
+    // Context stat: the size of the context the model actually saw on the
+    // last model call vs the active model's context window. Direct runs use
+    // the call's prompt tokens; agent runs use the LAST step's prompt tokens
+    // via tokens.context_prompt (the summed run total is billing, not
+    // context — and the last step reflects any mid-run context compaction).
     function updateFooterContext() {
         if (!els.footerContext) return;
         const cfg = state.models[state.activeModel] || {};
@@ -4208,6 +4232,7 @@
             saveToFile('/api/save/response', {
                 text: els.responseOutput.value,
                 trace: collectTraceText(),
+                thinking: els.thinkingBody ? els.thinkingBody.textContent.trim() : '',
             }, 'Response'));
         if (els.promptSaveDirLink)
             els.promptSaveDirLink.addEventListener('click', () => openSaveDir('prompts'));

@@ -19,6 +19,7 @@ module observes the patched value.
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -182,15 +183,42 @@ def _save_text(req, target_dir: Path) -> Response:
         tpath.write_text(trace, encoding="utf-8")
         result["trace_filename"] = tpath.name
         result["trace_path"] = str(tpath)
+    # Optional companion file: the model's thinking/reasoning captured
+    # alongside a response. Saved as <same-name>.thinking.txt so the files
+    # sort together.
+    thinking = (body.get("thinking") or "").strip()
+    if thinking:
+        thpath = target_dir / f"{base}.thinking.txt"
+        thpath.write_text(thinking, encoding="utf-8")
+        result["thinking_filename"] = thpath.name
+        result["thinking_path"] = str(thpath)
     return Response(
         json_dumps(result),
         mimetype="application/json",
     )
 
 
+def self_workspace_active() -> bool:
+    """True when the workspace root is the app's own source tree.
+
+    That is the registered Kucatoo-Code project (projects.json points at
+    BASE_DIR). Self-reflection sessions stay read-only: /api/query clamps
+    the agent mode to EXPLORE and /api/tools/execute applies the same
+    read-only policy while this is active.
+    """
+    from model_harness.tools.ported import common as ported_common
+
+    try:
+        return os.path.normcase(str(ported_common.get_workspace_root())) == \
+            os.path.normcase(str(BASE_DIR))
+    except OSError:
+        return False
+
+
 __all__ = [
     "BASE_DIR",
     "get_harness",
+    "self_workspace_active",
     "set_history_dir",
     "set_traces_dir",
     "_record_trace",
