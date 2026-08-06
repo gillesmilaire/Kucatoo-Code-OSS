@@ -1,0 +1,8 @@
+{
+  "args": {
+    "filepath": "Tools-Examples/scratchpad.txt",
+    "line_number": 1,
+    "new_content": "First line replaced by the edit_file_line example."
+  },
+  "note": "Rewrite one line of the scratchpad."
+}

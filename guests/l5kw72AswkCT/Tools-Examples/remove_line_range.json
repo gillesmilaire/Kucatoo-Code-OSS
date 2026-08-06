@@ -1,0 +1,8 @@
+{
+  "args": {
+    "filepath": "Tools-Examples/scratchpad.txt",
+    "start_line": 2,
+    "end_line": 2
+  },
+  "note": "Delete line 2 of the scratchpad."
+}

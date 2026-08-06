@@ -1,0 +1,7 @@
+{
+  "args": {
+    "text": "The quick brown fox jumps over the lazy dog.",
+    "target_language": "French"
+  },
+  "note": "English \u2192 French. Makes a model call (costs tokens)."
+}

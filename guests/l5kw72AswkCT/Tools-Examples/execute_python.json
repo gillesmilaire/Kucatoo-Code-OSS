@@ -1,0 +1,6 @@
+{
+  "args": {
+    "code": "print(sum(i * i for i in range(10)))"
+  },
+  "note": "Restricted sandbox: no imports, no file I/O."
+}

@@ -11,7 +11,7 @@ Endpoints:
   GET  /api/sites/tags      — git tags of a site's dev repo
   POST /api/sites/worktree  — create the beta/prod worktree
   POST /api/sites/promote   — tag dev HEAD and point the prod worktree at it
-  POST /api/sites/backup    — run the §5 mirror jobs (robocopy)
+  POST /api/sites/backup    — mirror the selected sites (robocopy)
 
 Registry discipline (same as /api/projects/activate): every endpoint takes a
 site ``name`` and resolves it through the Kucatoo-Sites registry
@@ -26,6 +26,7 @@ import logging
 import os
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from flask import Blueprint, jsonify, request
@@ -41,6 +42,11 @@ bp = Blueprint("sites", __name__)
 SELF_SITE = "Kucatoo-Code"
 _STAGES = ("beta", "prod")
 _GIT_TIMEOUT = 30
+# Per-port liveness probe for the registry listing: short, and all ports are
+# probed in parallel (see api_sites) so dead ports can't serialize into a
+# multi-second page load.
+_LIST_PROBE_TIMEOUT = 0.8
+_LIST_WORKERS = 8
 
 
 def _data_dir() -> Path:
@@ -134,15 +140,14 @@ def _spawn_site(dev: Path, command: str, log_file: Path) -> subprocess.Popen:
 # ── Registry view ─────────────────────────────────────────────────────
 @bp.route("/api/sites")
 def api_sites():
-    entries = []
-    for project in projects_mod.load_projects():
+    def build(project):
         dev = Path(project["path"]).expanduser()
         port = project.get("port")
         running = (
-            server_manager._http_reachable(int(port))
+            server_manager._http_reachable(int(port), timeout=_LIST_PROBE_TIMEOUT)
             if port and dev.is_dir() else False
         )
-        entries.append({
+        return {
             "name": project["name"],
             "path": str(dev),
             "group": _group_of(dev),
@@ -156,7 +161,12 @@ def api_sites():
             "stages": [s for s in ("dev",) + _STAGES
                        if (dev.parent / s).is_dir()] if dev.is_dir() else [],
             "prod_ref": _prod_ref(dev) if dev.is_dir() else "",
-        })
+        }
+
+    # Probe all sites concurrently — a dead port costs one timeout, and doing
+    # ~17 of those sequentially made the Sites tab take many seconds to load.
+    with ThreadPoolExecutor(max_workers=_LIST_WORKERS) as pool:
+        entries = list(pool.map(build, projects_mod.load_projects()))
     return jsonify({"ok": True, "sites": entries})
 
 
@@ -287,20 +297,35 @@ def api_sites_promote():
 
 
 # ── Backup runner ─────────────────────────────────────────────────────
-def _run_backup(runner=subprocess.run) -> dict:
-    """Run the §5 mirror jobs. ``runner`` injectable for tests."""
-    jobs = [
-        ("sites", [r"F:\Kucatoo\Sites", r"D:\Backups\Kucatoo\Sites"]),
-        ("data", [r"F:\Kucatoo\Data", r"D:\Backups\Kucatoo\Data"]),
-        ("customers", [r"F:\customers", r"D:\Backups\Kucatoo\Sites\customers"]),
-    ]
+# A selected site's stage root (the folder holding dev/, and beta//prod/
+# when present) is mirrored under the matching backup tree. Sites outside
+# both known roots fall back to misc/<folder name>.
+_BACKUP_ROOTS = (
+    (Path(r"F:\Kucatoo\Sites"), Path(r"D:\Backups\Kucatoo\Sites")),
+    (Path(r"F:\customers"), Path(r"D:\Backups\Kucatoo\Sites\customers")),
+)
+
+
+def _backup_dest(stage_root: Path) -> Path:
+    """Mirror destination for a site's stage root."""
+    for src_root, dst_root in _BACKUP_ROOTS:
+        try:
+            return dst_root / stage_root.relative_to(src_root)
+        except ValueError:
+            continue
+    return _BACKUP_ROOTS[0][1] / "misc" / stage_root.name
+
+
+def _run_backup(jobs, runner=subprocess.run) -> list:
+    """Mirror each ``(label, stage_root)`` job. ``runner`` injectable for tests."""
     excludes = ["/XD", "venv", ".venv", "node_modules", "__pycache__",
                 "dist", "build", "models", "weights", "/XF", "*.pyc"]
     results = []
     log_file = _site_logs_dir() / "backup.log"
     with log_file.open("a", encoding="utf-8") as log:
-        for label, (src, dst) in jobs:
-            cmd = ["robocopy", src, dst, "/MIR", *excludes, "/R:2", "/W:5", "/NFL", "/NDL", "/NP"]
+        for label, src in jobs:
+            cmd = ["robocopy", str(src), str(_backup_dest(src)), "/MIR",
+                   *excludes, "/R:2", "/W:5", "/NFL", "/NDL", "/NP"]
             try:
                 out = runner(cmd, capture_output=True, text=True, timeout=1800)
                 rc = out.returncode
@@ -315,6 +340,17 @@ def _run_backup(runner=subprocess.run) -> dict:
 
 @bp.route("/api/sites/backup", methods=["POST"])
 def api_sites_backup():
-    results = _run_backup()
+    body = request.get_json(silent=True) or {}
+    names = body.get("names")
+    if not isinstance(names, list) or not names:
+        return jsonify({"ok": False,
+                        "error": "names is required — select at least one site."}), 400
+    jobs = []
+    for name in names:
+        entry, dev, err = _resolve_site((str(name) or "").strip())
+        if err:
+            return err
+        jobs.append((entry["name"], dev.parent))
+    results = _run_backup(jobs)
     ok = all(r["ok"] for r in results)
     return jsonify({"ok": ok, "jobs": results}), (200 if ok else 500)

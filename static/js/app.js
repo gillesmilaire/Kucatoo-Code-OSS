@@ -3504,6 +3504,14 @@
                     escapeHtml(s.group || '') + (s.port ? ' :' + s.port : '') +
                     (s.prod_ref ? ' prod@' + escapeHtml(s.prod_ref) : '') + '</span>' +
                 stageBadges;
+            if (s.exists) {
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.className = 'site-backup-check';
+                cb.dataset.name = s.name;
+                cb.title = 'Select for backup';
+                row.insertBefore(cb, row.firstChild);
+            }
             const mkBtn = (label, title, fn) => {
                 const b = document.createElement('button');
                 b.className = 'btn';
@@ -3512,10 +3520,15 @@
                 b.addEventListener('click', fn);
                 row.appendChild(b);
             };
-            if (!s.self && s.exists && s.port) {
-                if (s.running) mkBtn('Stop', 'Stop the process on port ' + s.port, () => stopSite(s));
-                else mkBtn('Start', 'Run ' + s.command + ' in ' + s.path, () => startSite(s));
-                mkBtn('Log', 'Show the launch log', () => showSiteLog(s));
+            if (s.exists && s.port) {
+                /* Process control stays blocked for Kucatoo-Code itself (the
+                   running server must not kill its own port); worktree staging
+                   (+beta/+prod/Promote) is safe for self, so it is allowed. */
+                if (!s.self) {
+                    if (s.running) mkBtn('Stop', 'Stop the process on port ' + s.port, () => stopSite(s));
+                    else mkBtn('Start', 'Run ' + s.command + ' in ' + s.path, () => startSite(s));
+                    mkBtn('Log', 'Show the launch log', () => showSiteLog(s));
+                }
                 if (!s.stages.includes('beta'))
                     mkBtn('+beta', 'Create the beta worktree', () => createWorktree(s, 'beta'));
                 if (!s.stages.includes('prod'))
@@ -3587,11 +3600,24 @@
     }
 
     async function runSitesBackup() {
-        if (!window.confirm('Run the backup mirrors now (Sites + Data + customers → D:\\Backups\\Kucatoo)?')) return;
-        showSitesOutput('running backup mirrors… (can take a few minutes)');
+        const names = [...els.sitesList.querySelectorAll('.site-backup-check:checked')]
+            .map((cb) => cb.dataset.name);
+        if (!names.length) {
+            showSitesOutput('Nothing selected — tick the checkbox on each site to back up.');
+            toast('No sites selected for backup', 'error');
+            return;
+        }
+        if (!window.confirm(
+            'Mirror the selected sites to D:\\Backups\\Kucatoo (robocopy /MIR)?\n\n' +
+            names.join('\n'))) return;
+        showSitesOutput('running backup for: ' + names.join(', ') + '… (can take a few minutes)');
         showSitesLoader();
         try {
-            const resp = await apiFetch('/api/sites/backup', { method: 'POST' });
+            const resp = await apiFetch('/api/sites/backup', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ names: names }),
+            });
             const data = await resp.json();
             const text = (data.jobs || []).map((j) =>
                 j.job + ': ' + (j.ok ? 'ok' : 'FAILED') + ' (rc=' + j.rc + ')\n' + j.tail

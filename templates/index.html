@@ -568,11 +568,11 @@
 
                     <!-- Sites panel: run control + dev/beta/prod staging + backups -->
                     <div class="tab-panel" data-tab="sites" id="sitesPanel">
-                        <p class="panel-hint">All registered sites. Start/stop by port, stage releases with git worktrees (dev → beta → prod), and run the backup mirrors.</p>
+                        <p class="panel-hint">All registered sites. Start/stop by port, stage releases with git worktrees (dev → beta → prod), and mirror the checked sites to D:\Backups\Kucatoo.</p>
                         <div class="sites-toolbar">
                             <button type="button" class="btn" id="sitesRefreshBtn" title="Reload the site list and live status">Refresh</button>
                             <button type="button" class="btn" id="sitesBackupBtn"
-                                    title="Mirror Sites/Data/customers to D:\Backups\Kucatoo (robocopy, venvs excluded)">Run backup</button>
+                                    title="Mirror the checked sites to D:\Backups\Kucatoo (robocopy /MIR, venvs excluded)">Run backup</button>
                         </div>
                         <div class="sites-list" id="sitesList"></div>
                         <pre class="tool-output" id="sitesOutput" hidden></pre>

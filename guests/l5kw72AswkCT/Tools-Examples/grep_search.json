@@ -1,0 +1,8 @@
+{
+  "args": {
+    "pattern": "MARKER",
+    "path": "Tools-Examples",
+    "file_pattern": "*.txt"
+  },
+  "note": "Find the MARKER word in the text fixtures."
+}

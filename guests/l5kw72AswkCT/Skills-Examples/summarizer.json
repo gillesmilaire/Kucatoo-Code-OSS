@@ -1,0 +1,8 @@
+{
+  "args": {
+    "text": "Kucatoo-Code is a local web console for running AI coding agents. The interface is organized into four columns: a model selector, the prompt editor, the streaming response, and a capability console with tabs for tools, memory, skills, files, usage, status, and history. Agents can call workspace-sandboxed tools to read, write, search, and validate files. Every completed run is recorded in a query history, and per-workspace usage statistics track tokens and cost over time.",
+    "max_length": 60,
+    "format": "bullet"
+  },
+  "note": "Summarizes a short paragraph. Makes a model call (costs tokens)."
+}

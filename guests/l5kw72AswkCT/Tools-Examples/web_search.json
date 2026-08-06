@@ -1,0 +1,7 @@
+{
+  "args": {
+    "query": "Kimi K2 coding model",
+    "top_k": 3
+  },
+  "note": "Requires TAVILY_API_KEY in the environment."
+}

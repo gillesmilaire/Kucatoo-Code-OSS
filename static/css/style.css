@@ -1106,6 +1106,7 @@ body.theme-light .loader-timer {
     font-size: 0.8rem;
 }
 .site-row:hover { background: var(--bg-hover); }
+.site-backup-check { accent-color: var(--accent); flex-shrink: 0; margin: 0; }
 .site-status {
     width: 9px;
     height: 9px;
@@ -2152,7 +2153,9 @@ body.theme-light .loader-timer {
     color: var(--text-muted);
 }
 .files-breadcrumbs {
+    flex-shrink: 0;
     font-size: 0.8rem;
+    line-height: 1.4;
     color: var(--text-muted);
     margin-bottom: 0.35rem;
     overflow-x: auto;

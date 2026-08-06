@@ -196,25 +196,44 @@ class TestLogAndBackup:
     def test_backup_endpoint_ok(self, client, monkeypatch):
         monkeypatch.setattr(
             routes_sites, "_run_backup",
-            lambda: [{"job": j, "rc": 1, "ok": True, "tail": "t"}
-                     for j in ("sites", "data", "customers")])
-        resp = client.post("/api/sites/backup")
+            lambda jobs: [{"job": label, "rc": 1, "ok": True, "tail": "t"}
+                          for label, _src in jobs])
+        resp = client.post("/api/sites/backup", json={"names": ["Test-Site"]})
         data = resp.get_json()
         assert resp.status_code == 200
         assert data["ok"] is True
-        assert {j["job"] for j in data["jobs"]} == {"sites", "data", "customers"}
+        assert [j["job"] for j in data["jobs"]] == ["Test-Site"]
+
+    def test_backup_requires_selection(self, client):
+        resp = client.post("/api/sites/backup", json={})
+        assert resp.status_code == 400
+        resp = client.post("/api/sites/backup", json={"names": []})
+        assert resp.status_code == 400
+
+    def test_backup_unknown_site_rejected(self, client):
+        resp = client.post("/api/sites/backup", json={"names": ["nope"]})
+        assert resp.status_code == 404
 
     def test_backup_endpoint_failure_500(self, client, monkeypatch):
         monkeypatch.setattr(
             routes_sites, "_run_backup",
-            lambda: [{"job": "sites", "rc": 16, "ok": False, "tail": "boom"}])
-        resp = client.post("/api/sites/backup")
+            lambda jobs: [{"job": "Test-Site", "rc": 16, "ok": False, "tail": "boom"}])
+        resp = client.post("/api/sites/backup", json={"names": ["Test-Site"]})
         assert resp.status_code == 500
         assert resp.get_json()["ok"] is False
 
     def test_run_backup_rc_semantics(self, monkeypatch, tmp_path):
         # _run_backup writes its log under DATA_DIR — keep it in tmp.
         monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        # Map backup roots into tmp so dest derivation is exercised safely.
+        src_root = tmp_path / "Sites"
+        dst_root = tmp_path / "Backups"
+        monkeypatch.setattr(
+            routes_sites, "_BACKUP_ROOTS", ((src_root, dst_root),))
+        stage_root = src_root / "Test-Group" / "Test-Site"
+        stage_root.mkdir(parents=True)
+
+        captured = []
 
         class Good:
             returncode = 1   # robocopy: files copied — a success variant
@@ -224,9 +243,25 @@ class TestLogAndBackup:
             returncode = 16  # robocopy: serious error
             stdout = ""
 
-        results = routes_sites._run_backup(runner=lambda *a, **k: Good())
-        assert len(results) == 3
-        assert all(r["ok"] for r in results)
+        def good_runner(cmd, **k):
+            captured.append(cmd)
+            return Good()
 
-        results = routes_sites._run_backup(runner=lambda *a, **k: Bad())
-        assert not any(r["ok"] for r in results)
+        results = routes_sites._run_backup(
+            [("Test-Site", stage_root)], runner=good_runner)
+        assert len(results) == 1
+        assert results[0]["ok"] is True
+        # robocopy mirrors the stage root into the matching backup tree.
+        assert captured[0][2] == str(dst_root / "Test-Group" / "Test-Site")
+
+        results = routes_sites._run_backup(
+            [("Test-Site", stage_root)], runner=lambda *a, **k: Bad())
+        assert not results[0]["ok"]
+
+    def test_backup_dest_fallback_for_unrooted_site(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(
+            routes_sites, "_BACKUP_ROOTS",
+            ((tmp_path / "Sites", tmp_path / "Backups"),))
+        stray = tmp_path / "elsewhere" / "Stray-Site"
+        assert routes_sites._backup_dest(stray) == (
+            tmp_path / "Backups" / "misc" / "Stray-Site")

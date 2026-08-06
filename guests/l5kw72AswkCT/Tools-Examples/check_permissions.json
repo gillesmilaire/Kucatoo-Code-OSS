@@ -1,0 +1,7 @@
+{
+  "args": {
+    "path": "Tools-Examples",
+    "operation": "write"
+  },
+  "note": "Confirm the examples directory is writable."
+}
