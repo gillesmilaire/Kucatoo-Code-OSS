@@ -234,12 +234,19 @@ body {
 
 /* Files/Sites/Usage/Status tabs active: the console column gets a wider
    share of the flexible space while the prompt/response columns shrink
-   proportionally. */
+   proportionally. The wide width is ~25% narrower than it used to be, and
+   that reclaimed space flows to the prompt + response columns (1fr 1fr
+   splits it equally between them). */
 .app-main.files-active,
 .app-main.usage-active {
     /* Console gets 0.5333 of the flexible space (the 4/6 share reduced
-       by 20%), minus 80px to keep the column narrower. */
-    grid-template-columns: var(--col1-w) 1fr 1fr calc((100% - var(--col1-w)) * 0.5333 - 80px);
+       by 20%), minus 80px to keep the column narrower, THEN cut another
+       25% off and give it back to prompt/response. */
+    grid-template-columns:
+        var(--col1-w)
+        1fr
+        1fr
+        calc(((100% - var(--col1-w)) * 0.5333 - 80px) * 0.75);
 }
 
 /* Voice commands in use (wake-armed or dictating): a voice column the
