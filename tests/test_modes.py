@@ -135,7 +135,10 @@ class TestModePolicyMatrix:
         assert result.success is True
 
     @pytest.mark.parametrize("mode", [AgentMode.EXPLORE, AgentMode.PLAN])
-    async def test_write_file_rejected_in_read_only_modes(self, tool_system, mode):
+    async def test_write_file_rejected_outside_scoped_dirs(self, tool_system, mode):
+        # 'x.txt' is outside the read-only mode's scoped write directory,
+        # so the scoped-write gate still rejects it — even when confirmed.
+        scoped = POLICIES[mode].scoped_write_dirs[0]
         result = await tool_system.execute_tool(
             "write_file",
             filepath="x.txt",
@@ -144,9 +147,9 @@ class TestModePolicyMatrix:
             mode=mode,
         )
         assert result.success is False
-        assert result.error == (
-            f"Tool 'write_file' is not available in {mode.value} mode (read-only)"
-        )
+        assert mode.value in result.error
+        assert scoped in result.error  # names the confinement directory
+        assert "outside those directories" in result.error
 
     @pytest.mark.parametrize("mode", [AgentMode.EXPLORE, AgentMode.PLAN])
     async def test_execute_python_rejected_in_read_only_modes(self, tool_system, mode):
@@ -171,6 +174,215 @@ class TestModePolicyMatrix:
         assert policy.allowed_read_only_only is False
         assert policy.requires_approval_for_writes is True
         assert "Do NOT run tests" in policy.system_prompt_addendum
+
+    def test_read_only_modes_declare_scoped_write_dirs(self):
+        # The whole point of the feature: read-only modes now carve out a
+        # directory the agent may still write notes/plans into.
+        assert POLICIES[AgentMode.EXPLORE].scoped_write_dirs == ("docs/explore",)
+        assert POLICIES[AgentMode.PLAN].scoped_write_dirs == ("docs/plan",)
+        # Write modes keep the strict default (empty = no scope carving).
+        assert POLICIES[AgentMode.WRITE_TEST].scoped_write_dirs == ()
+        assert POLICIES[AgentMode.WRITE_NO_TEST].scoped_write_dirs == ()
+
+
+# ================================================================
+# (b2) Scoped writes inside read-only modes (docs/explore, docs/plan)
+# ================================================================
+
+
+class TestScopedWritesInReadOnlyModes:
+    """The read-only modes now allow writing into ONE workspace-relative
+    directory (docs/explore in EXPLORE, docs/plan in PLAN). Everything
+    else stays blocked as before."""
+
+    async def test_explore_can_write_into_docs_explore(self, tool_system, tmp_path):
+        result = await tool_system.execute_tool(
+            "write_file",
+            filepath="docs/explore/findings.md",
+            content="# Findings\n",
+            confirm=True,
+            mode=AgentMode.EXPLORE,
+        )
+        assert result.success is True, result.error
+        written = (tmp_path / "docs" / "explore" / "findings.md").read_text("utf-8")
+        assert written == "# Findings\n"
+
+    async def test_plan_can_write_into_docs_plan(self, tool_system, tmp_path):
+        result = await tool_system.execute_tool(
+            "write_file",
+            filepath="docs/plan/plan.md",
+            content="# Plan\n",
+            confirm=True,
+            mode=AgentMode.PLAN,
+        )
+        assert result.success is True, result.error
+        assert (tmp_path / "docs" / "plan" / "plan.md").exists()
+
+    async def test_explore_cannot_write_into_docs_plan(self, tool_system):
+        # Cross-mode leakage: the EXPLORE scope is docs/explore only, so a
+        # path under docs/plan is just as outside the scope as x.txt.
+        result = await tool_system.execute_tool(
+            "write_file",
+            filepath="docs/plan/plan.md",
+            content="nope",
+            confirm=True,
+            mode=AgentMode.EXPLORE,
+        )
+        assert result.success is False
+        assert "docs/explore" in result.error
+        assert "outside those directories" in result.error
+
+    async def test_plan_cannot_write_into_docs_explore(self, tool_system):
+        result = await tool_system.execute_tool(
+            "write_file",
+            filepath="docs/explore/note.md",
+            content="nope",
+            confirm=True,
+            mode=AgentMode.PLAN,
+        )
+        assert result.success is False
+        assert "docs/plan" in result.error
+        assert "outside those directories" in result.error
+
+    async def test_nested_path_inside_scope_allowed(self, tool_system, tmp_path):
+        result = await tool_system.execute_tool(
+            "write_file",
+            filepath="docs/explore/sub/dir/notes.md",
+            content="deep",
+            confirm=True,
+            mode=AgentMode.EXPLORE,
+        )
+        assert result.success is True, result.error
+        assert (tmp_path / "docs" / "explore" / "sub" / "dir" / "notes.md").exists()
+
+    async def test_append_to_file_scoped(self, tool_system, tmp_path):
+        # Pre-seed a scoped file, then append to it through a different
+        # vetted write tool.
+        d = tmp_path / "docs" / "plan"
+        d.mkdir(parents=True)
+        (d / "scratch.txt").write_text("a\n", encoding="utf-8")
+        result = await tool_system.execute_tool(
+            "append_to_file",
+            filepath="docs/plan/scratch.txt",
+            content="b\n",
+            confirm=True,
+            mode=AgentMode.PLAN,
+        )
+        assert result.success is True, result.error
+        assert (d / "scratch.txt").read_text("utf-8") == "a\nb\n"
+
+    async def test_move_file_confined_when_both_paths_scoped(
+        self, tool_system, tmp_path
+    ):
+        src_dir = tmp_path / "docs" / "explore"
+        src_dir.mkdir(parents=True)
+        (src_dir / "a.md").write_text("x", encoding="utf-8")
+        # Both source and destination inside docs/explore → allowed.
+        result = await tool_system.execute_tool(
+            "move_file",
+            source="docs/explore/a.md",
+            destination="docs/explore/b.md",
+            confirm=True,
+            mode=AgentMode.EXPLORE,
+        )
+        assert result.success is True, result.error
+        assert not (src_dir / "a.md").exists()
+        assert (src_dir / "b.md").exists()
+
+    async def test_move_file_blocked_when_destination_outside_scope(
+        self, tool_system, tmp_path
+    ):
+        src_dir = tmp_path / "docs" / "explore"
+        src_dir.mkdir(parents=True)
+        (src_dir / "a.md").write_text("x", encoding="utf-8")
+        # Destination escapes docs/explore → blocked (the source check
+        # passes, the destination check fails).
+        result = await tool_system.execute_tool(
+            "move_file",
+            source="docs/explore/a.md",
+            destination="elsewhere/b.md",
+            confirm=True,
+            mode=AgentMode.EXPLORE,
+        )
+        assert result.success is False
+        assert "docs/explore" in result.error
+        # Source untouched because the gate ran before execution.
+        assert (src_dir / "a.md").exists()
+
+    async def test_scoped_write_traversal_is_blocked(self, tool_system, tmp_path):
+        # A traversal attempt that would land outside docs/explore must be
+        # rejected by the scoped-write gate before the tool ever runs.
+        result = await tool_system.execute_tool(
+            "write_file",
+            filepath="docs/explore/../../secret.md",
+            content="escape",
+            confirm=True,
+            mode=AgentMode.EXPLORE,
+        )
+        assert result.success is False
+        assert "docs/explore" in result.error
+        assert not (tmp_path / "secret.md").exists()
+
+    @pytest.mark.parametrize("mode", [AgentMode.EXPLORE, AgentMode.PLAN])
+    async def test_execute_python_still_blocked(self, tool_system, mode):
+        # execute_python has no path argument → not a vetted scoped-write
+        # tool → stays fully blocked in read-only modes.
+        result = await tool_system.execute_tool(
+            "execute_python",
+            code="print(1)",
+            confirm=True,
+            mode=mode,
+        )
+        assert result.success is False
+        assert f"not available in {mode.value} mode (read-only)" in result.error
+
+    async def test_snapshot_file_still_blocked_even_into_scope(
+        self, tool_system, tmp_path
+    ):
+        # snapshot_file is non-read-only but writes to .versions/, NOT to
+        # the supplied path — so it is intentionally absent from the
+        # vetted allowlist and stays blocked regardless of the path arg.
+        d = tmp_path / "docs" / "explore"
+        d.mkdir(parents=True)
+        (d / "note.md").write_text("x", encoding="utf-8")
+        result = await tool_system.execute_tool(
+            "snapshot_file",
+            filepath="docs/explore/note.md",
+            confirm=True,
+            mode=AgentMode.EXPLORE,
+        )
+        assert result.success is False
+        assert "not available in explore mode (read-only)" in result.error
+        assert not (tmp_path / ".versions").exists()
+
+    async def test_scoped_write_unconfirmed_requires_confirmation(
+        self, tool_system
+    ):
+        # The scoped-write gate passes, then the normal confirmation gate
+        # applies (write_file declares requires_confirmation).
+        result = await tool_system.execute_tool(
+            "write_file",
+            filepath="docs/plan/draft.md",
+            content="x",
+            mode=AgentMode.PLAN,  # no confirm=
+        )
+        assert result.success is False
+        assert result.error == "Confirmation required"
+        assert result.confirmed is False
+
+    async def test_write_modes_unaffected_by_scope(self, tool_system, tmp_path):
+        # WRITE_TEST/​WRITE_NO_TEST ignore the scope entirely and can write
+        # anywhere — the read-only-mode gate never runs for them.
+        for mode in (AgentMode.WRITE_TEST, AgentMode.WRITE_NO_TEST):
+            result = await tool_system.execute_tool(
+                "write_file",
+                filepath="anywhere/outside.md",
+                content="ok",
+                confirm=True,
+                mode=mode,
+            )
+            assert result.success is True, result.error
+        assert (tmp_path / "anywhere" / "outside.md").exists()
 
 
 # ================================================================
@@ -396,7 +608,11 @@ class TestModePlumbing:
             "write_file", {"filepath": "z.txt", "content": "x"}
         )
         assert success is False
-        assert "not available in explore mode (read-only)" in error
+        # z.txt is outside the scoped write dir, so the message names the
+        # confinement rather than blanket-banning the tool.
+        assert "explore mode" in error
+        assert "docs/explore" in error
+        assert "outside those directories" in error
 
         # Read-only tools still work through the agent
         ok, out, err = await agent._execute_tool_call("list_files", {"directory": "."})

@@ -11,6 +11,7 @@ import time
 import traceback
 import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any, Optional
 
 from model_harness.agents.modes import AgentMode, POLICIES
@@ -21,8 +22,52 @@ from model_harness.tools.dtos import (
     ToolExecutionResult,
     ToolValidationError,
 )
+from model_harness.tools.ported import common as _ported_common
 
 logger = logging.getLogger(__name__)
+
+# Argument names that carry workspace file/directory paths. Used by the
+# scoped-write gate (read-only modes with ``scoped_write_dirs``) to decide
+# whether a non-read-only tool call stays inside the allowed directories.
+_PATH_ARG_NAMES = (
+    "filepath",
+    "file_path",
+    "path",
+    "destination",
+    "source",
+    "directory",
+    "dir",
+    "folder",
+    "output_path",
+    "output_dir",
+)
+
+# Non-read-only tools the scoped-write gate MAY permit inside a read-only
+# mode. Membership is by design conservative: every tool here writes through
+# an argument named in ``_PATH_ARG_NAMES`` and writes ONLY to the path(s)
+# the caller supplies, so checking those arguments is sufficient to confine
+# the write to a scoped directory. Tools not on this list either write to a
+# fixed location outside the caller's control (snapshot_file → .versions/,
+# generate_image → images/, git_* mutations) or have no path argument at all
+# (execute_python, run_command, run_tests, …) — all of those stay fully
+# blocked in read-only modes, even with a path argument present.
+_SCOPED_WRITE_TOOLS: frozenset[str] = frozenset(
+    {
+        # builtin (builtin.py)
+        "write_file",
+        # fileops.py
+        "append_to_file",
+        "insert_lines",
+        "replace_in_file",
+        "move_file",
+        "copy_file",
+        # editing.py (content-changing tools; compare_file_content is already
+        # read_only=True so it never reaches this gate)
+        "apply_diff",
+        "edit_file_line",
+        "remove_line_range",
+    }
+)
 
 
 class ToolExecutor:
@@ -72,8 +117,14 @@ class ToolExecutor:
             confirm: If True, auto-confirm tools requiring confirmation.
             mode: Active agent mode, if any. In read-only modes (EXPLORE,
                 PLAN) tools whose spec is not ``read_only`` are rejected
-                with a structured error result. WRITE_TEST (and None, for
-                non-agent callers) applies no mode restriction.
+                with a structured error result — with one exception: when
+                the mode policy sets ``scoped_write_dirs`` (e.g.
+                ``docs/explore`` in EXPLORE, ``docs/plan`` in PLAN), a
+                vetted write tool (``write_file`` and friends — see
+                ``_SCOPED_WRITE_TOOLS``) is allowed to run only if every
+                path it writes through resolves inside one of those
+                directories. WRITE_TEST and WRITE_NO_TEST (and None, for
+                non-agent callers) apply no mode restriction.
 
         Returns:
             ToolExecutionResult with output or error details.
@@ -85,17 +136,20 @@ class ToolExecutor:
         result = ToolExecutionResult(tool_name=tool.spec.name)
 
         # ── Mode gate (read-only modes) ─────────────────────────
+        # In read-only modes (EXPLORE, PLAN) write/execute tools are
+        # blocked — UNLESS the policy carves out ``scoped_write_dirs``: then
+        # a vetted write tool (see ``_SCOPED_WRITE_TOOLS``) is allowed to
+        # run when every path it writes through resolves inside one of
+        # those directories. The gate deliberately stays conservative:
+        # any tool it doesn't recognize, or whose write target isn't the
+        # supplied path, is rejected outright.
         if mode is not None:
             policy = POLICIES.get(mode)
-            if (
-                policy is not None
-                and policy.allowed_read_only_only
-                and not tool.spec.read_only
-            ):
-                result.error = (
-                    f"Tool '{tool.spec.name}' is not available in "
-                    f"{mode.value} mode (read-only)"
-                )
+            scoped_veto = self._readonly_mode_blocker(
+                tool, arguments, mode, policy
+            )
+            if scoped_veto is not None:
+                result.error = scoped_veto
                 logger.info(
                     "Tool '%s' blocked by %s mode (read-only).",
                     tool.spec.name, mode.value,
@@ -275,6 +329,111 @@ class ToolExecutor:
                 limit_rpm=tool.rate_limit_rpm
             )
         return self._rate_limits[name].check()
+
+    # ───────────────────────────────────────────────────────────
+    # Mode gate (read-only modes with optional scoped writes)
+    # ───────────────────────────────────────────────────────────
+
+    def _readonly_mode_blocker(
+        self,
+        tool: Tool,
+        arguments: dict,
+        mode: AgentMode,
+        policy: Optional[Any],
+    ) -> Optional[str]:
+        """Return a veto reason if ``tool`` may not run in ``mode``.
+
+        Returns ``None`` when the call is allowed (read-only tools always;
+        non-read-only tools only when the policy carves out a scoped write
+        directory AND the call writes solely inside it). Always fails
+        closed: any ambiguity (unknown tool, missing path arg, path that
+        can't be resolved) rejects the call.
+        """
+        if policy is None or not policy.allowed_read_only_only:
+            return None  # write modes (or unknown mode) enforce nothing here
+
+        if tool.spec.read_only:
+            return None  # read-only tools always pass the mode gate
+
+        # A non-read-only tool in a read-only mode: allowed only under the
+        # scoped-write exception. The mode must declare a scope AND the
+        # tool must be one we know how to confine to the supplied path.
+        if not policy.scoped_write_dirs or tool.spec.name not in _SCOPED_WRITE_TOOLS:
+            return (
+                f"Tool '{tool.spec.name}' is not available in "
+                f"{mode.value} mode (read-only)"
+            )
+
+        violation = self._scoped_write_violation(
+            tool.spec.name, arguments, policy.scoped_write_dirs, mode
+        )
+        return violation  # None = allowed, else the error message
+
+    def _scoped_write_violation(
+        self,
+        tool_name: str,
+        arguments: dict,
+        scoped_dirs: tuple[str, ...],
+        mode: AgentMode,
+    ) -> Optional[str]:
+        """Check a scoped-write tool call against the allowed directories.
+
+        Collects every argument named in :data:`_PATH_ARG_NAMES` from the
+        call and confirms each one resolves inside one of ``scoped_dirs``.
+        A tool with NO recognized path argument is rejected (write scope
+        unknown). Fail closed on any path that can't be resolved.
+        """
+        path_args = {
+            k: arguments[k]
+            for k in _PATH_ARG_NAMES
+            if k in arguments and isinstance(arguments[k], str)
+        }
+        if not path_args:
+            return (
+                f"Tool '{tool_name}' is not available in {mode.value} mode "
+                f"(read-only): it does not expose a writable path"
+            )
+
+        try:
+            workspace = _ported_common.get_workspace_root()
+        except Exception:
+            # No workspace boundary available → cannot confine → block.
+            return (
+                f"Tool '{tool_name}' is not available in {mode.value} mode "
+                f"(read-only): workspace scope unavailable"
+            )
+
+        allowed_roots = [
+            (workspace / sub).resolve() for sub in scoped_dirs
+        ]
+
+        for arg_name, raw_path in path_args.items():
+            try:
+                p = Path(raw_path)
+                resolved = (
+                    p.resolve()
+                    if p.is_absolute()
+                    else (workspace / raw_path).resolve()
+                )
+            except (ValueError, OSError):
+                # Unresolvable path → treat as a definite violation.
+                return (
+                    f"In {mode.value} mode, writes are confined to "
+                    f"{', '.join(scoped_dirs)}; '{tool_name}' argument "
+                    f"'{arg_name}' could not be resolved"
+                )
+
+            if not any(
+                resolved == root or root in resolved.parents
+                for root in allowed_roots
+            ):
+                return (
+                    f"In {mode.value} mode, writes are confined to "
+                    f"{', '.join(scoped_dirs)}; '{tool_name}' argument "
+                    f"'{arg_name}' ('{raw_path}') is outside those directories"
+                )
+
+        return None
 
     def _validate_arguments(
         self, spec: Any, args: dict
