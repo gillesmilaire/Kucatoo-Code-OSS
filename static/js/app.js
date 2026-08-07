@@ -534,9 +534,11 @@
 
     function updateAutoApproveVisibility() {
         if (!els.autoApproveLabel) return;
-        els.autoApproveLabel.hidden =
-            !(state.mode === 'agent' &&
-              (state.agentMode === 'write_test' || state.agentMode === 'write_no_test'));
+        // Show in every agent mode: write modes have full writes, and
+        // EXPLORE/PLAN allow scoped writes to docs/explore & docs/plan.
+        // Without the checkbox those scoped writes hit the confirmation
+        // gate and block unattended runs.
+        els.autoApproveLabel.hidden = !(state.mode === 'agent');
     }
 
     // ------------------------------------------------------------- Models
