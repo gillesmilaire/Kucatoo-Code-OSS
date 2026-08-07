@@ -6,6 +6,9 @@ Endpoints:
   POST /api/trace/analyze     — summarize + analyze a trace with a configurable LLM
   POST /api/trace/ask         — follow-up Q&A on a trace (multi-turn)
   POST /api/trace/save        — save the current query's trace text (floppy icon)
+  POST /api/analysis/save     — save the full analysis result set as companion
+                                files (prompt/response/trace/analysis, one
+                                shared sortable base name)
   GET  /api/trace/state       — per-session analysis state (trace, model, messages)
   GET  /api/trace/settings    — read trace-analysis LLM preference
   POST /api/trace/settings    — write trace-analysis LLM preference
@@ -80,6 +83,41 @@ def set_trace_dirs(
     _RESPONSES_DIR = responses_dir
     if data_dir:
         _SETTINGS_PATH = data_dir / "trace_analysis_settings.json"
+
+
+def _analysis_save_dir() -> Path | None:
+    """Resolve the directory ``/api/analysis/save`` writes companion files to.
+
+    Precedence (all :mod:`pathlib`-based, so cross-platform):
+
+    1. ``ANALYSIS_DIR`` env var — an absolute path, or one relative to the
+       active workspace. Lets a deployment relocate analyses away from the
+       workspace's ``docs/analysis``.
+    2. ``<active workspace>/docs/analysis`` — the default: analyses land in
+       the project being worked on. (get_workspace_root() always returns a
+       path — the cwd as last resort — so this is the normal path.)
+    3. ``_RESPONSES_DIR`` — legacy fallback used only when the workspace
+       root cannot be resolved at all (e.g. it raises) and no override is
+       set.
+
+    Returns ``None`` only when none of the above can be resolved.
+    """
+    import os
+
+    from model_harness.tools.ported import common as ported_common
+
+    override = os.environ.get("ANALYSIS_DIR", "").strip()
+    try:
+        ws = ported_common.get_workspace_root()
+    except Exception:
+        ws = None
+
+    if override:
+        op = Path(override)
+        return op if op.is_absolute() else (ws / op if ws else op)
+    if ws is not None:
+        return ws / "docs" / "analysis"
+    return _RESPONSES_DIR
 
 
 # ── Trace summarizer ─────────────────────────────────────────────────
@@ -934,6 +972,72 @@ def save_trace():
             "filename": path.name,
             "path": str(path),
         }),
+        mimetype="application/json",
+    )
+
+
+@bp.route("/api/analysis/save", methods=["POST"])
+def save_analysis():
+    """Save the full analysis result set as companion files.
+
+    Writes up to four files sharing one sortable base name
+    (``<stamp>_<slug>``): ``.prompt.txt``, ``.response.txt``, ``.trace.txt``
+    (each skipped when empty) and ``.analysis.md`` (always written). This is
+    the same companion-file convention as :func:`routes_common._save_text`.
+
+    Destination: ``<active workspace>/docs/analysis/`` (workspace-relative, so
+    it lands in the project being worked on — e.g. ``dev/docs/analysis``).
+    Overridable via the ``ANALYSIS_DIR`` env var (an absolute path, or one
+    relative to the active workspace). Falls back to ``_RESPONSES_DIR`` only
+    when no workspace is active AND no override is set. All path arithmetic
+    uses :mod:`pathlib`, so it is identical on Windows and Linux.
+    """
+    body = request.get_json(silent=True) or {}
+    analysis_text = (body.get("analysis") or "").strip()
+    if not analysis_text:
+        return Response(
+            json_dumps({"ok": False, "error": "Empty analysis."}),
+            status=400, mimetype="application/json",
+        )
+
+    target_dir = _analysis_save_dir()
+    if target_dir is None:
+        return Response(
+            json_dumps({"ok": False, "error": "No workspace active."}),
+            status=500, mimetype="application/json",
+        )
+
+    try:
+        target_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        name = body.get("name", "")
+        slug = _safe_filename(name[:60]) if name else "analysis"
+        base = f"{stamp}_{slug}"
+
+        parts = {
+            "prompt": (".prompt.txt", (body.get("prompt") or "").strip()),
+            "response": (".response.txt", (body.get("response") or "").strip()),
+            "trace": (".trace.txt", (body.get("trace") or "").strip()),
+            "analysis": (".analysis.md", analysis_text),
+        }
+        files: dict[str, str] = {}
+        paths: dict[str, str] = {}
+        for kind, (suffix, text) in parts.items():
+            if not text:
+                continue  # skip empty companions; analysis is always present
+            path = target_dir / f"{base}{suffix}"
+            path.write_text(text, encoding="utf-8")
+            files[kind] = path.name
+            paths[kind] = str(path)
+    except Exception as e:
+        logger.warning("Failed to save analysis", exc_info=True)
+        return Response(
+            json_dumps({"ok": False, "error": str(e)}),
+            status=500, mimetype="application/json",
+        )
+
+    return Response(
+        json_dumps({"ok": True, "base": base, "files": files, "paths": paths}),
         mimetype="application/json",
     )
 

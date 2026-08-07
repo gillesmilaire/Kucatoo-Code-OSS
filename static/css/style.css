@@ -2398,11 +2398,19 @@ body.theme-light .loader-timer {
 }
 .trace-panel-header {
     display: flex;
-    align-items: center;
+    flex-direction: column;
     gap: 0.5rem;
     padding: 0.5rem 0.75rem;
     border-bottom: 1px solid var(--border-color, #444);
     flex-shrink: 0;
+}
+.trace-panel-toprow {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+.trace-panel-modelrow {
+    display: flex;
 }
 .trace-panel-title {
     font-weight: 600;
@@ -2410,10 +2418,9 @@ body.theme-light .loader-timer {
     white-space: nowrap;
 }
 .trace-model-select {
-    flex: 1;
-    min-width: 0;
-    font-size: 0.75rem;
-    padding: 0.15rem 0.3rem;
+    width: 100%;
+    font-size: 0.8rem;
+    padding: 0.25rem 0.4rem;
     background: var(--bg-secondary, #2a2a3a);
     color: var(--text-primary, #eee);
     border: 1px solid var(--border-color, #555);

@@ -913,20 +913,24 @@
     <!-- ============================================================ TRACE ANALYSIS SIDE PANEL -->
     <aside class="trace-panel" id="traceAnalysisPanel" hidden>
         <div class="trace-panel-header">
-            <span class="trace-panel-title" id="tracePanelTitle">Trace Analysis</span>
-            <label class="trace-include" id="includeTraceWrap"
-                   title="Include the run's agent trace alongside the prompt and response"
-                   hidden>
-                <input type="checkbox" id="includeTraceChk" checked> Include trace
-            </label>
-            <select id="traceModelSelect" class="trace-model-select"
-                    title="LLM used for trace analysis"></select>
-            <button type="button" class="btn btn-icon" id="copyTraceAnalysisBtn"
-                    title="Copy analysis to clipboard">&#128203;</button>
-            <button type="button" class="btn btn-icon" id="saveTraceAnalysisBtn"
-                    title="Save analysis to file">&#128190;</button>
-            <button type="button" class="btn btn-icon" id="closeTracePanelBtn"
-                    title="Close panel">&times;</button>
+            <div class="trace-panel-toprow">
+                <span class="trace-panel-title" id="tracePanelTitle">Trace Analysis</span>
+                <label class="trace-include" id="includeTraceWrap"
+                       title="Include the run's agent trace alongside the prompt and response"
+                       hidden>
+                    <input type="checkbox" id="includeTraceChk" checked> Include trace
+                </label>
+                <button type="button" class="btn btn-icon" id="copyTraceAnalysisBtn"
+                        title="Copy analysis to clipboard">&#128203;</button>
+                <button type="button" class="btn btn-icon" id="saveTraceAnalysisBtn"
+                        title="Save analysis to file">&#128190;</button>
+                <button type="button" class="btn btn-icon" id="closeTracePanelBtn"
+                        title="Close panel">&times;</button>
+            </div>
+            <div class="trace-panel-modelrow">
+                <select id="traceModelSelect" class="trace-model-select"
+                        title="LLM used for trace analysis"></select>
+            </div>
         </div>
         <div class="trace-panel-body" id="tracePanelBody"></div>
         <div class="trace-panel-input">
