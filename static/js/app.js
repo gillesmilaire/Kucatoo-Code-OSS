@@ -2387,18 +2387,46 @@
     }
 
     function saveTraceAnalysis() {
-        const text = traceAnalysisTranscript();
-        if (!traceAnalysis.messages.length) { toast('Nothing to save yet.', 'error'); return; }
-        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-        const blob = new Blob([text], { type: 'text/markdown' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'trace_analysis_' + stamp + '.md';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(a.href);
-        toast('Analysis saved.', 'ok');
+        // The analysis text must come from what is actually rendered in the
+        // panel (the div.trace-msg children of #tracePanelBody), not from
+        // traceAnalysis.messages (which excludes 'system' rows).
+        const blocks = Array.from(els.tracePanelBody.querySelectorAll(':scope > div'));
+        if (!blocks.length) { toast('Nothing to save yet.', 'error'); return; }
+        const analysis = blocks
+            .map((div) => {
+                const role = div.classList.contains('trace-msg-user') ? 'user'
+                    : div.classList.contains('trace-msg-assistant') ? 'assistant'
+                    : div.classList.contains('trace-msg-system') ? 'system'
+                    : '';
+                return (role ? '## ' + role + '\n\n' : '') + div.textContent;
+            })
+            .join('\n\n---\n\n');
+
+        const pair = traceAnalysis.lastPair || {};
+        const prompt = (pair.prompt || els.promptInput.value || '').trim();
+        const response = (pair.response || els.responseOutput.value || '').trim();
+        const trace = collectTraceText();
+
+        apiFetch('/api/analysis/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                prompt: prompt,
+                response: response,
+                trace: trace,
+                analysis: analysis,
+                name: traceAnalysis.kind || '',
+            }),
+        })
+        .then((r) => r.json())
+        .then((d) => {
+            if (d.ok) {
+                toast('Saved ' + Object.keys(d.files).length + ' files: ' + d.base + '.*', 'ok');
+            } else {
+                toast('Save failed: ' + (d.error || 'unknown'), 'error');
+            }
+        })
+        .catch((e) => toast('Save failed: ' + e.message, 'error'));
     }
 
     // ------------------------------------------------------------- Pause / resume

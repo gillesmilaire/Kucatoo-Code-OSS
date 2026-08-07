@@ -74,6 +74,7 @@ EXPECTED_RULES = {
     ("/api/analysis/ask", frozenset({"POST"})),
     ("/api/analysis/log", frozenset({"GET"})),
     ("/api/analysis/response", frozenset({"POST"})),
+    ("/api/analysis/save", frozenset({"POST"})),
     ("/api/analysis/series", frozenset({"POST"})),
     ("/api/skills", frozenset({"GET"})),
     ("/api/skills/examples", frozenset({"GET"})),
