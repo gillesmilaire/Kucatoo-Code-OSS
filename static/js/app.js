@@ -173,6 +173,7 @@
         agentTraceBody: $('agentTraceBody'),
         agentTypeSelect:$('agentTypeSelect'),
         maxStepsInput:  $('maxStepsInput'),
+        maxTimeInput:   $('maxTimeInput'),
         clearTraceBtn:  $('clearTraceBtn'),
         saveTraceBtn:   $('saveTraceBtn'),
         analyzeTraceBtn:$('analyzeTraceBtn'),
@@ -2592,6 +2593,11 @@
             // than the default; the user controls it via the steps input.
             const ms = parseInt(els.maxStepsInput.value, 10);
             reqBody.max_steps = isNaN(ms) ? 60 : Math.max(3, Math.min(60, ms));
+            // max_time_sec: optional wall-clock budget (0 = unlimited).
+            // The user controls it via the time(s) input; when crossed the
+            // agent offers a Continue button instead of silently stopping.
+            const mt = parseFloat(els.maxTimeInput.value);
+            reqBody.max_time_sec = isNaN(mt) ? 0 : Math.max(0, mt);
             if (state.enabledTools.size > 0) {
                 reqBody.tools = Array.from(state.enabledTools);
             }
@@ -2725,13 +2731,39 @@
                 state.lastPromptTokens = (tokens.prompt == null)
                     ? null : (tokens.context_prompt || tokens.prompt);
                 updateFooterContext();
-                setStatus(t.estimated ? 'done (est.)' : 'done');
-                alertQueryFinished();
+                // Cap-hit: show a clear status naming the cap and a
+                // Continue button. No more guessing why it stopped.
+                if (t.resumable && t.stop_reason) {
+                    const label = ({
+                        max_steps: 'step cap',
+                        max_tokens: 'token cap',
+                        max_time: 'time cap',
+                    })[t.stop_reason] || 'cap';
+                    setStatus('stopped — ' + label);
+                    toast('Stopped at the ' + label + '. Click Continue to resume.', 'error');
+                    showContinueButton();
+                    speakAlert('Run stopped at the ' + label + '.');
+                    alertBeep([[440, 0.18], [440, 0.18]]);
+                } else {
+                    setStatus(t.estimated ? 'done (est.)' : 'done');
+                    alertQueryFinished();
+                }
                 if (t.plan_file) toast('Plan saved: ' + t.plan_file, 'ok');
                 if (state.speakEnabled && state.mode === 'direct')
                     speakResponse(els.responseOutput.value);
                 refreshWorkspaceStats();  // per-workspace totals moved
                 if (state.activeConsoleTab === 'usage') refreshUsage();
+                break;
+            }
+            case 'cap_warning': {
+                // Pre-cap heads-up (80%/90% of the time budget). Warn with
+                // audio + speech so the user can react BEFORE the hard cap.
+                const w = payload.data || {};
+                const msg = w.message || 'Time budget warning.';
+                appendTrace('obs', '[time] ' + msg);
+                toast(msg, 'error');
+                speakAlert(msg);
+                alertBeep([[660, 0.12], [880, 0.12]]);
                 break;
             }
             case 'error':
@@ -2851,6 +2883,109 @@
     }
 
     function setStatus(s) { els.footerStatus.textContent = s; }
+
+    // ── Continue after a cap-hit ─────────────────────────────────
+    // When a run stops at a cap (steps/tokens/time), the done event
+    // carries resumable:true + stop_reason and calls showContinueButton().
+    // Clicking Continue POSTs to /api/agent/continue, which resumes the
+    // agent seeded with the prior run's message history (no re-typing),
+    // and streams the continuation back, APPENDING to responseOutput.
+
+    function showContinueButton() {
+        hideContinueButton();  // clear any stale card first
+        const card = document.createElement('div');
+        card.className = 'interaction-card continue-card';
+        card.id = 'continueCard';
+        const label = document.createElement('span');
+        label.className = 'interaction-text';
+        label.textContent = 'The run stopped at a cap.';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-primary';
+        btn.textContent = 'Continue';
+        btn.title = 'Resume this run from where it stopped (keeps full context)';
+        btn.addEventListener('click', () => { continueRun(); });
+        card.appendChild(label);
+        card.appendChild(btn);
+        els.interactionArea.appendChild(card);
+        els.interactionArea.scrollIntoView({ block: 'nearest' });
+    }
+
+    function hideContinueButton() {
+        const old = document.getElementById('continueCard');
+        if (old) old.remove();
+    }
+
+    function continueRun() {
+        if (state.isStreaming) return;  // already running
+        hideContinueButton();
+        setRunning(true);
+        setStatus(state.mode === 'agent' ? 'agent running…' : 'streaming…');
+        const sep = '\n\n--- continuing ---\n\n';
+        appendResponse(sep);
+        const reqBody = {
+            session_id: state.sessionId,
+            model: state.activeModel,
+            mode: state.agentMode,
+        };
+        if (state.mode === 'agent') {
+            reqBody.agent_type = els.agentTypeSelect.value;
+            const ms = parseInt(els.maxStepsInput.value, 10);
+            reqBody.max_steps = isNaN(ms) ? 60 : Math.max(3, Math.min(60, ms));
+            const mt = parseFloat(els.maxTimeInput.value);
+            reqBody.max_time_sec = isNaN(mt) ? 0 : Math.max(0, mt);
+            if ((state.agentMode === 'write_test' || state.agentMode === 'write_no_test') &&
+                els.autoApproveToggle && els.autoApproveToggle.checked) {
+                reqBody.auto_confirm = true;
+            }
+        }
+        state.abortController = new AbortController();
+        fetch('/api/agent/continue', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(reqBody),
+            signal: state.abortController.signal,
+        }).then((resp) => {
+            if (resp.status === 404) {
+                throw new Error('No resumable history — start a new run instead.');
+            }
+            if (!resp.ok) throw new Error('Continue failed (HTTP ' + resp.status + ')');
+            return readContinueStream(resp);
+        }).catch((e) => {
+            if (e.name === 'AbortError') { setStatus('aborted'); }
+            else {
+                appendResponse('\n\n[error] ' + e.message);
+                setStatus('error');
+                toast('Continue failed: ' + e.message, 'error');
+            }
+        }).finally(() => {
+            setRunning(false);
+            state.abortController = null;
+        });
+    }
+
+    async function readContinueStream(resp) {
+        // Same SSE framing as runQuery's reader, but reuses dispatch() so
+        // every event (thought/tool/observation/content/done/cap_warning)
+        // is handled identically to a normal run.
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        while (true) {
+            await waitIfPaused();
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let idx;
+            while ((idx = buffer.indexOf('\n\n')) !== -1) {
+                const rawEvent = buffer.slice(0, idx);
+                buffer = buffer.slice(idx + 2);
+                handleSSE(rawEvent);
+            }
+        }
+        if (buffer.trim()) handleSSE(buffer);
+    }
+
 
     // Compact token count for the footer: 999 -> "999", 12345 -> "12.3K",
     // 1000000 -> "1M".

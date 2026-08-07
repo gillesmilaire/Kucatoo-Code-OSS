@@ -114,6 +114,7 @@ class AgentRegistry:
                 "memory_recall_enabled": default_cfg.memory_recall_enabled,
                 "memory_write_enabled": default_cfg.memory_write_enabled,
                 "memory_recall_top_k": default_cfg.memory_recall_top_k,
+                "max_time_sec": default_cfg.max_time_sec,
             })
 
         # Override with explicit kwargs

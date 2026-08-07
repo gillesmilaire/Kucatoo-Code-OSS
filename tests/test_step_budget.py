@@ -454,7 +454,7 @@ class TestBudgetExtension:
         assert adapter.call_count == 13
         # Asked exactly once, with continue/stop choices.
         assert len(questions) == 1
-        assert "budget exhausted" in questions[0].lower()
+        assert "max steps cap" in questions[0].lower()
         # The grant was fed back to the model as a user message.
         assert any(
             "granted 20 more steps" in t and "30 total" in t
@@ -474,7 +474,7 @@ class TestBudgetExtension:
         steps = _collect_steps(lambda: agent.run("Read many files."))
 
         assert steps[-1].status == AgentStatus.FAILED
-        assert "maximum steps" in (steps[-1].thought or "")
+        assert "max steps cap" in (steps[-1].thought or "")
         assert adapter.call_count == 10
 
     def test_no_handler_fails_without_asking(self, harness, tool_system):
@@ -582,8 +582,9 @@ class TestInstructionInjection:
         # Queue fully drained.
         assert agent.pending_instructions == []
         # The 3rd THINK call (first step after queueing) saw it.
+        # (The framing changed to an active "[STEER FROM USER]" demand.)
         assert any(
-            "[MID-RUN INSTRUCTION FROM USER] Prefer pathlib over os.path" in t
+            "Prefer pathlib over os.path" in t and "STEER FROM USER" in t
             for t in _user_texts(adapter.received[2])
         )
 
@@ -628,7 +629,7 @@ class TestInstructionInjection:
         assert steps[-1].status == AgentStatus.COMPLETED
         assert agent.pending_instructions == []
         assert any(
-            "[MID-RUN INSTRUCTION FROM USER] Keep answers short" in t
+            "Keep answers short" in t and "STEER FROM USER" in t
             for snapshot in adapter.received
             for t in _user_texts(snapshot)
         )

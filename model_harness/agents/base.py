@@ -22,6 +22,7 @@ import json
 import logging
 import platform
 import re
+import time
 from abc import ABC, abstractmethod
 from typing import Any, AsyncIterator, Optional
 
@@ -115,6 +116,7 @@ class BaseAgent(ABC):
         memory_write_enabled: bool = True,
         memory_recall_top_k: int = 5,
         memory_recall_max_tokens: int = 600,
+        max_time_sec: float = 0.0,
     ):
         self.harness = harness
         self.tool_system = tool_system
@@ -124,6 +126,10 @@ class BaseAgent(ABC):
         self.max_steps = max_steps
         self.max_retries = max_retries
         self.max_token_budget = max_token_budget
+        # Wall-clock budget (0 = unlimited). The run loop checks elapsed
+        # time each step and at 80/90% emits a cap_warning; crossing it
+        # stops the run with stop_reason="max_time" and offers Continue.
+        self.max_time_sec = max_time_sec
         self._system_prompt_override = system_prompt
         self.enable_loop_detection = enable_loop_detection
         self.loop_threshold = loop_threshold
@@ -181,6 +187,11 @@ class BaseAgent(ABC):
         # each step (see _drain_pending_instructions). Plain list —
         # append/pop(0) are GIL-atomic across threads.
         self.pending_instructions: list[str] = []
+        # Cap warnings queued by the run loop (time/step/token thresholds
+        # crossed). The web layer drains these into cap_warning SSE events
+        # so the UI can beep + speak + toast before a hard cap lands.
+        # Each entry: {kind, pct, elapsed, budget} (see _time_warning_pct).
+        self._pending_cap_warnings: list[dict] = []
         self.state: Optional[AgentState] = None
         self._loop_detector = LoopDetector(threshold=loop_threshold)
 
@@ -354,36 +365,150 @@ class BaseAgent(ABC):
     ) -> int:
         """Ask the user whether to continue when the step budget runs out.
 
-        Uses the same ``question_handler`` plumbing as the ``ask_user``
-        tool (installed by the web layer for all modes), so the prompt
-        arrives as a normal question card in the UI. Returns the number
-        of additional steps granted, or 0 to stop (also the headless
-        behavior — no handler installed — and the timeout/dismiss case).
+        Thin wrapper over :meth:`_offer_continue` kept for call-site
+        stability. Returns the number of additional steps granted, or 0
+        to stop.
         """
-        if self.question_handler is None:
-            return 0
-        try:
-            answer = await self.question_handler(
-                (
-                    f"Step budget exhausted ({max_steps} steps) without "
-                    f"completing the goal: {goal[:200]}\n"
-                    "Continue the run?"
-                ),
-                [
-                    "Continue with 20 more steps",
-                    "Continue with 60 more steps",
-                    "Stop",
-                ],
-                False,
-            )
-        except Exception:
-            return 0  # never fatal — fall back to stopping
-        if answer is None or str(answer).strip().lower() == "stop":
-            return 0
-        m = re.search(r"(\d+)", str(answer))
-        return int(m.group(1)) if m else max_steps
+        result = await self._offer_continue(
+            reason="max_steps",
+            goal=goal,
+            progress=f"{steps_done} steps done (cap {max_steps})",
+        )
+        # The granted amount is encoded in the chosen option ("… 20 more
+        # steps"); _offer_continue already parsed it into result.amount.
+        return result["amount"]
 
-    def _drain_pending_instructions(self, messages: list[dict]) -> None:
+    # Cap reasons surfaced to the user and to AgentState.stop_reason.
+    _CAP_REASONS = ("max_steps", "max_tokens", "max_time")
+
+    async def _offer_continue(
+        self,
+        *,
+        reason: str,
+        goal: str,
+        progress: str,
+    ) -> dict:
+        """Ask the user whether to continue when ANY cap is hit.
+
+        Generalized continuation gate for the three run caps (steps,
+        tokens, time). Uses the same ``question_handler`` plumbing as the
+        ``ask_user`` tool (installed by the web layer for all modes), so
+        the prompt arrives as a normal question card in the UI.
+
+        Args:
+            reason: One of ``max_steps`` / ``max_tokens`` / ``max_time``.
+            goal: The run goal (truncated for the prompt).
+            progress: A short human-readable progress note, e.g.
+                "12 steps done (cap 60)" or "28500 / 30000 tokens".
+
+        Returns:
+            ``{"continue": bool, "amount": int, "reason": str}``.
+            ``amount`` is the granted extra budget (steps, tokens, or
+            seconds — 0 when stopping). Headless (no handler) and
+            timeout/dismiss always stop with amount 0.
+        """
+        stop = {"continue": False, "amount": 0, "reason": reason}
+        if self.question_handler is None:
+            return stop
+
+        labels = {
+            "max_steps": ("steps", [
+                "Continue with 20 more steps",
+                "Continue with 60 more steps",
+                "Stop",
+            ]),
+            "max_tokens": ("tokens", [
+                "Continue with 20,000 more tokens",
+                "Continue with 60,000 more tokens",
+                "Stop",
+            ]),
+            "max_time": ("seconds", [
+                "Continue for 120 more seconds",
+                "Continue for 300 more seconds",
+                "Stop",
+            ]),
+        }
+        kind, choices = labels.get(reason, ("", [
+            "Continue", "Stop",
+        ]))
+
+        prompt = (
+            f"Reached the {reason.replace('_', ' ')} cap "
+            f"({progress}) without completing the goal: {goal[:200]}\n"
+            f"Continue the run?"
+        )
+        try:
+            answer = await self.question_handler(prompt, choices, False)
+        except Exception:
+            return stop  # never fatal — fall back to stopping
+        if answer is None or str(answer).strip().lower() == "stop":
+            return stop
+        m = re.search(r"([\d,]+)", str(answer))
+        amount = int(m.group(1).replace(",", "")) if m else 0
+        if amount <= 0:
+            return stop
+        return {"continue": True, "amount": amount, "reason": reason}
+
+    def _check_time_budget(self, run_start: float) -> bool:
+        """True when the wall-clock budget has been exceeded this run.
+
+        Returns False when ``max_time_sec <= 0`` (unlimited). Called from
+        the run loops alongside the step and token checks.
+        """
+        if self.max_time_sec <= 0:
+            return False
+        return (time.time() - run_start) >= self.max_time_sec
+
+    def _time_warning_pct(self, run_start: float) -> Optional[float]:
+        """Return the highest crossed warning threshold (0.8 or 0.9), or None.
+
+        Lets the run loop fire a ``cap_warning`` SSE event at 80% and 90%
+        of the time budget (each once) so the user can react — or grant
+        more time — before the hard cap. Returns the *int* percentage
+        (80 or 90) for convenience; None when no budget is set or no new
+        threshold has been crossed.
+        """
+        if self.max_time_sec <= 0:
+            return None
+        elapsed = time.time() - run_start
+        pct = elapsed / self.max_time_sec
+        if pct >= 0.9:
+            return 0.9
+        if pct >= 0.8:
+            return 0.8
+        return None
+
+    def _drain_pending_instructions(self, messages: list[dict]) -> int:
+        """Move queued mid-run user instructions into the message history.
+
+        The web layer appends to ``self.pending_instructions`` while the
+        run is in flight (``POST /api/agent/instruct``); the loop calls
+        this at the start of each step AND between the think and the tool
+        execution (pre-tool checkpoint) so a steer queued during a slow
+        think is acted on before the next tool runs, not a full step later.
+
+        The instruction is framed as an active steering demand the model
+        must reprioritize around, not a passive note — this addresses the
+        "saw it but kept going" failure where the model finishes its
+        existing plan before acknowledging the steer.
+
+        Returns the number of instructions drained (0 = none queued).
+        """
+        count = 0
+        while self.pending_instructions:
+            text = self.pending_instructions.pop(0)
+            count += 1
+            messages.append({
+                "role": "user",
+                "content": (
+                    f"[STEER FROM USER — act on this now] {text}\n"
+                    "The user is actively steering you mid-run. Reconsider "
+                    "your current and next action in light of this: keep "
+                    "what is still useful, drop what is now irrelevant, and "
+                    "do not continue with a plan this steer contradicts."
+                ),
+            })
+        return count
         """Move queued mid-run user instructions into the message history.
 
         The web layer appends to ``self.pending_instructions`` while the

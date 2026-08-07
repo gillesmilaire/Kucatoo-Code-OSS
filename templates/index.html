@@ -403,6 +403,11 @@
                                 <input type="number" id="maxStepsInput" class="max-steps-input"
                                        min="3" max="60" value="60">
                             </label>
+                            <label class="max-steps-label" title="Max run time in seconds (0 = unlimited). When the agent crosses it you get a warning and a Continue button.">
+                                time(s)
+                                <input type="number" id="maxTimeInput" class="max-steps-input"
+                                       min="0" step="30" value="0">
+                            </label>
                             <label class="auto-approve-label" id="autoApproveLabel"
                                    title="Skip per-write approval prompts (write_file / execute_python run immediately)"
                                    hidden>

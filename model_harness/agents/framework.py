@@ -143,7 +143,7 @@ class AgentFramework:
                 "compaction_enabled", "compaction_threshold",
                 "compaction_keep_recent", "compaction_model_id",
                 "memory_recall_enabled", "memory_write_enabled",
-                "memory_recall_top_k",
+                "memory_recall_top_k", "max_time_sec",
             ):
                 if key not in kwargs and hasattr(config, key):
                     val = getattr(config, key)

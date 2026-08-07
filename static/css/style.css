@@ -1439,6 +1439,17 @@ body.theme-light .loader-timer {
     border-color: var(--danger);
     opacity: 0.75;
 }
+/* Continue-after-cap card: a prominent resume affordance shown when an
+   agent run stops at a cap (steps/tokens/time). Mirrors the inject-card
+   layout: label on the left, action button on the right. */
+.interaction-card.continue-card {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    border-color: var(--warning, #e0a800);
+    background: var(--bg-secondary, #2a2a3a);
+}
 .interaction-form {
     display: flex;
     flex-direction: column;
