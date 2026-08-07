@@ -29,6 +29,7 @@ EXPECTED_RULES = {
     ("/auth/login", frozenset({"GET"})),
     ("/auth/logout", frozenset({"GET"})),
     ("/api/agent/auto-approve", frozenset({"POST"})),
+    ("/api/agent/continue", frozenset({"POST"})),
     ("/api/agent/instruct", frozenset({"POST"})),
     ("/api/agents", frozenset({"GET"})),
     ("/api/auth/me", frozenset({"GET"})),

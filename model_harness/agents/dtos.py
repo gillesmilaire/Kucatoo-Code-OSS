@@ -165,6 +165,12 @@ class AgentState:
     total_tokens: int = 0
     budget_exceeded: bool = False
     last_completed_step: int = 0
+    # Why the run ended. One of: completed | max_steps | max_tokens |
+    # max_time | failed | None (still running / never started). The web
+    # layer surfaces this on the terminal SSE event so the UI can show a
+    # clear status and a Continue button on cap-hits. Set by the agent
+    # loop at every exit path.
+    stop_reason: Optional[str] = None
 
     def touch(self) -> None:
         """Update the updated_at timestamp."""
@@ -201,6 +207,7 @@ class AgentState:
             "total_tokens": self.total_tokens,
             "budget_exceeded": self.budget_exceeded,
             "last_completed_step": self.last_completed_step,
+            "stop_reason": self.stop_reason,
         }
 
     @classmethod
@@ -237,6 +244,7 @@ class AgentState:
             total_tokens=d.get("total_tokens", 0),
             budget_exceeded=d.get("budget_exceeded", False),
             last_completed_step=d.get("last_completed_step", 0),
+            stop_reason=d.get("stop_reason"),
         )
 
     def to_json(self, indent: int = 2) -> str:
@@ -300,6 +308,11 @@ class AgentConfig:
     memory_recall_enabled: bool = True
     memory_write_enabled: bool = True
     memory_recall_top_k: int = 5
+    # Wall-clock budget for a run, in seconds. 0 = unlimited (the default),
+    # mirroring max_token_budget. When the elapsed time crosses it the run
+    # stops with stop_reason="max_time" and offers the user a Continue prompt
+    # (same affordance as the step and token caps).
+    max_time_sec: float = 0.0
 
     def to_dict(self) -> dict:
         return {
@@ -321,6 +334,7 @@ class AgentConfig:
             "memory_recall_enabled": self.memory_recall_enabled,
             "memory_write_enabled": self.memory_write_enabled,
             "memory_recall_top_k": self.memory_recall_top_k,
+            "max_time_sec": self.max_time_sec,
         }
 
     @classmethod
@@ -346,6 +360,7 @@ class AgentConfig:
             memory_recall_enabled=d.get("memory_recall_enabled", True),
             memory_write_enabled=d.get("memory_write_enabled", True),
             memory_recall_top_k=d.get("memory_recall_top_k", 5),
+            max_time_sec=float(d.get("max_time_sec", 0.0)),
         )
 
 

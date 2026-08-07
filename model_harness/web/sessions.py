@@ -80,6 +80,64 @@ def get_session_store() -> ChatSessionStore:
     return _default_store
 
 
+# ── Agent message-history store ──────────────────────────────────────
+
+
+_default_agent_store: "AgentMessageStore | None" = None
+
+
+class AgentMessageStore:
+    """Persisted agent conversation history, keyed by ``session_id``.
+
+    Agent runs are normally single-shot: each ``POST /api/query`` with
+    ``use_agent`` builds a fresh message list. This store captures the
+    agent's full message history at run end so a stopped run (step /
+    token / time cap) can be RESUMED: the Continue button re-creates an
+    agent seeded with this history instead of starting over, preserving
+    the run's context across the stop/resume boundary.
+
+    Same in-memory / TTL / lock discipline as ChatSessionStore above.
+    """
+
+    def __init__(self, ttl_sec: float = DEFAULT_TTL_SEC):
+        self.ttl_sec = ttl_sec
+        self._sessions: dict[str, dict] = {}
+        self._lock = threading.Lock()
+
+    def save(self, session_id: str, messages: list[dict]) -> None:
+        """Replace the stored history for ``session_id``."""
+        with self._lock:
+            self._sessions[session_id] = {
+                "messages": list(messages),
+                "touched": time.time(),
+            }
+
+    def load(self, session_id: str) -> list[dict] | None:
+        """Return a copy of the stored history (None if unknown/expired)."""
+        with self._lock:
+            entry = self._sessions.get(session_id)
+            if entry is None:
+                return None
+            if time.time() - entry["touched"] > self.ttl_sec:
+                del self._sessions[session_id]
+                return None
+            entry["touched"] = time.time()
+            return list(entry["messages"])
+
+    def clear(self, session_id: str) -> None:
+        """Drop the stored history for one session."""
+        with self._lock:
+            self._sessions.pop(session_id, None)
+
+
+def get_agent_message_store() -> AgentMessageStore:
+    """Shared process-wide store (lazy singleton)."""
+    global _default_agent_store
+    if _default_agent_store is None:
+        _default_agent_store = AgentMessageStore()
+    return _default_agent_store
+
+
 # ── Trace-analysis session store ─────────────────────────────────────
 
 # Fallback model when a session has no state yet and the user has no
@@ -183,11 +241,13 @@ def get_trace_analysis_store() -> TraceAnalysisStore:
 
 
 __all__ = [
+    "AgentMessageStore",
     "ChatSessionStore",
     "DEFAULT_ANALYSIS_MODEL",
     "DEFAULT_MAX_TURNS",
     "DEFAULT_TTL_SEC",
     "TraceAnalysisStore",
+    "get_agent_message_store",
     "get_session_store",
     "get_trace_analysis_store",
 ]

@@ -124,11 +124,29 @@ class ReActAgent(BaseAgent):
         self.model_id = kwargs.get("model_id", self.model_id)
         override_max_steps = kwargs.get("max_steps", self.max_steps)
 
-        # Build conversation history (first user message carries any
-        # attached images as OpenAI content parts)
-        messages: list[dict] = [
-            {"role": "user", "content": self._build_user_content(goal)},
-        ]
+        # Build conversation history. A fresh run starts with the goal as
+        # the first user message; a RESUME (Continue after a cap-hit) is
+        # seeded with the prior run's persisted message history instead,
+        # so the agent keeps its context across the stop/resume boundary.
+        prior_messages = kwargs.get("prior_messages")
+        if prior_messages:
+            messages: list[dict] = [dict(m) for m in prior_messages]
+            messages.append({
+                "role": "user",
+                "content": (
+                    "[CONTINUING AFTER A CAP] The run was stopped at a cap. "
+                    "Resume the task from where it left off; do not redo "
+                    "already-completed work."
+                ),
+            })
+        else:
+            messages: list[dict] = [
+                {"role": "user", "content": self._build_user_content(goal)},
+            ]
+        # Expose the live message history so the web layer can persist it
+        # at run end (resume-after-stop: the Continue button re-creates an
+        # agent seeded with this list instead of starting over).
+        self._messages = messages
 
         collected_steps: list[AgentStep] = []
 
@@ -173,9 +191,58 @@ class ReActAgent(BaseAgent):
         # ── Main ReAct loop ──────────────────────────────────────
         # while-loop (not for/range) so the budget can grow mid-run:
         # when the steps run out, the user may grant an extension
-        # (see _offer_budget_extension) and the loop keeps going.
+        # (see _offer_continue) and the loop keeps going.
         step_num = 0
+        run_start = time.time()
+        _time_warned: set[float] = set()
         while True:
+            # ═══ Wall-clock time cap (max_time_sec) ═══
+            # Pre-cap warnings at 80%/90% (each once), then the cap itself
+            # offers a Continue prompt before stopping — same UX as the
+            # step and token caps.
+            if self.max_time_sec > 0:
+                pct = self._time_warning_pct(run_start)
+                if pct is not None and pct not in _time_warned:
+                    _time_warned.add(pct)
+                    elapsed = time.time() - run_start
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            f"[TIME BUDGET WARNING] {int(pct * 100)}% of the "
+                            f"{self.max_time_sec:.0f}s time budget used "
+                            f"({elapsed:.0f}s). Prioritize finishing the "
+                            f"most important remaining work."
+                        ),
+                    })
+                    self._pending_cap_warnings.append({
+                        "kind": "max_time",
+                        "pct": pct,
+                        "elapsed": round(elapsed, 1),
+                        "budget": self.max_time_sec,
+                    })
+                if self._check_time_budget(run_start):
+                    if (collected_steps
+                            and collected_steps[-1].status == AgentStatus.COMPLETED):
+                        break
+                    grant = await self._offer_continue(
+                        reason="max_time",
+                        goal=goal,
+                        progress=f"{time.time() - run_start:.0f}s elapsed "
+                                 f"(cap {self.max_time_sec:.0f}s)",
+                    )
+                    if not grant["continue"]:
+                        if self.state:
+                            self.state.stop_reason = "max_time"
+                        break
+                    # Extend the budget by the granted seconds and reset
+                    # the warning thresholds so the new window warns too.
+                    run_start = time.time() - (
+                        self.max_time_sec - grant["amount"]
+                        if grant["amount"] < self.max_time_sec else 0
+                    )
+                    self.max_time_sec += grant["amount"]
+                    _time_warned.clear()
+
             if step_num >= override_max_steps:
                 # Budget exhausted. Completion and token-budget exits
                 # `return` from inside the body and never reach here.
@@ -240,22 +307,43 @@ class ReActAgent(BaseAgent):
                 if think_result.get("memory_notice"):
                     step.notices.append(think_result["memory_notice"])
 
-                # Check budget (AC-3.17)
+                # Check budget (AC-3.17). Instead of a hard stop, offer the
+                # user a Continue prompt (same affordance as the step/time
+                # caps); only stop if declined.
                 if self._check_budget(token_usage):
-                    step.status = AgentStatus.FAILED
-                    step.error = (
-                        f"Token budget exceeded: {self.state.total_tokens + token_usage.get('total_tokens', 0)} "
-                        f"> {self.max_token_budget}"
+                    used = self.state.total_tokens + token_usage.get('total_tokens', 0)
+                    grant = await self._offer_continue(
+                        reason="max_tokens",
+                        goal=goal,
+                        progress=f"{used} / {self.max_token_budget} tokens",
                     )
-                    if self.state:
-                        self.state.budget_exceeded = True
-                        self.state.status = AgentStatus.FAILED
-                    step.duration_ms = (time.time() - step_start) * 1000
-                    self.state.add_step(step)
-                    collected_steps.append(step)
-                    yield step
-                    await self._finalize_run_memory()
-                    return
+                    if grant["continue"]:
+                        # Raise the ceiling by the granted amount and carry on.
+                        self.max_token_budget += grant["amount"]
+                        messages.append({
+                            "role": "user",
+                            "content": (
+                                f"The user granted {grant['amount']:,} more "
+                                f"tokens ({self.max_token_budget:,} total). "
+                                f"Focus on completing the goal."
+                            ),
+                        })
+                    else:
+                        step.status = AgentStatus.FAILED
+                        step.error = (
+                            f"Token budget exceeded: {used} > "
+                            f"{self.max_token_budget}"
+                        )
+                        if self.state:
+                            self.state.budget_exceeded = True
+                            self.state.status = AgentStatus.FAILED
+                            self.state.stop_reason = "max_tokens"
+                        step.duration_ms = (time.time() - step_start) * 1000
+                        self.state.add_step(step)
+                        collected_steps.append(step)
+                        yield step
+                        await self._finalize_run_memory()
+                        return
 
                 # Parse tool calls
                 parsed_tool_calls = self._parse_tool_calls(raw_tool_calls)
@@ -312,6 +400,7 @@ class ReActAgent(BaseAgent):
                     step.duration_ms = (time.time() - step_start) * 1000
                     self.state.add_step(step)
                     self.state.status = AgentStatus.COMPLETED
+                    self.state.stop_reason = "completed"
                     collected_steps.append(step)
                     yield step
                     await self._finalize_run_memory()
@@ -473,6 +562,23 @@ class ReActAgent(BaseAgent):
                     step.status = AgentStatus.ACTING
                     yield step
 
+                    # ═══ Pre-tool steering checkpoint ═══
+                    # A steer queued during the (slow) think above would
+                    # otherwise wait a full tool execution + next step
+                    # before the model sees it. Drain here, right before
+                    # the tool runs; if anything landed, give the model
+                    # one quick reconsideration turn so it can cancel or
+                    # redirect the about-to-run tool call in response.
+                    if self._drain_pending_instructions(messages):
+                        reconsider = await self._think(messages, tools)
+                        reconsidered_calls = self._parse_tool_calls(
+                            reconsider.get("tool_calls", [])
+                        )
+                        if reconsidered_calls:
+                            new_call = reconsidered_calls[0]
+                            step.action = new_call.get("action", step.action)
+                            step.action_input = new_call.get("input", step.action_input)
+
                     # ═══ OBSERVE: Execute the tool ═══
                     step.status = AgentStatus.OBSERVING
 
@@ -550,21 +656,29 @@ class ReActAgent(BaseAgent):
                 # At the cap: fall through — the top-of-loop check
                 # offers the user a budget extension before failing.
 
-        # ── Max steps exhausted ──────────────────────────────────
+        # ── Max steps / time cap exhausted ──────────────────────
+        # Reached when the user declined a Continue prompt on the step or
+        # time cap. stop_reason was already set on the path that broke out
+        # of the loop; only synthesize the final FAILED step here.
         if not collected_steps or collected_steps[-1].status != AgentStatus.COMPLETED:
+            if self.state.stop_reason is None:
+                self.state.stop_reason = "max_steps"
+            reason_label = self.state.stop_reason.replace("_", " ")
+            elapsed_s = time.time() - run_start
             final_step = AgentStep(
                 step_number=override_max_steps + 1,
                 thought=(
-                    f"Reached maximum steps ({override_max_steps}) "
-                    f"without completing goal: {goal}"
+                    f"Reached the {reason_label} cap without completing "
+                    f"goal: {goal}"
                 ),
                 status=AgentStatus.FAILED,
                 output=(
-                    f"I was unable to complete the task within "
-                    f"{override_max_steps} steps. "
-                    f"Completed {len(collected_steps)} steps. "
+                    f"Stopped at the {reason_label} cap. "
+                    f"Completed {len(collected_steps)} steps "
+                    f"({elapsed_s:.0f}s). "
                     f"Last status: "
-                    f"{collected_steps[-1].status.value if collected_steps else 'none'}"
+                    f"{collected_steps[-1].status.value if collected_steps else 'none'}. "
+                    f"Use Continue to resume from here."
                 ),
             )
             self.state.add_step(final_step)

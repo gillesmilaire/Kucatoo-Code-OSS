@@ -28,7 +28,7 @@ from model_harness.web.permissions import (
 )
 from model_harness.web.memory_proposals import extract_memory_proposal
 from model_harness.web.runtime import stream
-from model_harness.web.sessions import get_session_store
+from model_harness.web.sessions import get_agent_message_store, get_session_store
 from model_harness.web.routes_common import (
     _default_model_id,
     _error_response,
@@ -252,6 +252,12 @@ def api_query():
     # a single Q&A, and 30 was hit often enough in practice to stall
     # longer runs. The UI exposes this as the "steps" input (max 60).
     max_steps = int(body.get("max_steps", 60))
+    # Wall-clock budget for an agent run, in seconds. 0 = unlimited (the
+    # default). The UI exposes this as the "time(s)" input.
+    try:
+        max_time_sec = float(body.get("max_time_sec", 0) or 0)
+    except (TypeError, ValueError):
+        max_time_sec = 0.0
 
     if not prompt:
         return Response(
@@ -307,6 +313,7 @@ def api_query():
                 use_agent=use_agent, agent_type=agent_type,
                 tools=tools, temperature=temperature,
                 session_id=session_id, max_steps=max_steps,
+                max_time_sec=max_time_sec,
                 mode=mode, auto_confirm=auto_confirm,
                 images=images, reasoning_effort=reasoning_effort,
                 thinking=thinking, memory_recall=memory_recall,
@@ -416,6 +423,65 @@ def api_agent_instruct():
     return jsonify({"ok": True, "queued": len(agent.pending_instructions)})
 
 
+@bp.route("/api/agent/continue", methods=["POST"])
+def api_agent_continue():
+    """Resume an agent run that stopped at a cap (steps/tokens/time).
+
+    The Continue button calls this. It looks up the message history
+    persisted at the prior run's end (keyed by ``session_id``) and
+    streams a fresh agent run seeded with that history, so the run keeps
+    its context instead of starting over. Returns 404 when no resumable
+    history exists for the session.
+    """
+    body = request.get_json(silent=True) or {}
+    session_id = body.get("session_id")
+    if not session_id:
+        return _error_response(
+            ValueError("'session_id' is required."), status=400
+        )
+    prior_messages = get_agent_message_store().load(session_id)
+    if not prior_messages:
+        return jsonify({
+            "ok": False,
+            "error": "no resumable agent history for this session",
+        }), 404
+
+    harness = get_harness()
+    if harness is None or getattr(harness, "agent_framework", None) is None:
+        return _error_response(
+            RuntimeError("No agent framework plugged in."), status=500
+        )
+
+    # Reuse the normal query plumbing (same model/mode/tools/settings the
+    # prior run used, read from the request), but seed the resumed agent
+    # with the persisted message history. max_time_sec defaults to the
+    # same value as a fresh run (0 = unlimited unless overridden).
+    model_id = body.get("model")
+    agent_type = body.get("agent_type")
+    tools = body.get("tools") or None
+    mode = parse_mode(body.get("mode"))
+    if self_workspace_active():
+        mode = AgentMode.EXPLORE
+    auto_confirm = bool(body.get("auto_confirm", False))
+    try:
+        max_steps = int(body.get("max_steps", 60))
+    except (TypeError, ValueError):
+        max_steps = 60
+    try:
+        max_time_sec = float(body.get("max_time_sec", 0) or 0)
+    except (TypeError, ValueError):
+        max_time_sec = 0.0
+
+    agen = _query_stream(
+        harness, "(continued)", model_id=model_id, use_agent=True,
+        agent_type=agent_type, tools=tools, temperature=None,
+        session_id=session_id, max_steps=max_steps,
+        max_time_sec=max_time_sec, mode=mode, auto_confirm=auto_confirm,
+        prior_messages=prior_messages,
+    )
+    return Response(agen, mimetype="text/event-stream")
+
+
 # ──────────────────────────────────────────────────────────────────────
 # Module-level streaming generators
 # ──────────────────────────────────────────────────────────────────────
@@ -431,6 +497,7 @@ def _query_stream(
     temperature: float | None,
     session_id: str | None,
     max_steps: int,
+    max_time_sec: float = 0.0,
     mode: AgentMode = AgentMode.WRITE_TEST,
     auto_confirm: bool = False,
     images: list[str] | None = None,
@@ -438,6 +505,7 @@ def _query_stream(
     thinking: bool | None = None,
     memory_recall: bool | None = None,
     context_files: list[str] | None = None,
+    prior_messages: list[dict] | None = None,
 ):
     """Yield SSE lines for a query.
 
@@ -461,10 +529,12 @@ def _query_stream(
     if use_agent:
         agen = _agent_run_async(
             harness, prompt, model_id=model_id, agent_type=agent_type,
-            tools=tools, max_steps=max_steps, mode=mode,
+            tools=tools, max_steps=max_steps, max_time_sec=max_time_sec,
+            mode=mode,
             auto_confirm=auto_confirm, images=images,
             reasoning_effort=reasoning_effort, thinking=thinking,
             context_block=context_block, session_id=session_id,
+            prior_messages=prior_messages,
         )
     else:
         agen = _direct_stream_async(
@@ -808,9 +878,11 @@ async def _direct_stream_async(
 
 async def _agent_run_async(
     harness, prompt, *, model_id, agent_type, tools, max_steps,
+    max_time_sec=0.0,
     mode=AgentMode.WRITE_TEST, auto_confirm=False,
     images=None, reasoning_effort=None, thinking=None,
     context_block="", session_id=None,
+    prior_messages: list[dict] | None = None,
 ):
     """Stream agent steps, then emit the assembled output as a content event.
 
@@ -847,6 +919,7 @@ async def _agent_run_async(
         agent_type=agent_type or getattr(af, "default_agent_type", "reflective"),
         model_id=model_id,
         max_steps=max_steps,
+        max_time_sec=max_time_sec,
         mode=mode,
         auto_confirm_tools=auto_confirm,
         images=images,
@@ -911,7 +984,10 @@ async def _agent_run_async(
 
         async def _pump() -> None:
             try:
-                async for step in af.run_agent_streaming(agent, prompt):
+                run_kwargs = {}
+                if prior_messages:
+                    run_kwargs["prior_messages"] = prior_messages
+                async for step in af.run_agent_streaming(agent, prompt, **run_kwargs):
                     q.put_nowait(("step", step))
             except Exception as exc:
                 q.put_nowait(("error", exc))
@@ -996,6 +1072,24 @@ async def _agent_run_async(
                 if isinstance(out, str) and out:
                     final_output_parts.append(out)
                     yield sse_event("content", out)
+                # Drain any cap warnings the loop queued (time/step/token
+                # thresholds crossed) → cap_warning SSE events so the UI
+                # can beep + speak + toast before a hard cap lands.
+                while getattr(agent, "_pending_cap_warnings", None):
+                    warn = agent._pending_cap_warnings.pop(0)
+                    pct = warn.get("pct")
+                    yield sse_event("cap_warning", {
+                        "kind": warn.get("kind", "max_time"),
+                        "pct": int(pct * 100) if pct is not None else None,
+                        "elapsed": warn.get("elapsed"),
+                        "budget": warn.get("budget"),
+                        "message": (
+                            f"{int(pct * 100)}% of the time budget used "
+                            f"({warn.get('elapsed', 0)}s of "
+                            f"{warn.get('budget', 0):.0f}s)."
+                            if pct is not None else "Time budget warning."
+                        ),
+                    })
         finally:
             if not pump_task.done():
                 pump_task.cancel()
@@ -1075,6 +1169,13 @@ async def _agent_run_async(
                            "completion": run_completion_tokens,
                            "total": total_tokens},
                 "state": agent.state.to_dict() if hasattr(agent, "state") else None,
+                # Why the run ended + the time budget, so the Trace panel
+                # and Usage aggregation can show how often each cap is hit.
+                "stop_reason": (
+                    getattr(agent.state, "stop_reason", None)
+                    if hasattr(agent, "state") else None
+                ),
+                "max_time_sec": getattr(agent, "max_time_sec", 0.0),
             }
             _record_trace(trace_entry)
         except Exception:
@@ -1101,6 +1202,13 @@ async def _agent_run_async(
                        "cached": 0},
             "cost_usd": cost,
             "elapsed_s": round(elapsed, 3),
+            # Why the run ended + the time budget, so the Usage tab can
+            # aggregate cap-hit frequency for tuning decisions.
+            "stop_reason": (
+                getattr(agent.state, "stop_reason", None)
+                if hasattr(agent, "state") else None
+            ),
+            "max_time_sec": getattr(agent, "max_time_sec", 0.0),
         })
 
         # Plan mode: persist the plan as Plan-N.md in the workspace root
@@ -1115,6 +1223,27 @@ async def _agent_run_async(
         if mode == AgentMode.PLAN and last_status_val == "completed" and final_text:
             plan_file = _write_plan_file(final_text)
 
+        # Derive the structured stop reason + resumability for the UI. A
+        # cap-hit (step/token/time) leaves the run resumable so the
+        # Continue button can pick up from the persisted message history.
+        stop_reason = None
+        resumable = False
+        if hasattr(agent, "state") and agent.state is not None:
+            stop_reason = getattr(agent.state, "stop_reason", None)
+        if last_status_val != "completed" and session_id:
+            resumable = stop_reason in ("max_steps", "max_tokens", "max_time")
+
+        # Persist the agent's message history so a resumable stop can be
+        # continued (the Continue button re-creates an agent seeded with
+        # this list). Fail-open: persistence must never break the stream.
+        if session_id and resumable:
+            try:
+                prior = list(getattr(agent, "_messages", []) or [])
+                if prior:
+                    get_agent_message_store().save(session_id, prior)
+            except Exception:
+                logger.debug("agent message persist failed", exc_info=True)
+
         yield sse_event("done", {
             "agent_type": agent_type or getattr(af, "default_agent_type", "reflective"),
             "model_used": model_used,
@@ -1126,6 +1255,9 @@ async def _agent_run_async(
             "elapsed": round(elapsed, 3),
             "estimated": True,
             "plan_file": plan_file,
+            "stop_reason": stop_reason,
+            "resumable": resumable,
+            "max_time_sec": getattr(agent, "max_time_sec", 0.0),
         })
     finally:
         if session_id:
