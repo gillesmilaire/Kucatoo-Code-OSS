@@ -2424,7 +2424,17 @@
         .then((r) => r.json())
         .then((d) => {
             if (d.ok) {
-                toast('Saved ' + Object.keys(d.files).length + ' files: ' + d.base + '.*', 'ok');
+                const n = Object.keys(d.files || {}).length;
+                // Surface the destination directory so the user can find the
+                // files. The backend returns full paths (d.paths[kind]); the
+                // directory is shared across all companion files.
+                const onePath = (d.paths && (d.paths.analysis || Object.values(d.paths)[0])) || '';
+                const dir = onePath ? onePath.replace(/[\\/][^\\/]+$/, '') : '';
+                toast(
+                    'Saved ' + n + ' file' + (n === 1 ? '' : 's') + ' to ' + dir +
+                    ' (' + d.base + '.*)',
+                    'ok'
+                );
             } else {
                 toast('Save failed: ' + (d.error || 'unknown'), 'error');
             }
