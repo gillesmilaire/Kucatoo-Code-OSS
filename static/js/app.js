@@ -2746,6 +2746,25 @@
                 // thought/reflection block in the saved trace.
                 appendTrace(d.status || 'step',
                     '#' + (d.step_number ?? '?') + (d.action ? ': ' + d.action : ''));
+                // Live Context stat: each step carries the prompt tokens the
+                // model saw this turn (the closest proxy to current context
+                // size). Update the footer as the run progresses, not just at
+                // the end. Compaction drops this number, which the user can
+                // then see happen in real time.
+                const tu = d.token_usage || {};
+                if (tu.prompt_tokens != null) {
+                    state.lastPromptTokens = tu.prompt_tokens;
+                    updateFooterContext();
+                }
+                // Surface compaction the moment it happens: the notice lands
+                // on the step's notices list ("Context compacted (X → Y
+                // tokens, …)") and is also shown as a transient toast.
+                for (const n of (d.notices || [])) {
+                    if (typeof n === 'string' && n.startsWith('Context compacted')) {
+                        appendTrace('obs', '[compaction] ' + n);
+                        toast(n, 'ok');
+                    }
+                }
                 break;
             }
             case 'done': {
