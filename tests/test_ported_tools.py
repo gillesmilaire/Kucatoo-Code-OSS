@@ -191,7 +191,11 @@ class TestModeEnforcement:
             filepath="a.txt", old_string="foo", new_string="bar",
         )
         assert not result.success
-        assert "read-only" in result.error
+        # a.txt is outside the EXPLORE scope (docs/explore), so the gate
+        # names the confinement rather than blanket-banning the tool.
+        assert "explore mode" in result.error
+        assert "docs/explore" in result.error
+        assert "outside those directories" in result.error
         # File must be untouched
         assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "foo"
 

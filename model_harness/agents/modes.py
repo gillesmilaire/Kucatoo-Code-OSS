@@ -48,18 +48,29 @@ class ModePolicy:
 
     Attributes:
         allowed_read_only_only: If True, only tools whose spec declares
-            ``read_only=True`` may execute in this mode.
+            ``read_only=True`` may execute in this mode — except when
+            ``scoped_write_dirs`` is non-empty (see below).
         requires_approval_for_writes: If True, write/test actions require
             explicit user approval unless auto-confirm is on. (The
             confirmation gate itself lives on the tool /
             ``requires_confirmation`` — this flag documents mode intent.)
         system_prompt_addendum: Extra system-prompt text appended by the
             agent so the model understands the mode's constraints.
+        scoped_write_dirs: Workspace-relative directories that the
+            read-only modes nonetheless allow writing into (e.g.
+            ``("docs/explore",)``). When set, a non-read-only tool may
+            execute only if every path argument it writes through
+            resolves inside one of these directories; tools without a
+            recognized path argument (execute_python, run_command, git
+            mutations, …) stay fully blocked. Empty tuple = the mode is
+            strictly read-only. Enforcement lives in
+            :class:`~model_harness.tools.executor.ToolExecutor`.
     """
 
     allowed_read_only_only: bool
     requires_approval_for_writes: bool
     system_prompt_addendum: str
+    scoped_write_dirs: tuple[str, ...] = ()
 
 
 POLICIES: dict[AgentMode, ModePolicy] = {
@@ -72,8 +83,13 @@ POLICIES: dict[AgentMode, ModePolicy] = {
             "information using read-only tools only (read_file, list_files, "
             "web_search). Cite your findings with concrete file paths and "
             "line references. You must NEVER modify, create, or delete "
-            "anything — write and execute tools are unavailable in this mode."
+            "project files — write and execute tools are unavailable in "
+            "this mode. The ONLY exception: you may create or edit markdown "
+            "notes under the docs/explore/ directory (e.g. to record "
+            "investigation findings); paths outside docs/explore/ will be "
+            "rejected by the executor."
         ),
+        scoped_write_dirs=("docs/explore",),
     ),
     AgentMode.PLAN: ModePolicy(
         allowed_read_only_only=True,
@@ -85,9 +101,13 @@ POLICIES: dict[AgentMode, ModePolicy] = {
             "list. When multiple viable approaches exist or requirements are "
             "ambiguous, use the ask_user tool to ask the user clarifying "
             "questions (multiple-choice and/or open-ended) before finalizing "
-            "the plan. You must NEVER modify, create, or delete anything — "
-            "write and execute tools are unavailable in this mode."
+            "the plan. You must NEVER modify, create, or delete project "
+            "files — write and execute tools are unavailable in this mode. "
+            "The ONLY exception: you may create or edit markdown documents "
+            "under the docs/plan/ directory (e.g. to draft the plan); paths "
+            "outside docs/plan/ will be rejected by the executor."
         ),
+        scoped_write_dirs=("docs/plan",),
     ),
     AgentMode.WRITE_TEST: ModePolicy(
         allowed_read_only_only=False,
