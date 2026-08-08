@@ -148,13 +148,22 @@ def synthesize(
 
     if provider == "minimax":
         result = _synth_minimax(api_key, text, model, voice, audio_format)
-    elif model.endswith("-realtime"):
-        # The realtime Qwen TTS models are WebSocket-only on the intl region
-        # (HTTP returns "does not support http call"). The generic intl WS
-        # endpoint needs no workspace id — just the Bearer key.
-        result = _synth_qwen_ws(api_key, text, model, voice, audio_format)
     else:
-        result = _synth_qwen(api_key, text, model, voice, audio_format)
+        # Qwen: route to the realtime WebSocket path for any Qwen model.
+        # The CosyVoice/qwen-audio HTTP endpoints fail on the international
+        # region ("does not support http call" / "url error"); the realtime
+        # WS endpoint (qwen3-tts-flash-realtime) is the only one reachable
+        # without a workspace id. So normalize every Qwen request to the
+        # realtime model + a compatible voice, guaranteeing audio out.
+        from model_harness.audio.pricing import AUDIO_PRICING
+        entry = AUDIO_PRICING.get(model, {})
+        if not model.endswith("-realtime") or entry.get("available") is False:
+            model = _DEFAULTS["qwen"]["model"]      # qwen3-tts-flash-realtime
+            # The realtime model uses the Qwen-TTS voice family (Cherry,
+            # Ethan, …); CosyVoice voices (longxiaochun_v2, longshu_v3, …)
+            # are invalid for it, so reset to the default voice.
+            voice = _DEFAULTS["qwen"]["voice"]
+        result = _synth_qwen_ws(api_key, text, model, voice, audio_format)
 
     if not result["ok"]:
         result.update({"provider": provider, "model": model, "voice": voice,

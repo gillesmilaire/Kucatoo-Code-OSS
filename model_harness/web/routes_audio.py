@@ -192,7 +192,9 @@ def get_audio_pricing():
     return _json({
         "ok": True,
         "pricing": {
-            "tts": pricing.models_for_modality("tts"),
+            # Only surface TTS models the user can actually call (HTTP-only
+            # Qwen models that need a workspace endpoint are hidden).
+            "tts": pricing.models_for_modality("tts", available_only=True),
             "stt": pricing.models_for_modality("stt"),
             "sts": pricing.models_for_modality("sts"),
         },

@@ -47,14 +47,20 @@ AUDIO_PRICING: dict[str, dict] = {
     "cosyvoice-v3-flash": {
         "provider": "qwen", "modality": "tts", "unit": "char",
         "rate_per_1m": 14.0, "label": "Qwen CosyVoice v3 Flash",
+        # HTTP-only; on the international region these return "does not
+        # support http call" and there's no public WS endpoint without a
+        # workspace id. Kept for completeness but hidden from the picker.
+        "available": False,
     },
     "cosyvoice-v3-plus": {
         "provider": "qwen", "modality": "tts", "unit": "char",
         "rate_per_1m": 35.0, "label": "Qwen CosyVoice v3 Plus",
+        "available": False,
     },
     "qwen-audio-3.0-tts-flash": {
         "provider": "qwen", "modality": "tts", "unit": "char",
         "rate_per_1m": 14.0, "label": "Qwen-Audio 3.0 TTS Flash",
+        "available": False,
     },
     # qwen3-tts-flash-realtime: the newest, cheapest Qwen TTS. Reached over
     # the generic international WebSocket (no workspace id needed), so it
@@ -62,6 +68,7 @@ AUDIO_PRICING: dict[str, dict] = {
     "qwen3-tts-flash-realtime": {
         "provider": "qwen", "modality": "tts", "unit": "char",
         "rate_per_1m": 14.0, "label": "Qwen3 TTS Flash (Realtime, WS)",
+        "available": True,
     },
     # ── Qwen / DashScope STT (ASR) ────────────────────────────────────
     # qwen3-asr-flash: ~$0.000035/sec => $0.126/hr => ~$126/M sec.
@@ -107,16 +114,22 @@ def estimate_cost(model_id: str, amount: float) -> Optional[float]:
     return compute_cost(model_id, amount)
 
 
-def models_for_modality(modality: str) -> list[dict]:
+def models_for_modality(modality: str, *, available_only: bool = False) -> list[dict]:
     """Return pricing entries for a modality, sorted cheapest-first.
 
     Each returned dict adds ``model_id`` to the stored entry, for the UI.
+    When ``available_only`` is True, entries explicitly marked
+    ``available: False`` are omitted (e.g. Qwen HTTP-only TTS models that
+    can't run without a workspace-specific endpoint).
     """
     out = []
     for mid, entry in AUDIO_PRICING.items():
-        if entry["modality"] == modality:
-            row = {"model_id": mid, **entry}
-            out.append(row)
+        if entry["modality"] != modality:
+            continue
+        if available_only and entry.get("available", True) is False:
+            continue
+        row = {"model_id": mid, **entry}
+        out.append(row)
     out.sort(key=lambda r: r["rate_per_1m"])
     return out
 
