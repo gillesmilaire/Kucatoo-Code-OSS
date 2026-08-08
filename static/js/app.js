@@ -6318,35 +6318,25 @@
         voice.outputTokens = 0;
         voice.cost = 0;
 
-        // 1. Fetch the DashScope key.
-        let key;
+        // 1. Open the WebSocket to the local proxy (the browser can't set
+        //    the Authorization header on a WS, so the Flask backend proxies
+        //    to DashScope with the key added). No need to fetch the key here.
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const url = proto + '//' + location.host + '/ws/voice';
         try {
-            const r = await apiFetch('/api/audio/voice-key');
-            const d = await r.json();
-            if (!d.ok) throw new Error(d.error);
-            key = d.key;
+            voice.ws = new WebSocket(url);
         } catch (e) {
-            toast('Voice chat: ' + e.message, 'error');
+            toast('Voice chat: WebSocket not supported.', 'error');
             stopVoiceChat();
             return;
         }
-
-        // 2. Open the WebSocket.
-        const url = 'wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime?model=qwen-omni-turbo-realtime';
-        try {
-            voice.ws = new WebSocket(url, ['bearer', key]);
-        } catch (e) {
-            // Some browsers don't support the subprotocol auth form; fall back
-            // to a query-param approach.
-            voice.ws = new WebSocket(url);
-        }
-        voice.ws.onopen = () => onVoiceWsOpen(key);
+        voice.ws.onopen = () => onVoiceWsOpen();
         voice.ws.onmessage = (ev) => onVoiceWsMessage(ev);
         voice.ws.onerror = (ev) => { toast('Voice connection error.', 'error'); };
         voice.ws.onclose = () => { if (voice.active) stopVoiceChat(); };
     }
 
-    function onVoiceWsOpen(key) {
+    function onVoiceWsOpen() {
         // 3. Send session.update with VAD + audio config.
         //    The selected voice comes from the audio settings (default Chelsie).
         const v = (audio.settings.tts_provider === 'qwen' && audio.settings.tts_voice)

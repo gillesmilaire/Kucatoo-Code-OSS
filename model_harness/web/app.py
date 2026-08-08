@@ -162,6 +162,88 @@ def create_app() -> Flask:
     # Register all routes (page + reused + new capability endpoints).
     register_routes(app)
 
+    # WebSocket support (flask-sock) for the Voice Chat proxy route.
+    # The browser can't set the Authorization header on a WS connection,
+    # so /ws/voice is a local proxy that adds the DashScope key and relays
+    # bidirectionally to the upstream Qwen Omni realtime endpoint.
+    from flask_sock import Sock
+    sock = Sock(app)
+
+    @sock.route("/ws/voice")
+    def voice_ws_proxy(ws):
+        """Relay a browser WebSocket to Qwen Omni with the auth header added.
+
+        Browsers can't set the Authorization header on WS, so this local
+        endpoint adds the DashScope key and proxies bidirectionally. The
+        browser connects to ws://host/ws/voice (no key needed in-page).
+        """
+        import asyncio
+        import json as _json
+        import os
+        import threading
+
+        import websockets
+
+        key = os.environ.get("DASHSCOPE_API_KEY", "").strip()
+        if not key:
+            try:
+                ws.send(_json.dumps({"type": "error",
+                                     "error": {"message": "DASHSCOPE_API_KEY not set"}}))
+            except Exception:
+                pass
+            return
+
+        upstream_url = ("wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime"
+                        "?model=qwen-omni-turbo-realtime")
+        headers = {"Authorization": f"bearer {key}"}
+
+        loop = asyncio.new_event_loop()
+        upstream_ref = {}       # {"ws": upstream_conn} shared with the thread
+
+        async def relay():
+            try:
+                async with websockets.connect(
+                    upstream_url, additional_headers=headers,
+                    open_timeout=15, close_timeout=5,
+                ) as upstream:
+                    upstream_ref["ws"] = upstream
+
+                    # Upstream → browser: runs in the asyncio loop.
+                    try:
+                        async for msg in upstream:
+                            ws.send(msg)
+                    except Exception:
+                        pass
+                    finally:
+                        upstream_ref.pop("ws", None)
+            except Exception as exc:
+                try:
+                    ws.send(_json.dumps({"type": "error",
+                                         "error": {"message": str(exc)[:200]}}))
+                except Exception:
+                    pass
+
+        # Browser → upstream: runs in a daemon thread (ws.receive blocks).
+        def pump_browser_to_upstream():
+            try:
+                while True:
+                    msg = ws.receive()
+                    if msg is None:
+                        break
+                    ups = upstream_ref.get("ws")
+                    if ups and not ups.closed:
+                        asyncio.run_coroutine_threadsafe(ups.send(msg), loop)
+            except Exception:
+                pass
+
+        t = threading.Thread(target=pump_browser_to_upstream, daemon=True)
+        t.start()
+
+        try:
+            loop.run_until_complete(relay())
+        finally:
+            loop.close()
+
     # Tear down the harness + background loop on interpreter exit.
     import atexit
     atexit.register(runtime.shutdown)
