@@ -41,6 +41,18 @@ def _static_version(filename: str) -> str:
         return "1"
 
 
+def _css_version() -> str:
+    """Cache-bust for the stylesheet pair: newest mtime of style.css and
+    mobile.css, so editing either one forces a re-fetch of both links."""
+    try:
+        return str(max(
+            int((BASE_DIR / "static" / "css" / "style.css").stat().st_mtime),
+            int((BASE_DIR / "static" / "css" / "mobile.css").stat().st_mtime),
+        ))
+    except Exception:
+        return "1"
+
+
 @bp.route("/")
 def index() -> str:
     session.setdefault("theme", "dark")
@@ -50,7 +62,7 @@ def index() -> str:
     # edit forces browsers to re-fetch (Flask dev server sends no
     # cache-control headers, so the browser otherwise reuses stale assets).
     try:
-        css_version = str(int((BASE_DIR / "static" / "css" / "style.css").stat().st_mtime))
+        css_version = _css_version()
         js_version = str(int((BASE_DIR / "static" / "js" / "app.js").stat().st_mtime))
         vc_version = str(int((BASE_DIR / "static" / "js" / "voice-commands.js").stat().st_mtime))
     except Exception:
@@ -83,7 +95,7 @@ def index() -> str:
 def help_page() -> str:
     """Static help page explaining Direct/Agent, Tools, Memory, etc."""
     theme = session.get("theme", "dark")
-    css_version = _static_version("css/style.css")
+    css_version = _css_version()
     return render_template("help.html", theme=theme, css_version=css_version)
 
 
@@ -91,7 +103,7 @@ def help_page() -> str:
 def vision_page() -> str:
     """Vision page: Qwen text-to-image generation and image editing."""
     theme = session.get("theme", "dark")
-    css_version = _static_version("css/style.css")
+    css_version = _css_version()
     return render_template("vision.html", theme=theme, css_version=css_version)
 
 
@@ -99,7 +111,7 @@ def vision_page() -> str:
 def video_page() -> str:
     """Video page: MiniMax-H3 text/image-to-video generation."""
     theme = session.get("theme", "dark")
-    css_version = _static_version("css/style.css")
+    css_version = _css_version()
     return render_template("video.html", theme=theme, css_version=css_version)
 
 

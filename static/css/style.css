@@ -3,6 +3,10 @@
    - Dark mode (default) and Light mode, both high contrast
    - Header / 3-column main / footer grid layout
    - Rainbow counter-rotating hollow ellipses loader
+   - Width-based (phone/tablet) overrides live in
+     static/css/mobile.css, which must load after this file.
+     Only min-width-only desktop rules and prefers-reduced-motion
+     media queries remain here.
    ============================================================= */
 
 /* ------------------------------------------------------------- Reset / base */
@@ -853,24 +857,6 @@ body.theme-light .loader-timer {
 @keyframes toast-in {
     from { transform: translateY(8px); opacity: 0; }
     to   { transform: translateY(0);   opacity: 1; }
-}
-
-/* ------------------------------------------------------------- RESPONSIVE */
-@media (max-width: 900px) {
-    .app-main,
-    .app-main.files-active,
-    .app-main.usage-active,
-    .app-main.examples-active,
-    .app-main.skill-examples-active {
-        grid-template-columns: 1fr;
-        grid-auto-rows: minmax(180px, auto);
-    }
-    .header-row {
-        grid-template-columns: 1fr;
-        gap: 0.4rem;
-    }
-    .header-section { justify-content: center; }
-    .temperature-slider { width: min(280px, 80vw); }
 }
 
 /* ------------------------------------------------------------- SCROLLBARS (high contrast) */
@@ -1985,96 +1971,6 @@ body.theme-light .loader-timer {
 }
 
 /* =============================================================
-   MOBILE / TABLET OPTIMIZATIONS  —  REVERT POINT
-   Everything between this banner and the "END MOBILE" banner
-   below is additive responsive CSS: it only applies under the
-   stated max-width media queries and never affects desktop
-   widths. To revert all phone/tablet behavior, delete this
-   whole block (or restore style.css from version control).
-   ============================================================= */
-
-/* ---- Tablet: 901–1250px — two columns instead of four ------- */
-@media (max-width: 1250px) and (min-width: 901px) {
-    .app-main,
-    .app-main.files-active,
-    .app-main.usage-active {
-        grid-template-columns: 1fr 1fr;
-        grid-auto-rows: minmax(260px, auto);
-    }
-    /* Conversation first: prompt + response on the top row. */
-    .app-col-prompt   { order: 1; }
-    .app-col-response { order: 2; }
-    .app-col-console  { order: 3; }
-    .app-col-models   { order: 4; }
-}
-
-/* ---- Phone: ≤900px — single column, touch-friendly ---------- */
-@media (max-width: 900px) {
-
-    /* The desktop shell is a fixed 100vh grid with internal
-       scroll areas; on a phone let the page itself scroll. */
-    body {
-        height: auto;
-        min-height: 100dvh;
-        overflow: auto;
-    }
-    .app-main,
-    .app-main.files-active,
-    .app-main.usage-active {
-        grid-template-columns: 1fr;
-        grid-auto-rows: auto;
-    }
-
-    /* Conversation first: Prompt → Response → Console → Models. */
-    .app-col-prompt   { order: 1; }
-    .app-col-response { order: 2; }
-    .app-col-console  { order: 3; }
-    .app-col-models   { order: 4; }
-
-    /* Panels size to content instead of fixed viewport fractions. */
-    .app-col, .card {
-        min-height: 0;
-        height: auto;
-    }
-    .console-body {
-        max-height: 60dvh;
-    }
-
-    /* Finger-sized touch targets (desktop keeps compact buttons). */
-    .btn, .tab, .mode-group .btn-mode {
-        min-height: 40px;
-    }
-    .tab {
-        padding: 0.7rem 0.9rem;
-    }
-
-    /* ≥16px inputs stop iOS/Safari from auto-zooming on focus. */
-    input, textarea, select {
-        font-size: 16px;
-    }
-
-    /* Tab bar scrolls horizontally instead of wrapping. */
-    .console-tabs {
-        overflow-x: auto;
-        scrollbar-width: none;              /* Firefox */
-    }
-    .console-tabs::-webkit-scrollbar {      /* Chrome/Safari */
-        display: none;
-    }
-    .tab {
-        flex: 0 0 auto;
-        white-space: nowrap;
-    }
-    /* Dictation panes stack vertically on narrow screens. */
-    .dictation-panes {
-        flex-direction: column;
-    }
-}
-
-/* ======================= END MOBILE OPTIMIZATIONS ============ */
-
-
-/* =============================================================
    Workspace bar (header second row)
    ============================================================= */
 .workspace-bar {
@@ -2335,12 +2231,6 @@ body.theme-light .loader-timer {
 .files-viewer-actions {
     display: flex;
     justify-content: flex-end;
-}
-
-/* Narrow screens: stack the files panes. */
-@media (max-width: 900px) {
-    .files-split { flex-direction: column; }
-    .files-list { flex: 0 0 auto; max-height: 35vh; }
 }
 
 /* ---- Usage panel ---- */
