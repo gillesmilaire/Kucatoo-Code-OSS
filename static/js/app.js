@@ -5727,6 +5727,11 @@
             // Restore persisted voice-chat selections.
             if (els.voiceChatModel && audio.settings.voice_model) {
                 els.voiceChatModel.value = audio.settings.voice_model;
+                // Set initial visibility of language selectors for LiveTranslate.
+                const isTranslate = audio.settings.voice_model.includes('livetranslate');
+                if (els.voiceChatSrcLang) els.voiceChatSrcLang.hidden = !isTranslate;
+                if (els.voiceChatTgtLang) els.voiceChatTgtLang.hidden = !isTranslate;
+                if (els.voiceLangArrow) els.voiceLangArrow.hidden = !isTranslate;
             }
             if (els.voiceChatVerbosity && audio.settings.voice_verbosity) {
                 els.voiceChatVerbosity.value = audio.settings.voice_verbosity;
