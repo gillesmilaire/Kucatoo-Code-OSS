@@ -6352,30 +6352,19 @@
 
     function populateVoiceChatVoices() {
         if (!els.voiceChatVoice) return;
-        // qwen3-omni-flash-realtime supports a wide voice roster (verified
-        // live). Male voices first so they're easy to find.
+        // qwen3-omni-flash-realtime voice list. Only the 4 base voices
+        // (Chelsie/Serena/Cherry/Ethan) are guaranteed across all Omni
+        // models; the others were accepted at session.setup but some
+        // (Owen) caused errors on first audio. Keep the safe set.
         const omniVoices = [
             {id: 'Ethan', label: 'Ethan (male)'},
-            {id: 'Ryan', label: 'Ryan (male)'},
-            {id: 'Aiden', label: 'Aiden (male)'},
-            {id: 'Marcus', label: 'Marcus (male)'},
-            {id: 'Leo', label: 'Leo (male)'},
-            {id: 'Owen', label: 'Owen (male)'},
-            {id: 'James', label: 'James (male)'},
-            {id: 'Alex', label: 'Alex (male)'},
-            {id: 'Jordan', label: 'Jordan (neutral)'},
-            {id: 'Taylor', label: 'Taylor (neutral)'},
-            {id: 'Sam', label: 'Sam (neutral)'},
             {id: 'Chelsie', label: 'Chelsie (female)'},
             {id: 'Serena', label: 'Serena (female)'},
             {id: 'Cherry', label: 'Cherry (female)'},
-            {id: 'Lois', label: 'Lois (female)'},
-            {id: 'Tina', label: 'Tina (female)'},
         ];
         els.voiceChatVoice.innerHTML = omniVoices.map((v) =>
             '<option value="' + v.id + '">' + v.label + '</option>'
         ).join('');
-        // Restore the saved voice if it's in the list.
         const saved = audio.settings.tts_voice;
         if (saved && omniVoices.some((v) => v.id === saved)) {
             els.voiceChatVoice.value = saved;
