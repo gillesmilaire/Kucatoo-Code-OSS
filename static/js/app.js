@@ -169,6 +169,8 @@
         // Voice chat (STS) — compact control in the workspace bar header
         voiceStatusDot:   $('voiceStatusDot'),
         voiceConnectBtn:  $('voiceConnectBtn'),
+        voiceChatModel:   $('voiceChatModel'),
+        voiceChatFilter:  $('voiceChatFilter'),
         voiceChatVoice:   $('voiceChatVoice'),
         voiceChatVerbosity: $('voiceChatVerbosity'),
         voiceTimer:       $('voiceTimer'),
@@ -4369,6 +4371,16 @@
                 persistAudioSettings();
             });
         }
+        if (els.voiceChatModel) {
+            els.voiceChatModel.addEventListener('change', () => {
+                audio.settings.voice_model = els.voiceChatModel.value;
+                persistAudioSettings();
+                populateVoiceChatVoices();  // re-filter for turbo vs full
+            });
+        }
+        if (els.voiceChatFilter) {
+            els.voiceChatFilter.addEventListener('input', populateVoiceChatVoices);
+        }
         els.clearTraceBtn.addEventListener('click', clearTrace);
         els.saveTraceBtn.addEventListener('click', saveTraceToFile);
         els.analyzeTraceBtn.addEventListener('click', openTraceAnalysis);
@@ -5672,7 +5684,7 @@
     // logged to the workspace Usage stream.
 
     const audio = {
-        settings: { tts_provider: '', tts_model: '', tts_voice: '', budget_usd: 0, voice_verbosity: 'concise' },
+        settings: { tts_provider: '', tts_model: '', tts_voice: '', budget_usd: 0, voice_verbosity: 'concise', voice_model: 'qwen3-omni-flash-realtime' },
         pricing: null,        // {tts:[...], stt:[...], sts:[...]}
         voices: null,         // {system:{minimax:[...],qwen:[...]}, cloned:[...]}
         spendUsd: 0,
@@ -5703,9 +5715,13 @@
                 populateVoiceChatVoices();
             }
             // Restore persisted voice-chat selections.
+            if (els.voiceChatModel && audio.settings.voice_model) {
+                els.voiceChatModel.value = audio.settings.voice_model;
+            }
             if (els.voiceChatVerbosity && audio.settings.voice_verbosity) {
                 els.voiceChatVerbosity.value = audio.settings.voice_verbosity;
             }
+            populateVoiceChatVoices();
         }).catch(() => {});
     }
 
@@ -5718,6 +5734,7 @@
             tts_voice: audio.settings.tts_voice || '',
             budget_usd: audio.settings.budget_usd || 0,
             voice_verbosity: audio.settings.voice_verbosity || 'concise',
+            voice_model: audio.settings.voice_model || 'qwen3-omni-flash-realtime',
         };
         const prefs = loadLocalPrefs();
         prefs.audio = snap;
@@ -6336,7 +6353,8 @@
         //    the Authorization header on a WS, so the Flask backend proxies
         //    to DashScope with the key added). No need to fetch the key here.
         const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const url = proto + '//' + location.host + '/ws/voice';
+        const model = (els.voiceChatModel && els.voiceChatModel.value) || 'qwen3-omni-flash-realtime';
+        const url = proto + '//' + location.host + '/ws/voice?model=' + encodeURIComponent(model);
         try {
             voice.ws = new WebSocket(url);
         } catch (e) {
@@ -6350,27 +6368,46 @@
         voice.ws.onclose = () => { if (voice.active) stopVoiceChat(); };
     }
 
+    // Full Omni voice catalog (fetched once from the server). Filtered
+    // by the text input and by the selected model (turbo = 4 voices).
+    let _omniVoiceCatalog = null;
+
+    async function loadOmniVoiceCatalog() {
+        if (_omniVoiceCatalog) return _omniVoiceCatalog;
+        try {
+            const r = await fetch('/api/audio/omni-voices');
+            const d = await r.json();
+            if (d && d.ok) { _omniVoiceCatalog = d.voices; return d.voices; }
+        } catch (_) {}
+        return null;
+    }
+
     function populateVoiceChatVoices() {
         if (!els.voiceChatVoice) return;
-        // qwen3-omni-flash-realtime voice list. Only the 4 base voices
-        // (Chelsie/Serena/Cherry/Ethan) are guaranteed across all Omni
-        // models; the others were accepted at session.setup but some
-        // (Owen) caused errors on first audio. Keep the safe set.
-        const omniVoices = [
-            {id: 'Ethan', label: 'Ethan (male)'},
-            {id: 'Chelsie', label: 'Chelsie (female)'},
-            {id: 'Serena', label: 'Serena (female)'},
-            {id: 'Cherry', label: 'Cherry (female)'},
-        ];
-        els.voiceChatVoice.innerHTML = omniVoices.map((v) =>
-            '<option value="' + v.id + '">' + v.label + '</option>'
-        ).join('');
-        const saved = audio.settings.tts_voice;
-        if (saved && omniVoices.some((v) => v.id === saved)) {
-            els.voiceChatVoice.value = saved;
-        } else {
-            els.voiceChatVoice.value = 'Ethan';
-        }
+        loadOmniVoiceCatalog().then((voices) => {
+            if (!voices) return;
+            const model = (els.voiceChatModel && els.voiceChatModel.value) || 'qwen3-omni-flash-realtime';
+            const isTurbo = model.includes('turbo');
+            const turboIds = new Set(['Chelsie', 'Serena', 'Cherry', 'Ethan']);
+            let filtered = isTurbo ? voices.filter((v) => turboIds.has(v.id)) : voices;
+            // Apply the text filter.
+            const q = ((els.voiceChatFilter && els.voiceChatFilter.value) || '').toLowerCase().trim();
+            if (q) {
+                filtered = filtered.filter((v) => {
+                    const hay = (v.id + ' ' + (v.g||'') + ' ' + (v.lang||'') + ' ' + (v.desc||'')).toLowerCase();
+                    return hay.includes(q);
+                });
+            }
+            els.voiceChatVoice.innerHTML = filtered.map((v) =>
+                '<option value="' + escapeHtml(v.id) + '">' + escapeHtml(v.label || v.id) + '</option>'
+            ).join('');
+            const saved = audio.settings.tts_voice;
+            if (saved && filtered.some((v) => v.id === saved)) {
+                els.voiceChatVoice.value = saved;
+            } else if (filtered.length) {
+                els.voiceChatVoice.value = filtered[0].id;
+            }
+        });
     }
 
     function onVoiceWsOpen() {

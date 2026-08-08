@@ -87,7 +87,18 @@ AUDIO_PRICING: dict[str, dict] = {
     # A pure voice session runs ~$0.000111/sec each side (~$0.40/hr/side).
     "qwen-omni-turbo-realtime": {
         "provider": "qwen", "modality": "sts", "unit": "token",
-        "rate_per_1m": 0.27, "label": "Qwen Omni Turbo Realtime",
+        "rate_per_1m": 4.44, "label": "Qwen Omni Turbo Realtime (4 voices)",
+        "available": True,
+    },
+    "qwen3-omni-flash-realtime": {
+        "provider": "qwen", "modality": "sts", "unit": "token",
+        "rate_per_1m": 4.44, "label": "Qwen3 Omni Flash Realtime (80+ voices)",
+        "available": True,
+    },
+    "qwen3.5-livetranslate-flash-realtime": {
+        "provider": "qwen", "modality": "sts", "unit": "token",
+        "rate_per_1m": 4.44, "label": "Qwen3.5 LiveTranslate Flash (60 langs)",
+        "available": True,
     },
 }
 

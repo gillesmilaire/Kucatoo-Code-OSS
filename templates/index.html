@@ -163,7 +163,13 @@
                     <span class="voice-status-indicator" id="voiceStatusDot"></span>
                     <button type="button" class="btn btn-mode" id="voiceConnectBtn"
                             title="Connect / disconnect live voice chat (speech to speech) with Qwen Omni">&#127908; Voice</button>
-                    <select id="voiceChatVoice" class="voice-chat-voice-select" title="Agent voice for voice chat"></select>
+                    <select id="voiceChatModel" class="voice-chat-voice-select" title="STS model">
+                        <option value="qwen3-omni-flash-realtime">Omni Flash</option>
+                        <option value="qwen-omni-turbo-realtime">Omni Turbo</option>
+                        <option value="qwen3.5-livetranslate-flash-realtime">LiveTranslate</option>
+                    </select>
+                    <input type="text" id="voiceChatFilter" class="voice-chat-filter" placeholder="filter voices…" title="Type to filter voices by name, gender, or language">
+                    <select id="voiceChatVoice" class="voice-chat-voice-select voice-chat-voice-wide" title="Agent voice"></select>
                     <select id="voiceChatVerbosity" class="voice-chat-voice-select" title="Response verbosity">
                         <option value="concise">Concise</option>
                         <option value="balanced">Balanced</option>

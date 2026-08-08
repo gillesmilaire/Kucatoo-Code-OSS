@@ -194,8 +194,11 @@ def create_app() -> Flask:
                 pass
             return
 
+        # Model is selectable from the browser via ?model= query param.
+        from flask import request as _req
+        model = _req.args.get("model", "qwen3-omni-flash-realtime")
         upstream_url = ("wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime"
-                        "?model=qwen3-omni-flash-realtime")
+                        f"?model={model}")
         headers = {"Authorization": f"bearer {key}"}
 
         # Thread-safe coordination:

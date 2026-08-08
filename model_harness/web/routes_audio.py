@@ -224,6 +224,13 @@ def _audio_spend_total() -> float:
 # ── Voice catalog + cloning ──────────────────────────────────────────
 
 
+@bp.route("/api/audio/omni-voices")
+def get_omni_voices():
+    """Full Omni STS voice catalog (80+ voices across 29 languages)."""
+    from model_harness.audio.voices import OMNI_VOICES
+    return _json({"ok": True, "voices": OMNI_VOICES})
+
+
 @bp.route("/api/audio/voices")
 def get_audio_voices():
     """System voice catalog per provider + this install's cloned voices."""
