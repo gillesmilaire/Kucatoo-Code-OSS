@@ -218,6 +218,32 @@ class TestVoiceCatalog:
         assert "id" in v and "label" in v
 
 
+class TestVoiceDelete:
+    def test_delete_unknown_returns_404(self, client):
+        resp = client.delete("/api/audio/voices/never_cloned_this")
+        assert resp.status_code == 404
+        assert resp.get_json()["ok"] is False
+
+    def test_clone_then_delete_roundtrip(self, client):
+        """Clone writes to the registry; delete removes it. We can't call
+        a real provider, so seed the registry directly via the internal
+        helper and confirm delete surfaces + clears it."""
+        from model_harness.web import routes_audio
+        routes_audio._add_cloned_voice({
+            "provider": "minimax", "voice_id": "test_clone_xyz",
+        })
+        # It now appears in the voices list.
+        cloned = client.get("/api/audio/voices").get_json()["cloned"]
+        assert any(c["voice_id"] == "test_clone_xyz" for c in cloned)
+        # Delete it.
+        resp = client.delete("/api/audio/voices/test_clone_xyz")
+        assert resp.status_code == 200
+        assert resp.get_json()["ok"] is True
+        # Gone from the list.
+        cloned_after = client.get("/api/audio/voices").get_json()["cloned"]
+        assert not any(c["voice_id"] == "test_clone_xyz" for c in cloned_after)
+
+
 class TestVoiceCloneValidation:
     def test_missing_provider_rejected(self, client):
         resp = client.post("/api/audio/clone-voice", json={

@@ -311,6 +311,7 @@
         audioCloneFile:   $('audioCloneFile'),
         audioCloneBtn:    $('audioCloneBtn'),
         audioCloneStatus: $('audioCloneStatus'),
+        audioClonedList:  $('audioClonedList'),
         // Skills
         skillList:      $('skillList'),
         skillDatalist:  $('skillDatalist'),
@@ -5672,6 +5673,7 @@
                 audio.settings = Object.assign(audio.settings, s.settings);
                 populateAudioControls();
             }
+            renderClonedVoiceList();
             renderAudioSpend();
             updateTtsEstimate();
         }).catch(() => { /* fail-open: tab just shows defaults */ });
@@ -5763,6 +5765,7 @@
                         if (vv && vv.ok) {
                             audio.voices = vv;
                             populateTtsVoices();
+                            renderClonedVoiceList();
                             if (els.audioTtsVoice) els.audioTtsVoice.value = d.voice_id;
                         }
                     });
@@ -5778,6 +5781,49 @@
             .finally(() => {
                 if (els.audioCloneBtn) els.audioCloneBtn.disabled = false;
             });
+    }
+
+    function renderClonedVoiceList() {
+        if (!els.audioClonedList) return;
+        const cloned = (audio.voices && audio.voices.cloned) || [];
+        if (!cloned.length) {
+            els.audioClonedList.innerHTML = '<div class="audio-cloned-empty">No cloned voices yet.</div>';
+            return;
+        }
+        els.audioClonedList.innerHTML = cloned.map((c) => {
+            const label = escapeHtml(c.label || c.voice_id);
+            const vid = escapeHtml(c.voice_id);
+            const prov = escapeHtml(c.provider || '');
+            return '<div class="audio-cloned-item" data-vid="' + vid + '">' +
+                '<span class="audio-cloned-name">' + label +
+                ' <span class="audio-cloned-meta">(' + prov + ' · ' + vid + ')</span></span>' +
+                '<button type="button" class="btn btn-icon audio-cloned-del" title="Remove this cloned voice from the picker" ' +
+                'data-vid="' + vid + '">&#128465;</button>' +
+                '</div>';
+        }).join('');
+        // Wire each delete button.
+        els.audioClonedList.querySelectorAll('.audio-cloned-del').forEach((btn) => {
+            btn.addEventListener('click', () => deleteClonedVoice(btn.dataset.vid));
+        });
+    }
+
+    function deleteClonedVoice(voiceId) {
+        if (!voiceId) return;
+        if (!confirm('Remove cloned voice "' + voiceId + '" from the picker?\n' +
+                     '(This only hides it locally; the clone may still exist on the provider side.)')) return;
+        apiFetch('/api/audio/voices/' + encodeURIComponent(voiceId), { method: 'DELETE' })
+            .then((r) => r.json())
+            .then((d) => {
+                if (d.ok) {
+                    toast('Removed ' + voiceId + '.', 'ok');
+                    audio.voices.cloned = d.cloned || [];
+                    renderClonedVoiceList();
+                    populateTtsVoices();
+                } else {
+                    toast('Remove failed: ' + (d.error || 'unknown'), 'error');
+                }
+            })
+            .catch((e) => toast('Remove failed: ' + e.message, 'error'));
     }
 
     function populateTtsModels() {

@@ -100,6 +100,30 @@ def _add_cloned_voice(entry: dict) -> None:
         logger.debug("cloned-voice registry write failed", exc_info=True)
 
 
+def _remove_cloned_voice(voice_id: str) -> bool:
+    """Remove a cloned-voice record by voice_id. Returns True if removed.
+
+    Only edits the local registry — the clone may still exist on the
+    provider's side (deleting it there is a separate provider-API call;
+    here we just stop surfacing it). Fail-open: returns False on error.
+    """
+    if not _CLONED_VOICES_PATH:
+        return False
+    try:
+        existing = _read_cloned_voices()
+        before = len(existing)
+        existing = [v for v in existing if v.get("voice_id") != voice_id]
+        if len(existing) == before:
+            return False
+        _CLONED_VOICES_PATH.write_text(
+            json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        return True
+    except Exception:
+        logger.debug("cloned-voice registry delete failed", exc_info=True)
+        return False
+
+
 def _audio_dir() -> Path:
     """Workspace-relative dir where generated audio files are saved."""
     from model_harness.tools.ported import common as ported_common
@@ -210,6 +234,21 @@ def get_audio_voices():
         },
         "cloned": cloned,
     })
+
+
+@bp.route("/api/audio/voices/<path:voice_id>", methods=["DELETE"])
+def delete_audio_voice(voice_id: str):
+    """Remove a cloned voice from the local registry (hide it in the picker).
+
+    Only edits the local registry — the clone may still exist on the
+    provider's servers. Returns 404 if the voice_id isn't a known clone.
+    """
+    if not voice_id:
+        return _json({"ok": False, "error": "voice_id is required."}, status=400)
+    removed = _remove_cloned_voice(voice_id)
+    if not removed:
+        return _json({"ok": False, "error": "No such cloned voice."}, status=404)
+    return _json({"ok": True, "voice_id": voice_id, "cloned": _read_cloned_voices()})
 
 
 @bp.route("/api/audio/clone-voice", methods=["POST"])

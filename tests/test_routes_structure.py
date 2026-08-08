@@ -37,6 +37,7 @@ EXPECTED_RULES = {
     ("/api/audio/settings", frozenset({"POST"})),
     ("/api/audio/tts", frozenset({"POST"})),
     ("/api/audio/voices", frozenset({"GET"})),
+    ("/api/audio/voices/<path:voice_id>", frozenset({"DELETE"})),
     ("/api/audio/clone-voice", frozenset({"POST"})),
     ("/api/auth/me", frozenset({"GET"})),
     ("/api/auth/settings", frozenset({"GET", "POST"})),
