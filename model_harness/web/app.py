@@ -180,6 +180,7 @@ def create_app() -> Flask:
         import asyncio
         import json as _json
         import os
+        import queue
         import threading
 
         import websockets
@@ -197,12 +198,30 @@ def create_app() -> Flask:
                         "?model=qwen3-omni-flash-realtime")
         headers = {"Authorization": f"bearer {key}"}
 
-        loop = asyncio.new_event_loop()
-        upstream_ref = {}       # {"ws": upstream_conn, "ready": threading.Event}
-        upstream_ready = threading.Event()
-        pending = []            # messages received before upstream is ready
+        # Thread-safe coordination:
+        # - ws_lock: serializes all ws.send() calls (simple-websocket is NOT
+        #   thread-safe; concurrent send+receive corrupts frames → "Invalid
+        #   frame header").
+        # - to_browser: upstream→browser messages are pushed to this queue by
+        #   the asyncio loop; the main thread (which owns ws.receive) drains
+        #   it between receives. This avoids calling ws.send() from a
+        #   different thread than ws.receive().
+        # - pending: browser→upstream messages buffered before upstream connects.
+        ws_lock = threading.Lock()
+        to_browser = queue.Queue()
+        pending = []
+        upstream_ref = {}
 
-        async def relay():
+        def ws_send_safe(msg):
+            """Send to the browser WS with the lock (thread-safe)."""
+            try:
+                with ws_lock:
+                    ws.send(msg)
+            except Exception:
+                pass
+
+        async def relay_upstream():
+            """Connect to DashScope and pump upstream→browser via the queue."""
             try:
                 logger.info("Voice proxy: connecting to upstream %s", upstream_url)
                 async with websockets.connect(
@@ -210,67 +229,73 @@ def create_app() -> Flask:
                     open_timeout=15, close_timeout=5,
                 ) as upstream:
                     upstream_ref["ws"] = upstream
-                    upstream_ready.set()
                     logger.info("Voice proxy: upstream connected, relaying")
 
-                    # Flush any messages buffered before the upstream connected.
+                    # Flush buffered messages.
                     while pending:
                         await upstream.send(pending.pop(0))
-                        logger.info("Voice proxy: flushed buffered msg")
 
-                    # Upstream → browser: runs in the asyncio loop.
                     msg_count = 0
-                    try:
-                        async for msg in upstream:
-                            msg_count += 1
-                            if msg_count <= 3:
-                                logger.info("Voice proxy: upstream→browser msg #%d: %s",
-                                            msg_count, str(msg)[:120])
-                            ws.send(msg)
-                        logger.info("Voice proxy: upstream closed after %d msgs", msg_count)
-                    except Exception as e:
-                        logger.warning("Voice proxy: upstream relay error: %s", e)
-                    finally:
-                        upstream_ref.pop("ws", None)
+                    async for msg in upstream:
+                        msg_count += 1
+                        to_browser.put(msg)  # hand to the main thread
+                    logger.info("Voice proxy: upstream closed after %d msgs", msg_count)
             except Exception as exc:
-                logger.warning("Voice proxy: upstream connect failed: %s", exc)
-                try:
-                    ws.send(_json.dumps({"type": "error",
-                                         "error": {"message": str(exc)[:200]}}))
-                except Exception:
-                    pass
+                logger.warning("Voice proxy: upstream error: %s", exc)
+                to_browser.put(_json.dumps({"type": "error",
+                                            "error": {"message": str(exc)[:200]}}))
+            finally:
+                upstream_ref.pop("ws", None)
+                to_browser.put(None)  # signal end
 
-        # Browser → upstream: runs in a daemon thread (ws.receive blocks).
-        def pump_browser_to_upstream():
-            sent = 0
-            try:
-                while True:
-                    msg = ws.receive()
-                    if msg is None:
-                        logger.info("Voice proxy: browser closed connection (sent %d msgs)", sent)
-                        break
-                    ups = upstream_ref.get("ws")
-                    # websockets v16: check connection state via .state (not .closed)
-                    is_open = ups is not None and getattr(ups, "state", None) is not None
-                    if is_open:
-                        asyncio.run_coroutine_threadsafe(ups.send(msg), loop)
-                        sent += 1
-                        if sent <= 3:
-                            logger.info("Voice proxy: browser→upstream msg #%d: %s",
-                                        sent, str(msg)[:120])
-                    else:
-                        # Upstream not connected yet — buffer for flushing.
-                        pending.append(msg)
-            except Exception as e:
-                logger.warning("Voice proxy: browser pump error: %s", e)
+        loop = asyncio.new_event_loop()
 
-        t = threading.Thread(target=pump_browser_to_upstream, daemon=True)
-        t.start()
+        # Run the upstream relay in a background thread with its own event loop.
+        upstream_thread = threading.Thread(
+            target=lambda: loop.run_until_complete(relay_upstream()),
+            daemon=True,
+        )
+        upstream_thread.start()
 
+        # Main thread: own the browser WS. Alternate between:
+        # 1. Receiving from the browser (with a short timeout so we can also
+        #    drain upstream→browser messages).
+        # 2. Forwarding browser→upstream.
+        # 3. Draining upstream→browser queue and sending to the browser.
         try:
-            loop.run_until_complete(relay())
-        finally:
-            loop.close()
+            ws.timeout = 0.2  # non-blocking receive (simple-websocket supports this)
+        except Exception:
+            pass
+
+        while True:
+            # Drain any upstream→browser messages first.
+            while True:
+                try:
+                    msg = to_browser.get_nowait()
+                except queue.Empty:
+                    break
+                if msg is None:
+                    # Upstream closed — we're done.
+                    return
+                ws_send_safe(msg)
+
+            # Receive from browser (non-blocking; simple-websocket raises on timeout).
+            try:
+                msg = ws.receive()
+                if msg is None:
+                    break
+                ups = upstream_ref.get("ws")
+                if ups is not None:
+                    asyncio.run_coroutine_threadsafe(ups.send(msg), loop)
+                else:
+                    pending.append(msg)
+            except Exception:
+                # Timeout or connection closed — loop back to drain upstream.
+                # Check if the browser WS is still alive.
+                try:
+                    ws.send("")  # probe (will throw if closed)
+                except Exception:
+                    break
 
     # Tear down the harness + background loop on interpreter exit.
     import atexit
