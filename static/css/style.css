@@ -2469,6 +2469,16 @@ body.theme-light .loader-timer {
     gap: 0.5rem;
 }
 .audio-pricelist .price-row .price-amt { color: var(--text); }
+.audio-pricelist .price-section-title {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    margin-top: 0.5rem;
+    margin-bottom: 0.2rem;
+}
+.audio-pricelist .price-section-title:first-child { margin-top: 0; }
 /* Cloned-voice management list (one row per clone, with a delete btn). */
 .audio-cloned-list {
     margin-top: 0.5rem;

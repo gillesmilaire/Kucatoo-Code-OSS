@@ -6114,11 +6114,20 @@
 
     function renderAudioPricelist() {
         if (!els.audioPricelist || !audio.pricing) return;
-        const rows = audio.pricing.tts.map((m) =>
-            '<div class="price-row"><span>' + m.label + '</span>' +
-            '<span class="price-amt">$' + m.rate_per_1m.toFixed(2) + '/M ' + m.unit + '</span></div>'
-        );
-        els.audioPricelist.innerHTML = rows.join('') || 'No pricing data.';
+        const sections = [
+            {title: 'Text-to-Speech (TTS)', models: audio.pricing.tts},
+            {title: 'Voice Chat (STS)', models: audio.pricing.sts},
+        ];
+        let html = '';
+        for (const sec of sections) {
+            if (!sec.models || !sec.models.length) continue;
+            html += '<div class="price-section-title">' + sec.title + '</div>';
+            html += sec.models.map((m) =>
+                '<div class="price-row"><span>' + m.label + '</span>' +
+                '<span class="price-amt">$' + m.rate_per_1m.toFixed(2) + '/M ' + m.unit + '</span></div>'
+            ).join('');
+        }
+        els.audioPricelist.innerHTML = html || 'No pricing data.';
     }
 
     function renderAudioSpend() {
