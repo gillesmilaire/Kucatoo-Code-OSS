@@ -166,16 +166,11 @@
         // Mode toggle
         modeDirect:     $('modeDirect'),
         modeAgent:      $('modeAgent'),
-        modeVoice:      $('modeVoice'),
-        // Voice chat (STS)
-        voiceChatPanel:   $('voiceChatPanel'),
+        // Voice chat (STS) — compact control in the workspace bar header
         voiceStatusDot:   $('voiceStatusDot'),
-        voiceStatusText:  $('voiceStatusText'),
         voiceConnectBtn:  $('voiceConnectBtn'),
         voiceTimer:       $('voiceTimer'),
         voiceCost:        $('voiceCost'),
-        voiceCaptionUser: $('voiceCaptionUser'),
-        voiceCaptionAgent:$('voiceCaptionAgent'),
         // Agent trace
         promptCol:      $('promptCol'),
         promptTraceToggleBtn: $('promptTraceToggleBtn'),
@@ -501,18 +496,9 @@
 
     // ------------------------------------------------------------- Mode toggle
     function setMode(mode) {
-        // Leaving voice mode → stop any active voice session.
-        if (state.mode === 'voice' && mode !== 'voice') {
-            stopVoiceChat();
-        }
         state.mode = mode;
         els.modeDirect.classList.toggle('active', mode === 'direct');
         els.modeAgent.classList.toggle('active', mode === 'agent');
-        els.modeVoice.classList.toggle('active', mode === 'voice');
-        // Voice chat panel overlays the grid; hide the columns underneath.
-        const appMain = document.getElementById('appMain');
-        if (appMain) appMain.classList.toggle('voice-chat-active', mode === 'voice');
-        if (els.voiceChatPanel) els.voiceChatPanel.hidden = (mode !== 'voice');
         // Agent trace lives in column 2; the Prompt/Trace toggle is
         // agent-mode only, and direct mode always shows the prompt.
         els.promptTraceToggleBtn.hidden = (mode !== 'agent');
@@ -4368,7 +4354,6 @@
         // Mode toggle
         els.modeDirect.addEventListener('click', () => setMode('direct'));
         els.modeAgent.addEventListener('click', () => setMode('agent'));
-        if (els.modeVoice) els.modeVoice.addEventListener('click', () => setMode('voice'));
         if (els.voiceConnectBtn) els.voiceConnectBtn.addEventListener('click', toggleVoiceChat);
         els.clearTraceBtn.addEventListener('click', clearTrace);
         els.saveTraceBtn.addEventListener('click', saveTraceToFile);
@@ -6393,7 +6378,6 @@
             case 'input_audio_transcript.delta':
             case 'conversation.item.input_audio_transcription.delta':
                 voice.userTranscript += evt.delta || '';
-                if (els.voiceCaptionUser) els.voiceCaptionUser.textContent = voice.userTranscript;
                 break;
             case 'response.audio.delta':
                 // base64 PCM chunk — decode and play.
@@ -6405,7 +6389,21 @@
                 break;
             case 'response.audio_transcript.delta':
                 voice.agentTranscript += evt.delta || '';
-                if (els.voiceCaptionAgent) els.voiceCaptionAgent.textContent = voice.agentTranscript;
+                // Route live caption into the response area so it's visible
+                // alongside the normal prompt/response workflow.
+                if (els.responseOutput) {
+                    // Replace the last line if it's still building the
+                    // current agent turn; append a new line on the first delta.
+                    if (voice.agentTranscript.length === (evt.delta || '').length) {
+                        els.responseOutput.value += '\n\n' + voice.agentTranscript;
+                    } else {
+                        // Update the tail of the textarea with the growing transcript.
+                        const lines = els.responseOutput.value.split('\n');
+                        lines[lines.length - 1] = voice.agentTranscript;
+                        els.responseOutput.value = lines.join('\n');
+                    }
+                    els.responseOutput.scrollTop = els.responseOutput.scrollHeight;
+                }
                 break;
             case 'response.audio.done':
             case 'response.audio_transcript.done':
@@ -6519,16 +6517,19 @@
         }
         voice.startTime = 0;
         setVoiceStatus('idle', 'Disconnected');
-        if (els.voiceConnectBtn) els.voiceConnectBtn.textContent = '\uD83C\uDFA4 Connect';
-        if (els.voiceCaptionUser) els.voiceCaptionUser.textContent = '';
-        if (els.voiceCaptionAgent) els.voiceCaptionAgent.textContent = '';
+        if (els.voiceConnectBtn) els.voiceConnectBtn.textContent = '\uD83C\uDFA4 Voice';
         refreshAudioSpend();
     }
 
     function setVoiceStatus(state, text) {
-        if (els.voiceStatusText) els.voiceStatusText.textContent = text;
+        // The compact header control has a status dot + the connect button
+        // (whose title/tooltip carries the status text). No separate text
+        // label — the dot color + pulse communicates state at a glance.
         if (els.voiceStatusDot) {
             els.voiceStatusDot.className = 'voice-status-indicator state-' + state;
+        }
+        if (els.voiceConnectBtn) {
+            els.voiceConnectBtn.title = text + ' — click to ' + (voice.active ? 'disconnect' : 'connect');
         }
     }
 

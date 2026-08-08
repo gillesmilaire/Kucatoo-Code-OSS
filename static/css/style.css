@@ -210,38 +210,24 @@ body {
     min-height: 0;
 }
 
-/* Voice chat mode: the panel overlays the grid, columns are hidden. */
-.app-main.voice-chat-active {
-    display: flex;
-    align-items: stretch;
-    justify-content: center;
-}
-.app-main.voice-chat-active > .app-col { display: none !important; }
-
-/* Voice Chat panel (STS). */
-.voice-chat-panel {
-    display: flex;
-    flex-direction: column;
+/* Voice Chat (STS) — compact control in the workspace bar header.
+   Not a mode: sits next to Stats, lets you talk to Kucatoo while the
+   prompt/response/trace stays visible. */
+.voice-header-control {
+    display: inline-flex;
     align-items: center;
-    gap: 1rem;
-    width: 100%;
-    max-width: 640px;
-    margin: 2rem auto;
-    padding: 2rem;
-}
-.voice-chat-status {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    font-size: 1.1rem;
-    font-weight: 600;
+    gap: 0.4rem;
+    padding-left: 0.75rem;
+    margin-left: auto;       /* push to the right edge of the header-section */
+    border-left: 1px solid var(--border-soft);
 }
 .voice-status-indicator {
-    width: 14px;
-    height: 14px;
+    width: 10px;
+    height: 10px;
     border-radius: 50%;
     background: var(--text-muted, #888);
     flex-shrink: 0;
+    transition: background 0.2s;
 }
 .voice-status-indicator.state-listening {
     background: var(--accent, #4a9);
@@ -263,51 +249,16 @@ body {
     0%, 100% { opacity: 1; transform: scale(1); }
     50% { opacity: 0.5; transform: scale(1.3); }
 }
-.voice-connect-btn {
-    font-size: 1rem;
-    padding: 0.6rem 2rem;
-}
-.voice-chat-meta {
-    display: flex;
-    gap: 2rem;
-    font-size: 0.85rem;
-    color: var(--text-muted);
-    font-variant-numeric: tabular-nums;
-}
-.voice-captions {
-    width: 100%;
-    min-height: 120px;
-    max-height: 280px;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 0.6rem;
-}
-.voice-caption-user {
-    font-size: 0.9rem;
-    color: var(--text-muted);
-    text-align: right;
-    padding: 0.4rem 0.6rem;
-    background: var(--bg-secondary, #2a2a3a);
-    border-radius: 8px;
-    align-self: flex-end;
-    max-width: 85%;
-}
-.voice-caption-agent {
-    font-size: 0.9rem;
-    color: var(--text-primary, #eee);
-    padding: 0.4rem 0.6rem;
-    background: var(--bg-tertiary, #1e1e2e);
-    border-left: 3px solid var(--accent, #4a9);
-    border-radius: 0 8px 8px 0;
-    align-self: flex-start;
-    max-width: 85%;
-}
-.voice-hint {
+.voice-timer {
     font-size: 0.72rem;
     color: var(--text-muted);
-    text-align: center;
-    font-style: italic;
+    font-variant-numeric: tabular-nums;
+    min-width: 32px;
+}
+.voice-cost-mini {
+    font-size: 0.68rem;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
 }
 
 /* Large type (font size > 18, toggled by JS via the .font-wide class):
