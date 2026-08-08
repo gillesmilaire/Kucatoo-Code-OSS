@@ -95,6 +95,7 @@ from model_harness.web import (
     routes_vision,
     routes_workflows,
     routes_workspaces,
+    routes_audio,
 )
 
 logger = logging.getLogger(__name__)
@@ -154,6 +155,8 @@ def register_routes(app: Flask) -> None:
     # Workspace persistence (active workspace + per-workspace stats) also
     # lives under DATA_DIR; module-level for the same reason as history.
     routes_workspaces.set_data_dir(storage.get("data_dir"))
+    # Audio settings (<DATA_DIR>/audio_settings.json), same pattern.
+    routes_audio.set_audio_data_dir(storage.get("data_dir"))
 
     app.register_blueprint(routes_pages.bp)
     from model_harness.web.auth_google import bp as auth_google_bp
@@ -165,6 +168,7 @@ def register_routes(app: Flask) -> None:
     app.register_blueprint(routes_tool_examples.bp)
     app.register_blueprint(routes_memory.bp)
     app.register_blueprint(routes_stt.bp)
+    app.register_blueprint(routes_audio.bp)
     app.register_blueprint(routes_skills.bp)
     app.register_blueprint(routes_skill_examples.bp)
     app.register_blueprint(routes_sites.bp)

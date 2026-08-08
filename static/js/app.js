@@ -294,6 +294,18 @@
         usageList:      $('usageList'),
         refreshUsageBtn: $('refreshUsageBtn'),
         usageLoadMoreBtn: $('usageLoadMoreBtn'),
+        // Audio (provider TTS/STT)
+        audioTtsProvider: $('audioTtsProvider'),
+        audioTtsModel:    $('audioTtsModel'),
+        audioTtsVoice:    $('audioTtsVoice'),
+        audioTtsTestText: $('audioTtsTestText'),
+        audioTtsTestBtn:  $('audioTtsTestBtn'),
+        audioTtsEstimate: $('audioTtsEstimate'),
+        audioPlayer:      $('audioPlayer'),
+        audioSpendRow:    $('audioSpendRow'),
+        audioBudgetInput: $('audioBudgetInput'),
+        audioSaveSettingsBtn: $('audioSaveSettingsBtn'),
+        audioPricelist:   $('audioPricelist'),
         // Skills
         skillList:      $('skillList'),
         skillDatalist:  $('skillDatalist'),
@@ -1412,6 +1424,11 @@
             ' c=' + formatTokens(tok.completion) +
             ((tok.cached) ? ' cached=' + formatTokens(tok.cached) : '') + ')</span>' +
             '<span>cost: <b>$' + Number(agg.cost_usd || 0).toFixed(4) + '</b></span>' +
+            ((agg.audio && (agg.audio.cost_usd || 0) > 0) ?
+                '<span title="Provider TTS/STT/STS spend (MiniMax / Qwen)">audio: <b>$' +
+                Number(agg.audio.cost_usd).toFixed(4) + '</b>' +
+                ' · ' + (agg.audio.calls || 0) + ' call' + ((agg.audio.calls === 1) ? '' : 's') +
+                '</span>' : '') +
             ((agg.skilldag && agg.skilldag.injections) ?
                 '<span title="SkillDAG context blocks injected into prompts and their approximate token cost (chars/4)">' +
                 'skilldag: <b>' + agg.skilldag.injections + '</b> blocks' +
@@ -4280,13 +4297,14 @@
         const appMain = document.getElementById('appMain');
         if (appMain) {
             appMain.classList.toggle('files-active', name === 'files' || name === 'sites' || name === 'status');
-            appMain.classList.toggle('usage-active', name === 'usage');
+            appMain.classList.toggle('usage-active', name === 'usage' || name === 'audio');
         }
         state.activeConsoleTab = name;
         if (name === 'sites') loadSites();
         if (name === 'history') loadHistory();
         if (name === 'memory') loadMemoryStatus();
         if (name === 'usage') refreshUsage();
+        if (name === 'audio') loadAudioTab();
         if (name === 'files') {
             resetFileViewer();
             loadFilesDir(state.filesPath);
@@ -5607,6 +5625,218 @@
         syncVoiceColumn();
     }
 
+    // ------------------------------------------------------------- Provider audio (MiniMax / Qwen)
+    // TTS via the provider chosen in the Audio tab; the 🔊 speak button
+    // routes here when a provider is selected, falling back to the
+    // browser's speechSynthesis otherwise. Every call is priced and
+    // logged to the workspace Usage stream.
+
+    const audio = {
+        settings: { tts_provider: '', tts_model: '', tts_voice: '', budget_usd: 0 },
+        pricing: null,        // {tts:[...], stt:[...], sts:[...]}
+        spendUsd: 0,
+        tabLoaded: false,
+    };
+
+    function loadAudioTab() {
+        // Lazy: populate the tab once, then just refresh spend after.
+        if (!audio.tabLoaded) {
+            audio.tabLoaded = true;
+            initAudioTab();
+        }
+        refreshAudioSpend();
+    }
+
+    function initAudioTab() {
+        // Fetch pricing + settings in parallel, then wire controls.
+        Promise.all([
+            fetch('/api/audio/pricing').then((r) => r.json()),
+            fetch('/api/audio/settings').then((r) => r.json()),
+        ]).then(([p, s]) => {
+            if (p && p.ok) {
+                audio.pricing = p.pricing;
+                audio.spendUsd = p.spend_usd || 0;
+                renderAudioPricelist();
+            }
+            if (s && s.ok) {
+                audio.settings = Object.assign(audio.settings, s.settings);
+                populateAudioControls();
+            }
+            renderAudioSpend();
+            updateTtsEstimate();
+        }).catch(() => { /* fail-open: tab just shows defaults */ });
+
+        // Wire controls.
+        if (els.audioTtsProvider) {
+            els.audioTtsProvider.addEventListener('change', () => {
+                populateTtsModels();
+                updateTtsEstimate();
+            });
+        }
+        if (els.audioTtsModel) {
+            els.audioTtsModel.addEventListener('change', updateTtsEstimate);
+        }
+        if (els.audioTtsTestBtn) {
+            els.audioTtsTestBtn.addEventListener('click', testTtsVoice);
+        }
+        if (els.audioTtsTestText) {
+            els.audioTtsTestText.addEventListener('input', updateTtsEstimate);
+        }
+        if (els.audioSaveSettingsBtn) {
+            els.audioSaveSettingsBtn.addEventListener('click', saveAudioSettings);
+        }
+    }
+
+    function populateAudioControls() {
+        if (els.audioTtsProvider) els.audioTtsProvider.value = audio.settings.tts_provider || '';
+        if (els.audioTtsVoice) els.audioTtsVoice.value = audio.settings.tts_voice || '';
+        if (els.audioBudgetInput) els.audioBudgetInput.value = audio.settings.budget_usd || 0;
+        populateTtsModels();
+    }
+
+    function populateTtsModels() {
+        if (!els.audioTtsModel || !audio.pricing) return;
+        const provider = els.audioTtsProvider.value;
+        const models = audio.pricing.tts.filter((m) =>
+            !provider || m.provider === provider);
+        els.audioTtsModel.innerHTML = '<option value="">— default —</option>' +
+            models.map((m) =>
+                '<option value="' + m.model_id + '">' + m.label +
+                ' ($' + m.rate_per_1m.toFixed(2) + '/M ' + m.unit + ')</option>'
+            ).join('');
+        if (audio.settings.tts_model) els.audioTtsModel.value = audio.settings.tts_model;
+    }
+
+    function renderAudioPricelist() {
+        if (!els.audioPricelist || !audio.pricing) return;
+        const rows = audio.pricing.tts.map((m) =>
+            '<div class="price-row"><span>' + m.label + '</span>' +
+            '<span class="price-amt">$' + m.rate_per_1m.toFixed(2) + '/M ' + m.unit + '</span></div>'
+        );
+        els.audioPricelist.innerHTML = rows.join('') || 'No pricing data.';
+    }
+
+    function renderAudioSpend() {
+        if (!els.audioSpendRow) return;
+        els.audioSpendRow.innerHTML =
+            'Total audio spend: <b>$' + Number(audio.spendUsd || 0).toFixed(4) + '</b>';
+    }
+
+    function refreshAudioSpend() {
+        fetch('/api/audio/pricing').then((r) => r.json()).then((d) => {
+            if (d && d.ok) {
+                audio.spendUsd = d.spend_usd || 0;
+                renderAudioSpend();
+            }
+        }).catch(() => {});
+    }
+
+    function updateTtsEstimate() {
+        if (!els.audioTtsEstimate || !audio.pricing) return;
+        const text = (els.audioTtsTestText && els.audioTtsTestText.value) || '';
+        const model = els.audioTtsModel && els.audioTtsModel.value;
+        const entry = audio.pricing.tts.find((m) => m.model_id === model);
+        if (!text || !entry) { els.audioTtsEstimate.textContent = ''; return; }
+        const cost = text.length * entry.rate_per_1m / 1e6;
+        els.audioTtsEstimate.innerHTML =
+            'est. <b>$' + cost.toFixed(6) + '</b> (' + text.length + ' chars)';
+    }
+
+    function testTtsVoice() {
+        const text = (els.audioTtsTestText && els.audioTtsTestText.value.trim()) ||
+            'This is a test of the selected voice.';
+        const provider = els.audioTtsProvider && els.audioTtsProvider.value;
+        if (!provider) {
+            // Browser fallback for the "Test voice" button too.
+            if (speakSupported()) {
+                const u = new SpeechSynthesisUtterance(text);
+                window.speechSynthesis.speak(u);
+            } else {
+                toast('Select a provider first.', 'error');
+            }
+            return;
+        }
+        toast('Synthesizing…', 'ok');
+        apiFetch('/api/audio/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                text: text,
+                provider: provider,
+                model: els.audioTtsModel && els.audioTtsModel.value,
+                voice: els.audioTtsVoice && els.audioTtsVoice.value,
+                budget_usd: els.audioBudgetInput && els.audioBudgetInput.value,
+            }),
+        }).then((r) => r.json()).then((d) => {
+            if (d.ok) {
+                if (els.audioPlayer) {
+                    els.audioPlayer.src = d.url + '?t=' + Date.now();
+                    els.audioPlayer.hidden = false;
+                    els.audioPlayer.play().catch(() => {});
+                }
+                toast('Spoke ' + d.chars + ' chars ($' + Number(d.cost_usd).toFixed(6) + ').', 'ok');
+                refreshAudioSpend();
+            } else {
+                toast('TTS failed: ' + (d.error || 'unknown'), 'error');
+            }
+        }).catch((e) => toast('TTS failed: ' + e.message, 'error'));
+    }
+
+    function saveAudioSettings() {
+        const body = {
+            tts_provider: els.audioTtsProvider && els.audioTtsProvider.value,
+            tts_model: els.audioTtsModel && els.audioTtsModel.value,
+            tts_voice: els.audioTtsVoice && els.audioTtsVoice.value,
+            budget_usd: parseFloat(els.audioBudgetInput && els.audioBudgetInput.value) || 0,
+        };
+        apiFetch('/api/audio/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        }).then((r) => r.json()).then((d) => {
+            if (d.ok) {
+                audio.settings = Object.assign(audio.settings, d.settings);
+                toast('Audio settings saved.', 'ok');
+            } else {
+                toast('Save failed: ' + (d.error || 'unknown'), 'error');
+            }
+        }).catch((e) => toast('Save failed: ' + e.message, 'error'));
+    }
+
+    // Speak a finished response via the chosen provider, falling back to
+    // the browser. Returns true if handled by a provider (so the caller
+    // skips the browser path).
+    function speakViaProvider(text) {
+        if (!audio.settings.tts_provider) return false;
+        apiFetch('/api/audio/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                text: speakableText(text),
+                provider: audio.settings.tts_provider,
+                model: audio.settings.tts_model,
+                voice: audio.settings.tts_voice,
+                budget_usd: audio.settings.budget_usd,
+            }),
+        }).then((r) => r.json()).then((d) => {
+            if (d.ok) {
+                if (els.audioPlayer) {
+                    els.audioPlayer.src = d.url + '?t=' + Date.now();
+                    els.audioPlayer.hidden = false;
+                    els.audioPlayer.play().catch(() => {});
+                }
+                refreshAudioSpend();
+            } else if (d.budget_exceeded) {
+                toast(d.error, 'error');
+            } else if (speakSupported()) {
+                // Provider failed → fall back to browser rather than stay silent.
+                const u = new SpeechSynthesisUtterance(speakableText(text));
+                window.speechSynthesis.speak(u);
+            }
+        }).catch(() => {});
+        return true;
+    }
+
     // ------------------------------------------------------------- Spoken responses (TTS)
     // Browser-native text-to-speech: when the Speak toggle is ON, each
     // finished direct-mode response is read aloud via speechSynthesis.
@@ -5657,6 +5887,9 @@
     function speakResponse(text) {
         const clean = speakableText(text);
         if (!clean) return;
+        // Provider TTS (MiniMax/Qwen) when one is selected in the Audio
+        // tab; otherwise the browser's speechSynthesis (original path).
+        if (speakViaProvider(text)) return;
         cancelSpeech();
         const utterance = new SpeechSynthesisUtterance(clean);
         // Chrome stops long utterances after ~15s of continuous speech;

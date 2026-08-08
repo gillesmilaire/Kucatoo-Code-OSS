@@ -542,6 +542,7 @@
                         <button class="tab" data-tab="skills" role="tab">Skills</button>
                         <button class="tab" data-tab="files" role="tab">Files</button>
                         <button class="tab" data-tab="usage" role="tab">Usage</button>
+                        <button class="tab" data-tab="audio" role="tab">Audio</button>
                         <button class="tab" data-tab="status" role="tab">Status</button>
                         <button class="tab" data-tab="history" role="tab">History</button>
                     </nav>
@@ -752,6 +753,52 @@
                         <div class="usage-breakdown" id="usageBreakdown"></div>
                         <div class="usage-list" id="usageList"></div>
                         <button type="button" class="btn" id="usageLoadMoreBtn" hidden>Load more</button>
+                    </div>
+
+                    <!-- Audio panel: provider TTS/STT + spend management -->
+                    <div class="tab-panel" data-tab="audio">
+                        <p class="panel-hint">Provider speech (MiniMax / Qwen) alongside the browser default. Set a budget to cap spend; every call is priced and logged to Usage.</p>
+
+                        <div class="audio-section">
+                            <div class="audio-section-title">Text-to-Speech</div>
+                            <label class="audio-field">
+                                <span>Provider</span>
+                                <select id="audioTtsProvider">
+                                    <option value="">Browser (free)</option>
+                                    <option value="minimax">MiniMax</option>
+                                    <option value="qwen">Qwen (DashScope)</option>
+                                </select>
+                            </label>
+                            <label class="audio-field">
+                                <span>Model</span>
+                                <select id="audioTtsModel"><option value="">—</option></select>
+                            </label>
+                            <label class="audio-field">
+                                <span>Voice</span>
+                                <input type="text" id="audioTtsVoice" placeholder="voice id (default if blank)">
+                            </label>
+                            <textarea id="audioTtsTestText" class="audio-test-text" rows="2" placeholder="Type text to test the selected voice…"></textarea>
+                            <div class="audio-test-row">
+                                <button type="button" class="btn btn-primary" id="audioTtsTestBtn">Test voice</button>
+                                <span class="audio-cost-estimate" id="audioTtsEstimate"></span>
+                            </div>
+                            <audio id="audioPlayer" controls hidden></audio>
+                        </div>
+
+                        <div class="audio-section">
+                            <div class="audio-section-title">Spend</div>
+                            <div class="audio-spend-row" id="audioSpendRow">Loading…</div>
+                            <label class="audio-field">
+                                <span>Budget (USD, 0 = no cap)</span>
+                                <input type="number" id="audioBudgetInput" min="0" step="0.5" value="0">
+                            </label>
+                            <button type="button" class="btn" id="audioSaveSettingsBtn">Save settings</button>
+                        </div>
+
+                        <div class="audio-section">
+                            <div class="audio-section-title">Price list</div>
+                            <div class="audio-pricelist" id="audioPricelist">Loading…</div>
+                        </div>
                     </div>
 
                     <!-- Status panel -->

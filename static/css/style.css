@@ -2281,6 +2281,81 @@ body.theme-light .loader-timer {
 }
 .usage-summary b { color: var(--text); }
 .usage-breakdown { margin-bottom: 0.5rem; }
+
+/* Audio panel (provider TTS/STT + spend dashboard). Mirrors the compact
+   labeled-field + section layout of the Memory/Usage panels. */
+.audio-section {
+    border-top: 1px solid var(--border-soft, #333);
+    padding: 0.5rem 0;
+}
+.audio-section:first-of-type { border-top: none; padding-top: 0; }
+.audio-section-title {
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    margin-bottom: 0.35rem;
+}
+.audio-field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.75rem;
+    margin-bottom: 0.3rem;
+}
+.audio-field > span { color: var(--text-muted); flex-shrink: 0; }
+.audio-field select,
+.audio-field input {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.75rem;
+    padding: 0.2rem 0.35rem;
+    background: var(--bg-secondary, #2a2a3a);
+    color: var(--text-primary, #eee);
+    border: 1px solid var(--border-color, #555);
+    border-radius: 4px;
+}
+.audio-test-text {
+    width: 100%;
+    font-size: 0.78rem;
+    padding: 0.3rem;
+    margin: 0.3rem 0;
+    box-sizing: border-box;
+    background: var(--bg-secondary, #2a2a3a);
+    color: var(--text-primary, #eee);
+    border: 1px solid var(--border-color, #555);
+    border-radius: 4px;
+    resize: vertical;
+}
+.audio-test-row {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+.audio-cost-estimate {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+.audio-cost-estimate b { color: var(--text); }
+.audio-spend-row {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    margin-bottom: 0.4rem;
+}
+.audio-spend-row b { color: var(--text); }
+.audio-pricelist {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    line-height: 1.5;
+}
+.audio-pricelist .price-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+.audio-pricelist .price-row .price-amt { color: var(--text); }
 .usage-table {
     width: 100%;
     border-collapse: collapse;

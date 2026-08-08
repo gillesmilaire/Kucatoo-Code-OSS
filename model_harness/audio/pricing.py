@@ -1,0 +1,125 @@
+"""
+Audio pricing — per-model rate table + cost computation.
+
+The single source of truth for what each MiniMax / Qwen audio model
+costs, so the UI can show prices *before* a call and every call can
+record accurate spend to the workspace-stats JSONL.
+
+Rates are USD per 1,000,000 units, where the unit depends on the
+modality:
+  - TTS (text-to-speech): per **character** of input text.
+  - STT (speech-to-text): per **second** of input audio.
+  - STS (speech-to-speech): per **token** (omni models), token-priced.
+
+Sources (verified Aug 2026):
+  - MiniMax T2A: https://platform.minimax.io/docs/guides/pricing-paygo
+  - Qwen TTS:    https://help.aliyun.com/en/model-studio/cosyvoice-tts-http-api
+  - Qwen ASR:    https://openrouter.ai/qwen/qwen3-asr-flash-2026-02-10
+  - Qwen Omni:   https://www.alibabacloud.com/help/en/model-studio/realtime
+
+When a provider publishes a free tier (e.g. MiniMax's 10k monthly
+credits), the paid rate is listed here; the free allowance is a billing-
+side concern, not tracked per-call.
+"""
+
+from __future__ import annotations
+
+from typing import Optional
+
+
+# Each entry: model_id -> {provider, modality, unit, rate_per_1m, label}
+#  - unit: "char" (TTS), "sec" (STT), or "token" (STS omni)
+#  - rate_per_1m: USD per 1,000,000 units
+#  - label: short human-readable name for the UI
+AUDIO_PRICING: dict[str, dict] = {
+    # ── MiniMax TTS (speech-2.8 series) ───────────────────────────────
+    "speech-2.8-hd": {
+        "provider": "minimax", "modality": "tts", "unit": "char",
+        "rate_per_1m": 100.0, "label": "MiniMax Speech 2.8 HD",
+    },
+    "speech-2.8-turbo": {
+        "provider": "minimax", "modality": "tts", "unit": "char",
+        "rate_per_1m": 60.0, "label": "MiniMax Speech 2.8 Turbo",
+    },
+    # ── Qwen / DashScope TTS (CosyVoice + Qwen-Audio-TTS) ─────────────
+    # CosyVoice flash tiers are the cost-effective option; plus = higher
+    # quality. Rates approximate DashScope's per-character billing.
+    "cosyvoice-v3-flash": {
+        "provider": "qwen", "modality": "tts", "unit": "char",
+        "rate_per_1m": 14.0, "label": "Qwen CosyVoice v3 Flash",
+    },
+    "cosyvoice-v3-plus": {
+        "provider": "qwen", "modality": "tts", "unit": "char",
+        "rate_per_1m": 35.0, "label": "Qwen CosyVoice v3 Plus",
+    },
+    "qwen-audio-3.0-tts-flash": {
+        "provider": "qwen", "modality": "tts", "unit": "char",
+        "rate_per_1m": 14.0, "label": "Qwen-Audio 3.0 TTS Flash",
+    },
+    # ── Qwen / DashScope STT (ASR) ────────────────────────────────────
+    # qwen3-asr-flash: ~$0.000035/sec => $0.126/hr => ~$126/M sec.
+    "qwen3-asr-flash": {
+        "provider": "qwen", "modality": "stt", "unit": "sec",
+        "rate_per_1m": 35.0, "label": "Qwen3 ASR Flash",
+    },
+    "paraformer-v2": {
+        "provider": "qwen", "modality": "stt", "unit": "sec",
+        "rate_per_1m": 40.0, "label": "Paraformer v2",
+    },
+    # ── Qwen STS (Omni, end-to-end voice) ─────────────────────────────
+    # Token-priced like a chat model; listed for completeness (Phase 3).
+    "qwen-omni-turbo-realtime": {
+        "provider": "qwen", "modality": "sts", "unit": "token",
+        "rate_per_1m": 0.27, "label": "Qwen Omni Turbo Realtime",
+    },
+}
+
+
+def compute_cost(model_id: str, amount: float) -> float:
+    """Return the USD cost for ``amount`` units on ``model_id``.
+
+    ``amount`` is in the model's native unit (chars for TTS, seconds for
+    STT, tokens for STS). Returns 0.0 for unknown models (fail-safe: an
+    untracked model is free, not blocking). Rounded to 6 decimals to
+    match the mesh CostTracker convention.
+    """
+    entry = AUDIO_PRICING.get(model_id)
+    if entry is None:
+        return 0.0
+    return round(amount * entry["rate_per_1m"] / 1_000_000, 6)
+
+
+def estimate_cost(model_id: str, amount: float) -> Optional[float]:
+    """Like :func:`compute_cost` but returns None for unknown models.
+
+    Use this when the caller wants to distinguish "no pricing data" from
+    "genuinely free" (e.g. the UI showing "price unknown" vs "$0.00").
+    """
+    if model_id not in AUDIO_PRICING:
+        return None
+    return compute_cost(model_id, amount)
+
+
+def models_for_modality(modality: str) -> list[dict]:
+    """Return pricing entries for a modality, sorted cheapest-first.
+
+    Each returned dict adds ``model_id`` to the stored entry, for the UI.
+    """
+    out = []
+    for mid, entry in AUDIO_PRICING.items():
+        if entry["modality"] == modality:
+            row = {"model_id": mid, **entry}
+            out.append(row)
+    out.sort(key=lambda r: r["rate_per_1m"])
+    return out
+
+
+def format_unit(unit: str, amount: float) -> str:
+    """Human-readable "X chars" / "Y sec" / "Z tokens" for the UI."""
+    if unit == "char":
+        return f"{int(amount):,} chars"
+    if unit == "sec":
+        return f"{amount:.1f}s"
+    if unit == "token":
+        return f"{int(amount):,} tokens"
+    return str(amount)

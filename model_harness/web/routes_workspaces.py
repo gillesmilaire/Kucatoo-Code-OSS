@@ -154,6 +154,10 @@ def _aggregate_stats(records: list[dict]) -> dict:
         # SkillDAG read-path observability: how often a skill block was
         # injected and its total size (chars; ~4 chars/token).
         "skilldag": {"injections": 0, "chars": 0},
+        # Audio (TTS/STT/STS) spend, separated from LLM token cost so the
+        # Usage tab and Audio dashboard can show it distinctly. Populated
+        # only from records with mode == "audio".
+        "audio": {"cost_usd": 0.0, "calls": 0, "chars": 0, "seconds": 0.0},
         "by_model": {},
         "first_activity": None,
         "last_activity": None,
@@ -177,6 +181,12 @@ def _aggregate_stats(records: list[dict]) -> dict:
             target["elapsed_s"] += float(rec.get("elapsed_s") or 0.0)
             for key in ("prompt", "completion", "cached", "total"):
                 target["tokens"][key] += int(tokens.get(key) or 0)
+        # Audio-category bookkeeping (independent of the LLM totals above).
+        if str(rec.get("mode")) == "audio":
+            totals["audio"]["calls"] += 1
+            totals["audio"]["cost_usd"] += float(rec.get("cost_usd") or 0.0)
+            totals["audio"]["chars"] += int(rec.get("audio_chars") or 0)
+            totals["audio"]["seconds"] += float(rec.get("audio_seconds") or 0.0)
         ts = rec.get("ts")
         if ts:
             if totals["first_activity"] is None or ts < totals["first_activity"]:
