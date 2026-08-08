@@ -6457,17 +6457,15 @@
                 break;
             case 'response.audio_transcript.delta':
                 voice.agentTranscript += evt.delta || '';
-                // Route live caption into the response area so it's visible
-                // alongside the normal prompt/response workflow.
+                // Route live caption into the response area with the voice
+                // name as a label prefix, so you can see who said what.
                 if (els.responseOutput) {
-                    // Replace the last line if it's still building the
-                    // current agent turn; append a new line on the first delta.
+                    const vn = (els.voiceChatVoice && els.voiceChatVoice.value) || 'Agent';
                     if (voice.agentTranscript.length === (evt.delta || '').length) {
-                        els.responseOutput.value += '\n\n' + voice.agentTranscript;
+                        els.responseOutput.value += '\n\n' + vn + ': ' + voice.agentTranscript;
                     } else {
-                        // Update the tail of the textarea with the growing transcript.
                         const lines = els.responseOutput.value.split('\n');
-                        lines[lines.length - 1] = voice.agentTranscript;
+                        lines[lines.length - 1] = vn + ': ' + voice.agentTranscript;
                         els.responseOutput.value = lines.join('\n');
                     }
                     els.responseOutput.scrollTop = els.responseOutput.scrollHeight;
