@@ -4441,6 +4441,11 @@
         initVoiceCommands();
         initSpeak();
         initAlertToggles();
+        // Load audio settings on page init (not just when the Audio tab is
+        // opened) so the 🔊 speak button knows the provider before the tab
+        // is visited. Restore from localStorage first (instant), then sync
+        // from the server (authoritative).
+        loadAudioSettingsEarly();
 
         els.promptInput.addEventListener('keydown', (e) => {
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -5655,6 +5660,36 @@
         recordedFile: null,   // a File from the in-browser recorder, if any
     };
 
+    // Load audio settings early (page init) so the 🔊 speak button knows
+    // the provider before the Audio tab is opened. Restore from localStorage
+    // first (instant, synchronous), then sync from the server.
+    function loadAudioSettingsEarly() {
+        const prefs = loadLocalPrefs();
+        if (prefs.audio) {
+            audio.settings = Object.assign(audio.settings, prefs.audio);
+        }
+        // Sync from server (authoritative) in the background.
+        fetch('/api/audio/settings').then((r) => r.json()).then((d) => {
+            if (d && d.ok && d.settings) {
+                audio.settings = Object.assign(audio.settings, d.settings);
+            }
+        }).catch(() => {});
+    }
+
+    // Persist the current audio selections to localStorage (instant session
+    // state) + the server (durable). Called on every control change.
+    function persistAudioSettings() {
+        const snap = {
+            tts_provider: audio.settings.tts_provider || '',
+            tts_model: audio.settings.tts_model || '',
+            tts_voice: audio.settings.tts_voice || '',
+            budget_usd: audio.settings.budget_usd || 0,
+        };
+        const prefs = loadLocalPrefs();
+        prefs.audio = snap;
+        saveLocalPrefs(prefs);
+    }
+
     function loadAudioTab() {
         // Lazy: populate the tab once, then just refresh spend after.
         if (!audio.tabLoaded) {
@@ -5688,16 +5723,36 @@
             updateTtsEstimate();
         }).catch(() => { /* fail-open: tab just shows defaults */ });
 
-        // Wire controls.
+        // Wire controls — each change auto-persists to localStorage (instant
+        // session state) so selections survive a page reload without needing
+        // "Save settings". The explicit Save button still writes to the server.
         if (els.audioTtsProvider) {
             els.audioTtsProvider.addEventListener('change', () => {
+                audio.settings.tts_provider = els.audioTtsProvider.value;
                 populateTtsModels();
                 populateTtsVoices();
                 updateTtsEstimate();
+                persistAudioSettings();
             });
         }
         if (els.audioTtsModel) {
-            els.audioTtsModel.addEventListener('change', updateTtsEstimate);
+            els.audioTtsModel.addEventListener('change', () => {
+                audio.settings.tts_model = els.audioTtsModel.value;
+                updateTtsEstimate();
+                persistAudioSettings();
+            });
+        }
+        if (els.audioTtsVoice) {
+            els.audioTtsVoice.addEventListener('change', () => {
+                audio.settings.tts_voice = els.audioTtsVoice.value;
+                persistAudioSettings();
+            });
+        }
+        if (els.audioBudgetInput) {
+            els.audioBudgetInput.addEventListener('change', () => {
+                audio.settings.budget_usd = parseFloat(els.audioBudgetInput.value) || 0;
+                persistAudioSettings();
+            });
         }
         if (els.audioTtsTestBtn) {
             els.audioTtsTestBtn.addEventListener('click', testTtsVoice);
