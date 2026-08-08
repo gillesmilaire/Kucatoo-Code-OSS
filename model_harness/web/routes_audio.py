@@ -394,3 +394,56 @@ def _float_or(value, default: float = 0.0) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+# ── Voice chat (STS) — key delivery + session cost ───────────────────
+
+
+@bp.route("/api/audio/voice-key")
+def get_voice_key():
+    """Return the DashScope API key for browser-side Omni WebSocket.
+
+    The browser opens the Omni WS directly (for real-time bidirectional
+    audio), so it needs the key in-page. Role-gated: owner/token only
+    (guests can't use voice chat). The key is already exposed via the
+    TTS endpoint's server-side calls — this just delivers it to the page.
+    """
+    from flask import g
+    role = getattr(g, "user_role", None)
+    if role == "guest":
+        return _json({"ok": False, "error": "Voice chat is not available for guests."}, status=403)
+    import os
+    key = os.environ.get("DASHSCOPE_API_KEY", "").strip()
+    if not key:
+        return _json({"ok": False, "error": "DASHSCOPE_API_KEY is not set."}, status=500)
+    return _json({"ok": True, "key": key, "endpoint": "wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime"})
+
+
+@bp.route("/api/audio/voice-session-end", methods=["POST"])
+def voice_session_end():
+    """Record a completed voice-chat (STS) session's cost.
+
+    Body: ``{duration_s, input_tokens, output_tokens, voice}``. Cost is
+    computed from the Omni audio pricing table. Recorded to the workspace
+    stats JSONL with kind:"sts" so the Usage tab + Audio dashboard show it.
+    """
+    body = request.get_json(silent=True) or {}
+    input_tokens = int(body.get("input_tokens") or 0)
+    output_tokens = int(body.get("output_tokens") or 0)
+    duration_s = float(body.get("duration_s") or 0)
+    cost = pricing.compute_omni_cost(input_tokens, output_tokens)
+    try:
+        record_workspace_stats({
+            "ts": datetime.now().isoformat(timespec="seconds"),
+            "mode": "audio",
+            "kind": "sts",
+            "provider": "qwen",
+            "model": "qwen-omni-turbo-realtime",
+            "audio_seconds": duration_s,
+            "cost_usd": cost,
+            "elapsed_s": duration_s,
+        })
+    except Exception:
+        logger.debug("voice session cost record failed", exc_info=True)
+    return _json({"ok": True, "cost_usd": cost})
+

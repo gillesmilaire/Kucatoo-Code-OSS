@@ -42,6 +42,8 @@
                             data-mode="direct" title="Stream a direct model completion">Direct</button>
                     <button type="button" class="btn btn-mode" id="modeAgent"
                             data-mode="agent" title="Run the agent reasoning loop (react/planner/reflective)">Agent</button>
+                    <button type="button" class="btn btn-mode" id="modeVoice"
+                            data-mode="voice" title="Live voice chat (speech to speech) with Qwen Omni">Voice</button>
                 </div>
 
                 <!-- Agent mode selector: explore / plan / write&test / write (no test) (agent runs only) -->
@@ -166,6 +168,24 @@
 
     <!-- ======================================================== MAIN GRID -->
     <main class="app-main" id="appMain">
+
+        <!-- Voice Chat panel (STS) — shown when Voice mode is active, overlays the grid -->
+        <div class="voice-chat-panel" id="voiceChatPanel" hidden>
+            <div class="voice-chat-status" id="voiceChatStatus">
+                <span class="voice-status-indicator" id="voiceStatusDot"></span>
+                <span class="voice-status-text" id="voiceStatusText">Disconnected</span>
+            </div>
+            <button type="button" class="btn btn-primary voice-connect-btn" id="voiceConnectBtn">&#127908; Connect</button>
+            <div class="voice-chat-meta">
+                <span id="voiceTimer">0:00</span>
+                <span id="voiceCost">$0.0000</span>
+            </div>
+            <div class="voice-captions" id="voiceCaptions">
+                <div class="voice-caption-user" id="voiceCaptionUser"></div>
+                <div class="voice-caption-agent" id="voiceCaptionAgent"></div>
+            </div>
+            <p class="voice-hint" id="voiceHint">Use headphones to avoid echo. Speak naturally — the agent detects when you finish.</p>
+        </div>
 
         <!-- ----- Column 1: Model selector ----- -->
         <section class="app-col app-col-models" aria-label="Model selector">

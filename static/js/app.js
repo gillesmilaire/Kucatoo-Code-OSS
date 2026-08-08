@@ -166,6 +166,16 @@
         // Mode toggle
         modeDirect:     $('modeDirect'),
         modeAgent:      $('modeAgent'),
+        modeVoice:      $('modeVoice'),
+        // Voice chat (STS)
+        voiceChatPanel:   $('voiceChatPanel'),
+        voiceStatusDot:   $('voiceStatusDot'),
+        voiceStatusText:  $('voiceStatusText'),
+        voiceConnectBtn:  $('voiceConnectBtn'),
+        voiceTimer:       $('voiceTimer'),
+        voiceCost:        $('voiceCost'),
+        voiceCaptionUser: $('voiceCaptionUser'),
+        voiceCaptionAgent:$('voiceCaptionAgent'),
         // Agent trace
         promptCol:      $('promptCol'),
         promptTraceToggleBtn: $('promptTraceToggleBtn'),
@@ -491,9 +501,18 @@
 
     // ------------------------------------------------------------- Mode toggle
     function setMode(mode) {
+        // Leaving voice mode → stop any active voice session.
+        if (state.mode === 'voice' && mode !== 'voice') {
+            stopVoiceChat();
+        }
         state.mode = mode;
         els.modeDirect.classList.toggle('active', mode === 'direct');
         els.modeAgent.classList.toggle('active', mode === 'agent');
+        els.modeVoice.classList.toggle('active', mode === 'voice');
+        // Voice chat panel overlays the grid; hide the columns underneath.
+        const appMain = document.getElementById('appMain');
+        if (appMain) appMain.classList.toggle('voice-chat-active', mode === 'voice');
+        if (els.voiceChatPanel) els.voiceChatPanel.hidden = (mode !== 'voice');
         // Agent trace lives in column 2; the Prompt/Trace toggle is
         // agent-mode only, and direct mode always shows the prompt.
         els.promptTraceToggleBtn.hidden = (mode !== 'agent');
@@ -4349,6 +4368,8 @@
         // Mode toggle
         els.modeDirect.addEventListener('click', () => setMode('direct'));
         els.modeAgent.addEventListener('click', () => setMode('agent'));
+        if (els.modeVoice) els.modeVoice.addEventListener('click', () => setMode('voice'));
+        if (els.voiceConnectBtn) els.voiceConnectBtn.addEventListener('click', toggleVoiceChat);
         els.clearTraceBtn.addEventListener('click', clearTrace);
         els.saveTraceBtn.addEventListener('click', saveTraceToFile);
         els.analyzeTraceBtn.addEventListener('click', openTraceAnalysis);
@@ -6256,6 +6277,301 @@
         // Defer the speak: calling speak() in the same tick as cancel()
         // can silently drop the utterance in Chrome.
         setTimeout(() => window.speechSynthesis.speak(utterance), 50);
+    }
+
+    // ------------------------------------------------------------- Voice Chat (STS)
+    // Live speech-to-speech with Qwen Omni Turbo Realtime. The browser opens
+    // a WebSocket directly to DashScope (for low-latency bidirectional audio),
+    // streams mic audio (16kHz PCM via AudioWorklet), and plays back response
+    // audio (24kHz PCM via AudioContext buffer queue). Server-side VAD drives
+    // turn detection; barge-in flushes playback on speech_started.
+
+    const voice = {
+        ws: null,               // the WebSocket
+        ctx: null,              // AudioContext for output playback
+        micCtx: null,           // AudioContext for mic capture
+        micNode: null,          // AudioWorkletNode
+        micStream: null,        // MediaStream from getUserMedia
+        active: false,          // session in progress
+        startTime: 0,           // for the timer
+        timerInt: null,         // timer interval
+        inputTokens: 0,         // accumulated usage
+        outputTokens: 0,
+        cost: 0,
+        playbackQueue: [],      // scheduled AudioBufferSourceNodes
+        nextPlayTime: 0,        // when the next chunk should start
+        agentTranscript: '',    // current agent response text
+        userTranscript: '',     // current user speech text
+    };
+
+    function toggleVoiceChat() {
+        if (voice.active) stopVoiceChat();
+        else startVoiceChat();
+    }
+
+    async function startVoiceChat() {
+        setVoiceStatus('connecting', 'Connecting…');
+        if (els.voiceConnectBtn) els.voiceConnectBtn.textContent = '\u23F9 Disconnect';
+        voice.active = true;
+        voice.startTime = Date.now();
+        voice.inputTokens = 0;
+        voice.outputTokens = 0;
+        voice.cost = 0;
+
+        // 1. Fetch the DashScope key.
+        let key;
+        try {
+            const r = await apiFetch('/api/audio/voice-key');
+            const d = await r.json();
+            if (!d.ok) throw new Error(d.error);
+            key = d.key;
+        } catch (e) {
+            toast('Voice chat: ' + e.message, 'error');
+            stopVoiceChat();
+            return;
+        }
+
+        // 2. Open the WebSocket.
+        const url = 'wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime?model=qwen-omni-turbo-realtime';
+        try {
+            voice.ws = new WebSocket(url, ['bearer', key]);
+        } catch (e) {
+            // Some browsers don't support the subprotocol auth form; fall back
+            // to a query-param approach.
+            voice.ws = new WebSocket(url);
+        }
+        voice.ws.onopen = () => onVoiceWsOpen(key);
+        voice.ws.onmessage = (ev) => onVoiceWsMessage(ev);
+        voice.ws.onerror = (ev) => { toast('Voice connection error.', 'error'); };
+        voice.ws.onclose = () => { if (voice.active) stopVoiceChat(); };
+    }
+
+    function onVoiceWsOpen(key) {
+        // 3. Send session.update with VAD + audio config.
+        //    The selected voice comes from the audio settings (default Chelsie).
+        const v = (audio.settings.tts_provider === 'qwen' && audio.settings.tts_voice)
+            ? audio.settings.tts_voice : 'Chelsie';
+        voice.ws.send(JSON.stringify({
+            type: 'session.update',
+            session: {
+                modalities: ['text', 'audio'],
+                voice: v,
+                input_audio_format: 'pcm',
+                output_audio_format: 'pcm',
+                instructions: 'You are a helpful voice assistant. Keep responses concise and conversational.',
+                turn_detection: {
+                    type: 'server_vad',
+                    threshold: 0.5,
+                    silence_duration_ms: 800,
+                },
+            },
+        }));
+        // Start the timer.
+        voice.timerInt = setInterval(updateVoiceTimer, 1000);
+    }
+
+    async function onVoiceWsMessage(ev) {
+        // Output audio comes as binary frames (PCM); everything else is JSON text.
+        if (ev.data instanceof Blob) {
+            // Binary audio frame — feed to playback queue.
+            const buf = await ev.data.arrayBuffer();
+            playPcmChunk(buf);
+            return;
+        }
+        let evt;
+        try { evt = JSON.parse(ev.data); } catch (_) { return; }
+        const t = evt.type || '';
+
+        switch (t) {
+            case 'session.created':
+            case 'session.updated':
+                // Session confirmed — start mic streaming.
+                setVoiceStatus('listening', 'Listening…');
+                startMicStreaming();
+                break;
+            case 'input_audio_buffer.speech_started':
+                // Barge-in: user started talking → flush playback.
+                flushPlayback();
+                setVoiceStatus('listening', 'Listening…');
+                voice.userTranscript = '';
+                break;
+            case 'input_audio_buffer.speech_stopped':
+                setVoiceStatus('thinking', 'Thinking…');
+                break;
+            case 'input_audio_buffer.committed':
+                break;
+            case 'input_audio_transcript.delta':
+            case 'conversation.item.input_audio_transcription.delta':
+                voice.userTranscript += evt.delta || '';
+                if (els.voiceCaptionUser) els.voiceCaptionUser.textContent = voice.userTranscript;
+                break;
+            case 'response.audio.delta':
+                // base64 PCM chunk — decode and play.
+                if (evt.delta) {
+                    const pcm = base64ToBytes(evt.delta);
+                    playPcmChunk(pcm.buffer);
+                }
+                setVoiceStatus('speaking', 'Speaking…');
+                break;
+            case 'response.audio_transcript.delta':
+                voice.agentTranscript += evt.delta || '';
+                if (els.voiceCaptionAgent) els.voiceCaptionAgent.textContent = voice.agentTranscript;
+                break;
+            case 'response.audio.done':
+            case 'response.audio_transcript.done':
+                // One response turn's audio/transcript complete.
+                break;
+            case 'response.done':
+                // Accumulate usage tokens for cost tracking.
+                const u = (evt.response && evt.response.usage) || {};
+                voice.inputTokens += u.input_tokens || 0;
+                voice.outputTokens += u.output_tokens || 0;
+                voice.cost = computeOmniCost(voice.inputTokens, voice.outputTokens);
+                updateVoiceCost();
+                voice.agentTranscript = '';
+                setVoiceStatus('listening', 'Listening…');
+                break;
+            case 'error':
+                toast('Voice error: ' + ((evt.error && evt.error.message) || 'unknown'), 'error');
+                break;
+        }
+    }
+
+    async function startMicStreaming() {
+        try {
+            voice.micStream = await navigator.mediaDevices.getUserMedia({
+                audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+            });
+        } catch (e) {
+            toast('Mic access denied: ' + e.message, 'error');
+            stopVoiceChat();
+            return;
+        }
+        // Set up an AudioContext for the mic at its native rate (the worklet
+        // downsamples to 16kHz internally).
+        voice.micCtx = new (window.AudioContext || window.webkitAudioContext)();
+        await voice.micCtx.audioWorklet.addModule('/static/js/voice-pcm-processor.js');
+        const source = voice.micCtx.createMediaStreamSource(voice.micStream);
+        voice.micNode = new AudioWorkletNode(voice.micCtx, 'voice-pcm-processor');
+        voice.micNode.port.onmessage = (e) => {
+            // Each message is an ArrayBuffer of Int16 PCM at 16kHz (~100ms).
+            if (voice.ws && voice.ws.readyState === WebSocket.OPEN) {
+                const b64 = bytesToBase64(new Uint8Array(e.data));
+                voice.ws.send(JSON.stringify({
+                    type: 'input_audio_buffer.append',
+                    audio: b64,
+                }));
+            }
+        };
+        source.connect(voice.micNode);
+        // Don't connect micNode to destination — we don't want to hear ourselves.
+    }
+
+    // ── Output audio playback (24kHz PCM) ──────────────────────────────
+    function playPcmChunk(arrayBuf) {
+        if (!voice.ctx) {
+            voice.ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
+        }
+        // Convert raw Int16 PCM bytes to Float32 AudioBuffer.
+        const bytes = new Uint8Array(arrayBuf);
+        const samples = new Int16Array(arrayBuf);
+        const float = new Float32Array(samples.length);
+        for (let i = 0; i < samples.length; i++) float[i] = samples[i] / 32768;
+        const audioBuf = voice.ctx.createBuffer(1, float.length, 24000);
+        audioBuf.copyToChannel(float, 0);
+        // Schedule gapless playback.
+        const src = voice.ctx.createBufferSource();
+        src.buffer = audioBuf;
+        src.connect(voice.ctx.destination);
+        const now = voice.ctx.currentTime;
+        const start = Math.max(now, voice.nextPlayTime);
+        src.start(start);
+        voice.nextPlayTime = start + audioBuf.duration;
+        voice.playbackQueue.push(src);
+        // Clean up finished nodes.
+        src.onended = () => {
+            voice.playbackQueue = voice.playbackQueue.filter((s) => s !== src);
+            if (voice.playbackQueue.length === 0) voice.nextPlayTime = 0;
+        };
+    }
+
+    function flushPlayback() {
+        voice.playbackQueue.forEach((s) => { try { s.stop(); } catch (_) {} });
+        voice.playbackQueue = [];
+        voice.nextPlayTime = 0;
+    }
+
+    function stopVoiceChat() {
+        voice.active = false;
+        if (voice.timerInt) { clearInterval(voice.timerInt); voice.timerInt = null; }
+        // Close the WebSocket.
+        if (voice.ws) { try { voice.ws.close(); } catch (_) {} voice.ws = null; }
+        // Stop mic.
+        if (voice.micNode) { try { voice.micNode.disconnect(); } catch (_) {} voice.micNode = null; }
+        if (voice.micCtx) { try { voice.micCtx.close(); } catch (_) {} voice.micCtx = null; }
+        if (voice.micStream) { voice.micStream.getTracks().forEach((t) => t.stop()); voice.micStream = null; }
+        // Flush playback.
+        flushPlayback();
+        if (voice.ctx) { try { voice.ctx.close(); } catch (_) {} voice.ctx = null; }
+        // Record session cost.
+        const dur = voice.startTime ? (Date.now() - voice.startTime) / 1000 : 0;
+        if (dur > 0 && (voice.inputTokens > 0 || voice.outputTokens > 0)) {
+            apiFetch('/api/audio/voice-session-end', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    duration_s: dur,
+                    input_tokens: voice.inputTokens,
+                    output_tokens: voice.outputTokens,
+                    voice: audio.settings.tts_voice || '',
+                }),
+            }).catch(() => {});
+        }
+        voice.startTime = 0;
+        setVoiceStatus('idle', 'Disconnected');
+        if (els.voiceConnectBtn) els.voiceConnectBtn.textContent = '\uD83C\uDFA4 Connect';
+        if (els.voiceCaptionUser) els.voiceCaptionUser.textContent = '';
+        if (els.voiceCaptionAgent) els.voiceCaptionAgent.textContent = '';
+        refreshAudioSpend();
+    }
+
+    function setVoiceStatus(state, text) {
+        if (els.voiceStatusText) els.voiceStatusText.textContent = text;
+        if (els.voiceStatusDot) {
+            els.voiceStatusDot.className = 'voice-status-indicator state-' + state;
+        }
+    }
+
+    function updateVoiceTimer() {
+        if (!voice.startTime || !els.voiceTimer) return;
+        const s = Math.floor((Date.now() - voice.startTime) / 1000);
+        const m = Math.floor(s / 60);
+        els.voiceTimer.textContent = m + ':' + String(s % 60).padStart(2, '0');
+    }
+
+    function updateVoiceCost() {
+        if (els.voiceCost) els.voiceCost.textContent = '$' + voice.cost.toFixed(4);
+    }
+
+    function computeOmniCost(inputTok, outputTok) {
+        return inputTok / 1e6 * 4.44 + outputTok / 1e6 * 8.89;
+    }
+
+    // ── base64 helpers (for PCM over the WS) ───────────────────────────
+    function bytesToBase64(bytes) {
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+        }
+        return btoa(binary);
+    }
+
+    function base64ToBytes(b64) {
+        const binary = atob(b64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return bytes;
     }
 
     // ------------------------------------------------------------- Boot

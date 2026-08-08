@@ -81,12 +81,36 @@ AUDIO_PRICING: dict[str, dict] = {
         "rate_per_1m": 40.0, "label": "Paraformer v2",
     },
     # ── Qwen STS (Omni, end-to-end voice) ─────────────────────────────
-    # Token-priced like a chat model; listed for completeness (Phase 3).
+    # Omni is token-priced, but audio tokens cost far more than text tokens.
+    # Input audio: $4.44/M tokens (~25 tokens/sec of user speech).
+    # Output audio: $8.89/M tokens (~12.5 tokens/sec of agent speech).
+    # A pure voice session runs ~$0.000111/sec each side (~$0.40/hr/side).
     "qwen-omni-turbo-realtime": {
         "provider": "qwen", "modality": "sts", "unit": "token",
         "rate_per_1m": 0.27, "label": "Qwen Omni Turbo Realtime",
     },
 }
+
+# Omni audio-specific rates (USD per 1M tokens), separate from the flat
+# rate in AUDIO_PRICING because audio tokens dominate a voice session.
+OMNI_AUDIO_IN_PER_1M = 4.44
+OMNI_AUDIO_OUT_PER_1M = 8.89
+
+
+def compute_omni_cost(input_tokens: int, output_tokens: int) -> float:
+    """Cost for a Qwen Omni voice session from its usage token counts.
+
+    Audio tokens dominate (the usage breakdown from response.done splits
+    them into text_tokens + audio_tokens), but for simplicity we apply the
+    audio rate to all tokens — this slightly overestimates when there's a
+    large system prompt, which is the safe (spend-conservative) direction.
+    """
+    return round(
+        input_tokens / 1_000_000 * OMNI_AUDIO_IN_PER_1M
+        + output_tokens / 1_000_000 * OMNI_AUDIO_OUT_PER_1M,
+        6,
+    )
+
 
 
 def compute_cost(model_id: str, amount: float) -> float:
