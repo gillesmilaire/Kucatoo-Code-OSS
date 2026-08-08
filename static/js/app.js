@@ -4363,6 +4363,12 @@
                 persistAudioSettings();
             });
         }
+        if (els.voiceChatVerbosity) {
+            els.voiceChatVerbosity.addEventListener('change', () => {
+                audio.settings.voice_verbosity = els.voiceChatVerbosity.value;
+                persistAudioSettings();
+            });
+        }
         els.clearTraceBtn.addEventListener('click', clearTrace);
         els.saveTraceBtn.addEventListener('click', saveTraceToFile);
         els.analyzeTraceBtn.addEventListener('click', openTraceAnalysis);
@@ -5666,7 +5672,7 @@
     // logged to the workspace Usage stream.
 
     const audio = {
-        settings: { tts_provider: '', tts_model: '', tts_voice: '', budget_usd: 0 },
+        settings: { tts_provider: '', tts_model: '', tts_voice: '', budget_usd: 0, voice_verbosity: 'concise' },
         pricing: null,        // {tts:[...], stt:[...], sts:[...]}
         voices: null,         // {system:{minimax:[...],qwen:[...]}, cloned:[...]}
         spendUsd: 0,
@@ -5696,6 +5702,10 @@
                 audio.voices = v;
                 populateVoiceChatVoices();
             }
+            // Restore persisted voice-chat selections.
+            if (els.voiceChatVerbosity && audio.settings.voice_verbosity) {
+                els.voiceChatVerbosity.value = audio.settings.voice_verbosity;
+            }
         }).catch(() => {});
     }
 
@@ -5707,6 +5717,7 @@
             tts_model: audio.settings.tts_model || '',
             tts_voice: audio.settings.tts_voice || '',
             budget_usd: audio.settings.budget_usd || 0,
+            voice_verbosity: audio.settings.voice_verbosity || 'concise',
         };
         const prefs = loadLocalPrefs();
         prefs.audio = snap;
