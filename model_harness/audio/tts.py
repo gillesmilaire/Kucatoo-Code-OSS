@@ -386,7 +386,7 @@ def _pcm_to_wav(pcm: bytes, *, sample_rate: int = 24000,
     return header + pcm
 
 
-
+def _api_error(label: str, status: int, body: str) -> str:
     """Compact error string from a non-200 response body."""
     snippet = body.strip().replace("\n", " ")[:300]
     return f"{label} failed (HTTP {status}): {snippet}"
