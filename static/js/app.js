@@ -5992,7 +5992,17 @@
                 '<option value="' + m.model_id + '">' + m.label +
                 ' ($' + m.rate_per_1m.toFixed(2) + '/M ' + m.unit + ')</option>'
             ).join('');
-        if (audio.settings.tts_model) els.audioTtsModel.value = audio.settings.tts_model;
+        // Restore the saved model ONLY if it belongs to the current provider;
+        // otherwise a stale cross-provider model (e.g. a MiniMax model id
+        // left over after switching to Qwen) would be sent to the wrong
+        // provider and fail. Fall back to the provider's default (empty = the
+        // backend picks the right one per provider).
+        const saved = audio.settings.tts_model;
+        if (saved && models.some((m) => m.model_id === saved)) {
+            els.audioTtsModel.value = saved;
+        } else {
+            els.audioTtsModel.value = '';
+        }
     }
 
     function renderAudioPricelist() {
