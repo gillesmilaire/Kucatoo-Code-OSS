@@ -1,0 +1,65 @@
+To stay at the absolute bleeding edge without getting bogged down in low-signal social media noise or sponsored hype, you need a lean, multi-tiered tracking engine.
+
+---
+
+**Primary Tracking Engine**
+
+* **Paper & Code Release Trackers**
+* **Hugging Face Hub (Trending Models & Spaces):** [Hugging Face](https://huggingface.co/) is the undisputed home for open-weights models, harness benchmarks, and agent demos. Check daily for new model weights and evaluation frameworks.
+* **ArXiv (cs.CL, cs.AI, cs.SE):** Skip manual reading by subscribing to curated daily summaries (e.g., *ArXiv Daily*, *AlphaSignal*, or *Hugging Face Paper Pages*). Focus specifically on agent architecture, LLM execution loops, and automated software engineering papers (e.g., SWE-bench tracking).
+* **GitHub Trending (Python / Rust / TypeScript):** Filter by repositories created in the last 7 or 30 days under tags like `agentic-frameworks`, `llm-harness`, `code-interpreter`, or `evals`.
+
+
+* **Benchmarking & Live Leaderboards**
+* **LMSYS Chatbot Arena:** Tracks blind community human-preference evals for text, coding, and instruction-following.
+* **Artificial Analysis:** Excellent performance metrics detailing provider latency, token costs, throughput, and benchmark comparisons.
+* **SWE-bench Leaderboard:** Essential for your IDE project—monitors which open/closed models and harnesses are winning at solving real-world GitHub issues.
+
+
+* **High-Signal Tech Communities**
+* **r/LocalLLaMA:** The best community for open-weights LLMs, local execution, fine-tuning techniques, and real-world harness evaluations.
+* **HN (Hacker News):** Catches major foundational tool launches, runtime benchmark drops, and core AI engineering releases first.
+
+
+
+---
+
+**Selected YouTube Channels**
+
+* **Andrej Karpathy:** Essential for understanding LLM internals, tokenizer mechanics, and execution logic from first principles.
+* **Yannic Kilcher:** Deep-dive paper breakdowns and critical technical reviews of new research releases.
+* **Cole Medin / AI Jason:** Focused directly on LLM application engineering, production agent workflows, and evaluation harnesses.
+* **Fireship:** High-speed overviews of major model releases, framework drops, and developer ecosystem changes.
+* **Two Minute Papers:** Concise, high-level research summaries to spot emerging multimodal and generative trends quickly.
+
+---
+
+**Daily Research & Content Generation Prompt**
+
+You can copy and run the prompt below in your local environment, ChatGPT, or Claude to generate daily technical summaries, content ideas, and architecture notes for your GitHub, Substack, and YouTube channel.
+
+```text
+Act as a Principal AI Engineer and Tech Content Strategist. I am developing an advanced AI IDE featuring real-time code generation, agentic exploration, multi-step planning, automated execution/evaluation, and multimodal interaction (STT/TTS/STS). 
+
+Analyze the following raw input (pasted research papers, release notes, GitHub repos, or news digests) and output a structured digest formatted in Markdown:
+
+1. ARCHITECTURE & HARNESS INSIGHTS
+   - What new LLM, agent framework, or eval methodology was released?
+   - How does this impact AI-driven code generation, runtime execution loops, or voice latency (STT/TTS/STS)?
+   - Key architectural takeaway for building a autonomous coding agent.
+
+2. PRODUCT & COMPETITIVE BENCHMARK
+   - Does this release set a new benchmark on SWE-bench, HumanEval, or latency/cost metrics?
+   - How can I integrate this concept into an advanced AI IDE?
+
+3. CONTENT & PROMOTION ENGINE
+   - GitHub Issue / PR Idea: A brief description of a feature or test harness we can build and open-source today based on this update.
+   - Substack Post Blueprint: Title, 3 bullet points detailing the "Why it matters," and a technical breakdown for developers.
+   - YouTube Video Outline: Catchy Title, 15-second hook, 3 key visual demo steps (e.g., live benchmark, coding attempt, runtime test failure vs fix).
+
+RAW INPUT DATA:
+[PASTE YOUR DAILY NEWS/PAPERS/LINKS HERE]
+
+```
+
+How are you currently handling the real-time feedback loop between your IDE's agent runtime execution and its evaluation engine?

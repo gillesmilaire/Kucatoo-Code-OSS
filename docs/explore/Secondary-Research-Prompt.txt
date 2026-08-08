@@ -1,0 +1,15 @@
+Discover AI is a solid channel, but its value depends on where it fits into your workflow.
+
+**Where Discover AI Fits**
+
+* **The Good:** They focus heavily on deep academic papers, architectural concepts (like soft tokens vs. reasoning tokens, advanced in-context learning, and multi-agent protocols), and high-level research shifts.
+* **The Catch:** It tends to be concept-heavy and abstract rather than hands-on code execution.
+
+**Does It Make the Cut?**
+
+* **As a Primary Resource: No.** It won't give you the tactical implementation details, runtime debugging, or harness benchmarks needed to build an autonomous coding IDE with real-time test execution loops.
+* **As a Secondary Research Input: Yes.** Use it as a passive radar for emerging research papers and theoretical agent architectures. You can feed their video topics or paper breakdowns into your daily research prompt to brainstorm IDE architecture features or draft Substack commentary.
+
+For your specific build—where runtime testing, code execution loops, and real-time STT/TTS latency matter—channels like **Cole Medin** (agent runtime & production engineering) or **Andrej Karpathy** (foundational LLM mechanics) remain much higher signal.
+
+For a deeper dive into agentic systems and multi-agent workflows, check out [Building End-to-End AI Agents](https://www.youtube.com/watch?v=Zy7EXDONlTY), which provides practical code walkthroughs for structuring agent execution loops.
