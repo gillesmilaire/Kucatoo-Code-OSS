@@ -263,7 +263,8 @@ body {
 .voice-chat-voice-select {
     font-size: 0.72rem;
     padding: 0.15rem 0.3rem;
-    max-width: 120px;
+    max-width: 150px;
+    min-width: 80px;
     background: var(--bg-secondary, #2a2a3a);
     color: var(--text-primary, #eee);
     border: 1px solid var(--border-color, #555);

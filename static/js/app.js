@@ -5682,10 +5682,19 @@
         if (prefs.audio) {
             audio.settings = Object.assign(audio.settings, prefs.audio);
         }
-        // Sync from server (authoritative) in the background.
-        fetch('/api/audio/settings').then((r) => r.json()).then((d) => {
-            if (d && d.ok && d.settings) {
-                audio.settings = Object.assign(audio.settings, d.settings);
+        // Sync from server (authoritative) in the background — also fetch
+        // the voice catalog so the header voice-chat dropdown populates
+        // immediately, without needing to open the Audio tab first.
+        Promise.all([
+            fetch('/api/audio/settings').then((r) => r.json()),
+            fetch('/api/audio/voices').then((r) => r.json()),
+        ]).then(([s, v]) => {
+            if (s && s.ok && s.settings) {
+                audio.settings = Object.assign(audio.settings, s.settings);
+            }
+            if (v && v.ok) {
+                audio.voices = v;
+                populateVoiceChatVoices();
             }
         }).catch(() => {});
     }
