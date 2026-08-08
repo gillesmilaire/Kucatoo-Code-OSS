@@ -42,22 +42,19 @@ VOICES: dict[str, list[dict]] = {
         {"id": "Japanese_Whisper_Belle", "label": "Whisper Belle (JA)", "lang": "Japanese"},
     ],
     "qwen": [
-        # ── Qwen-TTS family (bilingual ZH/EN; cosyvoice-v3 / qwen-audio-3.0-tts) ─
-        {"id": "Cherry", "label": "Cherry (ZH/EN)", "lang": "Chinese/English"},
-        {"id": "Chelsie", "label": "Chelsie (ZH/EN)", "lang": "Chinese/English"},
-        {"id": "Serena", "label": "Serena (ZH/EN)", "lang": "Chinese/English"},
-        {"id": "Ethan", "label": "Ethan (ZH/EN)", "lang": "Chinese/English"},
-        {"id": "Dylan", "label": "Dylan / Pekingese (ZH/EN)", "lang": "Chinese/English"},
-        {"id": "Jada", "label": "Jada / Shanghainese (ZH/EN)", "lang": "Chinese/English"},
-        # ── CosyVoice v3 system voices (cosyvoice-v3-flash/plus) ──────
-        {"id": "longanyang", "label": "longanyang (v3)", "lang": "Chinese"},
-        {"id": "longshu_v3", "label": "longshu (v3)", "lang": "Chinese"},
-        {"id": "longshange_v3", "label": "longshange (v3)", "lang": "Chinese"},
-        {"id": "longanhuan_v3", "label": "longanhuan (v3)", "lang": "Chinese"},
-        # ── CosyVoice v2 system voices (cosyvoice-v2) ─────────────────
-        {"id": "longxiaochun_v2", "label": "longxiaochun (v2)", "lang": "Chinese"},
-        {"id": "longhua_v2", "label": "longhua (v2)", "lang": "Chinese"},
-        {"id": "longjing_v2", "label": "longjing (v2)", "lang": "Chinese"},
+        # ── Native English voices (qwen3-tts-flash-realtime, verified) ──
+        {"id": "Ryan", "label": "Ryan (native EN, male)", "lang": "English"},
+        {"id": "Aiden", "label": "Aiden (native EN, male)", "lang": "English"},
+        # ── Bilingual / multilingual voices (verified on realtime API) ──
+        {"id": "Cherry", "label": "Cherry (ZH/EN, female)", "lang": "Chinese/English"},
+        {"id": "Chelsie", "label": "Chelsie (ZH/EN, female)", "lang": "Chinese/English"},
+        {"id": "Serena", "label": "Serena (ZH, female)", "lang": "Chinese"},
+        {"id": "Ethan", "label": "Ethan (ZH/EN, male)", "lang": "Chinese/English"},
+        {"id": "Dylan", "label": "Dylan (ZH dialect)", "lang": "Chinese"},
+        {"id": "Jada", "label": "Jada (ZH dialect)", "lang": "Chinese"},
+        {"id": "Vivian", "label": "Vivian (ZH, female)", "lang": "Chinese"},
+        {"id": "Eric", "label": "Eric (ZH dialect)", "lang": "Chinese"},
+        {"id": "Bunny", "label": "Bunny (EN)", "lang": "English"},
     ],
 }
 
