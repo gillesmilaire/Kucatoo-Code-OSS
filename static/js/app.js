@@ -302,6 +302,15 @@
         audioTtsTestBtn:  $('audioTtsTestBtn'),
         audioTtsEstimate: $('audioTtsEstimate'),
         audioPlayer:      $('audioPlayer'),
+        audioPlaybackRow: $('audioPlaybackRow'),
+        audioPlayBtn:     $('audioPlayBtn'),
+        audioSeek:        $('audioSeek'),
+        audioTime:        $('audioTime'),
+        audioSpeed:       $('audioSpeed'),
+        audioDownloadBtn: $('audioDownloadBtn'),
+        audioRecordBtn:   $('audioRecordBtn'),
+        audioRecordTime:  $('audioRecordTime'),
+        audioRecordReview:$('audioRecordReview'),
         audioSpendRow:    $('audioSpendRow'),
         audioBudgetInput: $('audioBudgetInput'),
         audioSaveSettingsBtn: $('audioSaveSettingsBtn'),
@@ -5643,6 +5652,7 @@
         voices: null,         // {system:{minimax:[...],qwen:[...]}, cloned:[...]}
         spendUsd: 0,
         tabLoaded: false,
+        recordedFile: null,   // a File from the in-browser recorder, if any
     };
 
     function loadAudioTab() {
@@ -5701,6 +5711,118 @@
         if (els.audioCloneBtn) {
             els.audioCloneBtn.addEventListener('click', cloneVoice);
         }
+        wireAudioPlayback();
+        wireAudioRecording();
+    }
+
+    // ── Custom playback row (play/pause, seek, time, speed, download) ──
+    // Replaces the bare <audio controls> with a compact single-line player
+    // so Test → play → adjust speed → download all sit on one row.
+    function wireAudioPlayback() {
+        if (!els.audioPlayer) return;
+        const p = els.audioPlayer;
+        // Play/pause toggle.
+        if (els.audioPlayBtn) {
+            els.audioPlayBtn.addEventListener('click', () => {
+                if (p.paused) p.play(); else p.pause();
+            });
+        }
+        p.addEventListener('play', () => {
+            if (els.audioPlayBtn) els.audioPlayBtn.innerHTML = '&#10074;&#10074;';
+        });
+        p.addEventListener('pause', () => {
+            if (els.audioPlayBtn) els.audioPlayBtn.innerHTML = '&#9654;';
+        });
+        // Seek.
+        if (els.audioSeek) {
+            els.audioSeek.addEventListener('input', () => {
+                if (p.duration) p.currentTime = (els.audioSeek.value / 100) * p.duration;
+            });
+        }
+        // Time updates.
+        const fmt = (s) => {
+            if (!s || !isFinite(s)) return '0:00';
+            const m = Math.floor(s / 60), sec = Math.floor(s % 60);
+            return m + ':' + String(sec).padStart(2, '0');
+        };
+        p.addEventListener('timeupdate', () => {
+            if (els.audioSeek && p.duration) {
+                els.audioSeek.value = (p.currentTime / p.duration) * 100;
+            }
+            if (els.audioTime) els.audioTime.textContent = fmt(p.currentTime) + ' / ' + fmt(p.duration);
+        });
+        // Speed.
+        if (els.audioSpeed) {
+            els.audioSpeed.addEventListener('change', () => {
+                p.playbackRate = parseFloat(els.audioSpeed.value) || 1;
+            });
+        }
+    }
+
+    function showAudioPlayback(url, costText) {
+        if (!els.audioPlayer) return;
+        els.audioPlayer.src = url;
+        if (els.audioPlaybackRow) els.audioPlaybackRow.hidden = false;
+        if (els.audioDownloadBtn) {
+            els.audioDownloadBtn.href = url;
+            els.audioDownloadBtn.hidden = false;
+        }
+        if (costText && els.audioTtsEstimate) els.audioTtsEstimate.textContent = costText;
+        els.audioPlayer.play().catch(() => {});
+    }
+
+    // ── In-browser sample recording (MediaRecorder) ────────────────────
+    // Record a clone sample from the mic, review it, then use it for the
+    // clone (no separate recording app needed). Falls back gracefully
+    // when the browser lacks getUserMedia.
+    let _recorder = null, _recChunks = [], _recStream = null, _recTimer = null, _recStart = 0;
+    function wireAudioRecording() {
+        if (!els.audioRecordBtn) return;
+        els.audioRecordBtn.addEventListener('click', toggleRecordSample);
+    }
+
+    async function toggleRecordSample() {
+        if (_recorder && _recorder.state === 'recording') {
+            _recorder.stop();
+            return;
+        }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            toast('Mic recording not supported in this browser. Upload a file instead.', 'error');
+            return;
+        }
+        try {
+            _recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch (e) {
+            toast('Mic access denied: ' + e.message, 'error');
+            return;
+        }
+        _recChunks = [];
+        // webm/opus is the widest-supported MediaRecorder format; the
+        // clone endpoint accepts any audio/* upload.
+        _recorder = new MediaRecorder(_recStream);
+        _recorder.ondataavailable = (e) => { if (e.data.size) _recChunks.push(e.data); };
+        _recorder.onstop = () => {
+            clearInterval(_recTimer);
+            _recStream.getTracks().forEach((t) => t.stop());
+            if (els.audioRecordBtn) { els.audioRecordBtn.innerHTML = '&#127908; Record'; els.audioRecordBtn.classList.remove('recording'); }
+            if (els.audioRecordTime) els.audioRecordTime.textContent = '';
+            const blob = new Blob(_recChunks, { type: _recorder.mimeType || 'audio/webm' });
+            // Review player + a File the clone flow can use.
+            const url = URL.createObjectURL(blob);
+            if (els.audioRecordReview) { els.audioRecordReview.src = url; els.audioRecordReview.hidden = false; }
+            audio.recordedFile = new File([blob], 'recorded_sample.webm', { type: blob.type });
+            toast('Recorded ' + (blob.size / 1024).toFixed(0) + 'KB. Review, then Clone voice.', 'ok');
+        };
+        _recorder.start();
+        if (els.audioRecordBtn) { els.audioRecordBtn.innerHTML = '&#9609; Stop'; els.audioRecordBtn.classList.add('recording'); }
+        _recStart = Date.now();
+        if (els.audioRecordTime) els.audioRecordTime.textContent = '0:00';
+        _recTimer = setInterval(() => {
+            const s = Math.floor((Date.now() - _recStart) / 1000);
+            if (els.audioRecordTime) {
+                els.audioRecordTime.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+            }
+        }, 500);
     }
 
     function populateAudioControls() {
@@ -5740,14 +5862,15 @@
     function cloneVoice() {
         const provider = els.audioCloneProvider && els.audioCloneProvider.value;
         const voiceId = els.audioCloneVoiceId && els.audioCloneVoiceId.value.trim();
-        const file = els.audioCloneFile && els.audioCloneFile.files[0];
+        // Prefer a just-recorded sample; fall back to the file input.
+        const file = audio.recordedFile || (els.audioCloneFile && els.audioCloneFile.files[0]);
         if (!provider) { toast('Choose a clone provider.', 'error'); return; }
         if (!voiceId) { toast('Enter a voice id.', 'error'); return; }
         if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(voiceId)) {
             toast('Voice id must start with a letter (letters/numbers/_- only).', 'error');
             return;
         }
-        if (!file) { toast('Choose an audio sample file.', 'error'); return; }
+        if (!file) { toast('Record a sample or choose an audio file.', 'error'); return; }
         if (els.audioCloneStatus) els.audioCloneStatus.textContent = 'Cloning…';
         if (els.audioCloneBtn) els.audioCloneBtn.disabled = true;
         const fd = new FormData();
@@ -5760,6 +5883,10 @@
                 if (d.ok) {
                     toast('Voice cloned: ' + d.voice_id + '. Select it in the picker.', 'ok');
                     if (els.audioCloneStatus) els.audioCloneStatus.textContent = 'Done.';
+                    // Clear the used recording + reset the review player.
+                    audio.recordedFile = null;
+                    if (els.audioRecordReview) { els.audioRecordReview.src = ''; els.audioRecordReview.hidden = true; }
+                    if (els.audioCloneFile) els.audioCloneFile.value = '';
                     // Refresh the voice catalog so the new voice appears.
                     return fetch('/api/audio/voices').then((r) => r.json()).then((vv) => {
                         if (vv && vv.ok) {
@@ -5797,14 +5924,43 @@
             return '<div class="audio-cloned-item" data-vid="' + vid + '">' +
                 '<span class="audio-cloned-name">' + label +
                 ' <span class="audio-cloned-meta">(' + prov + ' · ' + vid + ')</span></span>' +
+                '<span class="audio-cloned-actions">' +
+                '<button type="button" class="btn btn-icon audio-cloned-test" title="Test this cloned voice" ' +
+                'data-vid="' + vid + '" data-prov="' + prov + '">&#9654;</button>' +
                 '<button type="button" class="btn btn-icon audio-cloned-del" title="Remove this cloned voice from the picker" ' +
                 'data-vid="' + vid + '">&#128465;</button>' +
+                '</span>' +
                 '</div>';
         }).join('');
-        // Wire each delete button.
+        // Wire each test + delete button.
+        els.audioClonedList.querySelectorAll('.audio-cloned-test').forEach((btn) => {
+            btn.addEventListener('click', () => testClonedVoice(btn.dataset.vid, btn.dataset.prov));
+        });
         els.audioClonedList.querySelectorAll('.audio-cloned-del').forEach((btn) => {
             btn.addEventListener('click', () => deleteClonedVoice(btn.dataset.vid));
         });
+    }
+
+    function testClonedVoice(voiceId, provider) {
+        const text = (els.audioTtsTestText && els.audioTtsTestText.value.trim()) ||
+            'This is a test of ' + voiceId + '.';
+        toast('Testing ' + voiceId + '…', 'ok');
+        apiFetch('/api/audio/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                text: text, provider: provider || 'minimax', voice: voiceId,
+                budget_usd: els.audioBudgetInput && els.audioBudgetInput.value,
+            }),
+        }).then((r) => r.json()).then((d) => {
+            if (d.ok) {
+                showAudioPlayback(d.url + '?t=' + Date.now(),
+                    voiceId + ': $' + Number(d.cost_usd).toFixed(6));
+                refreshAudioSpend();
+            } else {
+                toast('Test failed: ' + (d.error || 'unknown'), 'error');
+            }
+        }).catch((e) => toast('Test failed: ' + e.message, 'error'));
     }
 
     function deleteClonedVoice(voiceId) {
@@ -5901,11 +6057,8 @@
             }),
         }).then((r) => r.json()).then((d) => {
             if (d.ok) {
-                if (els.audioPlayer) {
-                    els.audioPlayer.src = d.url + '?t=' + Date.now();
-                    els.audioPlayer.hidden = false;
-                    els.audioPlayer.play().catch(() => {});
-                }
+                showAudioPlayback(d.url + '?t=' + Date.now(),
+                    'cost $' + Number(d.cost_usd).toFixed(6));
                 toast('Spoke ' + d.chars + ' chars ($' + Number(d.cost_usd).toFixed(6) + ').', 'ok');
                 refreshAudioSpend();
             } else {
@@ -5952,11 +6105,7 @@
             }),
         }).then((r) => r.json()).then((d) => {
             if (d.ok) {
-                if (els.audioPlayer) {
-                    els.audioPlayer.src = d.url + '?t=' + Date.now();
-                    els.audioPlayer.hidden = false;
-                    els.audioPlayer.play().catch(() => {});
-                }
+                showAudioPlayback(d.url + '?t=' + Date.now());
                 refreshAudioSpend();
             } else if (d.budget_exceeded) {
                 toast(d.error, 'error');
