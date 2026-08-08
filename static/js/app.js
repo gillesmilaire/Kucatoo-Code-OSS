@@ -4384,8 +4384,8 @@
                 if (els.voiceChatSrcLang) els.voiceChatSrcLang.hidden = !isTranslate;
                 if (els.voiceChatTgtLang) els.voiceChatTgtLang.hidden = !isTranslate;
                 if (els.voiceLangArrow) els.voiceLangArrow.hidden = !isTranslate;
-                if (els.voiceChatFilter) els.voiceChatFilter.hidden = isTranslate;
-                if (els.voiceChatVoice) els.voiceChatVoice.hidden = isTranslate;
+                // Voice selector stays visible for all models (LiveTranslate
+                // also accepts the voice parameter).
             });
         }
         if (els.voiceChatFilter) {
@@ -6529,7 +6529,14 @@
                 setVoiceStatus('speaking', 'Speaking…');
                 break;
             case 'response.audio_transcript.delta':
-                voice.agentTranscript += evt.delta || '';
+            case 'response.audio_transcript.text':
+                // LiveTranslate uses .text (full interim), Omni uses .delta
+                // (incremental). Handle both: .text replaces, .delta appends.
+                if (t === 'response.audio_transcript.text') {
+                    voice.agentTranscript = evt.text || evt.delta || '';
+                } else {
+                    voice.agentTranscript += evt.delta || '';
+                }
                 // Route live caption into the response area with the voice
                 // name as a label prefix, so you can see who said what.
                 if (els.responseOutput) {
