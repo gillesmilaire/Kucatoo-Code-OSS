@@ -6352,24 +6352,35 @@
 
     function populateVoiceChatVoices() {
         if (!els.voiceChatVoice) return;
-        // Omni Turbo Realtime only supports 4 voices (verified live).
-        // All other Qwen TTS voices are rejected — do NOT use the TTS
-        // catalog here, it would offer invalid options.
+        // qwen3-omni-flash-realtime supports a wide voice roster (verified
+        // live). Male voices first so they're easy to find.
         const omniVoices = [
+            {id: 'Ethan', label: 'Ethan (male)'},
+            {id: 'Ryan', label: 'Ryan (male)'},
+            {id: 'Aiden', label: 'Aiden (male)'},
+            {id: 'Marcus', label: 'Marcus (male)'},
+            {id: 'Leo', label: 'Leo (male)'},
+            {id: 'Owen', label: 'Owen (male)'},
+            {id: 'James', label: 'James (male)'},
+            {id: 'Alex', label: 'Alex (male)'},
+            {id: 'Jordan', label: 'Jordan (neutral)'},
+            {id: 'Taylor', label: 'Taylor (neutral)'},
+            {id: 'Sam', label: 'Sam (neutral)'},
             {id: 'Chelsie', label: 'Chelsie (female)'},
             {id: 'Serena', label: 'Serena (female)'},
             {id: 'Cherry', label: 'Cherry (female)'},
-            {id: 'Ethan', label: 'Ethan (male)'},
+            {id: 'Lois', label: 'Lois (female)'},
+            {id: 'Tina', label: 'Tina (female)'},
         ];
         els.voiceChatVoice.innerHTML = omniVoices.map((v) =>
             '<option value="' + v.id + '">' + v.label + '</option>'
         ).join('');
-        // Restore the saved voice if it's one of the 4 Omni voices.
+        // Restore the saved voice if it's in the list.
         const saved = audio.settings.tts_voice;
         if (saved && omniVoices.some((v) => v.id === saved)) {
             els.voiceChatVoice.value = saved;
         } else {
-            els.voiceChatVoice.value = 'Chelsie';
+            els.voiceChatVoice.value = 'Ethan';
         }
     }
 

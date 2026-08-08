@@ -194,7 +194,7 @@ def create_app() -> Flask:
             return
 
         upstream_url = ("wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime"
-                        "?model=qwen-omni-turbo-realtime")
+                        "?model=qwen3-omni-flash-realtime")
         headers = {"Authorization": f"bearer {key}"}
 
         loop = asyncio.new_event_loop()
