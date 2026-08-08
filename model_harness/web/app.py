@@ -198,25 +198,42 @@ def create_app() -> Flask:
         headers = {"Authorization": f"bearer {key}"}
 
         loop = asyncio.new_event_loop()
-        upstream_ref = {}       # {"ws": upstream_conn} shared with the thread
+        upstream_ref = {}       # {"ws": upstream_conn, "ready": threading.Event}
+        upstream_ready = threading.Event()
+        pending = []            # messages received before upstream is ready
 
         async def relay():
             try:
+                logger.info("Voice proxy: connecting to upstream %s", upstream_url)
                 async with websockets.connect(
                     upstream_url, additional_headers=headers,
                     open_timeout=15, close_timeout=5,
                 ) as upstream:
                     upstream_ref["ws"] = upstream
+                    upstream_ready.set()
+                    logger.info("Voice proxy: upstream connected, relaying")
+
+                    # Flush any messages buffered before the upstream connected.
+                    while pending:
+                        await upstream.send(pending.pop(0))
+                        logger.info("Voice proxy: flushed buffered msg")
 
                     # Upstream → browser: runs in the asyncio loop.
+                    msg_count = 0
                     try:
                         async for msg in upstream:
+                            msg_count += 1
+                            if msg_count <= 3:
+                                logger.info("Voice proxy: upstream→browser msg #%d: %s",
+                                            msg_count, str(msg)[:120])
                             ws.send(msg)
-                    except Exception:
-                        pass
+                        logger.info("Voice proxy: upstream closed after %d msgs", msg_count)
+                    except Exception as e:
+                        logger.warning("Voice proxy: upstream relay error: %s", e)
                     finally:
                         upstream_ref.pop("ws", None)
             except Exception as exc:
+                logger.warning("Voice proxy: upstream connect failed: %s", exc)
                 try:
                     ws.send(_json.dumps({"type": "error",
                                          "error": {"message": str(exc)[:200]}}))
@@ -225,16 +242,27 @@ def create_app() -> Flask:
 
         # Browser → upstream: runs in a daemon thread (ws.receive blocks).
         def pump_browser_to_upstream():
+            sent = 0
             try:
                 while True:
                     msg = ws.receive()
                     if msg is None:
+                        logger.info("Voice proxy: browser closed connection (sent %d msgs)", sent)
                         break
                     ups = upstream_ref.get("ws")
-                    if ups and not ups.closed:
+                    # websockets v16: check connection state via .state (not .closed)
+                    is_open = ups is not None and getattr(ups, "state", None) is not None
+                    if is_open:
                         asyncio.run_coroutine_threadsafe(ups.send(msg), loop)
-            except Exception:
-                pass
+                        sent += 1
+                        if sent <= 3:
+                            logger.info("Voice proxy: browser→upstream msg #%d: %s",
+                                        sent, str(msg)[:120])
+                    else:
+                        # Upstream not connected yet — buffer for flushing.
+                        pending.append(msg)
+            except Exception as e:
+                logger.warning("Voice proxy: browser pump error: %s", e)
 
         t = threading.Thread(target=pump_browser_to_upstream, daemon=True)
         t.start()

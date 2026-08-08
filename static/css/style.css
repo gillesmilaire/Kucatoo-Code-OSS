@@ -260,6 +260,15 @@ body {
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
 }
+.voice-chat-voice-select {
+    font-size: 0.72rem;
+    padding: 0.15rem 0.3rem;
+    max-width: 120px;
+    background: var(--bg-secondary, #2a2a3a);
+    color: var(--text-primary, #eee);
+    border: 1px solid var(--border-color, #555);
+    border-radius: 4px;
+}
 
 /* Large type (font size > 18, toggled by JS via the .font-wide class):
    the prompt/response columns give up a small amount of width so the

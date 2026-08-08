@@ -169,6 +169,7 @@
         // Voice chat (STS) — compact control in the workspace bar header
         voiceStatusDot:   $('voiceStatusDot'),
         voiceConnectBtn:  $('voiceConnectBtn'),
+        voiceChatVoice:   $('voiceChatVoice'),
         voiceTimer:       $('voiceTimer'),
         voiceCost:        $('voiceCost'),
         // Agent trace
@@ -4355,6 +4356,12 @@
         els.modeDirect.addEventListener('click', () => setMode('direct'));
         els.modeAgent.addEventListener('click', () => setMode('agent'));
         if (els.voiceConnectBtn) els.voiceConnectBtn.addEventListener('click', toggleVoiceChat);
+        if (els.voiceChatVoice) {
+            els.voiceChatVoice.addEventListener('change', () => {
+                audio.settings.tts_voice = els.voiceChatVoice.value;
+                persistAudioSettings();
+            });
+        }
         els.clearTraceBtn.addEventListener('click', clearTrace);
         els.saveTraceBtn.addEventListener('click', saveTraceToFile);
         els.analyzeTraceBtn.addEventListener('click', openTraceAnalysis);
@@ -5725,6 +5732,7 @@
                 populateAudioControls();
             }
             renderClonedVoiceList();
+            populateVoiceChatVoices();
             renderAudioSpend();
             updateTtsEstimate();
         }).catch(() => { /* fail-open: tab just shows defaults */ });
@@ -6321,11 +6329,23 @@
         voice.ws.onclose = () => { if (voice.active) stopVoiceChat(); };
     }
 
+    function populateVoiceChatVoices() {
+        if (!els.voiceChatVoice || !audio.voices) return;
+        const qwenVoices = audio.voices.system.qwen || [];
+        els.voiceChatVoice.innerHTML = qwenVoices.map((v) =>
+            '<option value="' + escapeHtml(v.id) + '">' + escapeHtml(v.label) + '</option>'
+        ).join('');
+        // Restore the saved voice if it's in the list.
+        const saved = audio.settings.tts_voice;
+        if (saved && qwenVoices.some((v) => v.id === saved)) {
+            els.voiceChatVoice.value = saved;
+        }
+    }
+
     function onVoiceWsOpen() {
         // 3. Send session.update with VAD + audio config.
-        //    The selected voice comes from the audio settings (default Chelsie).
-        const v = (audio.settings.tts_provider === 'qwen' && audio.settings.tts_voice)
-            ? audio.settings.tts_voice : 'Chelsie';
+        //    The voice comes from the header dropdown (default Chelsie).
+        const v = (els.voiceChatVoice && els.voiceChatVoice.value) || 'Chelsie';
         voice.ws.send(JSON.stringify({
             type: 'session.update',
             session: {
