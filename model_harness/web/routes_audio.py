@@ -1,18 +1,24 @@
 """
 Audio routes — provider TTS (MiniMax / Qwen), generated-audio serving,
-audio settings persistence, and the pricing table for the UI.
+audio settings persistence, voice catalog + cloning, and the pricing
+table for the UI.
 
 Endpoints:
-  POST /api/audio/tts        — synthesize text to speech via a provider,
-                               save under <workspace>/audio/, record the
-                               per-call cost to workspace stats, return
-                               the playable URL + spend.
-  GET  /audio/<filename>     — serve a generated audio file.
-  GET  /api/audio/settings   — read the audio preference file.
-  POST /api/audio/settings   — write (merge) the audio preference file.
-  GET  /api/audio/pricing    — the per-model rate table + current audio
-                               spend, so the UI can show prices before a
-                               call and a live spend dashboard.
+  POST /api/audio/tts          — synthesize text to speech via a provider,
+                                 save under <workspace>/audio/, record the
+                                 per-call cost to workspace stats, return
+                                 the playable URL + spend.
+  GET  /audio/<filename>       — serve a generated audio file.
+  GET  /api/audio/settings     — read the audio preference file.
+  POST /api/audio/settings     — write (merge) the audio preference file.
+  GET  /api/audio/pricing      — the per-model rate table + current audio
+                                 spend, so the UI can show prices before a
+                                 call and a live spend dashboard.
+  GET  /api/audio/voices       — system voice catalog per provider, plus
+                                 any cloned voices saved for this install.
+  POST /api/audio/clone-voice  — clone a custom voice from an uploaded
+                                 audio sample (MiniMax or Qwen); the new
+                                 voice_id is saved and shows in the picker.
 
 Mirrors the patterns from routes_trace.py (settings JSON), routes_video.py
 (file serving + workspace-relative media dir), and routes_workspaces.py
@@ -28,8 +34,9 @@ from pathlib import Path
 
 from flask import Blueprint, Response, jsonify, request, send_from_directory
 
-from model_harness.audio import pricing
+from model_harness.audio import pricing, voices
 from model_harness.audio import tts as tts_mod
+from model_harness.audio import voiceclone
 from model_harness.web.routes_workspaces import record_workspace_stats
 from model_harness.web.streaming import json_dumps
 
@@ -37,8 +44,9 @@ logger = logging.getLogger(__name__)
 
 bp = Blueprint("audio", __name__)
 
-# Settings file path, set once at app startup from the data dir.
+# Settings file path + cloned-voices registry, set once at app startup.
 _SETTINGS_PATH: Path | None = None
+_CLONED_VOICES_PATH: Path | None = None
 
 # Keys persisted to audio_settings.json. Anything else in the POST body is
 # silently dropped (allowlist, same idiom as /api/trace/settings).
@@ -60,10 +68,36 @@ _DEFAULT_SETTINGS = {
 
 
 def set_audio_data_dir(data_dir: Path | None) -> None:
-    """Point the audio routes at the settings file (called once per app)."""
-    global _SETTINGS_PATH
+    """Point the audio routes at the settings/voices files (once per app)."""
+    global _SETTINGS_PATH, _CLONED_VOICES_PATH
     if data_dir is not None:
         _SETTINGS_PATH = Path(data_dir) / "audio_settings.json"
+        _CLONED_VOICES_PATH = Path(data_dir) / "audio_cloned_voices.json"
+
+
+def _read_cloned_voices() -> list[dict]:
+    """Return the cloned-voice registry (fail-open → [])."""
+    if not _CLONED_VOICES_PATH or not _CLONED_VOICES_PATH.is_file():
+        return []
+    try:
+        return json.loads(_CLONED_VOICES_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+
+
+def _add_cloned_voice(entry: dict) -> None:
+    """Append a cloned-voice record to the registry (fail-open)."""
+    if not _CLONED_VOICES_PATH:
+        return
+    try:
+        existing = _read_cloned_voices()
+        existing.append(entry)
+        _CLONED_VOICES_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _CLONED_VOICES_PATH.write_text(
+            json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+    except Exception:
+        logger.debug("cloned-voice registry write failed", exc_info=True)
 
 
 def _audio_dir() -> Path:
@@ -159,6 +193,89 @@ def _audio_spend_total() -> float:
     except Exception:
         logger.debug("audio spend total failed", exc_info=True)
         return 0.0
+
+
+# ── Voice catalog + cloning ──────────────────────────────────────────
+
+
+@bp.route("/api/audio/voices")
+def get_audio_voices():
+    """System voice catalog per provider + this install's cloned voices."""
+    cloned = _read_cloned_voices()
+    return _json({
+        "ok": True,
+        "system": {
+            "minimax": voices.voices_for_provider("minimax"),
+            "qwen": voices.voices_for_provider("qwen"),
+        },
+        "cloned": cloned,
+    })
+
+
+@bp.route("/api/audio/clone-voice", methods=["POST"])
+def api_audio_clone_voice():
+    """Clone a custom voice from an uploaded audio sample.
+
+    Accepts either multipart/form-data (file upload) or JSON with a
+    base64 data-URL ``sample``. Body fields: ``provider``, ``voice_id``
+    (the id to assign), optional ``format`` (default mp3) and ``text``
+    (reference transcript, Qwen only). On success the cloned voice_id is
+    saved to the registry and usable in /api/audio/tts immediately.
+    """
+    provider = None
+    voice_id = None
+    audio_bytes: bytes | None = None
+    fmt = "mp3"
+    text = None
+
+    if request.files and "file" in request.files:
+        # Multipart upload.
+        provider = request.form.get("provider", "").strip().lower()
+        voice_id = request.form.get("voice_id", "").strip()
+        fmt = request.form.get("format", "mp3").strip().lower() or "mp3"
+        text = request.form.get("text") or None
+        audio_bytes = request.files["file"].read()
+    else:
+        body = request.get_json(silent=True) or {}
+        provider = (body.get("provider") or "").strip().lower()
+        voice_id = (body.get("voice_id") or "").strip()
+        fmt = (body.get("format") or "mp3").strip().lower() or "mp3"
+        text = body.get("text")
+        sample = body.get("sample", "")
+        if "," in sample:
+            audio_bytes = _decode_data_url(sample)
+
+    if not provider:
+        return _json({"ok": False, "error": "Provider is required."}, status=400)
+    if not voice_id:
+        return _json({"ok": False, "error": "voice_id is required."}, status=400)
+    if not audio_bytes:
+        return _json({"ok": False, "error": "An audio sample is required."}, status=400)
+
+    result = voiceclone.clone_voice(
+        provider, audio_bytes=audio_bytes, voice_id=voice_id,
+        audio_format=fmt, text=text,
+    )
+    if not result.get("ok"):
+        return _json({"ok": False, "error": result.get("error", "clone failed")}, status=502)
+
+    # Persist so the voice picker can list it next time.
+    _add_cloned_voice({
+        "provider": result["provider"],
+        "voice_id": result["voice_id"],
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+    })
+    return _json({"ok": True, **result})
+
+
+def _decode_data_url(data_url: str) -> bytes:
+    """Decode a ``data:audio/...;base64,<...>`` string to bytes."""
+    import base64
+    try:
+        _, b64 = data_url.split(",", 1)
+        return base64.b64decode(b64)
+    except Exception:
+        return b""
 
 
 # ── TTS synthesis ────────────────────────────────────────────────────

@@ -306,6 +306,11 @@
         audioBudgetInput: $('audioBudgetInput'),
         audioSaveSettingsBtn: $('audioSaveSettingsBtn'),
         audioPricelist:   $('audioPricelist'),
+        audioCloneProvider: $('audioCloneProvider'),
+        audioCloneVoiceId: $('audioCloneVoiceId'),
+        audioCloneFile:   $('audioCloneFile'),
+        audioCloneBtn:    $('audioCloneBtn'),
+        audioCloneStatus: $('audioCloneStatus'),
         // Skills
         skillList:      $('skillList'),
         skillDatalist:  $('skillDatalist'),
@@ -5634,6 +5639,7 @@
     const audio = {
         settings: { tts_provider: '', tts_model: '', tts_voice: '', budget_usd: 0 },
         pricing: null,        // {tts:[...], stt:[...], sts:[...]}
+        voices: null,         // {system:{minimax:[...],qwen:[...]}, cloned:[...]}
         spendUsd: 0,
         tabLoaded: false,
     };
@@ -5648,15 +5654,19 @@
     }
 
     function initAudioTab() {
-        // Fetch pricing + settings in parallel, then wire controls.
+        // Fetch pricing + settings + voices in parallel, then wire controls.
         Promise.all([
             fetch('/api/audio/pricing').then((r) => r.json()),
             fetch('/api/audio/settings').then((r) => r.json()),
-        ]).then(([p, s]) => {
+            fetch('/api/audio/voices').then((r) => r.json()),
+        ]).then(([p, s, v]) => {
             if (p && p.ok) {
                 audio.pricing = p.pricing;
                 audio.spendUsd = p.spend_usd || 0;
                 renderAudioPricelist();
+            }
+            if (v && v.ok) {
+                audio.voices = v;
             }
             if (s && s.ok) {
                 audio.settings = Object.assign(audio.settings, s.settings);
@@ -5670,6 +5680,7 @@
         if (els.audioTtsProvider) {
             els.audioTtsProvider.addEventListener('change', () => {
                 populateTtsModels();
+                populateTtsVoices();
                 updateTtsEstimate();
             });
         }
@@ -5685,13 +5696,88 @@
         if (els.audioSaveSettingsBtn) {
             els.audioSaveSettingsBtn.addEventListener('click', saveAudioSettings);
         }
+        if (els.audioCloneBtn) {
+            els.audioCloneBtn.addEventListener('click', cloneVoice);
+        }
     }
 
     function populateAudioControls() {
         if (els.audioTtsProvider) els.audioTtsProvider.value = audio.settings.tts_provider || '';
-        if (els.audioTtsVoice) els.audioTtsVoice.value = audio.settings.tts_voice || '';
         if (els.audioBudgetInput) els.audioBudgetInput.value = audio.settings.budget_usd || 0;
         populateTtsModels();
+        populateTtsVoices();
+    }
+
+    function populateTtsVoices() {
+        if (!els.audioTtsVoice) return;
+        const provider = els.audioTtsProvider && els.audioTtsProvider.value;
+        const sys = (audio.voices && audio.voices.system &&
+                     audio.voices.system[provider]) || [];
+        const cloned = (audio.voices && audio.voices.cloned || [])
+            .filter((c) => c.provider === provider);
+        let html = '<option value="">— default —</option>';
+        if (sys.length) {
+            html += '<optgroup label="System">';
+            sys.forEach((v) => {
+                html += '<option value="' + v.id + '">' + escapeHtml(v.label) + '</option>';
+            });
+            html += '</optgroup>';
+        }
+        if (cloned.length) {
+            html += '<optgroup label="Cloned">';
+            cloned.forEach((c) => {
+                html += '<option value="' + escapeHtml(c.voice_id) + '">' +
+                        escapeHtml(c.voice_id) + ' (cloned)</option>';
+            });
+            html += '</optgroup>';
+        }
+        els.audioTtsVoice.innerHTML = html;
+        if (audio.settings.tts_voice) els.audioTtsVoice.value = audio.settings.tts_voice;
+    }
+
+    function cloneVoice() {
+        const provider = els.audioCloneProvider && els.audioCloneProvider.value;
+        const voiceId = els.audioCloneVoiceId && els.audioCloneVoiceId.value.trim();
+        const file = els.audioCloneFile && els.audioCloneFile.files[0];
+        if (!provider) { toast('Choose a clone provider.', 'error'); return; }
+        if (!voiceId) { toast('Enter a voice id.', 'error'); return; }
+        if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(voiceId)) {
+            toast('Voice id must start with a letter (letters/numbers/_- only).', 'error');
+            return;
+        }
+        if (!file) { toast('Choose an audio sample file.', 'error'); return; }
+        if (els.audioCloneStatus) els.audioCloneStatus.textContent = 'Cloning…';
+        if (els.audioCloneBtn) els.audioCloneBtn.disabled = true;
+        const fd = new FormData();
+        fd.append('provider', provider);
+        fd.append('voice_id', voiceId);
+        fd.append('file', file);
+        fetch('/api/audio/clone-voice', { method: 'POST', body: fd })
+            .then((r) => r.json())
+            .then((d) => {
+                if (d.ok) {
+                    toast('Voice cloned: ' + d.voice_id + '. Select it in the picker.', 'ok');
+                    if (els.audioCloneStatus) els.audioCloneStatus.textContent = 'Done.';
+                    // Refresh the voice catalog so the new voice appears.
+                    return fetch('/api/audio/voices').then((r) => r.json()).then((vv) => {
+                        if (vv && vv.ok) {
+                            audio.voices = vv;
+                            populateTtsVoices();
+                            if (els.audioTtsVoice) els.audioTtsVoice.value = d.voice_id;
+                        }
+                    });
+                } else {
+                    toast('Clone failed: ' + (d.error || 'unknown'), 'error');
+                    if (els.audioCloneStatus) els.audioCloneStatus.textContent = 'Failed.';
+                }
+            })
+            .catch((e) => {
+                toast('Clone failed: ' + e.message, 'error');
+                if (els.audioCloneStatus) els.audioCloneStatus.textContent = 'Failed.';
+            })
+            .finally(() => {
+                if (els.audioCloneBtn) els.audioCloneBtn.disabled = false;
+            });
     }
 
     function populateTtsModels() {

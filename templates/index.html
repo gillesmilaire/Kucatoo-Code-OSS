@@ -775,7 +775,7 @@
                             </label>
                             <label class="audio-field">
                                 <span>Voice</span>
-                                <input type="text" id="audioTtsVoice" placeholder="voice id (default if blank)">
+                                <select id="audioTtsVoice"><option value="">— default —</option></select>
                             </label>
                             <textarea id="audioTtsTestText" class="audio-test-text" rows="2" placeholder="Type text to test the selected voice…"></textarea>
                             <div class="audio-test-row">
@@ -783,6 +783,30 @@
                                 <span class="audio-cost-estimate" id="audioTtsEstimate"></span>
                             </div>
                             <audio id="audioPlayer" controls hidden></audio>
+                        </div>
+
+                        <div class="audio-section">
+                            <div class="audio-section-title">Voice cloning</div>
+                            <p class="panel-hint" style="font-size:0.7rem;margin-bottom:0.35rem">Clone a custom voice from a short audio sample (MiniMax 10s–5min, Qwen 10–20s). The cloned voice then appears in the Voice picker above.</p>
+                            <label class="audio-field">
+                                <span>Clone with</span>
+                                <select id="audioCloneProvider">
+                                    <option value="minimax">MiniMax</option>
+                                    <option value="qwen">Qwen (DashScope)</option>
+                                </select>
+                            </label>
+                            <label class="audio-field">
+                                <span>New voice id</span>
+                                <input type="text" id="audioCloneVoiceId" placeholder="my_voice (letters then numbers)" maxlength="60">
+                            </label>
+                            <label class="audio-field">
+                                <span>Audio sample</span>
+                                <input type="file" id="audioCloneFile" accept="audio/*">
+                            </label>
+                            <div class="audio-test-row">
+                                <button type="button" class="btn btn-primary" id="audioCloneBtn">Clone voice</button>
+                                <span class="audio-cost-estimate" id="audioCloneStatus"></span>
+                            </div>
                         </div>
 
                         <div class="audio-section">
