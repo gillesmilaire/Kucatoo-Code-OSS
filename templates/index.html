@@ -168,6 +168,24 @@
                         <option value="qwen-omni-turbo-realtime">Omni Turbo</option>
                         <option value="qwen3.5-livetranslate-flash-realtime">LiveTranslate</option>
                     </select>
+                    <select id="voiceChatSrcLang" class="voice-chat-voice-select" hidden title="Source language (LiveTranslate)">
+                        <option value="auto">Auto-detect</option>
+                        <option value="en">EN</option><option value="zh">ZH</option><option value="ja">JA</option>
+                        <option value="ko">KO</option><option value="fr">FR</option><option value="es">ES</option>
+                        <option value="de">DE</option><option value="pt">PT</option><option value="it">IT</option>
+                        <option value="ru">RU</option><option value="ar">AR</option><option value="hi">HI</option>
+                        <option value="th">TH</option><option value="vi">VI</option><option value="tr">TR</option>
+                        <option value="id">ID</option>
+                    </select>
+                    <span class="voice-lang-arrow" id="voiceLangArrow" hidden>&rarr;</span>
+                    <select id="voiceChatTgtLang" class="voice-chat-voice-select" hidden title="Target language (LiveTranslate)">
+                        <option value="en">EN</option><option value="zh">ZH</option><option value="ja">JA</option>
+                        <option value="ko">KO</option><option value="fr">FR</option><option value="es">ES</option>
+                        <option value="de">DE</option><option value="pt">PT</option><option value="it">IT</option>
+                        <option value="ru">RU</option><option value="ar">AR</option><option value="hi">HI</option>
+                        <option value="th">TH</option><option value="vi">VI</option><option value="tr">TR</option>
+                        <option value="id">ID</option>
+                    </select>
                     <input type="text" id="voiceChatFilter" class="voice-chat-filter" placeholder="filter voices…" title="Type to filter voices by name, gender, or language">
                     <select id="voiceChatVoice" class="voice-chat-voice-select voice-chat-voice-wide" title="Agent voice"></select>
                     <select id="voiceChatVerbosity" class="voice-chat-voice-select" title="Response verbosity">

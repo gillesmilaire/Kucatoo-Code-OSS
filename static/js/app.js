@@ -170,6 +170,9 @@
         voiceStatusDot:   $('voiceStatusDot'),
         voiceConnectBtn:  $('voiceConnectBtn'),
         voiceChatModel:   $('voiceChatModel'),
+        voiceChatSrcLang: $('voiceChatSrcLang'),
+        voiceChatTgtLang: $('voiceChatTgtLang'),
+        voiceLangArrow:   $('voiceLangArrow'),
         voiceChatFilter:  $('voiceChatFilter'),
         voiceChatVoice:   $('voiceChatVoice'),
         voiceChatVerbosity: $('voiceChatVerbosity'),
@@ -4376,6 +4379,13 @@
                 audio.settings.voice_model = els.voiceChatModel.value;
                 persistAudioSettings();
                 populateVoiceChatVoices();  // re-filter for turbo vs full
+                // Show/hide language selectors for LiveTranslate.
+                const isTranslate = els.voiceChatModel.value.includes('livetranslate');
+                if (els.voiceChatSrcLang) els.voiceChatSrcLang.hidden = !isTranslate;
+                if (els.voiceChatTgtLang) els.voiceChatTgtLang.hidden = !isTranslate;
+                if (els.voiceLangArrow) els.voiceLangArrow.hidden = !isTranslate;
+                if (els.voiceChatFilter) els.voiceChatFilter.hidden = isTranslate;
+                if (els.voiceChatVoice) els.voiceChatVoice.hidden = isTranslate;
             });
         }
         if (els.voiceChatFilter) {
@@ -6420,30 +6430,58 @@
     }
 
     function onVoiceWsOpen() {
-        // 3. Send session.update with VAD + audio config.
-        //    The voice comes from the header dropdown (default Chelsie).
         const v = (els.voiceChatVoice && els.voiceChatVoice.value) || 'Chelsie';
-        const level = (els.voiceChatVerbosity && els.voiceChatVerbosity.value) || 'concise';
-        const instructions = {
-            concise: 'You are a helpful voice assistant. Be extremely brief. Answer in as few words as possible. Never repeat the question. Never explain your reasoning. One short sentence maximum unless the user explicitly asks for more detail.',
-            balanced: 'You are a helpful voice assistant. Give a direct, complete answer in 1-3 sentences. Do not over-explain or add unnecessary context.',
-            detailed: 'You are a helpful voice assistant. Give thorough, detailed answers with explanations and context.',
-        }[level];
-        voice.ws.send(JSON.stringify({
-            type: 'session.update',
-            session: {
+        const model = (els.voiceChatModel && els.voiceChatModel.value) || 'qwen3-omni-flash-realtime';
+        const isTranslate = model.includes('livetranslate');
+
+        if (isTranslate) {
+            // LiveTranslate: needs translation.language (target) and
+            // optionally input_audio_transcription.language (source).
+            const tgtLang = (els.voiceChatTgtLang && els.voiceChatTgtLang.value) || 'en';
+            const srcLang = (els.voiceChatSrcLang && els.voiceChatSrcLang.value) || 'auto';
+            const session = {
                 modalities: ['text', 'audio'],
                 voice: v,
                 input_audio_format: 'pcm',
                 output_audio_format: 'pcm',
-                instructions: instructions,
                 turn_detection: {
                     type: 'server_vad',
                     threshold: 0.5,
                     silence_duration_ms: 800,
                 },
-            },
-        }));
+                translation: { language: tgtLang },
+            };
+            if (srcLang && srcLang !== 'auto') {
+                session.input_audio_transcription = {
+                    model: 'qwen3-asr-flash-realtime',
+                    language: srcLang,
+                };
+            }
+            voice.ws.send(JSON.stringify({ type: 'session.update', session }));
+        } else {
+            // Omni Flash / Turbo: standard voice chat with verbosity.
+            const level = (els.voiceChatVerbosity && els.voiceChatVerbosity.value) || 'concise';
+            const instructions = {
+                concise: 'You are a helpful voice assistant. Be extremely brief. Answer in as few words as possible. Never repeat the question. Never explain your reasoning. One short sentence maximum unless the user explicitly asks for more detail.',
+                balanced: 'You are a helpful voice assistant. Give a direct, complete answer in 1-3 sentences. Do not over-explain or add unnecessary context.',
+                detailed: 'You are a helpful voice assistant. Give thorough, detailed answers with explanations and context.',
+            }[level];
+            voice.ws.send(JSON.stringify({
+                type: 'session.update',
+                session: {
+                    modalities: ['text', 'audio'],
+                    voice: v,
+                    input_audio_format: 'pcm',
+                    output_audio_format: 'pcm',
+                    instructions: instructions,
+                    turn_detection: {
+                        type: 'server_vad',
+                        threshold: 0.5,
+                        silence_duration_ms: 800,
+                    },
+                },
+            }));
+        }
         // Start the timer.
         voice.timerInt = setInterval(updateVoiceTimer, 1000);
     }
