@@ -159,10 +159,14 @@ def synthesize(
         entry = AUDIO_PRICING.get(model, {})
         if not model.endswith("-realtime") or entry.get("available") is False:
             model = _DEFAULTS["qwen"]["model"]      # qwen3-tts-flash-realtime
-            # The realtime model uses the Qwen-TTS voice family (Cherry,
-            # Ethan, …); CosyVoice voices (longxiaochun_v2, longshu_v3, …)
-            # are invalid for it, so reset to the default voice.
-            voice = _DEFAULTS["qwen"]["voice"]
+        # The realtime model only accepts the Qwen3-TTS voice family
+        # (Cherry, Ethan, Ryan, …). A cloned MiniMax voice id or a
+        # CosyVoice voice (longxiaochun_v2, …) is rejected — validate
+        # against the catalog and fall back to the default voice.
+        from model_harness.audio.voices import voices_for_provider
+        valid_ids = {v["id"] for v in voices_for_provider("qwen")}
+        if voice not in valid_ids:
+            voice = _DEFAULTS["qwen"]["voice"]      # Cherry
         result = _synth_qwen_ws(api_key, text, model, voice, audio_format)
 
     if not result["ok"]:
