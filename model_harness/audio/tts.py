@@ -55,9 +55,12 @@ _KEY_ENV = {
 }
 
 # Provider → default model + voice when the caller omits them.
+# Qwen defaults to qwen3-tts-flash-realtime: the newest+cheapest model,
+# reachable over the generic international WebSocket (no workspace id),
+# so it works with a standard DASHSCOPE_API_KEY.
 _DEFAULTS = {
     "minimax": {"model": "speech-2.8-turbo", "voice": "English_Graceful_Lady"},
-    "qwen": {"model": "cosyvoice-v3-flash", "voice": "Cherry"},
+    "qwen": {"model": "qwen3-tts-flash-realtime", "voice": "Cherry"},
 }
 
 
@@ -145,6 +148,11 @@ def synthesize(
 
     if provider == "minimax":
         result = _synth_minimax(api_key, text, model, voice, audio_format)
+    elif model.endswith("-realtime"):
+        # The realtime Qwen TTS models are WebSocket-only on the intl region
+        # (HTTP returns "does not support http call"). The generic intl WS
+        # endpoint needs no workspace id — just the Bearer key.
+        result = _synth_qwen_ws(api_key, text, model, voice, audio_format)
     else:
         result = _synth_qwen(api_key, text, model, voice, audio_format)
 
@@ -242,7 +250,143 @@ def _synth_qwen(api_key: str, text: str, model: str, voice: str, fmt: str) -> di
     return {"ok": True, "audio_bytes": audio_bytes, "format": fmt}
 
 
-def _api_error(label: str, status: int, body: str) -> str:
+# ── Qwen TTS over WebSocket (qwen3-tts-flash-realtime) ───────────────
+# The realtime Qwen TTS models are WebSocket-only on the international
+# region (HTTP returns "does not support http call"). The generic intl WS
+# endpoint (dashscope-intl.aliyuncs.com/api-ws/v1/realtime) needs no
+# workspace id — just the Bearer key — so it works with a standard
+# DASHSCOPE_API_KEY.
+#
+# Protocol (DashScope-specific, OpenAI-Realtime-shaped):
+#   1. connect to wss://...?model=qwen3-tts-flash-realtime
+#   2. send session.update {voice, response_format, sample_rate}
+#   3. send input_text_buffer.append {text}
+#   4. send input_text_buffer.commit  (trigger synthesis)
+#   5. read response.audio.delta events → base64 audio chunks (concatenate)
+#   6. on response.audio.done (or session end) → send session.finish
+
+_QWEN_WS_URL = "wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime"
+_QWEN_WS_TIMEOUT = 60.0
+
+
+def _synth_qwen_ws(api_key: str, text: str, model: str, voice: str, fmt: str) -> dict:
+    """Qwen realtime TTS over WebSocket. Returns {ok, audio_bytes, format}."""
+    import asyncio
+
+    # PCM is the only format guaranteed frame-by-frame over the WS stream;
+    # the deltas are raw PCM. The web <audio> player can't play raw PCM,
+    # so when mp3 is requested we still fetch PCM and wrap a WAV header
+    # (the player handles WAV). This keeps playback working in-browser.
+    ws_fmt = "pcm"
+    try:
+        loop = asyncio.new_event_loop()
+        try:
+            audio_bytes = loop.run_until_complete(
+                _qwen_ws_run(api_key, text, model, voice, ws_fmt)
+            )
+        finally:
+            loop.close()
+    except _QwenWSError as exc:
+        return {"ok": False, "error": str(exc)}
+    except Exception as exc:
+        return {"ok": False, "error": f"Qwen WS TTS failed: {type(exc).__name__}: {exc}"}
+
+    if not audio_bytes:
+        return {"ok": False, "error": "Qwen WS TTS returned no audio."}
+
+    # Wrap PCM in a WAV container so the browser <audio> element can play
+    # it (raw PCM isn't a playable media type). 24kHz, mono, 16-bit.
+    if fmt == "wav" or ws_fmt == "pcm":
+        wav = _pcm_to_wav(audio_bytes, sample_rate=24000, channels=1, bits=16)
+        return {"ok": True, "audio_bytes": wav, "format": "wav"}
+    return {"ok": True, "audio_bytes": audio_bytes, "format": fmt}
+
+
+class _QwenWSError(Exception):
+    """Raised for protocol/auth errors inside the WS coroutine."""
+
+
+async def _qwen_ws_run(api_key: str, text: str, model: str, voice: str,
+                       fmt: str) -> bytes:
+    """Open the WS, run one synthesis, return the concatenated PCM bytes."""
+    import asyncio
+    import base64
+    import json as _json
+
+    import websockets
+
+    url = f"{_QWEN_WS_URL}?model={model}"
+    headers = {"Authorization": f"Bearer {api_key}"}
+    chunks: list[bytes] = []
+
+    try:
+        async with websockets.connect(url, additional_headers=headers,
+                                      open_timeout=_QWEN_WS_TIMEOUT,
+                                      close_timeout=10) as ws:
+            # 1. Configure the session (voice + output format).
+            await ws.send(_json.dumps({
+                "type": "session.update",
+                "session": {
+                    "mode": "server_commit",
+                    "voice": voice,
+                    "language_type": "Auto",
+                    "response_format": fmt,
+                    "sample_rate": 24000,
+                },
+            }))
+            # 2-3. Append the text and commit to trigger synthesis.
+            await ws.send(_json.dumps({
+                "type": "input_text_buffer.append",
+                "text": text,
+            }))
+            await ws.send(_json.dumps({"type": "input_text_buffer.commit"}))
+
+            # 4. Read events until audio is done or an error arrives.
+            while True:
+                raw = await asyncio.wait_for(ws.recv(), timeout=_QWEN_WS_TIMEOUT)
+                if isinstance(raw, (bytes, bytearray)):
+                    # Binary frames shouldn't appear (audio is base64 in
+                    # JSON), but tolerate them defensively.
+                    chunks.append(bytes(raw))
+                    continue
+                evt = _json.loads(raw)
+                etype = evt.get("type", "")
+                if etype == "response.audio.delta":
+                    delta = evt.get("delta")
+                    if delta:
+                        chunks.append(base64.b64decode(delta))
+                elif etype in ("response.audio.done", "session.end"):
+                    break
+                elif etype == "error":
+                    msg = evt.get("error", {}).get("message") or evt.get("message") or raw
+                    raise _QwenWSError(f"Qwen WS error: {msg}")
+                # Other event types (session.updated, input_audio_buffer.*,
+                # response.created, …) are informational; ignore.
+    except _QwenWSError:
+        raise
+    except Exception as exc:
+        raise _QwenWSError(f"Qwen WS connection failed: {type(exc).__name__}: {exc}")
+
+    return b"".join(chunks)
+
+
+def _pcm_to_wav(pcm: bytes, *, sample_rate: int = 24000,
+                channels: int = 1, bits: int = 16) -> bytes:
+    """Wrap raw PCM bytes in a minimal WAV header (RIFF/WAVE/fmt/data)."""
+    import struct
+    data_size = len(pcm)
+    byte_rate = sample_rate * channels * bits // 8
+    block_align = channels * bits // 8
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF", 36 + data_size, b"WAVE",
+        b"fmt ", 16, 1, channels, sample_rate, byte_rate, block_align, bits,
+        b"data", data_size,
+    )
+    return header + pcm
+
+
+
     """Compact error string from a non-200 response body."""
     snippet = body.strip().replace("\n", " ")[:300]
     return f"{label} failed (HTTP {status}): {snippet}"

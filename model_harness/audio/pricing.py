@@ -56,6 +56,13 @@ AUDIO_PRICING: dict[str, dict] = {
         "provider": "qwen", "modality": "tts", "unit": "char",
         "rate_per_1m": 14.0, "label": "Qwen-Audio 3.0 TTS Flash",
     },
+    # qwen3-tts-flash-realtime: the newest, cheapest Qwen TTS. Reached over
+    # the generic international WebSocket (no workspace id needed), so it
+    # works with a standard DASHSCOPE_API_KEY. Same per-char tier.
+    "qwen3-tts-flash-realtime": {
+        "provider": "qwen", "modality": "tts", "unit": "char",
+        "rate_per_1m": 14.0, "label": "Qwen3 TTS Flash (Realtime, WS)",
+    },
     # ── Qwen / DashScope STT (ASR) ────────────────────────────────────
     # qwen3-asr-flash: ~$0.000035/sec => $0.126/hr => ~$126/M sec.
     "qwen3-asr-flash": {
