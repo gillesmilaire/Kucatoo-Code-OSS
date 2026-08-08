@@ -6349,8 +6349,8 @@
         const v = (els.voiceChatVoice && els.voiceChatVoice.value) || 'Chelsie';
         const level = (els.voiceChatVerbosity && els.voiceChatVerbosity.value) || 'concise';
         const instructions = {
-            concise: 'You are a helpful voice assistant. Keep responses very brief and concise — one or two sentences unless more detail is explicitly requested.',
-            balanced: 'You are a helpful voice assistant. Give clear, complete answers without unnecessary elaboration.',
+            concise: 'You are a helpful voice assistant. Be extremely brief. Answer in as few words as possible. Never repeat the question. Never explain your reasoning. One short sentence maximum unless the user explicitly asks for more detail.',
+            balanced: 'You are a helpful voice assistant. Give a direct, complete answer in 1-3 sentences. Do not over-explain or add unnecessary context.',
             detailed: 'You are a helpful voice assistant. Give thorough, detailed answers with explanations and context.',
         }[level];
         voice.ws.send(JSON.stringify({
