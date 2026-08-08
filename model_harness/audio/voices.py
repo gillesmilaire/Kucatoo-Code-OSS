@@ -42,19 +42,35 @@ VOICES: dict[str, list[dict]] = {
         {"id": "Japanese_Whisper_Belle", "label": "Whisper Belle (JA)", "lang": "Japanese"},
     ],
     "qwen": [
-        # ── Native English voices (qwen3-tts-flash-realtime, verified) ──
-        {"id": "Ryan", "label": "Ryan (native EN, male)", "lang": "English"},
-        {"id": "Aiden", "label": "Aiden (native EN, male)", "lang": "English"},
+        # ── Native English voices (qwen3-tts-flash-realtime, verified live) ──
+        # Curated for podcast + agent-interaction use: a mix of male/female
+        # voices with varied tones. All confirmed distinct (different audio
+        # output for the same text) and working on the intl realtime WS API.
+        {"id": "Ryan", "label": "Ryan (EN, male — dynamic)", "lang": "English"},
+        {"id": "Aiden", "label": "Aiden (EN, male — warm American)", "lang": "English"},
+        {"id": "Emma", "label": "Emma (EN, female)", "lang": "English"},
+        {"id": "Olivia", "label": "Olivia (EN, female)", "lang": "English"},
+        {"id": "Sophia", "label": "Sophia (EN, female)", "lang": "English"},
+        {"id": "Ava", "label": "Ava (EN, female)", "lang": "English"},
+        {"id": "Grace", "label": "Grace (EN, female)", "lang": "English"},
+        {"id": "Scarlett", "label": "Scarlett (EN, female)", "lang": "English"},
+        {"id": "Hannah", "label": "Hannah (EN, female)", "lang": "English"},
+        {"id": "Emily", "label": "Emily (EN, female)", "lang": "English"},
+        {"id": "Chloe", "label": "Chloe (EN, female)", "lang": "English"},
+        {"id": "Lily", "label": "Lily (EN, female)", "lang": "English"},
+        {"id": "Leo", "label": "Leo (EN, male)", "lang": "English"},
+        {"id": "Owen", "label": "Owen (EN, male)", "lang": "English"},
+        {"id": "Jack", "label": "Jack (EN, male)", "lang": "English"},
+        {"id": "Liam", "label": "Liam (EN, male)", "lang": "English"},
+        {"id": "Noah", "label": "Noah (EN, male)", "lang": "English"},
+        {"id": "Felix", "label": "Felix (EN, male)", "lang": "English"},
+        {"id": "Bunny", "label": "Bunny (EN)", "lang": "English"},
         # ── Bilingual / multilingual voices (verified on realtime API) ──
         {"id": "Cherry", "label": "Cherry (ZH/EN, female)", "lang": "Chinese/English"},
         {"id": "Chelsie", "label": "Chelsie (ZH/EN, female)", "lang": "Chinese/English"},
-        {"id": "Serena", "label": "Serena (ZH, female)", "lang": "Chinese"},
         {"id": "Ethan", "label": "Ethan (ZH/EN, male)", "lang": "Chinese/English"},
-        {"id": "Dylan", "label": "Dylan (ZH dialect)", "lang": "Chinese"},
-        {"id": "Jada", "label": "Jada (ZH dialect)", "lang": "Chinese"},
+        {"id": "Serena", "label": "Serena (ZH, female)", "lang": "Chinese"},
         {"id": "Vivian", "label": "Vivian (ZH, female)", "lang": "Chinese"},
-        {"id": "Eric", "label": "Eric (ZH dialect)", "lang": "Chinese"},
-        {"id": "Bunny", "label": "Bunny (EN)", "lang": "English"},
     ],
 }
 
