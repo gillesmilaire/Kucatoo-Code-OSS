@@ -6535,22 +6535,28 @@
                 break;
             case 'response.audio_transcript.delta':
             case 'response.audio_transcript.text':
-                // LiveTranslate uses .text (full interim), Omni uses .delta
-                // (incremental). Handle both: .text replaces, .delta appends.
+                // LiveTranslate uses .text (full interim replacement);
+                // Omni uses .delta (incremental append).
                 if (t === 'response.audio_transcript.text') {
                     voice.agentTranscript = evt.text || evt.delta || '';
                 } else {
                     voice.agentTranscript += evt.delta || '';
                 }
-                // Route live caption into the response area with the voice
-                // name as a label prefix, so you can see who said what.
+                // Route into the response area with the voice name prefix.
+                // Only ONE line per agent turn: create it on the first delta,
+                // then update that same line as the transcript grows.
                 if (els.responseOutput) {
                     const vn = (els.voiceChatVoice && els.voiceChatVoice.value) || 'Agent';
-                    if (voice.agentTranscript.length === (evt.delta || '').length) {
-                        els.responseOutput.value += '\n\n' + vn + ': ' + voice.agentTranscript;
+                    const text = voice.agentTranscript.trim();
+                    if (!text) break;  // skip empty deltas (no spam)
+                    if (!voice._captionLineStarted) {
+                        // First non-empty chunk of this turn → new line.
+                        els.responseOutput.value += '\n\n' + vn + ': ' + text;
+                        voice._captionLineStarted = true;
                     } else {
+                        // Update the last line in place.
                         const lines = els.responseOutput.value.split('\n');
-                        lines[lines.length - 1] = vn + ': ' + voice.agentTranscript;
+                        lines[lines.length - 1] = vn + ': ' + text;
                         els.responseOutput.value = lines.join('\n');
                     }
                     els.responseOutput.scrollTop = els.responseOutput.scrollHeight;
@@ -6568,6 +6574,7 @@
                 voice.cost = computeOmniCost(voice.inputTokens, voice.outputTokens);
                 updateVoiceCost();
                 voice.agentTranscript = '';
+                voice._captionLineStarted = false;  // reset for next turn
                 setVoiceStatus('listening', 'Listening…');
                 break;
             case 'error':
