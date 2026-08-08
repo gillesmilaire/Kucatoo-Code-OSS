@@ -170,6 +170,7 @@
         voiceStatusDot:   $('voiceStatusDot'),
         voiceConnectBtn:  $('voiceConnectBtn'),
         voiceChatVoice:   $('voiceChatVoice'),
+        voiceChatVerbosity: $('voiceChatVerbosity'),
         voiceTimer:       $('voiceTimer'),
         voiceCost:        $('voiceCost'),
         // Agent trace
@@ -6346,6 +6347,12 @@
         // 3. Send session.update with VAD + audio config.
         //    The voice comes from the header dropdown (default Chelsie).
         const v = (els.voiceChatVoice && els.voiceChatVoice.value) || 'Chelsie';
+        const level = (els.voiceChatVerbosity && els.voiceChatVerbosity.value) || 'concise';
+        const instructions = {
+            concise: 'You are a helpful voice assistant. Keep responses very brief and concise — one or two sentences unless more detail is explicitly requested.',
+            balanced: 'You are a helpful voice assistant. Give clear, complete answers without unnecessary elaboration.',
+            detailed: 'You are a helpful voice assistant. Give thorough, detailed answers with explanations and context.',
+        }[level];
         voice.ws.send(JSON.stringify({
             type: 'session.update',
             session: {
@@ -6353,7 +6360,7 @@
                 voice: v,
                 input_audio_format: 'pcm',
                 output_audio_format: 'pcm',
-                instructions: 'You are a helpful voice assistant. Keep responses concise and conversational.',
+                instructions: instructions,
                 turn_detection: {
                     type: 'server_vad',
                     threshold: 0.5,
