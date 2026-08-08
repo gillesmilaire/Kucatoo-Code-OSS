@@ -15,7 +15,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from flask import Blueprint, Response, g, jsonify, request, stream_with_context
+from flask import Blueprint, Response, g, has_request_context, jsonify, request, stream_with_context
 
 from model_harness.agents.modes import AgentMode, parse_mode
 from model_harness.core.interfaces import HarnessError
@@ -809,7 +809,7 @@ async def _direct_stream_async(
         total_tokens = prompt_tokens + completion_tokens
 
     # Guest accounting: charge the run against the guest's token budget.
-    if getattr(g, "user_role", None) == "guest" and getattr(g, "guest_record", None):
+    if has_request_context() and getattr(g, "user_role", None) == "guest" and getattr(g, "guest_record", None):
         guests.record_tokens(g.guest_record["token"], total_tokens)
 
     # SkillDAG mining (optional sidecar, fail-open, fire-and-forget):
@@ -1121,7 +1121,7 @@ async def _agent_run_async(
             context_prompt = int(
                 list(step_tokens.values())[-1].get("prompt_tokens", 0) or 0)
         # Guest accounting: charge the agent run against the guest's budget.
-        if getattr(g, "user_role", None) == "guest" and getattr(g, "guest_record", None):
+        if has_request_context() and getattr(g, "user_role", None) == "guest" and getattr(g, "guest_record", None):
             guests.record_tokens(g.guest_record["token"], total_tokens)
         model_used = model_id or getattr(agent, "model_id", "")
         # Cost is estimated from the registry per-1K rates — agent steps bypass
