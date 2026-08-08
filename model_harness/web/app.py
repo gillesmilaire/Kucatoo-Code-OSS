@@ -258,15 +258,9 @@ def create_app() -> Flask:
         upstream_thread.start()
 
         # Main thread: own the browser WS. Alternate between:
-        # 1. Receiving from the browser (with a short timeout so we can also
-        #    drain upstream→browser messages).
+        # 1. Receiving from the browser (timeout=0.2, non-blocking).
         # 2. Forwarding browser→upstream.
         # 3. Draining upstream→browser queue and sending to the browser.
-        try:
-            ws.timeout = 0.2  # non-blocking receive (simple-websocket supports this)
-        except Exception:
-            pass
-
         while True:
             # Drain any upstream→browser messages first.
             while True:
@@ -279,23 +273,20 @@ def create_app() -> Flask:
                     return
                 ws_send_safe(msg)
 
-            # Receive from browser (non-blocking; simple-websocket raises on timeout).
+            # Receive from browser (0.2s timeout; returns None on timeout).
             try:
-                msg = ws.receive()
-                if msg is None:
-                    break
+                msg = ws.receive(timeout=0.2)
+            except Exception:
+                # Connection closed by the browser.
+                break
+
+            if msg is not None:
                 ups = upstream_ref.get("ws")
                 if ups is not None:
                     asyncio.run_coroutine_threadsafe(ups.send(msg), loop)
                 else:
                     pending.append(msg)
-            except Exception:
-                # Timeout or connection closed — loop back to drain upstream.
-                # Check if the browser WS is still alive.
-                try:
-                    ws.send("")  # probe (will throw if closed)
-                except Exception:
-                    break
+            # If msg is None (timeout, no data), just loop back to drain.
 
     # Tear down the harness + background loop on interpreter exit.
     import atexit
