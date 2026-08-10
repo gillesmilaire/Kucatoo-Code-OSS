@@ -1,0 +1,269 @@
+"""
+Billing routes — the Stripe spine for the reseller (hosted subscription)
+stage. The Kucatoo-Code core is open source; these routes let the operator
+sell hosted subscriptions and record Stripe subscription state against
+client deployments (fly.io subdomain/app assigned later).
+
+Routes (blueprint ``billing``):
+
+- ``POST /api/billing/checkout`` — create a Stripe Checkout Session
+  (mode=subscription) and return its hosted URL. Authenticated (normal
+  /api/* guard).
+- ``POST /api/billing/webhook`` — Stripe event receiver. Exempt from the
+  /api/* auth guard (Stripe can't sign in); the handler verifies the
+  ``Stripe-Signature`` header itself (HMAC-SHA256, v1 scheme).
+- ``GET  /api/billing/clients`` — operator view of the clients table.
+  Authenticated (normal /api/* guard).
+
+Stripe REST calls use ``requests`` (already a dependency) — the stripe pip
+package is intentionally not added. The feature is off when
+``STRIPE_SECRET_KEY`` is unset; the webhook additionally needs
+``STRIPE_WEBHOOK_SECRET``. See ``.env.example``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+import os
+import time
+
+import requests
+from flask import Blueprint, jsonify, request
+
+from model_harness.web import clients as clients_store
+
+logger = logging.getLogger(__name__)
+
+bp = Blueprint("billing", __name__)
+
+STRIPE_API = "https://api.stripe.com/v1"
+
+#: Stripe webhook signature tolerance (seconds), per Stripe's docs.
+SIGNATURE_TOLERANCE = 300
+
+_REQUEST_TIMEOUT = 15
+
+
+def set_data_dir(data_dir) -> None:
+    """Point the clients store at ``<data_dir>/clients.db`` (per app)."""
+    clients_store.set_db_path(data_dir)
+
+
+# ── configuration ──────────────────────────────────────────────────────
+
+def stripe_secret_key() -> str | None:
+    raw = os.environ.get("STRIPE_SECRET_KEY")
+    return raw.strip() if raw and raw.strip() else None
+
+
+def webhook_secret() -> str | None:
+    raw = os.environ.get("STRIPE_WEBHOOK_SECRET")
+    return raw.strip() if raw and raw.strip() else None
+
+
+def stripe_price_id() -> str | None:
+    raw = os.environ.get("STRIPE_PRICE_ID")
+    return raw.strip() if raw and raw.strip() else None
+
+
+def stripe_configured() -> bool:
+    return bool(stripe_secret_key() and stripe_price_id())
+
+
+def _default_url(fallback_path: str = "/") -> str:
+    """Success/cancel URL default: ``<scheme>://<request host><path>``."""
+    return f"{request.scheme}://{request.host}{fallback_path}"
+
+
+# ── Stripe REST helpers ────────────────────────────────────────────────
+
+def _stripe_post(path: str, data: dict) -> dict:
+    resp = requests.post(
+        f"{STRIPE_API}{path}",
+        data=data,
+        auth=(stripe_secret_key(), ""),
+        timeout=_REQUEST_TIMEOUT,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _stripe_get(path: str) -> dict:
+    resp = requests.get(
+        f"{STRIPE_API}{path}",
+        auth=(stripe_secret_key(), ""),
+        timeout=_REQUEST_TIMEOUT,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+# ── webhook signature verification (Stripe v1 scheme) ─────────────────
+
+def verify_signature(raw_body: bytes, header: str | None, secret: str) -> bool:
+    """Verify the ``Stripe-Signature`` header (``t=<ts>,v1=<sig>[,v1=...]``).
+
+    The signature is HMAC-SHA256 of ``"{timestamp}.{raw_body}"`` with the
+    webhook signing secret; timestamps older than the tolerance are
+    rejected (replay protection).
+    """
+    if not header:
+        return False
+    timestamp = None
+    signatures = []
+    for part in header.split(","):
+        if "=" not in part:
+            continue
+        key, _, value = part.partition("=")
+        if key.strip() == "t":
+            timestamp = value.strip()
+        elif key.strip() == "v1":
+            signatures.append(value.strip())
+    if not timestamp or not signatures:
+        return False
+    try:
+        ts = int(timestamp)
+    except ValueError:
+        return False
+    if abs(time.time() - ts) > SIGNATURE_TOLERANCE:
+        return False
+    signed_payload = timestamp.encode() + b"." + raw_body
+    expected = hmac.new(
+        secret.encode(), signed_payload, hashlib.sha256).hexdigest()
+    return any(hmac.compare_digest(expected, sig) for sig in signatures)
+
+
+# ── routes ─────────────────────────────────────────────────────────────
+
+@bp.post("/api/billing/checkout")
+def checkout():
+    """Create a Stripe Checkout Session and return its hosted URL."""
+    if not stripe_configured():
+        return jsonify({
+            "ok": False,
+            "error": "billing_not_configured",
+            "detail": "Set STRIPE_SECRET_KEY and STRIPE_PRICE_ID to enable billing.",
+        }), 503
+    body = request.get_json(silent=True) or {}
+    email = (body.get("email") or "").strip() or None
+    clerk_user_id = (body.get("clerk_user_id") or "").strip() or None
+    subdomain = (body.get("subdomain") or "").strip() or None
+
+    success = os.environ.get("STRIPE_SUCCESS_URL") or _default_url("/")
+    cancel = os.environ.get("STRIPE_CANCEL_URL") or _default_url("/")
+
+    data = {
+        "mode": "subscription",
+        "line_items[0][price]": stripe_price_id(),
+        "line_items[0][quantity]": "1",
+        "success_url": success,
+        "cancel_url": cancel,
+    }
+    # Stripe expands {CHECKOUT_SESSION_ID} in the success URL when present.
+    if "{CHECKOUT_SESSION_ID}" not in success:
+        sep = "&" if "?" in success else "?"
+        data["success_url"] = (
+            f"{success}{sep}session_id={{CHECKOUT_SESSION_ID}}")
+    if email:
+        data["customer_email"] = email
+    if clerk_user_id:
+        data["metadata[clerk_user_id]"] = clerk_user_id
+    if subdomain:
+        data["metadata[subdomain]"] = subdomain
+
+    try:
+        session = _stripe_post("/checkout/sessions", data)
+    except requests.RequestException as exc:
+        logger.warning("Stripe checkout session failed: %s", exc)
+        return jsonify({
+            "ok": False,
+            "error": "stripe_error",
+            "detail": str(exc),
+        }), 502
+    return jsonify({"ok": True, "url": session.get("url"),
+                    "id": session.get("id")})
+
+
+@bp.post("/api/billing/webhook")
+def webhook():
+    """Stripe event receiver. Auth IS the signature check (guard-exempt)."""
+    secret = webhook_secret()
+    if not secret:
+        return jsonify({
+            "ok": False,
+            "error": "webhook_not_configured",
+            "detail": "STRIPE_WEBHOOK_SECRET is not set.",
+        }), 503
+    raw_body = request.get_data()  # BEFORE any json parsing — signature input
+    if not verify_signature(
+            raw_body, request.headers.get("Stripe-Signature"), secret):
+        return jsonify({"ok": False, "error": "invalid_signature"}), 400
+
+    try:
+        event = json.loads(raw_body)
+    except ValueError:
+        return jsonify({"ok": False, "error": "invalid_payload"}), 400
+
+    event_type = event.get("type") or ""
+    obj = (event.get("data") or {}).get("object") or {}
+
+    if event_type == "checkout.session.completed":
+        _handle_checkout_completed(obj)
+    elif event_type == "customer.subscription.updated":
+        _handle_subscription_status(obj)
+    elif event_type == "customer.subscription.deleted":
+        _handle_subscription_status(obj, deleted=True)
+    # Handled or ignored: always 200 after a verified signature, so Stripe
+    # does not retry event types we don't care about.
+    return jsonify({"received": True})
+
+
+def _handle_checkout_completed(session: dict) -> None:
+    customer_id = session.get("customer")
+    if not customer_id:
+        return
+    subscription_id = session.get("subscription")
+    metadata = session.get("metadata") or {}
+    email = (session.get("customer_email")
+             or (session.get("customer_details") or {}).get("email"))
+    status = None
+    price_id = None
+    # Fetch the subscription for the authoritative status/price when the
+    # API is reachable; fail open (record from the session) when it isn't.
+    if subscription_id and stripe_secret_key():
+        try:
+            sub = _stripe_get(f"/subscriptions/{subscription_id}")
+            status = sub.get("status")
+            items = (sub.get("items") or {}).get("data") or []
+            if items:
+                price_id = (items[0].get("price") or {}).get("id")
+        except requests.RequestException as exc:
+            logger.warning("Stripe subscription fetch failed: %s", exc)
+    if status is None:
+        status = session.get("status") or "active"
+    clients_store.upsert_from_subscription(
+        stripe_customer_id=customer_id,
+        stripe_subscription_id=subscription_id,
+        email=email,
+        clerk_user_id=metadata.get("clerk_user_id"),
+        subdomain=metadata.get("subdomain"),
+        price_id=price_id or stripe_price_id(),
+        status=status,
+    )
+
+
+def _handle_subscription_status(subscription: dict, deleted: bool = False) -> None:
+    customer_id = subscription.get("customer")
+    if not customer_id:
+        return
+    status = "canceled" if deleted else (subscription.get("status") or "active")
+    clients_store.set_status_by_customer(customer_id, status)
+
+
+@bp.get("/api/billing/clients")
+def list_clients():
+    """Operator view: every recorded client subscription."""
+    return jsonify({"ok": True, "clients": clients_store.list_clients()})

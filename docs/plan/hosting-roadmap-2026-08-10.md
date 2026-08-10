@@ -77,19 +77,38 @@ it reasonable. Not designed for now.
 1. ~~Commit pending work~~ — done 2026-08-10 (`79624a6` Argus batch,
    `63ca5f1` Clerk/UI batch).
 2. This roadmap doc (done).
-3. **Stripe spine**: products + Checkout + webhook + clients table
-   (stage-1 enabler).
-4. **fly provisioning client** + "provision client VM" in the Sites tab
+3. ~~**Stripe spine**~~ — done 2026-08-10: `POST /api/billing/checkout`
+   (subscription Checkout Session, metadata carries clerk_user_id +
+   subdomain), `POST /api/billing/webhook` (signature-verified,
+   auth-guard-exempt; handles checkout.session.completed /
+   subscription.updated/deleted), `GET /api/billing/clients`, and the
+   sqlite clients table at `<DATA_DIR>/clients.db`
+   (`model_harness/web/clients.py`). Env: STRIPE_SECRET_KEY /
+   STRIPE_WEBHOOK_SECRET / STRIPE_PRICE_ID (+ optional success/cancel URLs).
+4. ~~**Drive backup**~~ — done 2026-08-10: "Drive" button in the Files
+   toolbar zips the selected entries and uploads to a "Kucatoo-Code
+   Backups" folder in the operator's Google Drive
+   (`GET /api/drive/status|connect|callback`, `POST /api/drive/backup`;
+   drive.file scope, offline token at `<DATA_DIR>/drive_token.json`;
+   reuses the GOOGLE_CLIENT_ID/SECRET OAuth client).
+5. **fly provisioning client** + "provision client VM" in the Sites tab
    (stage-2 enabler).
-5. Hardening pass (WSGI server, voice-WS exposure, tokens) before the
+6. Hardening pass (WSGI server, voice-WS exposure, tokens) before the
    first real client VM.
-6. Usage-cap enforcement for trial shared keys.
+7. Usage-cap enforcement for trial shared keys.
 
 ## Open questions to revisit
 
 - Pricing vs fly micro-VM unit cost (~$2–5/mo per client VM) — sets the
   minimum subscription price in stage 2.
-- Wildcard DNS for kucatoo.ai: confirm the domain's DNS provider supports
-  the challenge needed for a wildcard cert.
+- ~~Wildcard DNS limits~~ — resolved 2026-08-10: Alibaba Cloud DNS allows
+  ~100k records per primary domain (all subdomains); free-edition caps are
+  100k queries/day/domain and 5 subdomain levels — fine well past stage-2
+  volume. coder.kucatoo.ai already set up successfully.
+- **Trials on the operator's larger shared Alibaba Cloud instance** —
+  candidate to undercut fly's per-client VM cost for the trial tier
+  (target < $2/client sandbox). Trials don't need per-client VMs: the
+  instance can host trial sandboxes (guest-sandbox precedent) until
+  volume justifies paid fly VMs.
 - When trial abuse appears: per-Clerk-user trial limits + email verification
   (Clerk supports both).

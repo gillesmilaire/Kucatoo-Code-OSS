@@ -2940,3 +2940,6 @@ body.theme-light .loader-timer {
     align-items: center;
     align-self: center;
 }
+
+/* Drive backup: neutral "in progress" badge (matches .badge-ok/.badge-error). */
+.badge-info { background: var(--accent, #1f6feb); color: #fff; }

@@ -55,6 +55,8 @@
                 <li><a href="#sites-tab">13. The Sites tab</a></li>
                 <li><a href="#tips">14. Tips &amp; shortcuts</a></li>
                 <li><a href="#memory-landscape">15. Memory landscape &amp; the coder-memory docs</a></li>
+                <li><a href="#drive-backup">16. Google Drive backup</a></li>
+                <li><a href="#billing">17. Billing (Stripe)</a></li>
             </ul>
         </nav>
 
@@ -812,6 +814,48 @@
                 <li>"I don't know" is a valid answer — it starts an exploration, logged with its dead ends, instead of a guessed entry.</li>
                 <li>Corrections are confirmed visually before saving (voice may dictate, never silently write).</li>
             </ul>
+        </section>
+
+        <!-- ========================================================= 16 -->
+        <section id="drive-backup">
+            <h2>16. Google Drive backup</h2>
+            <p>
+                The <strong>Drive</strong> button in the Files tab toolbar zips the
+                selected files <em>and folders</em> and uploads the archive to your
+                Google Drive. The file lands in a folder named
+                <code>Kucatoo-Code Backups</code> (created on first use) with a
+                timestamped name like <code>kucatoo-backup-20260101-120000.zip</code>.
+            </p>
+            <p>
+                <strong>Connecting.</strong> The first Drive backup redirects you to
+                Google to grant access (scope <code>drive.file</code> — the app only
+                sees files it created). After consent you return to the console and a
+                "Google Drive connected" toast confirms it; retry the Drive button to
+                run the backup. The OAuth token lives at
+                <code>data/drive_token.json</code> and refreshes itself. This requires
+                <code>GOOGLE_CLIENT_ID</code> / <code>GOOGLE_CLIENT_SECRET</code> in
+                your <code>.env</code> — the same credentials as Google sign-in.
+            </p>
+            <p class="note">
+                The same path safety rules as the local Backup apply: only entries
+                inside the active workspace can be selected, and generated folders
+                (<code>venv</code>, <code>.git</code>, <code>node_modules</code>, …)
+                are skipped.
+            </p>
+        </section>
+
+        <!-- ========================================================= 17 -->
+        <section id="billing">
+            <h2>17. Billing (Stripe)</h2>
+            <p>
+                Kucatoo-Code has an operator billing spine built on Stripe: a
+                checkout flow, a webhook endpoint that records payment events, and a
+                clients table that tracks who has paid. It is configured with the
+                environment keys <code>STRIPE_SECRET_KEY</code>,
+                <code>STRIPE_WEBHOOK_SECRET</code> and
+                <code>STRIPE_PRICE_ID</code>; with none of them set the billing
+                routes stay inert and the console runs exactly as before.
+            </p>
         </section>
 
         <p class="help-back"><a href="/">&larr; Back to the app</a></p>

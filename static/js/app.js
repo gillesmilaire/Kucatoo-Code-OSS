@@ -421,6 +421,7 @@
         filesAddContextBtn: $('filesAddContextBtn'),
         filesZipBtn:      $('filesZipBtn'),
         filesBackupBtn:   $('filesBackupBtn'),
+        filesDriveBackupBtn: $('filesDriveBackupBtn'),
         filesStatusBadge: $('filesStatusBadge'),
         filesRestoreBtn:  $('filesRestoreBtn'),
         filesDeleteBtn:   $('filesDeleteBtn'),
@@ -1866,6 +1867,38 @@
         }
     }
 
+    async function driveBackupSelected() {
+        const paths = selectedFilePaths(false);
+        if (!paths.length) { toast('Select files or folders first', 'error'); return; }
+        clearFilesStatus();
+        showLoader();
+        try {
+            const resp = await apiFetch('/api/drive/backup', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ paths: paths }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) {
+                if (data.error === 'not_connected') {
+                    filesStatus('Drive not connected — connecting…', 'info');
+                    window.location = '/api/drive/connect';
+                    return;
+                }
+                throw new Error(data.error || ('HTTP ' + resp.status));
+            }
+            filesStatus('Drive backup · ' + data.name + ' (' + data.size + ' bytes)',
+                        'ok',
+                        'Uploaded to Google Drive folder "' + (data.folder || '') + '"');
+            toast('Drive backup uploaded: ' + data.name, 'ok');
+        } catch (err) {
+            toast('Drive backup failed: ' + err.message, 'error');
+            filesStatus('Drive backup failed: ' + err.message, 'error');
+        } finally {
+            hideLoader();
+        }
+    }
+
     async function deleteSelected() {
         const paths = selectedFilePaths(false);
         if (!paths.length) { toast('Select entries first', 'error'); return; }
@@ -2059,6 +2092,7 @@
         els.filesAddContextBtn.addEventListener('click', addSelectedToContext);
         els.filesZipBtn.addEventListener('click', downloadSelectedZip);
         els.filesBackupBtn.addEventListener('click', backupSelected);
+        els.filesDriveBackupBtn.addEventListener('click', driveBackupSelected);
         els.filesRestoreBtn.addEventListener('click', openRestoreDialog);
         els.filesDeleteBtn.addEventListener('click', deleteSelected);
         els.filesGitignoreAddBtn.addEventListener('click', () =>
@@ -7488,6 +7522,16 @@
         } catch (e) {}
         setWsMode(savedWsMode);
         setStatus('idle');
+
+        // Drive OAuth callback lands back here with ?drive=connected.
+        try {
+            const url = new URL(window.location.href);
+            if (url.searchParams.get('drive') === 'connected') {
+                toast('Google Drive connected', 'ok');
+                url.searchParams.delete('drive');
+                history.replaceState(null, '', url.pathname + url.search + url.hash);
+            }
+        } catch (e) {}
 
         // Server status dot: check once now, then keep polling.
         pollServerStatus();

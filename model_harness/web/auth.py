@@ -218,6 +218,11 @@ def init_auth(app: Flask) -> None:
             from flask import redirect
             return redirect("/auth/login")
 
+        # The Stripe webhook receiver can't sign in — it authenticates via
+        # the Stripe-Signature header check inside the handler itself.
+        if request.path == "/api/billing/webhook":
+            return None
+
         if not any_auth_configured(app):
             return None  # fully local setup — behave exactly as before
         if role is None:

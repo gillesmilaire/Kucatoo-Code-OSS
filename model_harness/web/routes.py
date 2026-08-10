@@ -29,6 +29,8 @@ The route handlers live in per-domain blueprint modules:
   activate + per-workspace usage stats
 - :mod:`model_harness.web.routes_files` — file explorer (browse/read/
   write/zip/backup/restore/upload/.gitignore)
+- :mod:`model_harness.web.routes_drive` — "Backup to Drive": Google
+  Drive OAuth (drive.file scope) + zip upload of Files-tab selections
 
 Shared helpers (runtime access, error/JSON helpers, the history store)
 live in :mod:`model_harness.web.routes_common`.
@@ -78,6 +80,8 @@ from model_harness.web.routes_query import (
     _validate_query_inputs,
 )
 from model_harness.web import (
+    routes_audio,
+    routes_billing,
     routes_files,
     routes_history,
     routes_memory,
@@ -97,6 +101,7 @@ from model_harness.web import (
     routes_workflows,
     routes_workspaces,
     routes_audio,
+    routes_drive,
 )
 
 logger = logging.getLogger(__name__)
@@ -158,6 +163,10 @@ def register_routes(app: Flask) -> None:
     routes_workspaces.set_data_dir(storage.get("data_dir"))
     # Audio settings (<DATA_DIR>/audio_settings.json), same pattern.
     routes_audio.set_audio_data_dir(storage.get("data_dir"))
+    # Drive backup token (<DATA_DIR>/drive_token.json), same pattern.
+    routes_drive.set_data_dir(storage.get("data_dir"))
+    # Clients store (<DATA_DIR>/clients.db) for the billing routes.
+    routes_billing.set_data_dir(storage.get("data_dir"))
 
     app.register_blueprint(routes_pages.bp)
     from model_harness.web.auth_google import bp as auth_google_bp
@@ -177,7 +186,10 @@ def register_routes(app: Flask) -> None:
     app.register_blueprint(routes_scheduler.bp)
     app.register_blueprint(routes_workspaces.bp)
     app.register_blueprint(routes_files.bp)
+    routes_drive.init_drive_auth(app)
+    app.register_blueprint(routes_drive.bp)
     app.register_blueprint(routes_trace.bp)
+    app.register_blueprint(routes_billing.bp)
     # The history blueprint is per-app: its save/serve routes close over
     # this app's storage dirs.
     app.register_blueprint(routes_history.create_blueprint(storage))
