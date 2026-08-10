@@ -12,6 +12,7 @@ from flask import Blueprint, Response, current_app, jsonify, request
 
 from model_harness.agents.modes import AgentMode
 from model_harness.web import auth as web_auth
+from model_harness.web import clients as clients_store
 from model_harness.web import guests
 from model_harness.web.routes_common import (
     _default_model_id,
@@ -128,11 +129,18 @@ def api_auth_me():
     payload = {"ok": True, "role": role,
                "token_enabled": web_auth.token_auth_enabled(
                    current_app.config.get("DATA_DIR_PATH"))}
+    payload["trial"] = None
     if role == "owner":
         payload["email"] = (session.get("user") or {}).get("email")
     elif role == "guest":
         record = g.get("guest_record") or {}
         payload["guest"] = guests.usage(record.get("token", ""))
+    elif (role == "token" and getattr(g, "auth_via", None) == "clerk"
+            and clients_store.trial_limits_enabled()):
+        clerk_user_id = getattr(g, "clerk_user_id", None)
+        if clerk_user_id and not clients_store.has_active_subscription(
+                clerk_user_id):
+            payload["trial"] = clients_store.trial_status(clerk_user_id)
     return jsonify(payload)
 
 

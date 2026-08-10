@@ -20,6 +20,7 @@ from flask import Blueprint, Response, g, has_request_context, jsonify, request,
 from model_harness.agents.modes import AgentMode, parse_mode
 from model_harness.core.interfaces import HarnessError
 from model_harness.skilldag import enrich_with_skilldag, schedule_mining
+from model_harness.web import clients as clients_store
 from model_harness.web import guests
 from model_harness.web.permissions import (
     DEFAULT_TIMEOUT_SEC,
@@ -48,6 +49,30 @@ from model_harness.web.streaming import (
 logger = logging.getLogger(__name__)
 
 bp = Blueprint("query", __name__)
+
+#: Models a hosted trial user may run on the operator's shared key.
+TRIAL_MODELS = ["deepseek-v4-flash"]
+
+
+def _trial_user_id() -> str | None:
+    """The Clerk user id when this request is a capped hosted trial user.
+
+    Active only when TRIAL_LIMITS_ENABLED is truthy AND the request
+    authenticated via a Clerk session JWT (not the API_TOKEN path) AND the
+    user has no active/trialing subscription row. None means uncapped.
+    """
+    if not clients_store.trial_limits_enabled():
+        return None
+    if getattr(g, "user_role", None) != "token":
+        return None
+    if getattr(g, "auth_via", None) != "clerk":
+        return None
+    clerk_user_id = getattr(g, "clerk_user_id", None)
+    if not clerk_user_id:
+        return None
+    if clients_store.has_active_subscription(clerk_user_id):
+        return None
+    return clerk_user_id
 
 
 # Plan mode output files: Plan-N.md in the workspace root, where N is
@@ -333,6 +358,30 @@ def api_query():
                 status=429, mimetype="application/json",
             )
         guests.record_query(record["token"])
+
+    # Hosted trial (env-gated): a signed-in Clerk user without an active
+    # subscription is capped to the shared-key trial model and budget.
+    trial_user = _trial_user_id()
+    if trial_user:
+        if model_id and model_id not in TRIAL_MODELS:
+            return Response(
+                json_dumps({"event": "error", "data":
+                    "Trial accounts include DeepSeek V4 Flash — add your own "
+                    "provider keys for other models."}),
+                status=400, mimetype="application/json",
+            )
+        if not model_id:
+            model_id = TRIAL_MODELS[0]
+        record = clients_store.trial_record(trial_user)
+        if not clients_store.trial_within_limits(record):
+            return Response(
+                json_dumps({"event": "error", "data": "quota_exceeded",
+                            "usage": clients_store.trial_status(trial_user)}),
+                status=429, mimetype="application/json",
+            )
+        clients_store.record_trial_query(trial_user)
+        # Stashed for the stream-done token accounting below.
+        g.trial_user_id = trial_user
 
     harness = get_harness()
     if model_id and model_id not in harness.registry:
@@ -860,6 +909,9 @@ async def _direct_stream_async(
     # Guest accounting: charge the run against the guest's token budget.
     if has_request_context() and getattr(g, "user_role", None) == "guest" and getattr(g, "guest_record", None):
         guests.record_tokens(g.guest_record["token"], total_tokens)
+    # Hosted trial accounting: charge the run against the trial budget.
+    if has_request_context() and getattr(g, "trial_user_id", None):
+        clients_store.record_trial_tokens(g.trial_user_id, total_tokens)
 
     # SkillDAG mining (optional sidecar, fail-open, fire-and-forget):
     # mine reusable skills from the finished exchange.
@@ -1172,6 +1224,9 @@ async def _agent_run_async(
         # Guest accounting: charge the agent run against the guest's budget.
         if has_request_context() and getattr(g, "user_role", None) == "guest" and getattr(g, "guest_record", None):
             guests.record_tokens(g.guest_record["token"], total_tokens)
+        # Hosted trial accounting: charge the run against the trial budget.
+        if has_request_context() and getattr(g, "trial_user_id", None):
+            clients_store.record_trial_tokens(g.trial_user_id, total_tokens)
         model_used = model_id or getattr(agent, "model_id", "")
         # Cost is estimated from the registry per-1K rates — agent steps bypass
         # the mesh cost tracker.

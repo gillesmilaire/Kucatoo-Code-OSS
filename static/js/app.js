@@ -612,6 +612,15 @@
     }
 
     // ------------------------------------------------------------- Models
+    // Hosted trial users (TRIAL_LIMITS_ENABLED on the server, no active
+    // subscription) may only run the shared-key trial model; the rest of
+    // the list stays visible but disabled with a hint.
+    const TRIAL_MODEL_ID = 'deepseek-v4-flash';
+
+    function trialModelLocked(id) {
+        return !!state.trial && id !== TRIAL_MODEL_ID;
+    }
+
     function renderModels() {
         const ids = Object.keys(state.models);
         if (!ids.length) {
@@ -645,13 +654,20 @@
                     ' ' + keyBadge +
                 '</div>';
 
-            item.addEventListener('click', () => selectModel(id));
-            item.addEventListener('keydown', (ev) => {
-                if (ev.key === 'Enter' || ev.key === ' ') {
-                    ev.preventDefault();
-                    selectModel(id);
-                }
-            });
+            if (trialModelLocked(id)) {
+                item.classList.add('model-disabled');
+                item.style.opacity = '0.5';
+                item.style.cursor = 'default';
+                item.title = 'Add your own provider keys for other models';
+            } else {
+                item.addEventListener('click', () => selectModel(id));
+                item.addEventListener('keydown', (ev) => {
+                    if (ev.key === 'Enter' || ev.key === ' ') {
+                        ev.preventDefault();
+                        selectModel(id);
+                    }
+                });
+            }
 
             fragment.appendChild(item);
         });
@@ -661,6 +677,7 @@
 
     function selectModel(id) {
         if (!state.models[id]) return;
+        if (trialModelLocked(id)) return;
         state.activeModel = id;
         const items = els.modelList.querySelectorAll('.model-item');
         items.forEach((el) => {
@@ -2118,9 +2135,13 @@
             renderModels();
 
             const prefs = loadLocalPrefs();
-            const desired = prefs.activeModel && state.models[prefs.activeModel]
+            let desired = prefs.activeModel && state.models[prefs.activeModel]
                 ? prefs.activeModel
                 : state.defaultModel;
+            // Trial users are pinned to the shared-key trial model.
+            if (state.trial && state.models[TRIAL_MODEL_ID]) {
+                desired = TRIAL_MODEL_ID;
+            }
             selectModel(desired || Object.keys(state.models)[0]);
         } catch (err) {
             console.error('Failed to load models:', err);
@@ -2933,8 +2954,8 @@
             setRunning(false);
             state.isStreaming = false;
             state.abortController = null;
-            // Guests: refresh the quota badge after each run.
-            if (state.userRole === 'guest') loadAuthMe();
+            // Guests / trial users: refresh the quota badge after each run.
+            if (state.userRole === 'guest' || state.trial) loadAuthMe();
         }
     }
 
@@ -4136,6 +4157,17 @@
             if (!resp.ok) return;
             const data = await resp.json();
             state.userRole = data.role || null;
+            state.trial = data.trial || null;
+            updateTrialBadge(state.trial);
+            if (state.trial) {
+                // Re-render now that the trial model lock is known (models
+                // may have loaded before /api/auth/me resolved).
+                renderModels();
+                if (state.activeModel && trialModelLocked(state.activeModel)
+                        && state.models[TRIAL_MODEL_ID]) {
+                    selectModel(TRIAL_MODEL_ID);
+                }
+            }
             if (!els.roleBadge) return;
             if (state.userRole) {
                 els.roleBadge.hidden = false;
@@ -4179,6 +4211,19 @@
             'guest: ' + qLeft + '/' + usage.max_queries + ' queries, ' +
             Math.round(tLeft / 1000) + 'k/' + Math.round(usage.max_tokens / 1000) + 'k tokens left';
         els.quotaBadge.title = 'Guest link expires ' + usage.expires_at;
+    }
+
+    function updateTrialBadge(trial) {
+        if (!els.quotaBadge) return;
+        if (!trial) { els.quotaBadge.hidden = true; return; }
+        const qLeft = Math.max(0, trial.max_queries - trial.queries_used);
+        const tLeft = Math.max(0, trial.max_tokens - trial.tokens_used);
+        els.quotaBadge.hidden = false;
+        els.quotaBadge.textContent =
+            'trial: ' + qLeft + '/' + trial.max_queries + ' queries, ' +
+            Math.round(tLeft / 1000) + 'k/' + Math.round(trial.max_tokens / 1000) + 'k tokens left';
+        els.quotaBadge.title = 'Trial expires ' + trial.expires_at +
+            ' — add your own provider keys to keep using other models';
     }
 
     async function loadGuests() {

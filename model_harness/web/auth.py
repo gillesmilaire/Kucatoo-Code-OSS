@@ -140,15 +140,18 @@ def request_authenticated(expected: str) -> bool:
 
 # ── role resolution ────────────────────────────────────────────────────
 
-def resolve_role(app: Flask) -> tuple[str | None, dict | None]:
-    """(role, guest_record) for the current request.
+def resolve_role(app: Flask) -> tuple[str | None, dict | None, dict | None]:
+    """(role, guest_record, clerk_claims) for the current request.
 
     owner > token > guest. With no auth configured at all (fully local
     mode) every request resolves as owner — all routes are open anyway.
     guest_record is the guests-table row when role == "guest".
+    clerk_claims is the decoded Clerk JWT claims (incl. ``sub``) when the
+    presented credential was a Clerk session JWT — distinguishes a hosted
+    Clerk user (trial-limitable) from the API_TOKEN path.
     """
     if session.get("user"):
-        return ROLE_OWNER, None
+        return ROLE_OWNER, None, None
     presented = extract_token(
         request.headers.get("Authorization"),
         request.args.get("token"),
@@ -156,18 +159,19 @@ def resolve_role(app: Flask) -> tuple[str | None, dict | None]:
     expected = app.config.get("API_TOKEN")
     if expected and token_auth_enabled(app.config.get("DATA_DIR_PATH")) \
             and presented and token_matches(presented, expected):
-        return ROLE_TOKEN, None
+        return ROLE_TOKEN, None, None
     record = guests.lookup(presented) if presented else None
     if record is not None:
-        return ROLE_GUEST, record
+        return ROLE_GUEST, record, None
     # Optional Clerk auth (auth_clerk.py): a valid Clerk session JWT gets
     # the same privileges as the API_TOKEN path. Never denies — any failure
     # falls through to the existing logic below unchanged.
-    if presented and auth_clerk.verify_token(presented):
-        return ROLE_TOKEN, None
+    claims = auth_clerk.verify_token_claims(presented) if presented else None
+    if claims:
+        return ROLE_TOKEN, None, claims
     if not any_auth_configured(app):
-        return ROLE_OWNER, None
-    return None, None
+        return ROLE_OWNER, None, None
+    return None, None, None
 
 
 def oauth_configured() -> bool:
@@ -199,9 +203,13 @@ def init_auth(app: Flask) -> None:
 
     @app.before_request
     def _require_role():  # type: ignore[return-value]
-        role, record = resolve_role(app)
+        role, record, clerk_claims = resolve_role(app)
         g.user_role = role
         g.guest_record = record
+        # How the request authenticated, for downstream policy (trial
+        # limits apply to hosted Clerk users, not the API_TOKEN path).
+        g.auth_via = "clerk" if clerk_claims else role
+        g.clerk_user_id = (clerk_claims or {}).get("sub")
 
         if not request.path.startswith("/api/"):
             # Page gating: with Google OAuth configured, unauthenticated page

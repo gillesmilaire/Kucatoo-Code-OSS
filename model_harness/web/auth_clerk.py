@@ -125,32 +125,38 @@ def reset_cache() -> None:
 
 
 def verify_token(token: str) -> bool:
-    """True when ``token`` is a valid Clerk session JWT. Never raises.
+    """True when ``token`` is a valid Clerk session JWT. Never raises."""
+    return verify_token_claims(token) is not None
+
+
+def verify_token_claims(token: str) -> dict | None:
+    """The decoded claims of a valid Clerk session JWT, or None.
 
     Fail-closed throughout: malformed tokens, unreachable JWKS endpoints,
-    unknown key ids and expired/wrong-issuer tokens all return False, and
-    the request falls through to the existing auth logic.
+    unknown key ids and expired/wrong-issuer tokens all return None, and
+    the request falls through to the existing auth logic. The claims carry
+    ``sub`` (the Clerk user id) — used by the hosted trial limits.
     """
     logger.debug("Clerk verify_token: invoked (token length %d)", len(token or ""))
     domain = clerk_domain()
     if not domain:
         logger.warning("Clerk verify_token: no domain (publishable key missing?)")
-        return False
+        return None
     # Cheap shape check first: only JWT-shaped bearers (3 segments, RS256
     # header) ever trigger a JWKS fetch — keeps random tokens offline-safe.
     try:
         header = jwt.get_unverified_header(token)
     except jwt.InvalidTokenError:
         logger.warning("Clerk verify_token: bearer is not JWT-shaped")
-        return False
+        return None
     if header.get("alg") != "RS256" or not header.get("kid"):
         logger.warning("Clerk verify_token: unexpected header %s", header)
-        return False
+        return None
     try:
         jwks = _get_jwks(domain)
     except Exception:
         logger.warning("Clerk JWKS fetch failed for %s", domain, exc_info=True)
-        return False
+        return None
     key = None
     for jwk_dict in jwks.get("keys", []):
         if jwk_dict.get("kid") == header["kid"]:
@@ -158,16 +164,16 @@ def verify_token(token: str) -> bool:
                 key = jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(jwk_dict))
             except Exception:
                 logger.debug("Clerk JWKS contained an unusable key", exc_info=True)
-                return False
+                return None
             break
     if key is None:
         logger.warning(
             "Clerk verify_token: kid %s not in JWKS for %s (keys: %s)",
             header["kid"], domain,
             [k.get("kid") for k in jwks.get("keys", [])])
-        return False
+        return None
     try:
-        jwt.decode(
+        claims = jwt.decode(
             token,
             key=key,
             algorithms=["RS256"],
@@ -179,6 +185,6 @@ def verify_token(token: str) -> bool:
         )
     except jwt.InvalidTokenError as exc:
         logger.warning("Clerk token verification failed: %s", exc)
-        return False
+        return None
     logger.debug("Clerk verify_token: OK")
-    return True
+    return dict(claims)
