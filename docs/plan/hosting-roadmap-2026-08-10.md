@@ -97,6 +97,28 @@ it reasonable. Not designed for now.
    first real client VM.
 7. Usage-cap enforcement for trial shared keys.
 
+## Product tiers (first decision, 2026-08-10)
+
+- **Kucatoo-Coder Basic BYOK — $8 USD/month recurring** (test-mode price id
+  `price_1U2vnzLHj4B38tEsPP2oHvnH`). Basic includes **DeepSeek V4 Flash on
+  shared operator keys** — a Basic client needs no keys at all. All other
+  providers require the client's own keys (BYOK): their models should render
+  grayed/disabled in the model picker for key-less clients.
+- **Flash shared-key trial allowance (decided 2026-08-10): 5 queries OR
+  50,000 tokens, whichever comes first, and the trial expires 48 hours
+  after it starts.** Enforcement maps to the existing usage tracking
+  (queries + tokens per workspace are already metered in
+  workspace_stats); new pieces: a per-client trial ledger (started_at,
+  queries_used, tokens_used) and a hard block in the query path when any
+  of the three limits is hit, with a clear "trial exhausted — subscribe"
+  response.
+- Implementation hooks when this lands: clients table gains a `tier` field;
+  the model list endpoint annotates models with availability for the
+  caller's tier/keys; the UI disables (not hides) unavailable models with a
+  "needs your own <provider> key" hint. Usage caps apply to the shared-key
+  tier (trials especially).
+- Revisit tiers/key economics only once there is volume to bargain with.
+
 ## Open questions to revisit
 
 - Pricing vs fly micro-VM unit cost (~$2–5/mo per client VM) — sets the

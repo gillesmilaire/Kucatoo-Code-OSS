@@ -177,7 +177,11 @@ def checkout():
     try:
         session = _stripe_post("/checkout/sessions", data)
     except requests.RequestException as exc:
-        logger.warning("Stripe checkout session failed: %s", exc)
+        # Stripe's error body carries the real reason (e.g. "No such price"
+        # on a test-key/live-price mismatch) — log it, keep the response tidy.
+        stripe_body = getattr(getattr(exc, "response", None), "text", "")
+        logger.warning("Stripe checkout session failed: %s — %s", exc,
+                       stripe_body[:500])
         return jsonify({
             "ok": False,
             "error": "stripe_error",
@@ -200,6 +204,10 @@ def webhook():
     raw_body = request.get_data()  # BEFORE any json parsing — signature input
     if not verify_signature(
             raw_body, request.headers.get("Stripe-Signature"), secret):
+        logger.warning(
+            "Stripe webhook: invalid_signature (secret ends …%s, header %s)",
+            secret[-4:], "present" if request.headers.get("Stripe-Signature")
+            else "MISSING")
         return jsonify({"ok": False, "error": "invalid_signature"}), 400
 
     try:
