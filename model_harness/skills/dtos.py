@@ -185,6 +185,11 @@ class SkillDefinition:
     author: str = "system"
     tags: list[str] = field(default_factory=list)
     deprecated: bool = False
+    # Verification-gated admission: "committed" skills are resolvable and
+    # executable; "candidate" skills are registered but excluded from
+    # get/search/list/execute until promoted via SkillRegistry.commit().
+    # YAMLs written before this field existed load as "committed".
+    admission: str = "committed"
 
     # Parameters
     parameters: list[SkillParameter] = field(default_factory=list)
@@ -236,6 +241,7 @@ class SkillDefinition:
             "author": self.author,
             "tags": list(self.tags),
             "deprecated": self.deprecated,
+            "admission": self.admission,
             "parameters": [p.to_dict() for p in self.parameters],
             "tool_name": self.tool_name,
             "tool_args_template": dict(self.tool_args_template),
@@ -283,6 +289,8 @@ class SkillDefinition:
             author=d.get("author", "system"),
             tags=d.get("tags", []),
             deprecated=d.get("deprecated", False),
+            # Legacy YAMLs (pre-admission) have no field: they are committed.
+            admission=d.get("admission", "committed"),
             parameters=params,
             tool_name=d.get("tool_name", ""),
             tool_args_template=d.get("tool_args_template", {}),

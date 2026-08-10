@@ -363,6 +363,10 @@ KIMI_K3_256K = ProviderConfig(
 DEEPSEEK_V4_PRO = ProviderConfig(
     model_id="deepseek-v4-pro",
     provider="deepseek",
+    # DeepSeek direct API (DEEPSEEK_API_KEY) — same endpoint/key family as
+    # deepseek-v4-flash. Moved off the Bailian Coding Plan (token plan)
+    # endpoint: the plan's weekly quota is separate from the DeepSeek
+    # account quota and is currently exhausted (resets 08-11 10:36 UTC).
     api_base="https://api.deepseek.com",
     api_key_env="DEEPSEEK_API_KEY",
     label="DeepSeek V4 Pro",
@@ -411,6 +415,10 @@ DEEPSEEK_V4_FLASH = ProviderConfig(
 GLM_52_CODE = ProviderConfig(
     model_id="glm-5.2",
     provider="glm",
+    # Zhipu z.ai international coding endpoint (GLM_API_KEY). Moved off the
+    # Bailian Coding Plan (token plan) endpoint: the plan's weekly quota is
+    # separate from — and currently exhausted despite — the user's Zhipu
+    # quota. ZAI_API_KEY is the documented GLM fallback (.env.example).
     api_base="https://api.z.ai/api/coding/paas/v4",
     api_key_env="GLM_API_KEY",
     api_key_env_fallback="ZAI_API_KEY",
@@ -457,8 +465,10 @@ MINIMAX_M3 = ProviderConfig(
 QWEN_37_MAX = ProviderConfig(
     model_id="qwen3.7-max",
     provider="qwen",
-    api_base="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-    api_key_env="DASHSCOPE_API_KEY",
+    # Bailian Coding Plan endpoint (token plan) — not the free-quota
+    # dashscope-intl endpoint, which TTS/voiceclone/imagegen still use.
+    api_base="https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+    api_key_env="BAILIAN_CODING_PLAN_API_KEY",
     label="Qwen 3.7 Max",
     description="Alibaba Qwen 3.7 Max - multimodal model",
     temperature=0.2,
@@ -474,8 +484,10 @@ QWEN_37_MAX = ProviderConfig(
 QWEN_38_MAX = ProviderConfig(
     model_id="qwen3.8-max",
     provider="qwen",
-    api_base="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-    api_key_env="DASHSCOPE_API_KEY",
+    # Bailian Coding Plan endpoint (token plan) — not the free-quota
+    # dashscope-intl endpoint, which TTS/voiceclone/imagegen still use.
+    api_base="https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+    api_key_env="BAILIAN_CODING_PLAN_API_KEY",
     label="Qwen 3.8 Max",
     description="Alibaba Qwen 3.8 Max - flagship multimodal model (vision, tools, thinking)",
     temperature=0.2,
@@ -601,6 +613,12 @@ class HarnessConfig:
         mcp_servers:    List of MCPServerConfig for MCP satellite servers
                         (empty = no MCP connections; HARNESS_MCP_SERVERS
                         env var is the env-based alternative)
+        review_pass_enabled:    Run the independent post-run review pass
+                                after self-claimed completions (default
+                                False; env REVIEW_PASS_ENABLED)
+        review_model_id:        Explicit reviewer model (default None =
+                                cheapest configured chat model; env
+                                REVIEW_MODEL_ID)
     """
     harness_name: str = "Model Harness"
     debug: bool = False
@@ -636,6 +654,18 @@ class HarnessConfig:
     # MCP satellite servers to bridge into the tool registry at connect
     # time (see model_harness/mcp/). Empty by default — fully opt-in.
     mcp_servers: list[MCPServerConfig] = field(default_factory=list)
+    # Independent post-run review pass (Argus §3.2, agents/review.py):
+    # after a self-claimed successful agent run, a fresh reviewer model
+    # call checks the artifact/trace evidence and returns a verdict. Off
+    # by default; env REVIEW_PASS_ENABLED=true enables, REVIEW_MODEL_ID
+    # pins the reviewer model (default: cheapest configured chat model).
+    review_pass_enabled: bool = field(
+        default_factory=lambda: os.environ.get("REVIEW_PASS_ENABLED", "")
+        .strip().lower() in ("1", "true", "yes", "on")
+    )
+    review_model_id: Optional[str] = field(
+        default_factory=lambda: os.environ.get("REVIEW_MODEL_ID") or None
+    )
 
     def __post_init__(self):
         # Ensure data directory exists
@@ -692,6 +722,14 @@ class HarnessConfig:
             stt_assist_enabled=data.get("stt_assist_enabled", True),
             stt_assist_model=data.get("stt_assist_model", "deepseek-v4-flash"),
             mcp_servers=mcp_servers,
+            review_pass_enabled=data.get(
+                "review_pass_enabled",
+                os.environ.get("REVIEW_PASS_ENABLED", "").strip().lower()
+                in ("1", "true", "yes", "on"),
+            ),
+            review_model_id=data.get(
+                "review_model_id", os.environ.get("REVIEW_MODEL_ID") or None
+            ),
         )
 
     def to_dict(self) -> dict:
@@ -712,4 +750,6 @@ class HarnessConfig:
             "stt_assist_enabled": self.stt_assist_enabled,
             "stt_assist_model": self.stt_assist_model,
             "mcp_servers": [s.to_dict() for s in self.mcp_servers],
+            "review_pass_enabled": self.review_pass_enabled,
+            "review_model_id": self.review_model_id,
         }

@@ -89,6 +89,55 @@ def _write_plan_file(content: str) -> str | None:
         return None
 
 
+async def _maybe_run_review(harness, agent) -> dict | None:
+    """Independent post-run review pass (Argus §3.2) — observational only.
+
+    Runs only when the pass is enabled (config ``review_pass_enabled``)
+    AND the run terminated COMPLETED with ``stop_reason == "completed"``
+    (a self-claimed success — blocked/failed/cap-hit runs are skipped).
+    Records ``review_source`` on the run state either way ("independent"
+    when the reviewer ran, "self" otherwise) so the trace shows whose
+    completion claim the run carries. Fail-open: any reviewer failure is
+    contained inside ``run_review``; an unexpected error here logs and
+    returns None, never breaking the run. A "continue" verdict does NOT
+    resume the run.
+    """
+    state = getattr(agent, "state", None)
+    if state is None or not hasattr(state, "context"):
+        return None
+    cfg = getattr(harness, "config", None)
+    enabled = bool(getattr(cfg, "review_pass_enabled", False))
+    status = getattr(state, "status", None)
+    status_val = status.value if hasattr(status, "value") else str(status)
+    claimed_success = (
+        status_val == "completed"
+        and getattr(state, "stop_reason", None) == "completed"
+    )
+    if not (enabled and claimed_success):
+        state.context["review_source"] = "self"
+        return None
+    try:
+        from model_harness.agents.review import (
+            resolve_review_model_id,
+            run_review,
+        )
+        model_id = resolve_review_model_id(
+            harness, override=getattr(cfg, "review_model_id", None)
+        )
+        if not model_id:
+            state.context["review_source"] = "self"
+            return None
+        adapter = agent._get_adapter(model_id)
+        result = await run_review(state, adapter, model_id=model_id)
+        state.context["review"] = result
+        state.context["review_source"] = "independent"
+        return result
+    except Exception:
+        logger.warning("Review pass failed", exc_info=True)
+        state.context["review_source"] = "self"
+        return None
+
+
 # Caps for /api/query image uploads: at most 4 images, at most 10 MB of
 # base64 data-URL payload in total (measured on the encoded strings).
 MAX_QUERY_IMAGES = 4
@@ -1141,6 +1190,12 @@ async def _agent_run_async(
         except Exception:
             pass
 
+        # Independent post-run review pass (Argus §3.2): checks a
+        # self-claimed completion against the artifact/trace evidence.
+        # Must run BEFORE _record_trace so the verdict lands in the trace
+        # via state.context. Observational only — never resumes the run.
+        review_info = await _maybe_run_review(harness, agent)
+
         # Query history (fail-open): record the finished run.
         _record_history({
             "ts": datetime.now().isoformat(timespec="seconds"),
@@ -1209,6 +1264,15 @@ async def _agent_run_async(
                 if hasattr(agent, "state") else None
             ),
             "max_time_sec": getattr(agent, "max_time_sec", 0.0),
+            # Review pass outcome (Argus §3.2): verdict when the
+            # independent reviewer ran, plus whose completion claim the
+            # run carries ("independent" / "self").
+            "review_verdict": (review_info or {}).get("verdict"),
+            "review_source": (
+                getattr(agent.state, "context", {}).get("review_source")
+                if hasattr(agent, "state") and agent.state is not None
+                else None
+            ),
         })
 
         # Plan mode: persist the plan as Plan-N.md in the workspace root
@@ -1244,6 +1308,18 @@ async def _agent_run_async(
             except Exception:
                 logger.debug("agent message persist failed", exc_info=True)
 
+        # Surface the review verdict before the terminal done event so
+        # the UI can badge a self-claimed success the reviewer disputed.
+        if review_info:
+            yield sse_event("review", {
+                "verdict": review_info.get("verdict"),
+                "issues": len(review_info.get("issues") or []),
+                "issue_list": review_info.get("issues") or [],
+                "next_action": review_info.get("next_action", ""),
+                "review_model": review_info.get("review_model"),
+                "review_error": bool(review_info.get("review_error")),
+            })
+
         yield sse_event("done", {
             "agent_type": agent_type or getattr(af, "default_agent_type", "reflective"),
             "model_used": model_used,
@@ -1263,6 +1339,82 @@ async def _agent_run_async(
         if session_id:
             live_agent_runs.unregister(session_id)
 
+
+
+
+
+@bp.route("/api/prompt/tighten", methods=["POST"])
+def tighten_prompt():
+    """Rewrite a draft prompt tighter via the mesh (one non-streaming call).
+
+    The companion to the "Tighten" button: deterministic, user-triggered
+    prompt improvement (with up to 3 clarifying questions when the model
+    finds a genuine forking ambiguity), instead of relying on the agent
+    deciding to ask mid-run.
+    """
+    from model_harness.web.runtime import run as harness_run
+    import json as _json
+
+    body = request.get_json(silent=True) or {}
+    text = (body.get("text") or "").strip()
+    if not text:
+        return jsonify(ok=False, error="No prompt text provided."), 400
+    if len(text) > 12000:
+        return jsonify(
+            ok=False, error="Prompt too long to tighten (max 12000 chars)."
+        ), 400
+
+    harness = get_harness()
+    mesh = getattr(harness, "provider_mesh", None)
+    if mesh is None:
+        return jsonify(ok=False, error="No provider mesh available."), 503
+
+    meta = (
+        "You rewrite prompts for an AI coding/agent console. Tighten the "
+        "user's prompt: make it unambiguous and actionable, with concrete "
+        "deliverables, paths, and acceptance criteria where inferable - "
+        "WITHOUT changing its intent or language, and WITHOUT answering "
+        "the prompt itself. If it contains a material ambiguity you cannot "
+        "infer (a forking choice, an irreversible action, a missing "
+        "target), include up to 3 short clarifying questions.\n"
+        "Respond with ONLY a JSON object: {\"prompt\": \"<tightened "
+        "prompt>\", \"questions\": [\"<optional question>\", ...]}\n\n"
+        "Prompt to tighten:\n" + text
+    )
+    try:
+        resp = harness_run(mesh.query_complete(meta), timeout=90)
+    except Exception as exc:
+        return jsonify(ok=False, error="Tighten call failed: %s" % exc), 502
+
+    raw = (getattr(resp.message, "content", "") or "").strip()
+    # Lenient JSON parse: tolerate code fences or surrounding prose.
+    candidate = raw
+    fence = re.search(r"```(?:json)?\s*(.*?)```", candidate, re.DOTALL)
+    if fence:
+        candidate = fence.group(1).strip()
+    start, end = candidate.find("{"), candidate.rfind("}")
+    data = {}
+    if start != -1 and end > start:
+        try:
+            data = _json.loads(candidate[start:end + 1])
+        except ValueError:
+            data = {}
+    tightened = str(data.get("prompt") or "").strip()
+    questions = [
+        str(q).strip() for q in (data.get("questions") or [])
+        if str(q).strip()
+    ][:3]
+    if not tightened:
+        # Model ignored the JSON contract: fall back to its raw reply.
+        tightened = raw
+        questions = []
+    return jsonify(
+        ok=True,
+        prompt=tightened,
+        questions=questions,
+        model_used=getattr(resp, "model_used", ""),
+        cost_usd=getattr(resp, "cost_usd", 0.0),
+    )
 
 
 __all__ = [

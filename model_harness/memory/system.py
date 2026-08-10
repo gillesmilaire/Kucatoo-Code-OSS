@@ -11,7 +11,12 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
-from model_harness.memory.dtos import MemoryItem, MemoryQuery, MemoryTier
+from model_harness.memory.dtos import (
+    ADMISSION_COMMITTED,
+    MemoryItem,
+    MemoryQuery,
+    MemoryTier,
+)
 from model_harness.memory.manager import MemoryManager
 
 logger = logging.getLogger(__name__)
@@ -75,8 +80,21 @@ class MemorySystems:
         session_id: str = "",
         user_id: str = "",
         metadata: Optional[dict] = None,
+        admission: str = ADMISSION_COMMITTED,
     ) -> str:
         """Store a memory item.
+
+        ``admission`` implements verification-gated admission:
+        "committed" (default) is immediately retrievable; "candidate" is
+        stored but invisible to retrieve()/context injection until
+        ``commit()`` is called.
+
+        Call-site policy: the agent-run episode writer
+        (``BaseAgent._finalize_run_memory`` in model_harness/agents/base.py)
+        passes "committed" when the run produced tool evidence (at least
+        one successful tool observation) and "candidate" for pure-prose
+        runs. The safe default here stays committed; candidates are only
+        created when a caller explicitly requests it.
 
         Returns the memory item ID.
         """
@@ -87,6 +105,7 @@ class MemorySystems:
             session_id=session_id,
             user_id=user_id,
             metadata=metadata,
+            admission=admission,
         )
 
     async def retrieve(
@@ -97,10 +116,13 @@ class MemorySystems:
         session_id: Optional[str] = None,
         user_id: Optional[str] = None,
         min_importance: float = 0.0,
+        include_candidates: bool = False,
     ) -> list[MemoryItem]:
         """Retrieve relevant memories across all tiers.
 
-        Returns deduplicated, relevance-ranked results.
+        Returns deduplicated, relevance-ranked results. Candidate
+        (uncommitted) memories are excluded unless ``include_candidates``
+        is True (admin views only — never for prompt injection).
         """
         return await self.manager.recall(
             query=query,
@@ -109,6 +131,7 @@ class MemorySystems:
             session_id=session_id,
             user_id=user_id,
             min_importance=min_importance,
+            include_candidates=include_candidates,
         )
 
     async def get_context(
@@ -131,6 +154,17 @@ class MemorySystems:
     async def forget(self, item_id: str) -> bool:
         """Delete a memory item from all tiers."""
         return await self.manager.forget(item_id)
+
+    async def commit(self, item_id: str) -> bool:
+        """Promote a candidate memory to committed (verification gate).
+
+        Returns True if the item was found in at least one tier.
+        """
+        return await self.manager.commit(item_id)
+
+    async def list_candidates(self) -> list[MemoryItem]:
+        """List all uncommitted (candidate) memories across tiers."""
+        return await self.manager.list_candidates()
 
     async def clear_session(self, session_id: str):
         """Clear all memories for a specific session."""

@@ -25,6 +25,7 @@ from typing import Any, Optional
 
 from model_harness.memory.store_base import MemoryStore
 from model_harness.memory.dtos import (
+    ADMISSION_COMMITTED,
     DEFAULT_MIN_SIMILARITY,
     MemoryItem,
     MemoryQuery,
@@ -85,7 +86,8 @@ class MTMStore(MemoryStore):
                     agent_id      TEXT DEFAULT '',
                     session_id    TEXT DEFAULT '',
                     user_id       TEXT DEFAULT '',
-                    access_count  INTEGER DEFAULT 0
+                    access_count  INTEGER DEFAULT 0,
+                    admission     TEXT DEFAULT 'committed'
                 )
                 """
             )
@@ -98,6 +100,14 @@ class MTMStore(MemoryStore):
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_mtm_timestamp ON memories(timestamp)"
             )
+            # Migration for pre-admission databases: add the column with a
+            # 'committed' default so every existing row stays committed.
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(memories)")}
+            if "admission" not in cols:
+                conn.execute(
+                    "ALTER TABLE memories "
+                    "ADD COLUMN admission TEXT DEFAULT 'committed'"
+                )
             conn.commit()
         logger.info("MTMStore initialized at %s", self.db_path)
 
@@ -161,8 +171,9 @@ class MTMStore(MemoryStore):
                     """
                     INSERT OR REPLACE INTO memories
                         (id, content, metadata, timestamp, importance,
-                         embedding, agent_id, session_id, user_id, access_count)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         embedding, agent_id, session_id, user_id, access_count,
+                         admission)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         item.id,
@@ -175,6 +186,7 @@ class MTMStore(MemoryStore):
                         item.session_id,
                         item.user_id,
                         item.access_count,
+                        item.admission,
                     ),
                 )
                 conn.commit()
@@ -201,9 +213,14 @@ class MTMStore(MemoryStore):
         - With text + embedder: semantic search via cosine similarity (AC-4.7)
         - Without text: metadata-filtered recent items
         - Fallback: LIKE-based text search
+        - Admission gating: candidate memories are excluded unless
+          ``query.include_candidates`` is True (admin views).
         """
         conditions: list[str] = ["1=1"]
         params: list = []
+
+        if not getattr(query, "include_candidates", False):
+            conditions.append("COALESCE(admission, 'committed') = 'committed'")
 
         if query.agent_id:
             conditions.append("agent_id = ?")
@@ -317,6 +334,7 @@ class MTMStore(MemoryStore):
                 "session_id",
                 "user_id",
                 "access_count",
+                "admission",
             ):
                 set_clauses.append(f"{key} = ?")
                 params.append(value)
@@ -397,6 +415,25 @@ class MTMStore(MemoryStore):
             ).fetchone()
         return row["c"] if row else 0
 
+    async def list_candidates(self) -> list[MemoryItem]:
+        """Return all uncommitted (candidate) memories, most recent first.
+
+        Admin-only view: candidates are invisible to normal search/recall
+        until committed.
+        """
+        def _fetch() -> list[MemoryItem]:
+            with self._conn() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM memories
+                    WHERE COALESCE(admission, 'committed') != 'committed'
+                    ORDER BY timestamp DESC
+                    """
+                ).fetchall()
+            return [self._row_to_item(r) for r in rows]
+
+        return await self._run_sync(_fetch)
+
     # ------------------------------------------------------------------ #
     # Helpers
     # ------------------------------------------------------------------ #
@@ -435,4 +472,10 @@ class MTMStore(MemoryStore):
             session_id=row["session_id"],
             user_id=row["user_id"],
             access_count=row["access_count"] if "access_count" in keys else 0,
+            # Legacy rows (pre-admission or NULL) deserialize as committed.
+            admission=(
+                (row["admission"] or ADMISSION_COMMITTED)
+                if "admission" in keys
+                else ADMISSION_COMMITTED
+            ),
         )

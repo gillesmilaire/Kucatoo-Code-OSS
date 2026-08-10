@@ -74,11 +74,37 @@ TASKS WITH SIDE EFFECTS (files, edits, search results) — CRITICAL:
 - After writing a file, VERIFY it (e.g. list_files or read_file) before
   declaring the task complete, and quote the tool's confirmation in your
   answer.
+- In WRITE & TEST mode, after writing a file you MUST also run a verifier
+  tool (run_tests, run_python_script, validate_python_syntax,
+  validate_code_quality, or validate_runtime) before FINAL_ANSWER; if
+  verification is genuinely impossible, respond with BLOCKED: and the
+  reason instead of claiming completion.
 - If asked for a path, give the actual path you wrote to, confirmed by the
   tool — never invent or assume a path.
 
 When the ENTIRE goal is complete, respond with:
 FINAL_ANSWER: [your final response, summarizing everything you did]
+
+When completion CANNOT be verified — missing verification criteria,
+unreachable evidence, or an underspecified objective — do NOT guess a
+completion. Respond at a line start with:
+BLOCKED: [why it cannot be verified, plus the evidence boundary: what WAS
+verified and what was NOT]
+BLOCKED is a legitimate outcome, not a failure — it is always better than
+a confident-but-unverified completion.
+
+For tasks with side effects (files, edits), close the final response with
+a scope section:
+Verified: [what the evidence covers]
+Not verified: [what it does not cover]
+
+The mission contract in your system context states this run's verification
+criteria — your FINAL_ANSWER must respect them (and the Verified: /
+Not verified: close-out must be honest about what they cover).
+
+If during the run you had to ask the user a clarifying question or make a
+significant guess, close the final answer with one line:
+"Next time: <a tighter version of the original prompt the user could reuse>"
 
 Available tools:
 {tool_descriptions}
@@ -348,6 +374,24 @@ class ReActAgent(BaseAgent):
                 # Parse tool calls
                 parsed_tool_calls = self._parse_tool_calls(raw_tool_calls)
 
+                # ═══ Check for BLOCKED first: the agent declines to claim
+                # completion (verification impossible, objective
+                # underspecified) — a legitimate terminal state, NOT a
+                # failure. The file-action guard does not apply: blocking
+                # *because* a write can't be verified is the point.
+                blocked = self._extract_blocked(thought)
+                if blocked is not None:
+                    step.output = blocked
+                    step.status = AgentStatus.COMPLETED
+                    step.duration_ms = (time.time() - step_start) * 1000
+                    self.state.add_step(step)
+                    self.state.status = AgentStatus.COMPLETED
+                    self.state.stop_reason = "blocked"
+                    collected_steps.append(step)
+                    yield step
+                    await self._finalize_run_memory()
+                    return
+
                 # ═══ Check for FINAL_ANSWER ═══
                 # Require FINAL_ANSWER: at a line start (the documented
                 # format) so a long answer that merely contains the substring
@@ -372,11 +416,38 @@ class ReActAgent(BaseAgent):
                             "You claimed the task is done and a file was saved, "
                             "but you have NOT actually called write_file yet this "
                             "run. Printing the file's contents in your answer does "
-                            "NOT create it. You MUST call the write_file tool with "
+                            "NOT create it. If you still need to gather content "
+                            "(e.g. finish reading a document — read_pdf supports "
+                            "start_page for later pages), call those tools FIRST. "
+                            "You MUST then call the write_file tool with "
                             "the full content and the correct path before the task "
                             "is complete. Do not emit FINAL_ANSWER until write_file "
                             "has returned success."
                         )
+                        step.status = AgentStatus.OBSERVING
+                        step.duration_ms = (time.time() - step_start) * 1000
+                        self.state.add_step(step)
+                        collected_steps.append(step)
+                        yield step
+                        assistant_msg = {
+                            "role": "assistant",
+                            "content": thought,
+                        }
+                        if reasoning_content:
+                            assistant_msg["reasoning_content"] = reasoning_content
+                        messages.append(assistant_msg)
+                        messages.append({
+                            "role": "user",
+                            "content": step.observation,
+                        })
+                        continue
+
+                    # Verification guard (WRITE_TEST only): a run that
+                    # actually wrote something must back the completion
+                    # claim with verifier-class evidence (or go BLOCKED).
+                    verification_nudge = self._verification_nudge()
+                    if verification_nudge is not None:
+                        step.observation = verification_nudge
                         step.status = AgentStatus.OBSERVING
                         step.duration_ms = (time.time() - step_start) * 1000
                         self.state.add_step(step)
@@ -444,11 +515,38 @@ class ReActAgent(BaseAgent):
                             "You claimed the task is done and a file was saved, "
                             "but you have NOT actually called write_file yet this "
                             "run. Printing the file's contents in your answer does "
-                            "NOT create it. You MUST call the write_file tool with "
+                            "NOT create it. If you still need to gather content "
+                            "(e.g. finish reading a document — read_pdf supports "
+                            "start_page for later pages), call those tools FIRST. "
+                            "You MUST then call the write_file tool with "
                             "the full content and the correct path before the task "
                             "is complete. Do not emit FINAL_ANSWER until write_file "
                             "has returned success."
                         )
+                        step.status = AgentStatus.OBSERVING
+                        step.duration_ms = (time.time() - step_start) * 1000
+                        self.state.add_step(step)
+                        collected_steps.append(step)
+                        yield step
+                        assistant_msg = {
+                            "role": "assistant",
+                            "content": thought,
+                        }
+                        if reasoning_content:
+                            assistant_msg["reasoning_content"] = reasoning_content
+                        messages.append(assistant_msg)
+                        messages.append({
+                            "role": "user",
+                            "content": step.observation,
+                        })
+                        continue
+
+                    # Verification guard (WRITE_TEST only): a run that
+                    # actually wrote something must back the completion
+                    # claim with verifier-class evidence (or go BLOCKED).
+                    verification_nudge = self._verification_nudge()
+                    if verification_nudge is not None:
+                        step.observation = verification_nudge
                         step.status = AgentStatus.OBSERVING
                         step.duration_ms = (time.time() - step_start) * 1000
                         self.state.add_step(step)

@@ -25,6 +25,8 @@ Public API:
 """
 
 from model_harness.memory.dtos import (
+    ADMISSION_CANDIDATE,
+    ADMISSION_COMMITTED,
     MemoryItem,
     MemoryQuery,
     MemoryTier,
@@ -53,6 +55,8 @@ __all__ = [
     "MemoryItem",
     "MemoryQuery",
     "MemoryTier",
+    "ADMISSION_COMMITTED",
+    "ADMISSION_CANDIDATE",
     "STMStore",
     "MTMStore",
     "LTMStore",

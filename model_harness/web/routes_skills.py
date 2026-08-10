@@ -53,6 +53,35 @@ def api_skills_execute():
         return _error_response(exc, status=500)
 
 
+@bp.route("/api/skills/commit", methods=["POST"])
+def api_skills_commit():
+    """Promote a candidate skill to committed (body: {"skill_id": ...}).
+
+    Part of verification-gated admission: skills registered as candidates
+    are excluded from get/search/list/execute until explicitly committed
+    here (user authority).
+    """
+    body = request.get_json(silent=True) or {}
+    skill_id = body.get("skill_id") or body.get("id")
+    version = body.get("version")
+    if not skill_id:
+        return _error_response(ValueError("'skill_id' is required."), status=400)
+    harness = get_harness()
+    lib = harness.skill_library
+    if lib is None:
+        return _error_response(RuntimeError("Skill library not wired."), status=503)
+
+    try:
+        ok = lib.commit_skill(skill_id, version)
+        if not ok:
+            return _error_response(
+                LookupError(f"Skill '{skill_id}' not found."), status=404
+            )
+        return jsonify({"ok": True, "skill_id": skill_id})
+    except Exception as exc:
+        return _error_response(exc, status=500)
+
+
 # ── Domains ─────────────────────────────────────────────────────────
 @bp.route("/api/domains")
 def api_domains():

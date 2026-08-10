@@ -37,6 +37,7 @@ from typing import Any, Optional
 
 from model_harness.memory.store_base import MemoryStore
 from model_harness.memory.dtos import (
+    ADMISSION_COMMITTED,
     DEFAULT_MIN_SIMILARITY,
     MemoryItem,
     MemoryQuery,
@@ -328,10 +329,17 @@ class LTMStore(MemoryStore):
         - With text + embeddings: semantic search via cosine similarity
         - Without text: importance-weighted recent items
         - Respects agent_id, user_id, session_id, min_importance filters
+        - Candidate memories are excluded unless
+          ``query.include_candidates`` is True (verification-gated
+          admission; admin views opt in).
         """
+        include_candidates = getattr(query, "include_candidates", False)
+
         # Collect candidates with filtering
         candidates: list[MemoryItem] = []
         for item in self._store.values():
+            if not include_candidates and item.admission != ADMISSION_COMMITTED:
+                continue
             if query.min_importance > 0 and item.importance < query.min_importance:
                 continue
             if query.agent_id and item.agent_id != query.agent_id:
@@ -376,12 +384,19 @@ class LTMStore(MemoryStore):
                         distances = (result.get("distances") or [[]])[0]
                         # Cosine space: distance d = 1 - cosine_similarity.
                         # Drop hits below the minimum similarity cutoff so
-                        # unrelated queries return no memories.
+                        # unrelated queries return no memories. The Chroma
+                        # filter metadata does not carry ``admission``, so
+                        # gate candidates here against the canonical store.
                         items = [
                             self._store[i]
                             for i, dist in zip(ids, distances)
                             if i in self._store
                             and (1.0 - dist) >= self.min_similarity
+                            and (
+                                include_candidates
+                                or self._store[i].admission
+                                == ADMISSION_COMMITTED
+                            )
                         ]
                         return items[: query.top_k]
                     except Exception as e:
@@ -465,6 +480,20 @@ class LTMStore(MemoryStore):
     def count(self) -> int:
         """Return total number of stored memories."""
         return len(self._store)
+
+    async def list_candidates(self) -> list[MemoryItem]:
+        """Return all uncommitted (candidate) memories, most recent first.
+
+        Admin-only view: candidates are invisible to normal search/recall
+        until committed.
+        """
+        items = [
+            item
+            for item in self._store.values()
+            if item.admission != ADMISSION_COMMITTED
+        ]
+        items.sort(key=lambda x: x.timestamp, reverse=True)
+        return items
 
     # ------------------------------------------------------------------ #
     # Summarization

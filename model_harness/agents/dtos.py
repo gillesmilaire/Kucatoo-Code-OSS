@@ -143,6 +143,47 @@ class AgentStep:
 
 
 @dataclass
+class MissionContract:
+    """Explicit per-run contract: what "done" means for this run.
+
+    Populated deterministically at run start (no LLM call — the "light"
+    version): intent/objective are the goal verbatim, constraints and
+    verification criteria are derived from the active mode policy, and
+    open_questions starts empty. Injected into the system prompt and
+    persisted in run state so completion is checkable and goal drift is
+    visible.
+    """
+
+    intent: str = ""
+    objective: str = ""
+    constraints: list[str] = field(default_factory=list)
+    verification_criteria: list[str] = field(default_factory=list)
+    open_questions: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        """Serialize to JSON-compatible dict."""
+        return {
+            "intent": self.intent,
+            "objective": self.objective,
+            "constraints": list(self.constraints),
+            "verification_criteria": list(self.verification_criteria),
+            "open_questions": list(self.open_questions),
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> MissionContract:
+        """Deserialize from dict (tolerates missing keys)."""
+        d = d or {}
+        return cls(
+            intent=d.get("intent", ""),
+            objective=d.get("objective", ""),
+            constraints=list(d.get("constraints", [])),
+            verification_criteria=list(d.get("verification_criteria", [])),
+            open_questions=list(d.get("open_questions", [])),
+        )
+
+
+@dataclass
 class AgentState:
     """Persistent state for an agent run.
 
@@ -171,6 +212,9 @@ class AgentState:
     # clear status and a Continue button on cap-hits. Set by the agent
     # loop at every exit path.
     stop_reason: Optional[str] = None
+    # The run's mission contract (see MissionContract). Set at run start
+    # by BaseAgent._init_state; None for states built outside an agent run.
+    mission: Optional[MissionContract] = None
 
     def touch(self) -> None:
         """Update the updated_at timestamp."""
@@ -208,6 +252,7 @@ class AgentState:
             "budget_exceeded": self.budget_exceeded,
             "last_completed_step": self.last_completed_step,
             "stop_reason": self.stop_reason,
+            "mission": self.mission.to_dict() if self.mission else None,
         }
 
     @classmethod
@@ -245,6 +290,11 @@ class AgentState:
             budget_exceeded=d.get("budget_exceeded", False),
             last_completed_step=d.get("last_completed_step", 0),
             stop_reason=d.get("stop_reason"),
+            mission=(
+                MissionContract.from_dict(d["mission"])
+                if d.get("mission")
+                else None
+            ),
         )
 
     def to_json(self, indent: int = 2) -> str:

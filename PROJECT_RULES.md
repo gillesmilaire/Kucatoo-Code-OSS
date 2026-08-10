@@ -1,5 +1,10 @@
 # Kucatoo-Code — Project Rules
 
+## Project Wiki (docs/wiki/)
+- Questions about Kucatoo-Code itself: read `docs/wiki/INDEX.md` first, then the one relevant topic page. Treat it as current truth — each page lists the code it describes under `sources:` in its front matter.
+- When a change alters architecture, agents, tools, routes, voice, or configuration, update the affected wiki pages in the same change. If tools or routes changed, also run `venv\Scripts\python.exe scripts\wiki_tables.py` to regenerate the AUTO tables.
+- Deep design rationale: `guidance-library/Model-Harness_*.md` (the wiki links there, don't duplicate it).
+
 ## Provider Mesh & Models
 - Routing is strategy-based (first_available, round_robin, least_cost, etc.), NOT prefix-based. See `model_harness/mesh/mesh.py`. Default model: `kimi-for-coding`. Default agent: `reflective`.
 - All providers use INTERNATIONAL endpoints (api.kimi.com, api.deepseek.com, dashscope-intl.aliyuncs.com). Keys from .cn portals will NOT authenticate.

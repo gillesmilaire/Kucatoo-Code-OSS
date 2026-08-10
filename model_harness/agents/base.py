@@ -34,9 +34,14 @@ from model_harness.agents.dtos import (
     AgentStatus,
     AgentStep,
     LoopDetector,
+    MissionContract,
 )
 from model_harness.agents.modes import AgentMode, POLICIES, parse_mode
-from model_harness.memory.dtos import estimate_tokens
+from model_harness.memory.dtos import (
+    ADMISSION_CANDIDATE,
+    ADMISSION_COMMITTED,
+    estimate_tokens,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -552,6 +557,21 @@ class BaseAgent(ABC):
         r"\.txt|\.md|\.py|\.json|\.html|\.css|\.js|\.csv|\.yaml|\.yml|\.xml)\b",
         re.IGNORECASE,
     )
+
+    # BLOCKED terminal state: the agent declines to claim completion when
+    # verification is impossible or the objective underspecified. This is
+    # a legitimate outcome (Argus-style stopping discipline), distinct
+    # from failure — stop_reason="blocked".
+    _BLOCKED_RE = re.compile(r"(?m)^\s*BLOCKED:")
+
+    def _extract_blocked(self, text: str) -> str | None:
+        """Return the BLOCKED explanation when the response declares a
+        blocked terminal state at a line start, else None."""
+        if not self._BLOCKED_RE.search(text or ""):
+            return None
+        body = re.split(self._BLOCKED_RE, text)[-1].strip().strip("`'\"")
+        return body or "The agent declined to claim completion (blocked)."
+
     # Any tool that mutates files counts as a "save" for the file-action
     # guard. Previously only write_file/create_file/append_file counted,
     # so an agent that edited files via replace_in_file/apply_diff/etc.
@@ -578,6 +598,80 @@ class BaseAgent(ABC):
                     return True
         return False
 
+    # Verifier-class tools: a successful call to any of these is the
+    # evidence that a written artifact was actually checked. Used by the
+    # WRITE_TEST verification guard (_verification_nudge).
+    _VERIFIER_TOOL_ACTIONS = {
+        "run_tests", "run_python_script",
+        "validate_python_syntax", "validate_code_quality",
+        "validate_runtime",
+    }
+
+    def _has_verifier_evidence(self) -> bool:
+        """True if a verifier-class tool has succeeded in this run."""
+        if not self.state or not self.state.steps:
+            return False
+        for s in self.state.steps:
+            if getattr(s, "action", None) in self._VERIFIER_TOOL_ACTIONS:
+                if not getattr(s, "error", None):
+                    return True
+        return False
+
+    def _has_tool_evidence(self) -> bool:
+        """True if ANY tool call has succeeded in this run.
+
+        Used for memory admission: tool-backed episodes are committed,
+        pure-prose episodes are stored as candidates (invisible to recall
+        until committed via POST /api/memory/commit).
+        """
+        if not self.state or not self.state.steps:
+            return False
+        for s in self.state.steps:
+            if getattr(s, "action", None) and not getattr(s, "error", None):
+                return True
+        return False
+
+    # Cap on verification-guard rejections per run (same discipline as the
+    # leaked-markup nudge cap in the agent loops): after this many nudges
+    # the loop stops fighting and accepts the answer — the Verified: /
+    # Not verified: close-out convention already forces honesty about what
+    # was actually checked.
+    _MAX_VERIFICATION_NUDGES = 2
+
+    def _verification_nudge(self) -> Optional[str]:
+        """Verification guard (WRITE_TEST): reject a FINAL_ANSWER when the
+        run wrote something but has no verifier-class evidence yet.
+
+        Returns the rejection observation to feed back as an OBSERVING
+        step, or None when the answer may be accepted. Rejections are
+        capped at ``_MAX_VERIFICATION_NUDGES`` per run (counter in
+        ``state.context``, like the other run-scoped counters); past the
+        cap the answer is accepted. Modes other than WRITE_TEST and runs
+        with no writes are unaffected.
+        """
+        if self.state is None:
+            return None
+        if self.mode != AgentMode.WRITE_TEST:
+            return None
+        if not self._has_successful_write() or self._has_verifier_evidence():
+            return None
+        nudges = self.state.context.get("verification_nudges", 0)
+        if nudges >= self._MAX_VERIFICATION_NUDGES:
+            return None
+        self.state.context["verification_nudges"] = nudges + 1
+        return (
+            "You wrote a file this run, but you have NOT verified it with a "
+            "verifier tool yet. In WRITE & TEST mode a write must be "
+            "verified before the task is complete: run one of the verifier "
+            "tools (run_tests, run_python_script, validate_python_syntax, "
+            "validate_code_quality, validate_runtime) and check its result "
+            "before emitting FINAL_ANSWER. If verification is genuinely "
+            "impossible (e.g. no test suite exists and the artifact cannot "
+            "be executed), do NOT claim completion — respond at a line "
+            "start with 'BLOCKED: <why it cannot be verified, and what WAS "
+            "verified>' instead."
+        )
+
     # ── Repeat-call cache invalidation ─────────────────────────────
     # The ReAct/Reflective loops cache each executed call (tool + args)
     # and answer exact repeats with the earlier result. That result goes
@@ -588,8 +682,9 @@ class BaseAgent(ABC):
 
     _MUTATING_TOOL_ACTIONS = _WRITE_TOOL_ACTIONS | {"delete_file"}
     _READ_TOOL_ACTIONS = {
-        "read_file", "read_file_lines", "file_exists", "list_files",
-        "find_files", "file_tree", "grep_search", "compare_file_content",
+        "read_file", "read_file_lines", "read_pdf", "file_exists",
+        "list_files", "find_files", "file_tree", "grep_search",
+        "compare_file_content",
     }
 
     def _invalidate_read_cache(
@@ -692,7 +787,72 @@ class BaseAgent(ABC):
     def _init_state(self, goal: str, agent_type: str = "base") -> AgentState:
         """Initialize agent state for a new run."""
         self.state = AgentState(goal=goal, agent_type=agent_type)
+        self.state.mission = self._build_mission_contract(goal)
         return self.state
+
+    def _build_mission_contract(self, goal: str) -> MissionContract:
+        """Build the run's mission contract deterministically (no LLM call).
+
+        "Light" heuristics, intentionally small and documented:
+          - intent/objective are the goal verbatim;
+          - constraints mirror the active mode policy's capability data
+            (read-only-ness, scoped write dirs, approval requirement) —
+            derived from POLICIES, not invented text;
+          - verification criteria follow the mode: WRITE_TEST runs must
+            pass a verification tool, WRITE_NO_TEST runs must satisfy the
+            write guard, read-only runs must cite file:line evidence;
+          - open_questions starts empty (the run may fill it when it hits
+            ambiguity).
+
+        self.mode is assigned in __init__, so it is always available here.
+        """
+        policy = POLICIES[self.mode]
+        constraints: list[str] = []
+        if policy.allowed_read_only_only:
+            if policy.scoped_write_dirs:
+                dirs = ", ".join(policy.scoped_write_dirs)
+                constraints.append(
+                    f"read-only mode: no writes outside scoped dirs ({dirs})"
+                )
+            else:
+                constraints.append("read-only mode: no file writes")
+        if policy.requires_approval_for_writes:
+            constraints.append(
+                "write/execute actions may require user approval"
+            )
+        if self.mode == AgentMode.WRITE_TEST:
+            verification = [
+                "verification tool (tests/validation) passes before "
+                "FINAL_ANSWER"
+            ]
+        elif self.mode == AgentMode.WRITE_NO_TEST:
+            verification = [
+                "write guard satisfied: required files actually written"
+            ]
+        else:
+            verification = ["findings cite file:line evidence"]
+        return MissionContract(
+            intent=goal,
+            objective=goal,
+            constraints=constraints,
+            verification_criteria=verification,
+            open_questions=[],
+        )
+
+    def _mission_contract_block(self) -> Optional[str]:
+        """Compact system-prompt block for the run's mission contract."""
+        mission = self.state.mission if self.state else None
+        if mission is None:
+            return None
+        return "\n".join([
+            "=== Mission contract ===",
+            f"Objective: {mission.objective}",
+            "Constraints: " + ("; ".join(mission.constraints) or "none"),
+            "Verification: "
+            + ("; ".join(mission.verification_criteria) or "none"),
+            "Open questions: "
+            + ("; ".join(mission.open_questions) or "none"),
+        ])
 
     def serialize_state(self) -> Optional[str]:
         """Serialize current state to JSON (AC-3.8).
@@ -763,6 +923,34 @@ class BaseAgent(ABC):
             rules_block = _load_project_rules()
             if rules_block:
                 system_content = f"{system_content}\n\n{rules_block}"
+            # Mission contract — deterministic per-run block (objective,
+            # constraints, verification criteria, open questions) so the
+            # model always sees what "done" means for this run.
+            mission_block = self._mission_contract_block()
+            if mission_block:
+                system_content = f"{system_content}\n\n{mission_block}"
+            # Dead-end recall — per-workspace log of past failed/blocked
+            # runs; injected once per run (context gate), fail-open.
+            if (
+                self.state is not None
+                and "dead_end_recall" not in self.state.context
+            ):
+                self.state.context["dead_end_recall"] = True
+                try:
+                    from model_harness.agents.deadends import (
+                        find_relevant_deadends,
+                        format_deadend_block,
+                    )
+
+                    entries = find_relevant_deadends(self.state.goal)
+                    if entries:
+                        deadend_block = format_deadend_block(entries)
+                        system_content = (
+                            f"{system_content}\n\n{deadend_block}"
+                        )
+                        self.state.context["dead_ends_cited"] = len(entries)
+                except Exception:
+                    pass  # dead-end recall must never break the query path
             # Episodic memory recall — runs once per run, the first time a
             # system message is built (gated by state.context so reflection
             # / re-planning _think calls don't re-recall). Fail-open.
@@ -1183,6 +1371,49 @@ class BaseAgent(ABC):
         }
         return content, importance, metadata
 
+    # Stop reasons that count as a dead end even when status is COMPLETED
+    # (blocked runs complete cleanly but decline completion). max_steps is
+    # resumable via Continue — still recorded; the verdict field carries
+    # the nuance.
+    _DEAD_END_STOP_REASONS = {"blocked", "failed", "max_steps"}
+
+    def _record_dead_end(self) -> None:
+        """Append the run to the per-workspace dead-end log (fail-open).
+
+        Called at the start of ``_finalize_run_memory`` — i.e. at every
+        terminal point — and gated by ``state.context["dead_end_recorded"]``
+        so multiple terminal paths record at most once. Only runs that
+        ended NOT successfully (status FAILED, or stop_reason in
+        _DEAD_END_STOP_REASONS) are recorded; never raises.
+        """
+        state = self.state
+        if state is None or state.context.get("dead_end_recorded"):
+            return
+        if (
+            state.status != AgentStatus.FAILED
+            and state.stop_reason not in self._DEAD_END_STOP_REASONS
+        ):
+            return
+        try:
+            from model_harness.agents.deadends import record_dead_end
+
+            content, _importance, _metadata = self._build_episode_content(
+                success=False
+            )
+            errors = "; ".join(
+                dict.fromkeys(s.error for s in state.steps if s.error)
+            )
+            record = record_dead_end(
+                goal=state.goal,
+                approach=content,
+                verdict=state.stop_reason or state.status.value,
+                errors=errors,
+            )
+            if record is not None:
+                state.context["dead_end_recorded"] = True
+        except Exception as e:
+            logger.warning("Dead-end record failed (non-fatal): %s", e)
+
     async def _finalize_run_memory(self) -> None:
         """Persist an outcome episode for the finished run (fail-open).
 
@@ -1191,6 +1422,10 @@ class BaseAgent(ABC):
         episode under ``state.context["memory_episode"]`` (like compactions)
         and never raises — a memory failure is a logged warning only.
         """
+        # Dead-end log first: independent of the memory system and of
+        # memory_write_enabled — an unrecorded failure is lost signal even
+        # when episodic memory is disabled. Fail-open; records once.
+        self._record_dead_end()
         if not self.memory_write_enabled or self.state is None:
             return
         if self.state.context.get("memory_episode"):
@@ -1203,6 +1438,16 @@ class BaseAgent(ABC):
         if memory is None:
             return
         content, importance, metadata = self._build_episode_content(success)
+        # Verification-gated admission: episodes backed by at least one
+        # successful tool observation are committed (immediately
+        # retrievable); pure-prose episodes become candidates — stored but
+        # invisible to recall until committed via POST /api/memory/commit.
+        admission = (
+            ADMISSION_COMMITTED
+            if self._has_tool_evidence()
+            else ADMISSION_CANDIDATE
+        )
+        record["admission"] = admission
         try:
             # Prefer the MemorySystems facade API (store); fall back to the
             # bare MemoryManager API (remember).
@@ -1212,6 +1457,7 @@ class BaseAgent(ABC):
                     importance=importance,
                     agent_id=self.state.agent_id,
                     metadata=metadata,
+                    admission=admission,
                 )
             else:
                 item_id = await memory.remember(
@@ -1219,6 +1465,7 @@ class BaseAgent(ABC):
                     importance=importance,
                     agent_id=self.state.agent_id,
                     metadata=metadata,
+                    admission=admission,
                 )
             record["written"] = True
             record["item_id"] = item_id

@@ -23,7 +23,12 @@ import logging
 from typing import Any, Optional
 
 from model_harness.memory.store_base import MemoryStore
-from model_harness.memory.dtos import MemoryItem, MemoryQuery, MemoryTier
+from model_harness.memory.dtos import (
+    ADMISSION_COMMITTED,
+    MemoryItem,
+    MemoryQuery,
+    MemoryTier,
+)
 from model_harness.memory.ltm import LTMStore
 from model_harness.memory.mtm import MTMStore
 from model_harness.memory.stm import STMStore
@@ -87,6 +92,7 @@ class MemoryManager:
         user_id: str = "",
         metadata: Optional[dict] = None,
         tier: MemoryTier = MemoryTier.AUTO,
+        admission: str = ADMISSION_COMMITTED,
     ) -> str:
         """Store a memory across tiers based on importance and tier strategy.
 
@@ -95,6 +101,14 @@ class MemoryManager:
           - STM:  Only short-term memory
           - MTM:  Only medium-term memory
           - LTM:  Only long-term memory
+
+        Admission (verification-gated admission):
+          - "committed" (default): immediately retrievable via recall().
+          - "candidate": written to the tiers but invisible to recall() /
+            context injection until promoted via commit(). Call-site policy:
+            only agent/run-produced memories without verifier-class
+            evidence should pass "candidate"; explicit user remembers and
+            evidence-backed runs keep the default.
 
         Returns the memory item ID (from STM for AUTO, or the target tier).
         """
@@ -105,6 +119,7 @@ class MemoryManager:
             session_id=session_id,
             user_id=user_id,
             metadata=metadata or {},
+            admission=admission,
         )
 
         if tier == MemoryTier.STM:
@@ -167,11 +182,16 @@ class MemoryManager:
         user_id: Optional[str] = None,
         min_importance: float = 0.0,
         tiers: Optional[list[MemoryTier]] = None,
+        include_candidates: bool = False,
     ) -> list[MemoryItem]:
         """Search across all memory tiers, merging and deduplicating results.
 
         Tiers are searched in parallel, results merged preferring STM > MTM > LTM
         (AC-4.17).
+
+        Candidate (uncommitted) memories are excluded unless
+        ``include_candidates=True`` — that flag is for admin views only,
+        not for prompt injection.
         """
         query_obj = MemoryQuery(
             text=query,
@@ -180,6 +200,7 @@ class MemoryManager:
             agent_id=agent_id,
             session_id=session_id,
             user_id=user_id,
+            include_candidates=include_candidates,
         )
 
         # Determine which tiers to search
@@ -314,6 +335,47 @@ class MemoryManager:
             updated = await store.update(item_id, updates)
             any_updated = any_updated or updated
         return any_updated
+
+    # ------------------------------------------------------------------ #
+    # Verification-gated admission: commit()
+    # ------------------------------------------------------------------ #
+
+    async def commit(self, item_id: str) -> bool:
+        """Promote a candidate memory to committed, across all tiers.
+
+        The same item ID may live in several tiers (AUTO routing), so the
+        update is applied everywhere the item exists. Returns True if the
+        item was found and committed in at least one tier; False if the ID
+        is unknown everywhere.
+        """
+        any_committed = False
+        for store in [self.stm, self.mtm, self.ltm]:
+            item = await store.read(item_id)
+            if item is None:
+                continue
+            if item.admission != ADMISSION_COMMITTED:
+                await store.update(
+                    item_id, {"admission": ADMISSION_COMMITTED}
+                )
+            any_committed = True
+        return any_committed
+
+    async def list_candidates(self) -> list[MemoryItem]:
+        """List all uncommitted (candidate) memories across tiers.
+
+        Admin view; deduplicated by ID (AUTO routing can put the same
+        item in STM + MTM + LTM).
+        """
+        seen: set[str] = set()
+        out: list[MemoryItem] = []
+        for store in [self.stm, self.mtm, self.ltm]:
+            if not hasattr(store, "list_candidates"):
+                continue
+            for item in await store.list_candidates():
+                if item.id not in seen:
+                    seen.add(item.id)
+                    out.append(item)
+        return out
 
     # ------------------------------------------------------------------ #
     # Delete: forget()

@@ -33,6 +33,18 @@ class MemoryTier(str, Enum):
     LTM = "ltm"   # Long-Term Memory (vector DB + summarization)
     AUTO = "auto"  # Route to all relevant tiers based on importance
 
+
+# ================================================================
+# Admission lifecycle (verification-gated admission)
+# ================================================================
+
+# Admission status values for MemoryItem.admission. Backward compatible:
+# everything written before this field existed (and every legacy row that
+# deserializes without it) is "committed". Only explicitly requested
+# candidates start uncommitted.
+ADMISSION_COMMITTED = "committed"
+ADMISSION_CANDIDATE = "candidate"
+
 # ================================================================
 # DTOs
 # ================================================================
@@ -53,6 +65,9 @@ class MemoryItem:
         session_id:  Session scope.
         user_id:     User scope.
         access_count: Number of times this item has been retrieved.
+        admission:   Verification-gated admission status:
+                     "committed" (retrievable by default) or
+                     "candidate" (excluded from recall until committed).
     """
 
     id: str = field(
@@ -67,6 +82,7 @@ class MemoryItem:
     session_id: str = ""
     user_id: str = ""
     access_count: int = 0
+    admission: str = ADMISSION_COMMITTED
 
     def to_dict(self) -> dict:
         """Serialize to JSON-compatible dict."""
@@ -80,6 +96,7 @@ class MemoryItem:
             "session_id": self.session_id,
             "user_id": self.user_id,
             "access_count": self.access_count,
+            "admission": self.admission,
         }
 
     @classmethod
@@ -104,6 +121,8 @@ class MemoryItem:
             session_id=d.get("session_id", ""),
             user_id=d.get("user_id", ""),
             access_count=d.get("access_count", 0),
+            # Legacy rows (pre-admission) have no field: they are committed.
+            admission=d.get("admission", ADMISSION_COMMITTED),
         )
 
 
@@ -121,6 +140,8 @@ class MemoryQuery:
         start_time:     Filter items after this time.
         end_time:       Filter items before this time.
         tags:           Filter by metadata tags.
+        include_candidates: Include uncommitted (candidate) memories.
+            Admin views only; prompt-injection paths keep the default False.
     """
 
     text: str = ""
@@ -132,6 +153,7 @@ class MemoryQuery:
     start_time: Optional[datetime] = None
     end_time: Optional[datetime] = None
     tags: Optional[list[str]] = None
+    include_candidates: bool = False
 
 
 # ================================================================

@@ -31,3 +31,8 @@ backups/
 # Guest sandboxes / pinned workspace (runtime data)
 guests/
 workspace/
+
+# Generated media / runtime artifacts
+audio/
+.kucatoo_backups/
+*.trace.txt

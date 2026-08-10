@@ -68,7 +68,13 @@ class SkillRegistry:
     # Registration (AC-6.1, AC-6.2)
     # ------------------------------------------------------------------
 
-    def register(self, skill: SkillDefinition, *, persist: bool = True) -> str:
+    def register(
+        self,
+        skill: SkillDefinition,
+        *,
+        persist: bool = True,
+        admission: str = "committed",
+    ) -> str:
         """Register a skill definition.
 
         Overwrites if same id+version exists.
@@ -76,10 +82,18 @@ class SkillRegistry:
         Args:
             skill: The SkillDefinition to register.
             persist: If True, write to disk as YAML.
+            admission: Verification-gated admission status. "committed"
+                (default) is immediately resolvable/executable; "candidate"
+                is registered but excluded from get/search/list/execute
+                until promoted via :meth:`commit`. Call-site policy:
+                built-in catalog and explicit user registrations stay
+                committed; only automated/run-mined skill candidates
+                should pass "candidate".
 
         Returns:
             The registry key ``"id@version"``.
         """
+        skill.admission = admission
         if skill.id not in self._skills:
             self._skills[skill.id] = {}
         self._skills[skill.id][skill.version] = skill
@@ -88,8 +102,9 @@ class SkillRegistry:
             self._persist(skill)
 
         logger.debug(
-            "Registered skill '%s' v%s (type=%s, tags=%s)",
+            "Registered skill '%s' v%s (type=%s, tags=%s, admission=%s)",
             skill.id, skill.version, skill.skill_type.value, skill.tags,
+            skill.admission,
         )
         return f"{skill.id}@{skill.version}"
 
@@ -139,15 +154,21 @@ class SkillRegistry:
         self,
         skill_id: str,
         version: Optional[str] = None,
+        *,
+        include_candidates: bool = False,
     ) -> Optional[SkillDefinition]:
         """Retrieve a skill by ID and optionally version.
 
         AC-6.2: Without version, returns the latest non-deprecated version.
         AC-6.14: Deprecated versions only returned when explicitly requested.
+        Candidate (uncommitted) versions are excluded from latest
+        resolution unless ``include_candidates=True`` (verification-gated
+        admission; mirrors how ``deprecated`` is honored).
 
         Args:
             skill_id: Skill ID.
             version: Specific version (e.g. "1.0.0"). If None, returns latest.
+            include_candidates: If False, exclude candidate skills.
 
         Returns:
             SkillDefinition or None if not found.
@@ -159,24 +180,30 @@ class SkillRegistry:
         if version is not None:
             return versions.get(version)
 
-        # Get latest non-deprecated version
-        candidates = [
-            (v, s) for v, s in versions.items() if not s.deprecated
-        ]
-        if not candidates:
-            # All deprecated - return the latest deprecated
-            candidates = list(versions.items())
+        # Latest resolution: non-deprecated versions first (AC-6.2);
+        # fall back to deprecated ones only when nothing else exists.
+        pool = [(v, s) for v, s in versions.items() if not s.deprecated]
+        if not pool:
+            pool = list(versions.items())
 
-        candidates.sort(key=lambda x: _semver_key(x[0]), reverse=True)
-        return candidates[0][1]
+        # Admission gate: candidates only when explicitly requested.
+        if not include_candidates:
+            pool = [(v, s) for v, s in pool if s.admission == "committed"]
+        if not pool:
+            return None
+
+        pool.sort(key=lambda x: _semver_key(x[0]), reverse=True)
+        return pool[0][1]
 
     def get_required(
         self,
         skill_id: str,
         version: Optional[str] = None,
+        *,
+        include_candidates: bool = False,
     ) -> SkillDefinition:
         """Like get(), but raises SkillNotFoundError if missing."""
-        skill = self.get(skill_id, version)
+        skill = self.get(skill_id, version, include_candidates=include_candidates)
         if skill is None:
             raise SkillNotFoundError(skill_id)
         return skill
@@ -195,6 +222,7 @@ class SkillRegistry:
         tags: Optional[list[str]] = None,
         skill_type: Optional[SkillType] = None,
         include_deprecated: bool = False,
+        include_candidates: bool = False,
         limit: int = 10,
     ) -> list[SkillDefinition]:
         """Search skills by text, tags, and/or type.
@@ -215,6 +243,8 @@ class SkillRegistry:
             tags: If given, skill must have at least one of these tags.
             skill_type: If given, filter by skill type.
             include_deprecated: If False, exclude deprecated skills.
+            include_candidates: If False, exclude candidate (uncommitted)
+                skills — the default for discovery and execution.
             limit: Maximum results.
 
         Returns:
@@ -226,6 +256,10 @@ class SkillRegistry:
             for version, skill in versions.items():
                 # Skip deprecated unless explicitly requested
                 if not include_deprecated and skill.deprecated:
+                    continue
+
+                # Skip candidates unless explicitly requested
+                if not include_candidates and skill.admission != "committed":
                     continue
 
                 # Filter by tags (must match at least one)
@@ -265,6 +299,7 @@ class SkillRegistry:
         self,
         skill_type: Optional[SkillType] = None,
         include_deprecated: bool = False,
+        include_candidates: bool = False,
     ) -> list[SkillDefinition]:
         """List all registered skills, optionally filtered.
 
@@ -273,13 +308,15 @@ class SkillRegistry:
         Args:
             skill_type: Filter by skill type.
             include_deprecated: If False, exclude deprecated skills.
+            include_candidates: If False, exclude candidate (uncommitted)
+                skills.
 
         Returns:
             List of SkillDefinition (latest version only per skill).
         """
         result = []
         for skill_id in self._skills:
-            skill = self.get(skill_id)  # Latest non-deprecated
+            skill = self.get(skill_id, include_candidates=include_candidates)
             if skill is None and include_deprecated:
                 # All deprecated - get latest deprecated
                 versions = self._skills[skill_id]
@@ -290,6 +327,8 @@ class SkillRegistry:
             if skill_type and skill.skill_type != skill_type:
                 continue
             if not include_deprecated and skill.deprecated:
+                continue
+            if not include_candidates and skill.admission != "committed":
                 continue
             result.append(skill)
         return result
@@ -304,6 +343,54 @@ class SkillRegistry:
     def list_installed(self) -> list[dict]:
         """List all skills as dicts (for ISkillLibrary.list_skills)."""
         return [s.to_dict() for s in self.list_skills()]
+
+    # ------------------------------------------------------------------
+    # Verification-gated admission
+    # ------------------------------------------------------------------
+
+    def commit(self, skill_id: str, version: Optional[str] = None) -> bool:
+        """Promote a candidate skill to committed (re-persisting the YAML).
+
+        Args:
+            skill_id: The skill ID to commit.
+            version: Specific version to commit. If None, commits the
+                latest candidate version (falls back to latest overall).
+
+        Returns:
+            True if the skill was found and marked committed.
+        """
+        versions = self._skills.get(skill_id)
+        if not versions:
+            return False
+
+        if version is not None:
+            skill = versions.get(version)
+            if skill is None:
+                return False
+        else:
+            # Prefer the latest candidate; if none, the latest version
+            # (re-committing an already-committed skill is a no-op success).
+            pool = [
+                s for s in versions.values() if s.admission != "committed"
+            ] or list(versions.values())
+            skill = max(pool, key=lambda s: _semver_key(s.version))
+
+        skill.admission = "committed"
+        self._persist(skill)
+        logger.info(
+            "Committed skill '%s' v%s (admission=committed)",
+            skill_id, skill.version,
+        )
+        return True
+
+    def list_candidates(self) -> list[SkillDefinition]:
+        """List all candidate (uncommitted) skill versions — admin view."""
+        return [
+            s
+            for versions in self._skills.values()
+            for s in versions.values()
+            if s.admission != "committed"
+        ]
 
     # ------------------------------------------------------------------
     # Deprecation & Rollback (AC-6.14, AC-6.15)
@@ -470,7 +557,8 @@ class SkillRegistry:
             try:
                 data = self._read_yaml(filepath)
                 skill = self._yaml_to_skill(data)
-                self.register(skill, persist=False)
+                # Preserve the admission status stored in the YAML.
+                self.register(skill, persist=False, admission=skill.admission)
                 count += 1
             except Exception as e:
                 logger.warning("Failed to load skill %s: %s", filepath, e)

@@ -303,6 +303,7 @@ class SkillLibrary(ISkillLibrary):
         skill: SkillDefinition,
         *,
         persist: bool = True,
+        admission: str = "committed",
     ) -> str:
         """Register a custom skill (AC-6.24).
 
@@ -311,11 +312,32 @@ class SkillLibrary(ISkillLibrary):
         Args:
             skill: The SkillDefinition to register.
             persist: If True, write to disk.
+            admission: Verification-gated admission status. "committed"
+                (default) is immediately resolvable/executable; "candidate"
+                is registered but invisible to get/search/list/execute
+                until ``commit_skill``. Call-site policy: explicit user
+                registrations (and the built-in catalog, which registers
+                with persist=False) stay committed; only automated or
+                run-mined skill candidates should pass "candidate".
 
         Returns:
             Registry key "id@version".
         """
-        return self.registry.register(skill, persist=persist)
+        return self.registry.register(skill, persist=persist, admission=admission)
+
+    def commit_skill(
+        self, skill_id: str, version: Optional[str] = None
+    ) -> bool:
+        """Promote a candidate skill to committed (verification gate).
+
+        Re-persists the skill's YAML with ``admission: committed``.
+        Returns True if the skill was found.
+        """
+        return self.registry.commit(skill_id, version)
+
+    def list_candidate_skills(self) -> list[SkillDefinition]:
+        """List all candidate (uncommitted) skill versions — admin view."""
+        return self.registry.list_candidates()
 
     def search(
         self,

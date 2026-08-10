@@ -26,10 +26,16 @@ def api_memory():
         return jsonify({"items": []})
     query = request.args.get("query", "")
     top_k = int(request.args.get("top_k", "5"))
+    # Admin opt-in: uncommitted candidates are excluded by default.
+    include_candidates = request.args.get(
+        "include_candidates", ""
+    ).lower() in ("1", "true", "yes")
 
     async def _do():
         # facade.retrieve delegates to manager.recall
-        return await ms.retrieve(query=query, top_k=top_k)
+        return await ms.retrieve(
+            query=query, top_k=top_k, include_candidates=include_candidates
+        )
 
     try:
         items = run(_do())
@@ -80,6 +86,59 @@ def api_memory_remember():
 
     try:
         item_id = run(_do())
+        return jsonify({"ok": True, "id": item_id})
+    except Exception as exc:
+        return _error_response(exc, status=500)
+
+
+@bp.route("/api/memory/candidates")
+def api_memory_candidates():
+    """List uncommitted (candidate) memories across all tiers.
+
+    Admin view for the verification-gated admission lifecycle: candidates
+    are agent/run-produced memories written without verifier-class
+    evidence; they stay invisible to recall until committed.
+    """
+    harness = get_harness()
+    ms = harness.memory_systems
+    if ms is None:
+        return jsonify({"items": []})
+
+    async def _do():
+        mm = getattr(ms, "manager", ms)
+        if hasattr(mm, "list_candidates"):
+            return await mm.list_candidates()
+        return []
+
+    try:
+        items = run(_do())
+        return jsonify({"items": jsonify_safe(items)})
+    except Exception as exc:
+        return _error_response(exc, status=500)
+
+
+@bp.route("/api/memory/commit", methods=["POST"])
+def api_memory_commit():
+    """Promote a candidate memory to committed (body: {"id": ...})."""
+    body = request.get_json(silent=True) or {}
+    item_id = (body.get("id") or body.get("memory_id") or "").strip()
+    if not item_id:
+        return _error_response(ValueError("'id' is required."), status=400)
+    harness = get_harness()
+    ms = harness.memory_systems
+    if ms is None:
+        return _error_response(RuntimeError("Memory system not wired."), status=503)
+
+    async def _do():
+        mm = getattr(ms, "manager", ms)
+        return await mm.commit(item_id)
+
+    try:
+        ok = run(_do())
+        if not ok:
+            return _error_response(
+                LookupError(f"Memory '{item_id}' not found."), status=404
+            )
         return jsonify({"ok": True, "id": item_id})
     except Exception as exc:
         return _error_response(exc, status=500)

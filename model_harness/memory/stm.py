@@ -19,6 +19,7 @@ from typing import Optional
 
 from model_harness.memory.store_base import MemoryStore
 from model_harness.memory.dtos import (
+    ADMISSION_COMMITTED,
     MemoryItem,
     MemoryQuery,
     estimate_tokens,
@@ -83,12 +84,19 @@ class STMStore(MemoryStore):
         - Empty text query: returns most recent items (AC-4.4)
         - With text: returns items containing the text (AC-4.5)
         - min_importance filter respected
+        - candidate memories excluded unless ``query.include_candidates``
+          (verification-gated admission; admin views opt in)
         """
         results: list[MemoryItem] = []
+        include_candidates = getattr(query, "include_candidates", False)
         # Iterate in reverse insertion order (most recent first)
         for item in reversed(self._buffer.values()):
             if len(results) >= query.top_k:
                 break
+
+            # Admission gating: candidates are not retrievable by default
+            if not include_candidates and item.admission != ADMISSION_COMMITTED:
+                continue
 
             # Importance filter
             if query.min_importance > 0 and item.importance < query.min_importance:
@@ -174,8 +182,11 @@ class STMStore(MemoryStore):
         context_parts: list[str] = []
         used_tokens = 0
 
-        # Walk from most recent backward
+        # Walk from most recent backward; candidates are never injected
+        # into prompt context (verification-gated admission).
         for item in reversed(items):
+            if item.admission != ADMISSION_COMMITTED:
+                continue
             item_tokens = estimate_tokens(item.content)
             if used_tokens + item_tokens > max_tokens:
                 break
@@ -188,6 +199,18 @@ class STMStore(MemoryStore):
     def size(self) -> int:
         """Current number of items in the buffer."""
         return len(self._buffer)
+
+    async def list_candidates(self) -> list[MemoryItem]:
+        """Return all uncommitted (candidate) memories, most recent first.
+
+        Admin-only view: candidates are invisible to normal search/recall
+        until committed.
+        """
+        return [
+            item
+            for item in reversed(self._buffer.values())
+            if item.admission != ADMISSION_COMMITTED
+        ]
 
     @property
     def token_count(self) -> int:

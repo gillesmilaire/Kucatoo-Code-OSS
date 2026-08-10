@@ -43,10 +43,27 @@ CRITICAL RULES:
 - Always think before acting
 - Use tools to gather information, not to guess
 - If a tool fails, try a different approach with different arguments
-- If requirements are ambiguous or you need a decision from the user
-  (tech stack, hosting, scope, etc.), use the ask_user tool IMMEDIATELY
-  instead of guessing or saying "I should ask the user" — actually call it
+- If a choice is material and hard to reverse or infer (overwriting an
+  existing deliverable, output location, scope), use the ask_user tool
+  IMMEDIATELY instead of guessing or saying "I should ask the user" —
+  actually call it. When a reasonable default exists, state it and proceed.
 - When the goal is complete, respond with: FINAL_ANSWER: [your final response]
+- If you asked a question or made a significant guess during the run, close
+  with one line: "Next time: <a tighter version of the original prompt>"
+- If completion CANNOT be verified (missing verification criteria,
+  unreachable evidence, underspecified objective), do NOT guess a
+  completion — choose "blocked" as the reflection's next_action and state
+  the evidence boundary (what WAS and was NOT verified).
+- For tasks with side effects (files, edits), close the final response
+  with a scope section: "Verified: …" and "Not verified: …" — say plainly
+  what the evidence does not cover.
+- The mission contract in your system context states this run's
+  verification criteria — FINAL_ANSWER must respect them.
+- In WRITE & TEST mode, after writing files you must run a verifier tool
+  (run_tests, run_python_script, validate_python_syntax,
+  validate_code_quality, or validate_runtime) before FINAL_ANSWER; if
+  verification is genuinely impossible, choose "blocked" with the reason
+  instead of claiming completion.
 - If stuck after multiple attempts, explain what you know and what you're missing
 
 Available tools:
@@ -66,17 +83,27 @@ Result: {observation}
 Reflect on:
 1. Did the action succeed? If not, why?
 2. Are we making progress toward the goal?
-3. Should we continue with the current plan or change approach?
+3. Should we continue with the current plan or change approach? If you
+   change it, say WHY: name the trigger (what failed, or what new
+   information appeared) and state the new plan explicitly, so the run
+   log shows why the original plan was abandoned.
 4. Is there a simpler or more direct path?
 
 Output your analysis as JSON:
 {{
     "assessment": "success|partial|failure",
     "reasoning": "explanation of assessment",
-    "next_action": "continue|retry|change_plan|complete",
-    "revised_approach": "description of what to do next, if changing plan"
+    "next_action": "continue|retry|change_plan|complete|blocked",
+    "revised_approach": "if changing plan: the new plan AND the trigger for abandoning the old one; if blocked: the evidence boundary — what WAS verified and what could NOT be, and why"
 }}
 """
+
+# Outcome semantics for next_action:
+# - complete: goal achieved and verifiably done.
+# - blocked: legitimate terminal state when completion cannot be verified
+#   (missing verification criteria, unreachable evidence, underspecified
+#   objective) — the agent declines to claim success rather than guess.
+#   Prefer blocked over a confident-but-unverified completion.
 
 
 _REFLECTION_BLOCK_RE = re.compile(
@@ -477,9 +504,29 @@ class ReflectiveAgent(BaseAgent):
                         step.observation = (
                             "You claimed the task is done and a file was saved, "
                             "but you have NOT actually called write_file yet this "
-                            "run. You MUST call the write_file tool with the full "
+                            "run. If you still need to gather content (e.g. "
+                            "finish reading a document), call those tools FIRST. "
+                            "You MUST then call the write_file tool with the full "
                             "content before the task is complete."
                         )
+                        step.status = AgentStatus.OBSERVING
+                        step.duration_ms = (time.time() - step_start) * 1000
+                        self.state.add_step(step)
+                        collected_steps.append(step)
+                        yield step
+                        assistant_msg = {"role": "assistant", "content": thought}
+                        if reasoning_content:
+                            assistant_msg["reasoning_content"] = reasoning_content
+                        messages.append(assistant_msg)
+                        messages.append({"role": "user", "content": step.observation})
+                        continue
+
+                    # Verification guard (WRITE_TEST only): a run that
+                    # actually wrote something must back the completion
+                    # claim with verifier-class evidence (or go BLOCKED).
+                    verification_nudge = self._verification_nudge()
+                    if verification_nudge is not None:
+                        step.observation = verification_nudge
                         step.status = AgentStatus.OBSERVING
                         step.duration_ms = (time.time() - step_start) * 1000
                         self.state.add_step(step)
@@ -509,6 +556,23 @@ class ReflectiveAgent(BaseAgent):
                 # ("You didn't use any tools") burned the whole step
                 # budget.  The file-action guard still applies.
                 if not parsed_tool_calls:
+                    # BLOCKED terminal state (line-start "BLOCKED:"), same
+                    # semantics as react.py: declining an unverifiable
+                    # completion is legitimate, checked before the file
+                    # guard and the genuine-final-answer path.
+                    blocked = self._extract_blocked(thought)
+                    if blocked is not None:
+                        step.output = blocked
+                        step.status = AgentStatus.COMPLETED
+                        step.duration_ms = (time.time() - step_start) * 1000
+                        self.state.add_step(step)
+                        self.state.status = AgentStatus.COMPLETED
+                        self.state.stop_reason = "blocked"
+                        collected_steps.append(step)
+                        yield step
+                        await self._finalize_run_memory()
+                        return
+
                     # Leaked-markup recovery: the model emitted a tool call
                     # as text (e.g. DeepSeek DSML) instead of a native
                     # tool_call. Nudge it to re-issue a proper call rather
@@ -537,9 +601,29 @@ class ReflectiveAgent(BaseAgent):
                         step.observation = (
                             "You claimed the task is done and a file was saved, "
                             "but you have NOT actually called write_file yet this "
-                            "run. You MUST call the write_file tool with the full "
+                            "run. If you still need to gather content (e.g. "
+                            "finish reading a document), call those tools FIRST. "
+                            "You MUST then call the write_file tool with the full "
                             "content before the task is complete."
                         )
+                        step.status = AgentStatus.OBSERVING
+                        step.duration_ms = (time.time() - step_start) * 1000
+                        self.state.add_step(step)
+                        collected_steps.append(step)
+                        yield step
+                        assistant_msg = {"role": "assistant", "content": thought}
+                        if reasoning_content:
+                            assistant_msg["reasoning_content"] = reasoning_content
+                        messages.append(assistant_msg)
+                        messages.append({"role": "user", "content": step.observation})
+                        continue
+
+                    # Verification guard (WRITE_TEST only): a run that
+                    # actually wrote something must back the completion
+                    # claim with verifier-class evidence (or go BLOCKED).
+                    verification_nudge = self._verification_nudge()
+                    if verification_nudge is not None:
+                        step.observation = verification_nudge
                         step.status = AgentStatus.OBSERVING
                         step.duration_ms = (time.time() - step_start) * 1000
                         self.state.add_step(step)
@@ -747,6 +831,25 @@ class ReflectiveAgent(BaseAgent):
                     collected_steps.append(step)
                     yield step
                     continue
+
+                # Handle blocked: the agent declines to claim completion
+                # (verification impossible, objective underspecified) — a
+                # legitimate terminal state, not a failure. stop_reason
+                # "blocked" reaches the trace and the UI's done event.
+                if next_action == "blocked":
+                    step.status = AgentStatus.COMPLETED
+                    step.output = (
+                        revised or reasoning
+                        or f"Blocked after {step_num} steps"
+                    )
+                    step.duration_ms = (time.time() - step_start) * 1000
+                    self.state.add_step(step)
+                    self.state.status = AgentStatus.COMPLETED
+                    self.state.stop_reason = "blocked"
+                    collected_steps.append(step)
+                    yield step
+                    await self._finalize_run_memory()
+                    return
 
                 # Handle complete
                 if next_action == "complete":
