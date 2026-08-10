@@ -89,9 +89,11 @@ class StepHandlers:
 
         goal = resolve_template(step.goal_template or "", ctx.variables)
 
+        # Model resolution: step config wins, then a per-run override from
+        # the schedule (ctx variable), then the harness default.
         agent = self.agent_framework.create_agent(
             agent_type=step.agent_type or "reflective",
-            model_id=step.model_id,
+            model_id=step.model_id or ctx.variables.get("model_id") or None,
         )
 
         result = await self.agent_framework.run_agent(agent, goal)

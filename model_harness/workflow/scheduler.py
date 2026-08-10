@@ -366,17 +366,32 @@ class WorkflowSchedulerEngine:
             )
             return
 
+        initial_vars = dict(schedule.initial_vars)
+        if schedule.model_id:
+            initial_vars.setdefault("model_id", schedule.model_id)
         ctx = await self.executor.execute(
             workflow_def,
-            initial_vars=dict(schedule.initial_vars),
+            initial_vars=initial_vars,
             triggered_by=f"schedule:{schedule.id}",
+        )
+        status = (
+            ctx.status.value if hasattr(ctx.status, "value") else str(ctx.status)
         )
         logger.info(
             "Scheduled workflow '%s' executed: status=%s, exec=%s",
             schedule.workflow_id,
-            ctx.status.value if hasattr(ctx.status, "value") else str(ctx.status),
+            status,
             ctx.execution_id,
         )
+        # Built-in wiki-update job: leave a reviewable diff artifact after
+        # a successful scheduled run (mechanical, fail-open). Failed or
+        # cancelled runs produce no diff.
+        if schedule.workflow_id == "wiki-update" and status == "completed":
+            try:
+                from model_harness.workflow.wiki_job import write_update_diff
+                write_update_diff(execution_id=ctx.execution_id)
+            except Exception:
+                logger.warning("wiki-update diff write failed", exc_info=True)
 
     async def handle_webhook(
         self,
@@ -485,40 +500,50 @@ class WorkflowSchedulerEngine:
     def _load_schedules(self) -> None:
         """Load all schedules from disk."""
         for filepath in self.storage_path.glob("*.json"):
-            try:
-                data = json.loads(filepath.read_text(encoding="utf-8"))
-                schedule = Schedule(
-                    id=data["id"],
-                    workflow_id=data["workflow_id"],
-                    trigger_type=data.get("trigger_type", "interval"),
-                    cron_expr=data.get("cron_expr", ""),
-                    interval_seconds=data.get("interval_seconds", 0),
-                    webhook_path=data.get("webhook_path", ""),
-                    event_type=data.get("event_type", ""),
-                    webhook_secret=data.get("webhook_secret", ""),
-                    initial_vars=data.get("initial_vars", {}),
-                    enabled=data.get("enabled", True),
-                    last_run=datetime.fromisoformat(data["last_run"])
-                    if data.get("last_run") else None,
-                    next_run=datetime.fromisoformat(data["next_run"])
-                    if data.get("next_run") else None,
-                )
-                self._schedules[schedule.id] = schedule
+            self._load_schedule_file(filepath)
 
-                if schedule.webhook_path:
-                    self._webhook_routes[schedule.webhook_path] = (
-                        schedule.id
-                    )
-                if schedule.event_type:
-                    self._event_listeners.setdefault(
-                        schedule.event_type, []
-                    ).append(schedule.id)
+    def _load_schedule_file(self, filepath: Path) -> None:
+        """Load one persisted schedule from ``filepath`` (fail-open).
 
-            except Exception as e:
-                logger.warning(
-                    "Failed to load schedule from '%s': %s",
-                    filepath, e,
+        Used both by :meth:`_load_schedules` at startup and by built-in
+        job registration (wiki_job) to honor persisted user state before
+        the scheduler loop starts.
+        """
+        try:
+            data = json.loads(filepath.read_text(encoding="utf-8"))
+            schedule = Schedule(
+                id=data["id"],
+                workflow_id=data["workflow_id"],
+                trigger_type=data.get("trigger_type", "interval"),
+                cron_expr=data.get("cron_expr", ""),
+                interval_seconds=data.get("interval_seconds", 0),
+                webhook_path=data.get("webhook_path", ""),
+                event_type=data.get("event_type", ""),
+                webhook_secret=data.get("webhook_secret", ""),
+                model_id=data.get("model_id", ""),
+                initial_vars=data.get("initial_vars", {}),
+                enabled=data.get("enabled", True),
+                last_run=datetime.fromisoformat(data["last_run"])
+                if data.get("last_run") else None,
+                next_run=datetime.fromisoformat(data["next_run"])
+                if data.get("next_run") else None,
+            )
+            self._schedules[schedule.id] = schedule
+
+            if schedule.webhook_path:
+                self._webhook_routes[schedule.webhook_path] = (
+                    schedule.id
                 )
+            if schedule.event_type:
+                self._event_listeners.setdefault(
+                    schedule.event_type, []
+                ).append(schedule.id)
+
+        except Exception as e:
+            logger.warning(
+                "Failed to load schedule from '%s': %s",
+                filepath, e,
+            )
 
     # ------------------------------------------------------------------ #
     # Properties

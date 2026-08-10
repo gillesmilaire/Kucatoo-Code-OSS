@@ -18,7 +18,39 @@ monkeypatch fixture, so it is unaffected.
 
 import os
 
+import pytest
+
 os.environ.setdefault("SKILLDAG_ENABLED", "false")
 os.environ["SKILLDAG_ENABLED"] = "false"
 os.environ["SKILLDAG_ENRICH_ENABLED"] = "false"
 os.environ["SKILLDAG_MINE_ENABLED"] = "false"
+
+# The developer .env may enable Clerk sign-in enforcement; tests must stay
+# friction-free by default. app.py loads .env with override=True at import
+# time, so a plain os.environ preset here would be clobbered — enforce it
+# per-test via monkeypatch, after all imports. Tests that exercise the flag
+# set it explicitly themselves.
+@pytest.fixture(autouse=True)
+def _clerk_require_signin_off(monkeypatch):
+    monkeypatch.setenv("CLERK_REQUIRE_SIGNIN", "false")
+
+
+@pytest.fixture(autouse=True)
+def _conftest_restore_workspace_root():
+    """Restore the pinned/scoped workspace root after every test.
+
+    Some tests boot app components that pin the root as a side effect
+    (e.g. route registration or ToolSystem(workspace_root=...) building
+    against the cwd or a tmp dir). Without a restore, later tests inherit
+    that pin — and any feature writing per-workspace state (the dead-end
+    log) then leaks files into the repo root. Distinct name on purpose:
+    test modules defining their own ``_restore_workspace_root`` autouse
+    fixture would shadow a same-named conftest fixture (test_modes.py
+    does exactly that, and only restores the builtin tools' global).
+    """
+    from model_harness.tools.ported import common as ported_common
+
+    prev = ported_common.WORKSPACE_ROOT
+    yield
+    ported_common.set_workspace_root(prev)
+    ported_common.set_scoped_root(None)

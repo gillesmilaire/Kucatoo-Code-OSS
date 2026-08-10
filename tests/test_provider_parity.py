@@ -164,7 +164,13 @@ class TestApiKeyEnvFallback:
             assert cfg.api_key_env_fallback == "MOONSHOT_API_KEY"
             assert cfg.top_p == 0.95
 
-    def test_glm_preset_has_zai_fallback(self):
+    def test_glm_preset_uses_zai_endpoint_with_fallback(self):
+        # GLM is routed through Zhipu's z.ai international coding endpoint
+        # with GLM_API_KEY (ZAI_API_KEY is the documented fallback) — moved
+        # off the Bailian Coding Plan endpoint whose weekly quota is
+        # separate from the user's Zhipu quota.
+        assert GLM_52_CODE.api_base == "https://api.z.ai/api/coding/paas/v4"
+        assert GLM_52_CODE.api_key_env == "GLM_API_KEY"
         assert GLM_52_CODE.api_key_env_fallback == "ZAI_API_KEY"
         # GLM deliberately has no pinned top_p.
         assert GLM_52_CODE.top_p is None

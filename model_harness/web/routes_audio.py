@@ -54,6 +54,8 @@ _SETTING_KEYS = (
     "tts_provider", "tts_model", "tts_voice",
     "stt_provider", "stt_model",
     "budget_usd",
+    # Wake-word persona voice map: {"bob": {"minimax": …, "omni": …}, …}.
+    "personas",
 )
 
 # Sensible defaults surfaced to the UI when no preference is saved yet.
@@ -64,6 +66,9 @@ _DEFAULT_SETTINGS = {
     "stt_provider": "",       # "" = use the browser's Web Speech API
     "stt_model": "",
     "budget_usd": 0,          # 0 = no soft cap
+    # Per-persona voice overrides keyed by wake name ("bob", "dick",
+    # "jane", "pat"); {} = use the built-in defaults in app.js.
+    "personas": {},
 }
 
 

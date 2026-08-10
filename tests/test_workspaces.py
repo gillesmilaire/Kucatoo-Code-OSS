@@ -404,6 +404,11 @@ class TestWorkspaceUsage:
         assert by_provider["kimi"]["tokens"]["total"] == 30
         assert by_provider["deepseek"]["queries"] == 1
         assert by_provider["deepseek"]["cost_usd"] == pytest.approx(0.005)
+        # Models nest under their own provider only (no cross-provider
+        # duplication in the breakdown table).
+        assert set(by_provider["kimi"]["by_model"]) == {"m1"}
+        assert set(by_provider["deepseek"]["by_model"]) == {"m2"}
+        assert by_provider["deepseek"]["by_model"]["m2"]["tokens"]["total"] == 6
 
     def test_usage_by_provider_falls_back_for_old_records(self, client, ws_env, monkeypatch):
         """Old records without a provider field resolve via the registry."""
@@ -454,6 +459,62 @@ class TestWorkspaceUsage:
         assert data["records"] == []
         assert data["aggregate"]["queries"] == 0
         assert data["aggregate"]["by_provider"] == {}
+
+
+class TestUsageExport:
+    def _seed(self, ws_env):
+        alpha = ws_env["root"] / "alpha"
+        alpha.mkdir(exist_ok=True)
+        ported_common.set_workspace_root(alpha)
+        routes_workspaces.record_workspace_stats({
+            "model": "m1", "mode": "direct", "provider": "kimi",
+            "temperature": 1.0, "thinking": True, "reasoning_effort": None,
+            "prompt": "tab\tand\nnewline", "response": "resp",
+            "tokens": {"prompt": 10, "completion": 5, "cached": 0,
+                       "total": 15},
+            "cost_usd": 0.001, "elapsed_s": 1.0,
+            "ts": "2026-01-01T00:00:00"})
+        ported_common.set_workspace_root(ws_env["root"])
+
+    def test_export_writes_tsv(self, client, ws_env, monkeypatch, tmp_path):
+        # Redirect the export dir into the test sandbox (the route writes
+        # under <BASE_DIR>/docs/costs).
+        monkeypatch.setattr(routes_workspaces, "BASE_DIR", tmp_path)
+        self._seed(ws_env)
+        resp = client.get("/api/workspaces/usage/export?workspace=alpha")
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["ok"] is True
+        assert data["rows"] == 1
+        path = tmp_path / "docs" / "costs" / data["filename"]
+        assert data["filename"].startswith("usage-alpha-")
+        assert path.exists()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 2  # header + one record
+        header = lines[0].split("\t")
+        assert header[:2] == ["ts", "workspace"]
+        row = lines[1].split("\t")
+        # One line per record, one cell per column: embedded tabs/newlines
+        # in the prompt are sanitized away.
+        assert len(row) == len(header)
+        assert row[header.index("workspace")] == "alpha"
+        assert row[header.index("total_tokens")] == "15"
+        assert row[header.index("prompt")] == "tab and newline"
+
+    def test_export_unknown_workspace_rejected(self, client):
+        resp = client.get("/api/workspaces/usage/export?workspace=../evil")
+        assert resp.status_code == 400
+
+    def test_export_empty_workspace(self, client, ws_env, monkeypatch, tmp_path):
+        monkeypatch.setattr(routes_workspaces, "BASE_DIR", tmp_path)
+        (ws_env["root"] / "empty").mkdir()
+        data = client.get(
+            "/api/workspaces/usage/export?workspace=empty").get_json()
+        assert data["ok"] is True
+        assert data["rows"] == 0
+        lines = (tmp_path / "docs" / "costs" / data["filename"]).read_text(
+            encoding="utf-8").splitlines()
+        assert len(lines) == 1  # header only
 
 
 # ──────────────────────────────────────────────────────────────────────

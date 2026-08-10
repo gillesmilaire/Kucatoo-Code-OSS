@@ -219,25 +219,41 @@ def _provider_for_model(model: str) -> str | None:
 
 
 def _by_provider(records: list[dict]) -> dict:
-    """Per-provider breakdown; old records fall back to a registry lookup."""
+    """Per-provider breakdown; old records fall back to a registry lookup.
+
+    Each provider bucket carries its own ``by_model`` sub-breakdown so the
+    UI can nest models under the provider they actually ran on.
+    """
     breakdown: dict[str, dict] = {}
     for rec in records:
         provider = rec.get("provider")
         if not provider:
             provider = _provider_for_model(str(rec.get("model") or ""))
         provider = str(provider or "unknown")
+        model = str(rec.get("model") or "unknown")
         bucket = breakdown.setdefault(provider, {
             "queries": 0,
             "tokens": {"prompt": 0, "completion": 0, "cached": 0, "total": 0},
             "cost_usd": 0.0,
             "elapsed_s": 0.0,
+            "by_model": {},
+        })
+        mbucket = bucket["by_model"].setdefault(model, {
+            "queries": 0,
+            "tokens": {"prompt": 0, "completion": 0, "cached": 0, "total": 0},
+            "cost_usd": 0.0,
         })
         tokens = rec.get("tokens") or {}
+        cost = float(rec.get("cost_usd") or 0.0)
         bucket["queries"] += 1
-        bucket["cost_usd"] += float(rec.get("cost_usd") or 0.0)
+        bucket["cost_usd"] += cost
         bucket["elapsed_s"] += float(rec.get("elapsed_s") or 0.0)
+        mbucket["queries"] += 1
+        mbucket["cost_usd"] += cost
         for key in ("prompt", "completion", "cached", "total"):
-            bucket["tokens"][key] += int(tokens.get(key) or 0)
+            v = int(tokens.get(key) or 0)
+            bucket["tokens"][key] += v
+            mbucket["tokens"][key] += v
     return breakdown
 
 
@@ -451,6 +467,62 @@ def api_workspaces_usage():
         "aggregate": aggregate,
         "records": ordered[offset:offset + limit],
         "total": len(ordered),
+    })
+
+
+# TSV export columns: flat cost/usage fields first, then the (already
+# truncated) prompt/response text. Text fields are sanitized of tabs and
+# newlines so every record stays on one line.
+_EXPORT_COLUMNS = [
+    "ts", "workspace", "mode", "kind", "provider", "model",
+    "temperature", "thinking", "reasoning_effort",
+    "prompt_tokens", "completion_tokens", "cached_tokens", "total_tokens",
+    "cost_usd", "elapsed_s", "skilldag_chars", "audio_chars", "audio_seconds",
+    "prompt", "response",
+]
+
+
+def _tsv_cell(value) -> str:
+    text = "" if value is None else str(value)
+    return text.replace("\t", " ").replace("\r", " ").replace("\n", " ")
+
+
+@bp.route("/api/workspaces/usage/export")
+def api_workspaces_usage_export():
+    """Write the workspace's full usage log to a tab-delimited file under
+    ``<project>/docs/costs/`` and return the saved path."""
+    rel = _resolve_usage_rel(request.args.get("workspace", ""))
+    if rel is None:
+        return jsonify({"ok": False, "error": "Unknown workspace."}), 400
+    records = _read_stats(rel)
+
+    rows = []
+    for rec in records:
+        tokens = rec.get("tokens") or {}
+        flat = dict(rec)
+        flat.update({
+            "workspace": rel,
+            "prompt_tokens": tokens.get("prompt", 0),
+            "completion_tokens": tokens.get("completion", 0),
+            "cached_tokens": tokens.get("cached", 0),
+            "total_tokens": tokens.get("total", 0),
+        })
+        rows.append("\t".join(_tsv_cell(flat.get(col)) for col in _EXPORT_COLUMNS))
+
+    out_dir = BASE_DIR / "docs" / "costs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    filename = "usage-%s-%s.tsv" % (
+        _safe_filename(_stats_slug(rel)), datetime.now().strftime("%Y%m%d-%H%M%S"))
+    path = out_dir / filename
+    lines = ["\t".join(_EXPORT_COLUMNS)] + rows
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    logger.info("Usage export: wrote %d rows to %s", len(rows), path)
+    return jsonify({
+        "ok": True,
+        "workspace": rel,
+        "rows": len(rows),
+        "filename": filename,
+        "path": str(path),
     })
 
 

@@ -50,7 +50,25 @@
 
     // fetch wrapper: appends the token and surfaces 401s as a toast.
     // Defined as a function declaration so it hoists above first use.
+    // When Clerk auth is enabled (static/js/clerk-auth.js) and the user is
+    // signed in, the Clerk session JWT rides along as a Bearer header
+    // (verified server-side in model_harness/web/auth_clerk.py).
     async function apiFetch(url, opts) {
+        opts = opts || {};
+        if (window.KucatooClerk && window.KucatooClerk.enabled) {
+            try {
+                if (await window.KucatooClerk.isSignedIn()) {
+                    const clerkToken = await window.KucatooClerk.getToken();
+                    if (clerkToken) {
+                        opts = Object.assign({}, opts, {
+                            headers: Object.assign(
+                                {}, opts.headers,
+                                { Authorization: 'Bearer ' + clerkToken }),
+                        });
+                    }
+                }
+            } catch (_) { /* Clerk hiccup — proceed without the JWT */ }
+        }
         const resp = await fetch(AUTH.apiUrl(url), opts);
         if (resp.status === 401) {
             toast('Unauthorized — enter the API token in the header field ' +
@@ -73,6 +91,9 @@
         images: [],            // [{name, dataUrl}] attached to the next query
         isStreaming: false,
         speakEnabled: false,   // TTS toggle: speak finished responses aloud
+        // Wake-word persona currently addressed ('bob'|'dick'|'jane'|'pat'),
+        // null = neutral "computer" default. Persisted in local prefs.
+        activePersona: null,
         alertBeep: true,       // beep on approvals/questions (+ finish/error cues)
         alertSpeech: true,     // spoken cue on approvals/questions (+ finish/error)
         voiceWakeArmed: false, // always-listening for "computer …" wake word
@@ -148,6 +169,12 @@
         thinkingIndicator:$('thinkingIndicator'),
         thinkingBody:     $('thinkingBody'),
         runBtn:         $('runQueryBtn'),
+        tightenPromptBtn: $('tightenPromptBtn'),
+        tightenReview:  $('tightenReview'),
+        tightenText:    $('tightenText'),
+        tightenQuestions: $('tightenQuestions'),
+        tightenApplyBtn: $('tightenApplyBtn'),
+        tightenDismissBtn: $('tightenDismissBtn'),
         pauseBtn:       $('pauseQueryBtn'),
         newSessionBtn:  $('newSessionBtn'),
         copyPromptBtn:  $('copyPromptBtn'),
@@ -162,6 +189,7 @@
         footerElapsed:  $('footerElapsed'),
         footerStatus:   $('footerStatus'),
         footerContext:  $('footerContext'),
+        reviewBadge:    $('reviewBadge'),
         toastContainer: $('toastContainer'),
         // Mode toggle
         modeDirect:     $('modeDirect'),
@@ -305,6 +333,7 @@
         usageProjects:  $('usageProjects'),
         usageList:      $('usageList'),
         refreshUsageBtn: $('refreshUsageBtn'),
+        usageExportBtn: $('usageExportBtn'),
         usageLoadMoreBtn: $('usageLoadMoreBtn'),
         // Audio (provider TTS/STT)
         audioTtsProvider: $('audioTtsProvider'),
@@ -392,6 +421,7 @@
         filesAddContextBtn: $('filesAddContextBtn'),
         filesZipBtn:      $('filesZipBtn'),
         filesBackupBtn:   $('filesBackupBtn'),
+        filesStatusBadge: $('filesStatusBadge'),
         filesRestoreBtn:  $('filesRestoreBtn'),
         filesDeleteBtn:   $('filesDeleteBtn'),
         filesGitignoreAddBtn:   $('filesGitignoreAddBtn'),
@@ -1032,8 +1062,33 @@
         if (els.workspaceTreeWrap) els.workspaceTreeWrap.hidden = projects;
         els.workspaceNewBtn.hidden = projects;
         els.workspaceSubdirBtn.hidden = projects;
-        if (projects) loadProjects();
-        else loadWorkspaces();
+        if (projects) loadProjects().then(syncFilesToWsMode);
+        else loadWorkspaces().then(syncFilesToWsMode);
+    }
+
+    // After a mode toggle, make the app scope (and the Files tab) follow
+    // the selected entry. The server has a single active root: if nothing
+    // in the chosen mode is active (e.g. a project is active and the user
+    // clicks Workspaces), the dropdown would show a stale selection and
+    // the Files list would never change — so activate the selected entry.
+    function syncFilesToWsMode() {
+        if (state.wsMode === 'projects') {
+            if (state.projects.some((p) => p.active)) {
+                refreshFilesPanel();
+                return;
+            }
+            const p = state.projects.find(
+                (x) => x.path === els.workspaceSelect.value) || state.projects[0];
+            if (p) activateProject(p.path, p.name);
+        } else {
+            if (state.workspaces.some((w) => w.active)) {
+                refreshFilesPanel();
+                return;
+            }
+            const w = state.workspaces.find(
+                (x) => x.name === els.workspaceSelect.value) || state.workspaces[0];
+            if (w) activateWorkspace(w.path, w.name);
+        }
     }
 
     async function loadProjects() {
@@ -1436,6 +1491,25 @@
         loadUsage(true);
     }
 
+    // Save the viewed workspace's full usage log as a TSV in docs/costs.
+    async function exportUsageTsv() {
+        const wsName = usageWorkspaceName();
+        if (!wsName) {
+            toast('No active workspace to export.', 'error');
+            return;
+        }
+        try {
+            const resp = await apiFetch('/api/workspaces/usage/export?workspace=' +
+                encodeURIComponent(wsName));
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            toast('Saved ' + (data.rows || 0) + ' rows to docs\\costs\\' +
+                (data.filename || ''), 'ok');
+        } catch (err) {
+            toast('Export failed: ' + err.message, 'error');
+        }
+    }
+
     function renderUsageSummary(agg, wsName) {
         const tok = agg.tokens || {};
         // The API echoes the workspace it aggregated; "." is the workspaces
@@ -1464,7 +1538,6 @@
 
     function renderUsageBreakdown(agg) {
         const byProvider = agg.by_provider || {};
-        const byModel = agg.by_model || {};
         const rows = [];
         Object.keys(byProvider).sort().forEach((p) => {
             const d = byProvider[p] || {};
@@ -1474,8 +1547,10 @@
                 '<td class="num">' + formatTokens(t.total) + '</td>' +
                 '<td class="num">$' + Number(d.cost_usd || 0).toFixed(4) +
                 '</td></tr>');
-            Object.keys(byModel).sort().forEach((m) => {
-                const md = byModel[m] || {};
+            // Only the models that actually ran on this provider.
+            const models = d.by_model || {};
+            Object.keys(models).sort().forEach((m) => {
+                const md = models[m] || {};
                 const mt = md.tokens || {};
                 rows.push('<tr><td></td><td>' + escapeHtml(m) + '</td>' +
                     '<td class="num">' + (md.queries || 0) + '</td>' +
@@ -1577,6 +1652,7 @@
     async function loadFilesDir(path) {
         state.filesPath = path;
         state.filesSelected = new Set();
+        clearFilesStatus();
         if (els.filesSelectAll) els.filesSelectAll.checked = false;
         els.filesList.innerHTML = '<div class="model-meta">loading…</div>';
         renderBreadcrumbs(els.filesBreadcrumbs, path, loadFilesDir);
@@ -1714,9 +1790,26 @@
         }
     }
 
+    // Persistent status badge in the Files toolbar — survives the toast,
+    // so slow actions (backup/zip) leave a visible result. Cleared on the
+    // next action or directory change.
+    function filesStatus(message, kind, title) {
+        if (!els.filesStatusBadge) return;
+        els.filesStatusBadge.textContent = message;
+        els.filesStatusBadge.className = 'badge badge-' + (kind || 'ok');
+        els.filesStatusBadge.title = title || '';
+        els.filesStatusBadge.hidden = false;
+    }
+
+    function clearFilesStatus() {
+        if (els.filesStatusBadge) els.filesStatusBadge.hidden = true;
+    }
+
     async function downloadSelectedZip() {
         const paths = selectedFilePaths(false);
         if (!paths.length) { toast('Select files or folders first', 'error'); return; }
+        clearFilesStatus();
+        showLoader();
         try {
             const resp = await apiFetch('/api/files/zip', {
                 method: 'POST',
@@ -1736,14 +1829,21 @@
             a.click();
             a.remove();
             setTimeout(() => URL.revokeObjectURL(url), 5000);
+            filesStatus('Zip downloaded · ' + paths.length +
+                        (paths.length === 1 ? ' entry' : ' entries'), 'ok');
         } catch (err) {
             toast('Zip failed: ' + err.message, 'error');
+            filesStatus('Zip failed: ' + err.message, 'error');
+        } finally {
+            hideLoader();
         }
     }
 
     async function backupSelected() {
         const paths = selectedFilePaths(true);
         if (!paths.length) { toast('Select files first', 'error'); return; }
+        clearFilesStatus();
+        showLoader();
         try {
             const resp = await apiFetch('/api/files/backup', {
                 method: 'POST',
@@ -1752,9 +1852,17 @@
             });
             const data = await resp.json().catch(() => ({}));
             if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            const n = (data.backed_up || []).length;
             toast('Backup created: ' + data.backup_id, 'ok');
+            filesStatus('Backup ' + data.backup_id + ' · ' + n +
+                        (n === 1 ? ' file' : ' files') + ' saved', 'ok',
+                        'Stored under .kucatoo_backups/' + data.backup_id +
+                        ' — use Restore to recover');
         } catch (err) {
             toast('Backup failed: ' + err.message, 'error');
+            filesStatus('Backup failed: ' + err.message, 'error');
+        } finally {
+            hideLoader();
         }
     }
 
@@ -2528,6 +2636,7 @@
         state.pendingQuestion = null;
         clearVoiceConfirm();
         els.responseOutput.value = '';
+        streamSpeaker.cancel();   // drop any speech still queued from the last run
         resetThinking();
         if (els.interactionArea) els.interactionArea.innerHTML = '';
         clearTrace();
@@ -2617,6 +2726,49 @@
     }
 
     // ------------------------------------------------------------- SSE streaming
+    // Tighten button: deterministic prompt improvement. Sends the draft to
+    // /api/prompt/tighten (one non-streaming mesh call) and shows a review
+    // card — the user edits/applies or dismisses; nothing is sent yet.
+    async function tightenPrompt() {
+        const text = els.promptInput.value.trim();
+        if (!text) {
+            toast('Type a prompt first.', 'error');
+            return;
+        }
+        els.tightenPromptBtn.disabled = true;
+        showLoader();
+        try {
+            const resp = await apiFetch('/api/prompt/tighten', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: text }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.ok)
+                throw new Error(data.error || ('HTTP ' + resp.status));
+            els.tightenText.value = data.prompt || '';
+            if (data.questions && data.questions.length) {
+                els.tightenQuestions.hidden = false;
+                els.tightenQuestions.innerHTML =
+                    '<b>Clarifying questions:</b><ul>' +
+                    data.questions.map((q) => '<li>' + escapeHtml(q) + '</li>').join('') +
+                    '</ul>';
+            } else {
+                els.tightenQuestions.hidden = true;
+                els.tightenQuestions.innerHTML = '';
+            }
+            els.tightenReview.hidden = false;
+            toast('Prompt tightened' +
+                (data.cost_usd ? ' ($' + Number(data.cost_usd).toFixed(4) + ')' : ''),
+                'ok');
+        } catch (err) {
+            toast('Tighten failed: ' + err.message, 'error');
+        } finally {
+            hideLoader();
+            els.tightenPromptBtn.disabled = false;
+        }
+    }
+
     async function runQuery() {
         if (state.isStreaming) {
             if (state.abortController) state.abortController.abort();
@@ -2633,6 +2785,7 @@
 
         els.responseOutput.value = '';
         resetThinking();
+        hideReviewBadge();
         if (els.interactionArea) els.interactionArea.innerHTML = '';
         // Agent runs switch column 2 to the trace view until the user toggles back.
         if (state.mode === 'agent') { clearTrace(); setPromptTraceView(true); }
@@ -2685,10 +2838,11 @@
             if (state.enabledTools.size > 0) {
                 reqBody.tools = Array.from(state.enabledTools);
             }
-            // write & test / write (no test) modes may auto-approve gated
-            // tool calls when the user opts in via the trace-header checkbox.
-            if ((state.agentMode === 'write_test' || state.agentMode === 'write_no_test') &&
-                els.autoApproveToggle && els.autoApproveToggle.checked) {
+            // Any agent mode may auto-approve gated tool calls when the
+            // user opts in via the trace-header checkbox. The server-side
+            // mode policy still applies (read-only modes only allow scoped
+            // writes) — this only skips the confirmation prompt.
+            if (els.autoApproveToggle && els.autoApproveToggle.checked) {
                 reqBody.auto_confirm = true;
             }
         }
@@ -2769,6 +2923,8 @@
             case 'content':
                 finalizeThinking();
                 appendResponse(payload.data || '');
+                if (state.speakEnabled && state.mode === 'direct')
+                    streamSpeaker.feed(payload.data || '');
                 break;
             case 'reasoning':
                 appendThinking(payload.data || '');
@@ -2792,6 +2948,12 @@
                 break;
             case 'memory_proposal':
                 renderMemoryProposalCard(payload.data || {});
+                break;
+            case 'review':
+                // Independent post-run review verdict (Argus §3.2): badge
+                // in the Response header — green done / amber continue /
+                // red blocked; issues + next action in the tooltip.
+                showReviewBadge(payload.data || {});
                 break;
             case 'step': {
                 const d = payload.data || {};
@@ -2836,7 +2998,15 @@
                 updateFooterContext();
                 // Cap-hit: show a clear status naming the cap and a
                 // Continue button. No more guessing why it stopped.
-                if (t.resumable && t.stop_reason) {
+                if (t.stop_reason === 'blocked') {
+                    // The agent declined to claim completion (stopping
+                    // discipline): legitimate outcome, evidence boundary
+                    // is in the response.
+                    setStatus('blocked');
+                    toast('Run blocked — the agent declined to claim completion. See the response for what was and was not verified.', 'error');
+                    speakAlert('Run blocked.');
+                    alertBeep([[330, 0.18], [330, 0.18]]);
+                } else if (t.resumable && t.stop_reason) {
                     const label = ({
                         max_steps: 'step cap',
                         max_tokens: 'token cap',
@@ -2853,7 +3023,7 @@
                 }
                 if (t.plan_file) toast('Plan saved: ' + t.plan_file, 'ok');
                 if (state.speakEnabled && state.mode === 'direct')
-                    speakResponse(els.responseOutput.value);
+                    streamSpeaker.finish();
                 refreshWorkspaceStats();  // per-workspace totals moved
                 if (state.activeConsoleTab === 'usage') refreshUsage();
                 break;
@@ -2874,6 +3044,7 @@
                 appendResponse('\n\n[error] ' + (payload.data || 'unknown'));
                 setStatus('error');
                 alertBeep([[330, 0.18]]);
+                streamSpeaker.cancel();
                 speakAlert('Query failed.');
                 toast('Error: ' + (payload.data || 'unknown'), 'error');
                 break;
@@ -2987,6 +3158,35 @@
 
     function setStatus(s) { els.footerStatus.textContent = s; }
 
+    // ── Review pass badge (Argus §3.2) ──────────────────────────
+    // Small persistent badge in the Response header showing the
+    // independent reviewer's verdict for the last completed run.
+    function hideReviewBadge() {
+        if (!els.reviewBadge) return;
+        els.reviewBadge.hidden = true;
+        els.reviewBadge.textContent = '';
+        els.reviewBadge.removeAttribute('title');
+        els.reviewBadge.className = 'review-badge';
+    }
+
+    function showReviewBadge(d) {
+        if (!els.reviewBadge || !d.verdict) return;
+        const verdict = String(d.verdict);
+        const cls = ({ done: 'done', continue: 'continue', blocked: 'blocked' })[verdict] || 'done';
+        els.reviewBadge.textContent = 'Review: ' + verdict + (d.review_error ? ' (unparseable)' : '');
+        els.reviewBadge.className = 'review-badge ' + cls;
+        const lines = [];
+        const issues = d.issue_list || [];
+        if (issues.length) {
+            lines.push('Issues:');
+            for (const i of issues) lines.push('  • ' + i);
+        }
+        if (d.next_action) lines.push('Next: ' + d.next_action);
+        if (d.review_model) lines.push('Reviewer: ' + d.review_model);
+        els.reviewBadge.title = lines.join('\n') || ('Review verdict: ' + verdict);
+        els.reviewBadge.hidden = false;
+    }
+
     // ── Continue after a cap-hit ─────────────────────────────────
     // When a run stops at a cap (steps/tokens/time), the done event
     // carries resumable:true + stop_reason and calls showContinueButton().
@@ -3037,8 +3237,9 @@
             reqBody.max_steps = isNaN(ms) ? 60 : Math.max(3, Math.min(60, ms));
             const mt = parseFloat(els.maxTimeInput.value);
             reqBody.max_time_sec = isNaN(mt) ? 0 : Math.max(0, mt);
-            if ((state.agentMode === 'write_test' || state.agentMode === 'write_no_test') &&
-                els.autoApproveToggle && els.autoApproveToggle.checked) {
+            // Same auto-approve rule as the initial query: any agent mode,
+            // gated by the checkbox only (mode policy stays server-side).
+            if (els.autoApproveToggle && els.autoApproveToggle.checked) {
                 reqBody.auto_confirm = true;
             }
         }
@@ -4477,6 +4678,22 @@
         }
 
         els.runBtn.addEventListener('click', runQuery);
+        if (els.tightenPromptBtn) {
+            els.tightenPromptBtn.addEventListener('click', tightenPrompt);
+        }
+        if (els.tightenApplyBtn) {
+            els.tightenApplyBtn.addEventListener('click', () => {
+                els.promptInput.value = els.tightenText.value;
+                els.tightenReview.hidden = true;
+                els.promptInput.focus();
+                toast('Tightened prompt applied.', 'ok');
+            });
+        }
+        if (els.tightenDismissBtn) {
+            els.tightenDismissBtn.addEventListener('click', () => {
+                els.tightenReview.hidden = true;
+            });
+        }
         els.pauseBtn.addEventListener('click', () => setPaused(!state.isPaused));
         els.newSessionBtn.addEventListener('click', startNewSession);
         initDictation();
@@ -4570,6 +4787,9 @@
         // Usage
         if (els.refreshUsageBtn) {
             els.refreshUsageBtn.addEventListener('click', refreshUsage);
+        }
+        if (els.usageExportBtn) {
+            els.usageExportBtn.addEventListener('click', exportUsageTsv);
         }
         if (els.usageLoadMoreBtn) {
             els.usageLoadMoreBtn.addEventListener('click', () => loadUsage(false));
@@ -4811,6 +5031,19 @@
         // Raw pane stays truthful: everything said appears here.
         dictation.committed += text + ' ';
         els.dictationRaw.value = dictation.committed;
+
+        // Persona wake names ("mom …", "dad …"): switch the active voice
+        // persona, then continue with the remainder as ordinary dictation
+        // content. Persona prefixes carry no command semantics in
+        // dictation — "computer …" below keeps those.
+        if (window.VC && VC.extractWakeName) {
+            const personaName = VC.extractWakeName(text);
+            if (personaName && personaName !== 'computer') {
+                if (personaName !== state.activePersona) setPersona(personaName);
+                text = (VC.extractWake(text) || '').trim();
+                if (!text) return;   // bare name: just the switch
+            }
+        }
 
         // Edit-command routing (BEFORE anything can reach the draft):
         // Space-hold command mode (latched through the final result) or
@@ -5201,10 +5434,11 @@
                 state.voiceWakeArmed ? 'true' : 'false');
         }
         if (els.voiceWakeLabel) {
+            const _p = typeof activePersona === 'function' ? activePersona() : null;
             els.voiceWakeLabel.textContent =
                 mode === 'off' ? 'Voice: off'
                 : mode === 'captured' ? 'Voice: command…'
-                : 'Voice: wake-armed';
+                : 'Voice: wake-armed' + (_p ? ' · ' + _p.label : '');
         }
         const showLine = els.voiceStatusLine && !els.dictationPanel.hidden
             && (dictation.active || state.voiceWakeArmed);
@@ -5340,6 +5574,9 @@
         if (!text) return;
         const rest = VC.extractWake(text);
         if (rest === null) return;  // not addressed to the app
+        // Addressing a persona name switches the active voice persona.
+        const wakeName = VC.extractWakeName ? VC.extractWakeName(text) : 'computer';
+        setPersona(wakeName === 'computer' ? null : wakeName);
         flashVoiceCaptured();
         routeVoiceCommand(rest, { unmatchedFeedback: true });
     }
@@ -5710,6 +5947,7 @@
         if (prefs.audio) {
             audio.settings = Object.assign(audio.settings, prefs.audio);
         }
+        syncWakeNames();   // persona wake words from local prefs
         // Sync from server (authoritative) in the background — also fetch
         // the voice catalog so the header voice-chat dropdown populates
         // immediately, without needing to open the Audio tab first.
@@ -5718,7 +5956,16 @@
             fetch('/api/audio/voices').then((r) => r.json()),
         ]).then(([s, v]) => {
             if (s && s.ok && s.settings) {
+                // Don't let the server's empty default personas map wipe a
+                // locally saved one (server only has personas after an
+                // explicit "Save settings").
+                const serverPersonas = s.settings.personas;
                 audio.settings = Object.assign(audio.settings, s.settings);
+                if (!serverPersonas || !Object.keys(serverPersonas).length) {
+                    audio.settings.personas =
+                        (prefs.audio && prefs.audio.personas) || {};
+                }
+                syncWakeNames();   // server persona list is authoritative
             }
             if (v && v.ok) {
                 audio.voices = v;
@@ -5750,6 +5997,7 @@
             budget_usd: audio.settings.budget_usd || 0,
             voice_verbosity: audio.settings.voice_verbosity || 'concise',
             voice_model: audio.settings.voice_model || 'qwen3-omni-flash-realtime',
+            personas: audio.settings.personas || {},
         };
         const prefs = loadLocalPrefs();
         prefs.audio = snap;
@@ -5786,6 +6034,7 @@
             }
             renderClonedVoiceList();
             populateVoiceChatVoices();
+            renderPersonaRows();
             renderAudioSpend();
             updateTtsEstimate();
         }).catch(() => { /* fail-open: tab just shows defaults */ });
@@ -5855,6 +6104,9 @@
         p.addEventListener('pause', () => {
             if (els.audioPlayBtn) els.audioPlayBtn.innerHTML = '&#9654;';
         });
+        // Streaming-speech queue: when one provider-TTS chunk finishes,
+        // start the next (also covers manual ▶ after an autoplay block).
+        p.addEventListener('ended', () => streamSpeaker.onEnded());
         // Seek.
         if (els.audioSeek) {
             els.audioSeek.addEventListener('input', () => {
@@ -5890,7 +6142,12 @@
             els.audioDownloadBtn.hidden = false;
         }
         if (costText && els.audioTtsEstimate) els.audioTtsEstimate.textContent = costText;
-        els.audioPlayer.play().catch(() => {});
+        els.audioPlayer.play().catch(() => {
+            // Autoplay-with-sound blocked (no recent user gesture). The
+            // playback row is already visible — say where the play button is
+            // instead of failing silently.
+            toast('Audio ready — autoplay blocked by the browser, press ▶ in the Audio tab.', 'error');
+        });
     }
 
     // ── In-browser sample recording (MediaRecorder) ────────────────────
@@ -6214,6 +6471,7 @@
             tts_model: els.audioTtsModel && els.audioTtsModel.value,
             tts_voice: els.audioTtsVoice && els.audioTtsVoice.value,
             budget_usd: parseFloat(els.audioBudgetInput && els.audioBudgetInput.value) || 0,
+            personas: audio.settings.personas || {},
         };
         apiFetch('/api/audio/settings', {
             method: 'POST',
@@ -6241,7 +6499,7 @@
                 text: speakableText(text),
                 provider: audio.settings.tts_provider,
                 model: audio.settings.tts_model,
-                voice: audio.settings.tts_voice,
+                voice: personaTtsVoice(),
                 budget_usd: audio.settings.budget_usd,
             }),
         }).then((r) => r.json()).then((d) => {
@@ -6252,10 +6510,19 @@
                 toast(d.error, 'error');
             } else if (speakSupported()) {
                 // Provider failed → fall back to browser rather than stay silent.
+                toast('Provider TTS failed' + (d.error ? ': ' + d.error : '') +
+                    ' — using browser voice.', 'error');
                 const u = new SpeechSynthesisUtterance(speakableText(text));
                 window.speechSynthesis.speak(u);
             }
-        }).catch(() => {});
+        }).catch((e) => {
+            // Network-level failure: same deal — say so, then fall back.
+            toast('TTS request failed: ' + e.message + ' — using browser voice.', 'error');
+            if (speakSupported()) {
+                const u = new SpeechSynthesisUtterance(speakableText(text));
+                window.speechSynthesis.speak(u);
+            }
+        });
         return true;
     }
 
@@ -6273,6 +6540,15 @@
             return;
         }
         els.speakBtn.hidden = false;
+        // Reflect the persisted pref (restored in boot()) on the button.
+        function paintSpeak() {
+            els.speakBtn.classList.toggle('active', state.speakEnabled);
+            els.speakBtn.setAttribute('aria-pressed', state.speakEnabled ? 'true' : 'false');
+            els.speakBtn.title = state.speakEnabled
+                ? 'Spoken responses ON — click to mute'
+                : 'Speak responses aloud when they finish';
+        }
+        paintSpeak();
         // Warm up the voice list: on some Chrome builds speak() before the
         // voices are loaded is silently swallowed.
         window.speechSynthesis.getVoices();
@@ -6281,12 +6557,19 @@
         }, { once: true });
         els.speakBtn.addEventListener('click', () => {
             state.speakEnabled = !state.speakEnabled;
-            els.speakBtn.classList.toggle('active', state.speakEnabled);
-            els.speakBtn.title = state.speakEnabled
-                ? 'Spoken responses ON — click to mute'
-                : 'Speak responses aloud when they finish';
-            if (!state.speakEnabled) cancelSpeech();
-            else toast('Spoken responses on', 'ok');
+            saveLocalPrefs(Object.assign(loadLocalPrefs(), {
+                speakEnabled: state.speakEnabled,
+            }));
+            paintSpeak();
+            if (!state.speakEnabled) streamSpeaker.cancel();
+            else {
+                toast('Spoken responses on', 'ok');
+                // Read the current response immediately: the toggle doubles
+                // as a "read this" action and an instant check that speech
+                // actually works in this browser.
+                const current = els.responseOutput && els.responseOutput.value;
+                if (current && current.trim()) speakResponse(current);
+            }
         });
     }
 
@@ -6314,6 +6597,9 @@
         if (speakViaProvider(text)) return;
         cancelSpeech();
         const utterance = new SpeechSynthesisUtterance(clean);
+        const _persona = activePersona();
+        const _pv = _persona && browserVoiceFor(_persona.browser);
+        if (_pv) utterance.voice = _pv;
         // Chrome stops long utterances after ~15s of continuous speech;
         // a pause/resume pulse keeps playback alive.
         const keepalive = setInterval(() => {
@@ -6332,6 +6618,381 @@
         // Defer the speak: calling speak() in the same tick as cancel()
         // can silently drop the utterance in Chrome.
         setTimeout(() => window.speechSynthesis.speak(utterance), 50);
+    }
+
+    // ---- Streaming speech: speak sentence chunks as they stream in ----
+    // Rather than waiting for the whole response, 'content' deltas are fed
+    // here and complete sentences are spoken as soon as they arrive. The
+    // browser voice queues utterances natively; provider TTS (MiniMax/Qwen)
+    // runs a one-at-a-time synthesis pipeline feeding an ordered playback
+    // queue on the shared audio player.
+    const streamSpeaker = (() => {
+        const MIN_CHUNK = 40;   // don't speak tiny fragments ("Mr." etc.)
+        const MAX_CHUNK = 500;  // force-flush point for punctuation-free runs
+        let buf = '';
+        let synthQueue = [];    // chunk texts waiting for provider synthesis
+        let playQueue = [];     // provider audio URLs ready for playback
+        let synthBusy = false;
+        let playing = false;
+        let providerWarned = false;  // warn once per session, not per chunk
+
+        // Take the next speakable chunk off the buffer; null when the
+        // buffer holds less than one full sentence (and isn't huge).
+        function nextChunk() {
+            if (buf.length < MIN_CHUNK) return null;
+            const re = /[.!?…]["')\]]?\s+|\n+/g;
+            re.lastIndex = MIN_CHUNK;
+            const m = re.exec(buf);
+            let end;
+            if (m) {
+                end = m.index + m[0].length;
+            } else if (buf.length >= MAX_CHUNK) {
+                const sp = buf.lastIndexOf(' ', MAX_CHUNK);
+                end = sp >= MIN_CHUNK ? sp + 1 : MAX_CHUNK;
+            } else {
+                return null;
+            }
+            const text = buf.slice(0, end);
+            buf = buf.slice(end);
+            return text;
+        }
+
+        function browserSpeak(text) {
+            if (!speakSupported()) return;
+            const u = new SpeechSynthesisUtterance(text);
+            const p = activePersona();
+            const v = p && browserVoiceFor(p.browser);
+            if (v) u.voice = v;
+            window.speechSynthesis.speak(u);
+        }
+
+        function pumpPlay() {
+            if (playing || !playQueue.length || !els.audioPlayer) return;
+            playing = true;
+            showAudioPlayback(playQueue.shift());
+            // If autoplay is blocked, showAudioPlayback toasts and the user
+            // presses ▶ manually; the 'ended' hook resumes the queue after.
+        }
+
+        function providerFailed(message) {
+            if (!providerWarned) {
+                providerWarned = true;
+                toast(message + ' — using browser voice for the rest.', 'error');
+            }
+        }
+
+        function pumpSynth() {
+            if (synthBusy || !synthQueue.length) return;
+            synthBusy = true;
+            const text = synthQueue.shift();
+            apiFetch('/api/audio/tts', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    text: text,
+                    provider: audio.settings.tts_provider,
+                    model: audio.settings.tts_model,
+                    voice: personaTtsVoice(),
+                    budget_usd: audio.settings.budget_usd,
+                }),
+            }).then((r) => r.json()).then((d) => {
+                synthBusy = false;
+                if (d.ok) {
+                    playQueue.push(d.url + '?t=' + Date.now());
+                    refreshAudioSpend();
+                    pumpPlay();
+                } else {
+                    providerFailed('Provider TTS failed' +
+                        (d.error ? ': ' + d.error : ''));
+                    browserSpeak(text);
+                }
+                pumpSynth();
+            }).catch((e) => {
+                synthBusy = false;
+                providerFailed('TTS request failed: ' + e.message);
+                browserSpeak(text);
+                pumpSynth();
+            });
+        }
+
+        function speakChunk(raw) {
+            const clean = speakableText(raw);
+            if (!clean) return;
+            if (audio.settings.tts_provider) {
+                synthQueue.push(clean);
+                pumpSynth();
+            } else {
+                browserSpeak(clean);
+            }
+        }
+
+        return {
+            // Streaming entry point: accumulate a delta, speak every
+            // complete sentence it completes.
+            feed(text) {
+                buf += text || '';
+                let c;
+                while ((c = nextChunk()) !== null) speakChunk(c);
+            },
+            // Query finished: speak whatever partial sentence remains.
+            finish() {
+                if (buf.trim()) speakChunk(buf);
+                buf = '';
+            },
+            // Toggle off / new query / failure: drop everything pending.
+            cancel() {
+                buf = '';
+                synthQueue = [];
+                playQueue = [];
+                providerWarned = false;
+                cancelSpeech();
+                if (els.audioPlayer) els.audioPlayer.pause();
+                playing = false;
+            },
+            // audioPlayer 'ended' hook (wired in wireAudioPlayback).
+            onEnded() {
+                if (playing) {
+                    playing = false;
+                    pumpPlay();
+                }
+            },
+        };
+    })();
+
+    // ---- Wake-word personas -------------------------------------------
+    // Addressing the app by a persona name selects that persona: spoken
+    // replies (browser voice, provider TTS) and STS voice chat then use the
+    // persona's voice until another name is spoken. "Computer" resets to
+    // the neutral default. The Audio tab can override any voice; overrides
+    // live in audio.settings.personas and merge over these defaults.
+    const PERSONA_DEFAULTS = {
+        bob:  { label: 'Bob',  minimax: 'English_Persuasive_Man',
+                omni: 'Andre',  browser: 'male' },
+        dick: { label: 'Dick', minimax: 'English_Insightful_Speaker',
+                omni: 'Harvey', browser: 'male' },
+        jane: { label: 'Jane', minimax: 'English_Graceful_Lady',
+                omni: 'Cherry', browser: 'female' },
+        pat:  { label: 'Pat',  minimax: 'English_radiant_girl',
+                omni: 'Serena', browser: 'female' },
+    };
+
+    // The effective persona map: saved settings once the user has edited
+    // anything, otherwise the built-in defaults.
+    function personaMap() {
+        const saved = audio.settings.personas || {};
+        return Object.keys(saved).length ? saved : PERSONA_DEFAULTS;
+    }
+
+    function personaConfig(name) {
+        const p = personaMap()[name];
+        if (!p) return null;
+        return Object.assign(
+            { label: name.charAt(0).toUpperCase() + name.slice(1) }, p);
+    }
+
+    function activePersona() {
+        return state.activePersona ? personaConfig(state.activePersona) : null;
+    }
+
+    function setPersona(name) {
+        state.activePersona = personaMap()[name] ? name : null;
+        saveLocalPrefs(Object.assign(loadLocalPrefs(), {
+            activePersona: state.activePersona,
+        }));
+        const p = activePersona();
+        if (p) toast('Persona: ' + p.label, 'ok');
+        // Repaint the wake chip label ("Voice: wake-armed · Jane").
+        paintVoiceUI(state.voiceWakeArmed || dictation.active ? 'armed' : 'off');
+        // Live STS session: switch the voice mid-conversation so greeting
+        // another persona by name is answered in that persona's voice.
+        if (voice.active && voice.ws && voice.ws.readyState === WebSocket.OPEN) {
+            const model = (els.voiceChatModel && els.voiceChatModel.value) || '';
+            const v = resolveOmniVoice(model) ||
+                (els.voiceChatVoice && els.voiceChatVoice.value);
+            if (v) {
+                voice.ws.send(JSON.stringify({
+                    type: 'session.update', session: { voice: v },
+                }));
+            }
+        }
+    }
+
+    // Provider-TTS voice for the active persona, matched to the selected
+    // provider (MiniMax voice ids and Qwen/Omni voice ids differ).
+    function personaTtsVoice() {
+        const p = activePersona();
+        if (!p) return audio.settings.tts_voice;
+        const prov = audio.settings.tts_provider;
+        if (prov === 'minimax') return p.minimax || audio.settings.tts_voice;
+        if (prov === 'qwen') return p.omni || audio.settings.tts_voice;
+        return audio.settings.tts_voice;
+    }
+
+    // Omni STS voice for the active persona, validated against the
+    // voice-chat model: Omni-Turbo only supports Chelsie/Serena/Cherry/
+    // Ethan, so personas map onto those (male personas share Ethan — the
+    // only male Turbo voice; use Omni-Flash for distinct male voices).
+    const TURBO_VOICES = ['Chelsie', 'Serena', 'Cherry', 'Ethan'];
+    function resolveOmniVoice(model) {
+        const p = activePersona();
+        if (!p) return null;
+        if (!(model || '').includes('turbo')) return p.omni || null;
+        if (TURBO_VOICES.indexOf(p.omni) !== -1) return p.omni;
+        return p.browser === 'male' ? 'Ethan' : 'Cherry';
+    }
+
+    // Browser system voice for a persona's gender — best effort, since
+    // installed voice names vary by OS/browser. null = browser default.
+    const _browserVoiceCache = {};
+    function browserVoiceFor(gender) {
+        if (!speakSupported() || !gender) return null;
+        if (gender in _browserVoiceCache) return _browserVoiceCache[gender];
+        const en = window.speechSynthesis.getVoices()
+            .filter((v) => v.lang && v.lang.toLowerCase().indexOf('en') === 0);
+        const re = gender === 'male'
+            ? /david|mark|guy|george|james|daniel|fred|alex|ryan|brian|male/i
+            : /zira|aria|jenny|susan|samantha|victoria|karen|moira|tessa|emma|female/i;
+        const found = en.find((v) => re.test(v.name)) || null;
+        _browserVoiceCache[gender] = found;
+        return found;
+    }
+
+    // ---- Persona settings UI (Audio tab > Voice personas) --------------
+    // Rows are user-defined: rename, remove, or add personas at will. The
+    // wake matcher is rebuilt from the name list on every change, so a new
+    // name works immediately. Changes persist locally at once and ride to
+    // the server with the Audio tab's "Save settings" button.
+    function syncWakeNames() {
+        if (window.VC && VC.setWakeNames)
+            VC.setWakeNames(Object.keys(personaMap()));
+    }
+
+    function savePersonaMap(map) {
+        audio.settings.personas = map;
+        persistAudioSettings();
+        syncWakeNames();
+    }
+
+    function updatePersonaVoice(name, kind, value) {
+        const m = Object.assign({}, personaMap());
+        m[name] = Object.assign({}, m[name], { [kind]: value });
+        savePersonaMap(m);
+    }
+
+    // Single lowercase word, 3+ letters — short/common words false-trigger
+    // the recognizer and multi-word names match unreliably.
+    const PERSONA_NAME_RE = /^[a-z]{3,}$/;
+
+    function renamePersona(oldName, rawNew) {
+        const clean = String(rawNew || '').toLowerCase().trim();
+        if (clean === oldName) return true;
+        if (!PERSONA_NAME_RE.test(clean)) {
+            toast('Persona names: one lowercase word, 3+ letters ' +
+                '(distinctive names recognize best).', 'error');
+            return false;
+        }
+        const m = Object.assign({}, personaMap());
+        if (m[clean]) {
+            toast('A persona named "' + clean + '" already exists.', 'error');
+            return false;
+        }
+        m[clean] = m[oldName] || {};
+        delete m[oldName];
+        if (state.activePersona === oldName) state.activePersona = clean;
+        savePersonaMap(m);
+        renderPersonaRows();
+        return true;
+    }
+
+    function removePersona(name) {
+        const m = Object.assign({}, personaMap());
+        delete m[name];
+        if (state.activePersona === name) setPersona(null);
+        savePersonaMap(m);
+        renderPersonaRows();
+    }
+
+    function addPersona() {
+        const m = Object.assign({}, personaMap());
+        let i = 1;
+        while (m['persona' + i]) i++;
+        m['persona' + i] = { minimax: '', omni: '', browser: '' };
+        savePersonaMap(m);
+        renderPersonaRows();
+    }
+
+    function renderPersonaRows() {
+        const host = document.getElementById('personaRows');
+        if (!host) return;
+        host.innerHTML = '';
+        const addBtn = document.getElementById('personaAddBtn');
+        if (addBtn && !addBtn.dataset.wired) {
+            addBtn.dataset.wired = '1';
+            addBtn.addEventListener('click', addPersona);
+        }
+        const mini = (audio.voices && audio.voices.system &&
+                      audio.voices.system.minimax) || [];
+        Object.keys(personaMap()).forEach((name) => {
+            const p = personaConfig(name);
+            const row = document.createElement('div');
+            row.className = 'audio-field persona-row';
+
+            const nameInput = document.createElement('input');
+            nameInput.className = 'persona-name';
+            nameInput.value = name;
+            nameInput.title = 'Wake name — one word, 3+ letters';
+            nameInput.addEventListener('change', () => {
+                if (!renamePersona(name, nameInput.value))
+                    nameInput.value = name;   // revert invalid edit
+            });
+            row.appendChild(nameInput);
+
+            const gs = document.createElement('select');
+            gs.title = 'Browser fallback voice for ' + p.label;
+            gs.innerHTML = '<option value="">default voice</option>' +
+                '<option value="male">male</option>' +
+                '<option value="female">female</option>';
+            gs.value = p.browser || '';
+            gs.addEventListener('change',
+                () => updatePersonaVoice(name, 'browser', gs.value));
+            row.appendChild(gs);
+
+            const ms = document.createElement('select');
+            ms.title = 'MiniMax TTS voice for ' + p.label + ' (spoken replies)';
+            ms.innerHTML = '<option value="">— default —</option>' +
+                mini.map((v) =>
+                    '<option value="' + escapeHtml(v.id) + '">' +
+                    escapeHtml(v.label) + '</option>').join('');
+            ms.value = p.minimax || '';
+            ms.addEventListener('change',
+                () => updatePersonaVoice(name, 'minimax', ms.value));
+            row.appendChild(ms);
+
+            const os = document.createElement('select');
+            os.title = 'Omni STS voice for ' + p.label + ' (voice chat)';
+            loadOmniVoiceCatalog().then((voices) => {
+                if (!voices) return;
+                os.innerHTML = '<option value="">— default —</option>' +
+                    voices.map((v) =>
+                        '<option value="' + escapeHtml(v.id) + '">' +
+                        escapeHtml(v.id + (v.g ? ' (' + v.g + ')' : '')) +
+                        '</option>').join('');
+                os.value = p.omni || '';
+            });
+            os.addEventListener('change',
+                () => updatePersonaVoice(name, 'omni', os.value));
+            row.appendChild(os);
+
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'btn btn-icon';
+            del.title = 'Remove persona ' + p.label;
+            del.textContent = '×';
+            del.addEventListener('click', () => removePersona(name));
+            row.appendChild(del);
+
+            host.appendChild(row);
+        });
     }
 
     // ------------------------------------------------------------- Voice Chat (STS)
@@ -6369,16 +7030,20 @@
         if (els.voiceConnectBtn) els.voiceConnectBtn.textContent = '\u23F9 Disconnect';
         voice.active = true;
         voice.startTime = Date.now();
+        voice._micFlowing = false;
         voice.inputTokens = 0;
         voice.outputTokens = 0;
         voice.cost = 0;
 
-        // 1. Open the WebSocket to the local proxy (the browser can't set
-        //    the Authorization header on a WS, so the Flask backend proxies
-        //    to DashScope with the key added). No need to fetch the key here.
+        // 1. Open the WebSocket to the local voice proxy on :5002 — a
+        //    dedicated asyncio server (model_harness/web/voice_ws_server.py)
+        //    that adds the DashScope key and relays to Qwen Omni realtime.
+        //    (The old in-Flask /ws/voice route used Werkzeug's WS layer,
+        //    which intermittently sent frames Chrome rejects as "Invalid
+        //    frame header".)
         const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
         const model = (els.voiceChatModel && els.voiceChatModel.value) || 'qwen3-omni-flash-realtime';
-        const url = proto + '//' + location.host + '/ws/voice?model=' + encodeURIComponent(model);
+        const url = proto + '//' + location.hostname + ':5002/voice?model=' + encodeURIComponent(model);
         try {
             voice.ws = new WebSocket(url);
         } catch (e) {
@@ -6435,8 +7100,9 @@
     }
 
     function onVoiceWsOpen() {
-        const v = (els.voiceChatVoice && els.voiceChatVoice.value) || 'Chelsie';
         const model = (els.voiceChatModel && els.voiceChatModel.value) || 'qwen3-omni-flash-realtime';
+        const v = resolveOmniVoice(model) ||
+            (els.voiceChatVoice && els.voiceChatVoice.value) || 'Chelsie';
         const isTranslate = model.includes('livetranslate');
 
         if (isTranslate) {
@@ -6479,6 +7145,11 @@
                     input_audio_format: 'pcm',
                     output_audio_format: 'pcm',
                     instructions: instructions,
+                    // Transcribe the user's own speech: persona wake names
+                    // ("mom, …") are detected from the transcript so the
+                    // voice can switch mid-session without the separate
+                    // wake recognizer.
+                    input_audio_transcription: { model: 'qwen3-asr-flash-realtime' },
                     turn_detection: {
                         type: 'server_vad',
                         threshold: 0.5,
@@ -6524,6 +7195,16 @@
             case 'input_audio_transcript.delta':
             case 'conversation.item.input_audio_transcription.delta':
                 voice.userTranscript += evt.delta || '';
+                // Persona wake in STS: an utterance addressed to a persona
+                // name ("mom, …") switches the session voice live. The
+                // transcript accumulates per utterance (reset on
+                // speech_started), so the name is caught as soon as the
+                // word completes.
+                if (window.VC && VC.extractWakeName) {
+                    const w = VC.extractWakeName(voice.userTranscript.trim());
+                    if (w && w !== (state.activePersona || 'computer'))
+                        setPersona(w === 'computer' ? null : w);
+                }
                 break;
             case 'response.audio.delta':
                 // base64 PCM chunk — decode and play.
@@ -6546,7 +7227,8 @@
                 // Only ONE line per agent turn: create it on the first delta,
                 // then update that same line as the transcript grows.
                 if (els.responseOutput) {
-                    const vn = (els.voiceChatVoice && els.voiceChatVoice.value) || 'Agent';
+                    const vn = (activePersona() && activePersona().label) ||
+                        (els.voiceChatVoice && els.voiceChatVoice.value) || 'Agent';
                     const text = voice.agentTranscript.trim();
                     if (!text) break;  // skip empty deltas (no spam)
                     if (!voice._captionLineStarted) {
@@ -6594,23 +7276,37 @@
             return;
         }
         // Set up an AudioContext for the mic at its native rate (the worklet
-        // downsamples to 16kHz internally).
+        // downsamples to 16kHz internally). The cache-buster forces a fresh
+        // module every load: a stale cached worklet that never registers the
+        // processor leaves the node constructor throwing and NO mic audio
+        // flowing — a silent one-way voice chat.
         voice.micCtx = new (window.AudioContext || window.webkitAudioContext)();
-        await voice.micCtx.audioWorklet.addModule('/static/js/voice-pcm-processor.js');
-        const source = voice.micCtx.createMediaStreamSource(voice.micStream);
-        voice.micNode = new AudioWorkletNode(voice.micCtx, 'voice-pcm-processor');
-        voice.micNode.port.onmessage = (e) => {
-            // Each message is an ArrayBuffer of Int16 PCM at 16kHz (~100ms).
-            if (voice.ws && voice.ws.readyState === WebSocket.OPEN) {
-                const b64 = bytesToBase64(new Uint8Array(e.data));
-                voice.ws.send(JSON.stringify({
-                    type: 'input_audio_buffer.append',
-                    audio: b64,
-                }));
-            }
-        };
-        source.connect(voice.micNode);
-        // Don't connect micNode to destination — we don't want to hear ourselves.
+        try {
+            await voice.micCtx.audioWorklet.addModule(
+                '/static/js/voice-pcm-processor.js?t=' + Date.now());
+            const source = voice.micCtx.createMediaStreamSource(voice.micStream);
+            voice.micNode = new AudioWorkletNode(voice.micCtx, 'voice-pcm-processor');
+            voice.micNode.port.onmessage = (e) => {
+                // Each message is an ArrayBuffer of Int16 PCM at 16kHz (~100ms).
+                if (!voice._micFlowing) {
+                    voice._micFlowing = true;
+                    console.log('[voice] mic audio flowing to upstream');
+                }
+                if (voice.ws && voice.ws.readyState === WebSocket.OPEN) {
+                    const b64 = bytesToBase64(new Uint8Array(e.data));
+                    voice.ws.send(JSON.stringify({
+                        type: 'input_audio_buffer.append',
+                        audio: b64,
+                    }));
+                }
+            };
+            source.connect(voice.micNode);
+            // Don't connect micNode to destination — we don't want to hear ourselves.
+        } catch (e) {
+            toast('Mic capture failed: ' + e.message, 'error');
+            stopVoiceChat();
+            return;
+        }
     }
 
     // ── Output audio playback (24kHz PCM) ──────────────────────────────
@@ -6724,13 +7420,34 @@
     }
 
     // ------------------------------------------------------------- Boot
-    function boot() {
+    async function boot() {
+        // When Clerk auth is enabled, wait for the SDK + session state
+        // before firing any API call. Signed out + server requires auth:
+        // mount the sign-in gate and STOP — the post-sign-in reload runs
+        // the full boot with the session token, so no 401 burst happens.
+        if (window.KucatooClerk) {
+            try {
+                const clerkSignedIn = await window.KucatooClerk.isSignedIn();
+                if (window.KucatooClerk.enabled && !clerkSignedIn) {
+                    await window.KucatooClerk.mountUI();
+                    if (document.getElementById('clerkGate')) return;
+                }
+            } catch (_) {}
+        }
         const prefs = loadLocalPrefs();
         applyFontSize(typeof prefs.fontSize === 'number' ? prefs.fontSize : 16);
         state.showEmptyProjects = prefs.showEmptyProjects === true;
         // Alert toggles default ON; only an explicit false turns them off.
         state.alertBeep = prefs.alertBeep !== false;
         state.alertSpeech = prefs.alertSpeech !== false;
+        // Speak-responses toggle: persisted so a page reload doesn't
+        // silently mute it (defaults OFF on first use).
+        state.speakEnabled = prefs.speakEnabled === true;
+        // Last addressed wake persona survives reloads too (validated
+        // against the persona map at use time, not here — persona
+        // settings load async).
+        state.activePersona = typeof prefs.activePersona === 'string' &&
+            prefs.activePersona ? prefs.activePersona : null;
         // Always-listening voice commands default OFF (explicit opt-in).
         state.voiceWakeArmed = prefs.voiceWakeArmed === true;
         // Model column visibility (hide model / show model commands).
@@ -6759,6 +7476,10 @@
         try { savedSkillExamplesOn = localStorage.getItem('kucatoo_skill_examples') === '1'; } catch (e) {}
         setSkillExamplesOn(savedSkillExamplesOn);
         loadAuthMe();
+        // Optional Clerk auth: mounts the UserButton when signed in, or
+        // the sign-in gate when the server requires auth (no-op when no
+        // Clerk key is configured).
+        if (window.KucatooClerk) window.KucatooClerk.mountUI();
         // Workspace source toggle (Workspaces vs Kucatoo-Sites Projects)
         // — restores the last-used source and loads its list.
         let savedWsMode = 'workspaces';

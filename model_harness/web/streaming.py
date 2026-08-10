@@ -63,9 +63,12 @@ def _json_default(obj: Any) -> Any:
     return str(obj)
 
 
-def json_dumps(obj: Any) -> str:
-    """``json.dumps`` with the same lenient default as :func:`sse_event`."""
-    return json.dumps(obj, default=_json_default)
+def json_dumps(obj: Any, **kwargs: Any) -> str:
+    """``json.dumps`` with the same lenient default as :func:`sse_event`.
+
+    Extra kwargs (e.g. ``indent=2``) are forwarded to ``json.dumps``.
+    """
+    return json.dumps(obj, default=_json_default, **kwargs)
 
 
 def jsonify_safe(obj: Any) -> Any:

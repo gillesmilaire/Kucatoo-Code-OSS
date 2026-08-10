@@ -66,6 +66,17 @@ def get_workspace_root() -> Path:
     return Path.cwd().resolve()
 
 
+def get_explicit_workspace_root() -> Optional[Path]:
+    """Scoped override or pinned root; None when only the cwd fallback
+    applies — writers of per-workspace state files use this to avoid
+    dropping state into a directory the process merely happens to run
+    from (test suites, ad-hoc CLI runs)."""
+    scoped = _SCOPED_ROOT.get()
+    if scoped is not None:
+        return scoped
+    return WORKSPACE_ROOT
+
+
 def set_scoped_root(root: Optional[Path]) -> None:
     """Set the request-scoped workspace root (None clears the override)."""
     _SCOPED_ROOT.set(Path(root).resolve() if root is not None else None)

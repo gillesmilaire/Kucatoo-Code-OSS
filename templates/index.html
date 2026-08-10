@@ -74,6 +74,12 @@
                 <a href="/help" class="btn btn-mode" id="helpBtn"
                    target="_blank" rel="noopener"
                    title="Open the help guide (new tab)">Help</a>
+                <a href="/wiki" class="btn btn-mode" id="wikiBtn"
+                   target="_blank" rel="noopener"
+                   title="Open the technical wiki — architecture, agents, tools, API (new tab)">Wiki</a>
+                <a href="/jobs" class="btn btn-mode" id="jobsBtn"
+                   target="_blank" rel="noopener"
+                   title="Scheduled jobs — manage the wiki-update schedule, run it now, view diffs (new tab)">Jobs</a>
             </div>
 
             <!-- Center: temperature slider -->
@@ -121,10 +127,9 @@
                 <span class="server-status-dot" id="serverStatusDot"
                       title="server status unknown"
                       {% if remote_mode %}hidden{% endif %}></span>
-                <span class="logo-chip">
-                <img src="{{ url_for('static', filename='kucatoo_logo.png') }}"
-                     alt="Kucatoo-Code" class="header-logo">
-                </span>
+                <!-- Clerk auth mount point: filled with the Clerk
+                     UserButton by clerk-auth.js when signed in. -->
+                <span id="clerkUserButton"></span>
                 <span class="header-title">Kucatoo-Code</span>
                 <span class="role-badge" id="roleBadge" hidden title="Your access role"></span>
                 <span class="quota-badge" id="quotaBadge" hidden title="Guest quota remaining"></span>
@@ -362,6 +367,13 @@
                             <span aria-hidden="true">&#128196;</span>
                         </button>
                         <button type="button"
+                                class="btn btn-icon"
+                                id="tightenPromptBtn"
+                                aria-label="Tighten prompt with AI"
+                                title="Tighten prompt: AI rewrites your draft for clarity before running">
+                            <span aria-hidden="true">&#9998;</span>
+                        </button>
+                        <button type="button"
                                 class="btn btn-primary btn-run"
                                 id="runQueryBtn"
                                 title="Run query (Ctrl/Cmd+Enter)">
@@ -381,6 +393,22 @@
 
                     <div class="image-preview-strip" id="imagePreviewStrip" hidden></div>
                     <div class="context-chips" id="contextChips" hidden></div>
+
+                    <!-- Tighten-prompt review card (shown after a tighten call) -->
+                    <div class="tighten-review" id="tightenReview" hidden>
+                        <div class="tighten-review-head">
+                            <span class="tighten-review-title">Tightened prompt</span>
+                            <span class="tighten-review-actions">
+                                <button type="button" class="btn btn-primary" id="tightenApplyBtn"
+                                        title="Replace the prompt with the tightened version">Apply</button>
+                                <button type="button" class="btn" id="tightenDismissBtn"
+                                        title="Discard the tightened version">Dismiss</button>
+                            </span>
+                        </div>
+                        <div class="tighten-questions" id="tightenQuestions" hidden></div>
+                        <textarea id="tightenText" class="form-control panel-textarea" rows="6"
+                                  aria-label="Tightened prompt (editable)"></textarea>
+                    </div>
 
                     <!-- Assisted dictation (shown while the mic is active or
                          holds content; Chrome/Edge Web Speech API) -->
@@ -470,6 +498,7 @@
             <div class="card panel-card">
                 <div class="card-header panel-header">
                     <h2 class="card-title">Response</h2>
+                    <span id="reviewBadge" class="review-badge" hidden></span>
                     <div class="panel-actions">
                         <button type="button"
                                 class="btn"
@@ -767,6 +796,7 @@
                                     title="Remove the selected entries from .gitignore">&minus;.gitignore</button>
                             <button type="button" class="btn btn-deny" id="filesDeleteBtn"
                                     title="Delete the selected entries (asks for confirmation)">Delete</button>
+                            <span class="badge badge-ok" id="filesStatusBadge" hidden></span>
                         </div>
                         <div class="files-breadcrumbs" id="filesBreadcrumbs"></div>
                         <div class="files-split">
@@ -786,6 +816,8 @@
                     <div class="tab-panel" data-tab="usage">
                         <p class="panel-hint">Cost per project (each subdirectory of the workspaces root is a project). Click a project to see its queries; click a query row for the full prompt, response, and settings.</p>
                         <button type="button" class="btn btn-primary" id="refreshUsageBtn">Refresh</button>
+                        <button type="button" class="btn" id="usageExportBtn"
+                                title="Save this workspace's full usage log as a tab-delimited file in docs\costs">Save TSV</button>
                         <div class="usage-projects" id="usageProjects"></div>
                         <div class="usage-summary" id="usageSummary"></div>
                         <div class="usage-breakdown" id="usageBreakdown"></div>
@@ -833,6 +865,20 @@
                                 <a class="btn btn-icon" id="audioDownloadBtn" title="Download" download hidden>&#11015;</a>
                             </div>
                             <audio id="audioPlayer" hidden></audio>
+                        </div>
+
+                        <div class="audio-section">
+                            <div class="audio-section-title">Voice personas</div>
+                            <p class="panel-hint" style="font-size:0.7rem;margin-bottom:0.35rem">Wake-word personas: address the app by any persona name below instead of "Computer" and spoken replies &amp; voice chat switch to that persona's voice. Saying "Computer" returns to the defaults above. Names are editable — use one lowercase word, 3+ letters (distinctive multi-syllable names like "Xander" recognize better than short common ones). Columns: browser fallback gender · MiniMax voice (spoken replies) · Omni voice (STS voice chat; beyond Chelsie/Serena/Cherry/Ethan needs Omni-Flash, not Turbo). Changes apply immediately; "Save settings" keeps them server-side.</p>
+                            <div class="audio-field persona-row persona-head">
+                                <span class="persona-name">Name</span>
+                                <span>Browser</span>
+                                <span>MiniMax (replies)</span>
+                                <span>Omni (STS)</span>
+                                <span class="persona-head-spacer"></span>
+                            </div>
+                            <div id="personaRows"></div>
+                            <button type="button" class="btn" id="personaAddBtn">Add persona</button>
                         </div>
 
                         <div class="audio-section">
@@ -1080,7 +1126,9 @@
     <script>
         window.__AUTH_REQUIRED__ = {{ (auth_required | default(false)) | tojson }};
         window.__API_TOKEN__ = {{ (api_token | default(none)) | tojson }};
+        window.CLERK_PUBLISHABLE_KEY = {{ (clerk_publishable_key | default(none)) | tojson }};
     </script>
+    <script src="{{ url_for('static', filename='js/clerk-auth.js') }}?v={{ js_version }}"></script>
     <script src="{{ url_for('static', filename='js/voice-commands.js') }}?v={{ vc_version }}"></script>
     <script src="{{ url_for('static', filename='js/app.js') }}?v={{ js_version }}"></script>
 </body>

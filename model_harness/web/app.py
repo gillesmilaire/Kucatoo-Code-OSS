@@ -284,6 +284,16 @@ def create_app() -> Flask:
                 break
 
             if msg is not None:
+                # Log voice selections (persona switches ride session.update).
+                # Cheap substring guard first: audio frames are big JSON blobs.
+                if '"session.update"' in msg:
+                    try:
+                        sess = (_json.loads(msg).get("session") or {})
+                        if "voice" in sess:
+                            logger.info("Voice proxy: session voice -> %s",
+                                        sess["voice"])
+                    except (ValueError, TypeError, AttributeError):
+                        pass
                 ups = upstream_ref.get("ws")
                 if ups is not None:
                     asyncio.run_coroutine_threadsafe(ups.send(msg), loop)

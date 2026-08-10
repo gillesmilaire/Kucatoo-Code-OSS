@@ -129,6 +129,7 @@ class FakeMemory:
         session_id: str = "",
         user_id: str = "",
         metadata: Optional[dict] = None,
+        admission: str = "committed",
     ) -> str:
         if self.fail_store:
             raise RuntimeError("store backend down")
@@ -137,6 +138,7 @@ class FakeMemory:
             "importance": importance,
             "agent_id": agent_id,
             "metadata": metadata or {},
+            "admission": admission,
         })
         return f"mem-{len(self.stored)}"
 

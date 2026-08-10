@@ -433,6 +433,12 @@ class TestWriteGuardAndCacheInvalidation:
                 )],
             ),
             _make_response(content="FINAL_ANSWER: PRD.md updated to v1.1."),
+            # The WRITE_TEST verification guard rejects the answer twice
+            # (no verifier-class tool ran after the edit); the third
+            # FINAL_ANSWER is accepted past the nudge cap. The write-guard
+            # assertion below is unaffected — the rejection text differs.
+            _make_response(content="FINAL_ANSWER: PRD.md updated to v1.1."),
+            _make_response(content="FINAL_ANSWER: PRD.md updated to v1.1."),
         ])
         harness.set_adapter("test-model", adapter)
         agent = ReActAgent(harness, tool_system, model_id="test-model", max_steps=10)

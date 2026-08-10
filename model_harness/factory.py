@@ -261,6 +261,9 @@ async def create_full_harness(
             storage_path=str(Path(base) / "schedules"),
         )
         harness.use(workflow_scheduler)
+        # Built-in jobs (wiki-update workflow + default weekly schedule).
+        from model_harness.workflow.wiki_job import register_wiki_update_job
+        register_wiki_update_job(workflow_scheduler)
         if start_scheduler:
             # Fire-and-forget: start_scheduler() runs a `while self._running`
             # loop that only returns on stop(), so awaiting it directly would

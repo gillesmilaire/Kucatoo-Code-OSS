@@ -63,6 +63,11 @@ def main() -> None:
         logging.getLogger("run_webapp").warning(warning)
         print(f" *** {warning}")
 
+    # Voice Chat (STS) WebSocket proxy on :5002 — dedicated asyncio server
+    # (Werkzeug's WS layer intermittently sends frames Chrome rejects).
+    from model_harness.web import voice_ws_server
+    voice_ws_server.ensure_started(host=host)
+
     print(f" * Kucatoo-Code running on http://{host}:{port}")
     print(" * The harness will initialize on the first request (lazy).")
     # threaded=True is required for SSE: it lets other requests proceed

@@ -157,7 +157,7 @@ class TestRegistration:
     def test_register_ported_opt_out(self, tmp_path):
         ts = ToolSystem(workspace_root=tmp_path, register_ported=False)
         assert set(ts.registry.tool_names()) == {
-            "read_file", "write_file", "list_files",
+            "read_file", "read_pdf", "write_file", "list_files",
             "web_search", "execute_python",
         }
 
@@ -720,3 +720,92 @@ class TestBackgroundGuard:
         )
         assert r.success, r.error
         assert "one" in r.output and "two" in r.output
+
+
+# ================================================================
+# read_pdf (builtin) — pypdf text extraction
+# ================================================================
+
+def _make_pdf(path, text):
+    """Write a minimal text PDF (Helvetica Tj) that pypdf can read.
+
+    ``text`` is a string (one page) or a list of strings (one per page).
+    """
+    pages = [text] if isinstance(text, str) else list(text)
+    n = len(pages)
+    font_id = 3 + 2 * n
+    page_ids = [3 + 2 * i for i in range(n)]
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objs = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: f"<< /Type /Pages /Kids [{kids}] /Count {n} >>".encode(),
+        font_id: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    }
+    for i, t in enumerate(pages):
+        pid, cid = page_ids[i], page_ids[i] + 1
+        objs[pid] = (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                     f"/Resources << /Font << /F1 {font_id} 0 R >> >> "
+                     f"/Contents {cid} 0 R >>").encode()
+        stream = f"BT /F1 24 Tf 72 720 Td ({t}) Tj ET".encode()
+        objs[cid] = (b"<< /Length %d >>\nstream\n" % len(stream)
+                     + stream + b"\nendstream")
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = {}
+    for i in range(1, font_id + 1):
+        offsets[i] = len(out)
+        out += f"{i} 0 obj\n".encode() + objs[i] + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {font_id + 1}\n0000000000 65535 f \n".encode()
+    for i in range(1, font_id + 1):
+        out += f"{offsets[i]:010d} 00000 n \n".encode()
+    out += (f"trailer\n<< /Size {font_id + 1} /Root 1 0 R >>\n"
+            f"startxref\n{xref}\n%%EOF").encode()
+    path.write_bytes(bytes(out))
+
+
+class TestReadPdf:
+    async def test_extracts_text_with_page_markers(self, tool_system, tmp_path):
+        _make_pdf(tmp_path / "doc.pdf", "Hello PDF world")
+        r = await tool_system.execute_tool("read_pdf", filepath="doc.pdf")
+        assert r.success, r.error
+        assert "[page 1 of 1]" in r.output
+        assert "--- page 1 ---" in r.output
+        assert "Hello PDF world" in r.output
+
+    async def test_missing_file(self, tool_system):
+        r = await tool_system.execute_tool("read_pdf", filepath="nope.pdf")
+        assert "not found" in r.output
+
+    async def test_non_pdf_rejected(self, tool_system, tmp_path):
+        (tmp_path / "x.txt").write_text("hi", encoding="utf-8")
+        r = await tool_system.execute_tool("read_pdf", filepath="x.txt")
+        assert "not a .pdf" in r.output
+
+    async def test_path_traversal_blocked(self, tool_system):
+        with pytest.raises(PathTraversalError):
+            await tool_system.execute_tool(
+                "read_pdf", filepath="../outside.pdf")
+
+    async def test_start_page_reads_later_pages(self, tool_system, tmp_path):
+        _make_pdf(tmp_path / "multi.pdf",
+                  ["first page", "second page", "third page"])
+        r = await tool_system.execute_tool(
+            "read_pdf", filepath="multi.pdf", start_page=2)
+        assert r.success, r.error
+        assert "[pages 2-3 of 3]" in r.output
+        assert "second page" in r.output and "third page" in r.output
+        assert "first page" not in r.output
+
+    async def test_truncation_note_names_next_start_page(
+            self, tool_system, tmp_path):
+        _make_pdf(tmp_path / "multi.pdf", ["first page", "second page"])
+        r = await tool_system.execute_tool(
+            "read_pdf", filepath="multi.pdf", max_pages=1)
+        assert "first page" in r.output
+        assert "start_page=2" in r.output
+
+    async def test_start_page_past_end(self, tool_system, tmp_path):
+        _make_pdf(tmp_path / "doc.pdf", "Hello PDF world")
+        r = await tool_system.execute_tool(
+            "read_pdf", filepath="doc.pdf", start_page=5)
+        assert "past the end" in r.output

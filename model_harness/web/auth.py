@@ -3,7 +3,8 @@ Role-based access control for the web app.
 
 Roles:
   owner  — a signed-in Google account from ALLOWED_EMAILS (auth_google.py)
-  token  — the convenience bearer token (``API_TOKEN`` env), toggleable
+  token  — the convenience bearer token (``API_TOKEN`` env), toggleable;
+           also a verified Clerk session JWT (auth_clerk.py, optional)
   guest  — a guest token from the guests store (guests.py): sandboxed,
            rate-limited, expiring trial access
   none   — anything else (only possible once auth is configured)
@@ -34,7 +35,7 @@ from typing import Optional
 
 from flask import Flask, g, jsonify, request, session
 
-from model_harness.web import guests
+from model_harness.web import auth_clerk, guests
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +160,11 @@ def resolve_role(app: Flask) -> tuple[str | None, dict | None]:
     record = guests.lookup(presented) if presented else None
     if record is not None:
         return ROLE_GUEST, record
+    # Optional Clerk auth (auth_clerk.py): a valid Clerk session JWT gets
+    # the same privileges as the API_TOKEN path. Never denies — any failure
+    # falls through to the existing logic below unchanged.
+    if presented and auth_clerk.verify_token(presented):
+        return ROLE_TOKEN, None
     if not any_auth_configured(app):
         return ROLE_OWNER, None
     return None, None
@@ -170,7 +176,8 @@ def oauth_configured() -> bool:
 
 
 def any_auth_configured(app: Flask) -> bool:
-    return bool(app.config.get("API_TOKEN")) or oauth_configured()
+    return bool(app.config.get("API_TOKEN")) or oauth_configured() \
+        or auth_clerk.require_signin()
 
 
 # ── guest sandbox root (request-scoped workspace) ─────────────────────

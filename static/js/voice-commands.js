@@ -22,10 +22,30 @@
 }(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
 
-    // Wake word: fixed "computer" for v1 (a configurable wake word is a
-    // later settings item — see docs/voice-commands-design-prompt.md).
-    // \b keeps "computers …" from matching (would capture "s …").
-    const WAKE_RE = /^computer\b[\s,.:;-]*(.*)$/i;
+    // Wake words: "computer" is always available (the neutral default);
+    // persona names are injected at runtime via setWakeNames() from the
+    // user's persona settings (Audio tab). \b keeps "computers …" /
+    // "Patrick …" from matching.
+    function escapeRe(s) {
+        return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function buildWakeRe(names) {
+        return new RegExp(
+            '^(' + names.map(escapeRe).join('|') + ')\\b[\\s,.:;-]*(.*)$', 'i');
+    }
+
+    let wakeNames = ['computer'];
+    let WAKE_RE = buildWakeRe(wakeNames);
+
+    // Replace the persona wake words ('computer' is always kept, first).
+    function setWakeNames(names) {
+        const seen = {};
+        wakeNames = ['computer'].concat(names || [])
+            .map((n) => String(n || '').toLowerCase().trim())
+            .filter((n) => n && !seen[n] && (seen[n] = true));
+        WAKE_RE = buildWakeRe(wakeNames);
+    }
 
     const OPTION_WORDS = {
         one: 1, two: 2, three: 3, four: 4, five: 5,
@@ -414,7 +434,14 @@
 
     function extractWake(text) {
         const m = WAKE_RE.exec(String(text || ''));
-        return m ? m[1].trim() : null;
+        return m ? m[2].trim() : null;
+    }
+
+    // Which wake word opened the utterance ('computer', 'bob', …) or null.
+    // app.js uses this to select the addressed persona's voice.
+    function extractWakeName(text) {
+        const m = WAKE_RE.exec(String(text || ''));
+        return m ? m[1].toLowerCase() : null;
     }
 
     /**
@@ -462,13 +489,16 @@
     }
 
     return {
-        WAKE_RE: WAKE_RE,
+        get WAKE_RE() { return WAKE_RE; },
+        get WAKE_NAMES() { return wakeNames.slice(); },
         COMMANDS: COMMANDS,
         CHEAT_SHEET: CHEAT_SHEET,
         normalize: normalize,
         matchCommand: matchCommand,
         suggest: suggest,
         extractWake: extractWake,
+        extractWakeName: extractWakeName,
+        setWakeNames: setWakeNames,
         dedupeWords: dedupeWords,
         parseNumberList: parseNumberList,
     };

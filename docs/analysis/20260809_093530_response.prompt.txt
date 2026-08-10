@@ -1,0 +1,2 @@
+read the attached pdf file and generate a summary and a terminology / dictionary of terms.
+Write the file to an md file and the naming convention should come from the pdf document name. Be sure to have the source of the document which is the attached document.

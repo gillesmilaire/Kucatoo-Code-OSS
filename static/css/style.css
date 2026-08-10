@@ -1535,7 +1535,8 @@ body.theme-light .loader-timer {
 /* ============================================================= */
 
 /* The help page overrides the app grid: it's a single scrollable column. */
-.help-page {
+.help-page,
+.wiki-page {
     overflow-y: auto;          /* the whole page scrolls */
     overflow-x: hidden;
 }
@@ -2269,6 +2270,42 @@ body.theme-light .loader-timer {
     margin-bottom: 0.3rem;
 }
 .audio-field > span { color: var(--text-muted); flex-shrink: 0; }
+
+/* Tighten-prompt review card */
+.tighten-review {
+    border: 1px solid var(--border-color, #555);
+    border-radius: 8px;
+    padding: 0.5rem;
+    margin-bottom: 0.5rem;
+    background: var(--bg-secondary, #2a2a3a);
+}
+.tighten-review-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.4rem;
+}
+.tighten-review-title { font-size: 0.8rem; font-weight: 600; }
+.tighten-review-actions { display: flex; gap: 0.35rem; }
+.tighten-questions {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    margin-bottom: 0.4rem;
+}
+.tighten-questions ul { margin: 0.25rem 0 0; padding-left: 1.1rem; }
+/* Persona rows: compact fixed-width name field; selects share the rest. */
+.persona-row .persona-name { flex: 0 0 5.5rem; }
+.persona-row select { font-size: 0.7rem; }
+/* Column headings above the persona rows, aligned to the fields. */
+.persona-head { margin-bottom: 0.1rem; }
+.persona-head > span {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.65rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+.persona-head .persona-head-spacer { flex: 0 0 2.2rem; }
 .audio-field select,
 .audio-field input {
     flex: 1;
@@ -2623,4 +2660,283 @@ body.theme-light .loader-timer {
 .trace-question-input:focus {
     outline: none;
     border-color: var(--accent, #7aa2f7);
+}
+
+/* ============================================================= */
+/* WIKI — change badges, legend, floating quick-access panel     */
+/* All sizes in rem/em so the panel scales with the user's       */
+/* root font-size setting.                                       */
+/* ============================================================= */
+
+/* Change indicator dots (left menu, legend, quick panel). */
+.wiki-dot {
+    display: inline-block;
+    width: 0.5em;
+    height: 0.5em;
+    border-radius: 50%;
+    margin-left: 0.4em;
+    vertical-align: middle;
+    flex-shrink: 0;
+}
+.wiki-dot.recent {
+    background: #f5a623;             /* amber: changed < 2 days ago */
+    box-shadow: 0 0 4px rgba(245, 166, 35, 0.8);
+}
+.wiki-dot.older {
+    background: var(--text-muted, #888);  /* muted: changed < 7 days ago */
+    opacity: 0.55;
+}
+.wiki-legend {
+    margin-top: 0.6rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--border-color, #555);
+    font-size: 0.7rem;
+    color: var(--text-muted, #ccc);
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+
+/* Anchor targets: keep deep-linked headings clear of the top edge. */
+.wiki-content h1[id], .wiki-content h2[id], .wiki-content h3[id],
+.wiki-content h4[id], .wiki-content h5[id], .wiki-content h6[id] {
+    scroll-margin-top: 1rem;
+}
+
+/* Floating quick-access panel docked to the right edge. The tab stays
+   visible when the panel is collapsed (hidden attribute). */
+.wiki-quick {
+    position: fixed;
+    right: 0;
+    top: 30%;
+    z-index: 1000;
+    display: flex;
+    align-items: flex-start;
+}
+.wiki-quick-tab {
+    order: 2;
+    padding: 0.5rem 0.35rem;
+    font-size: 0.9rem;
+    line-height: 1;
+    color: var(--text-primary, #eee);
+    background: var(--bg-elev, #1a1a1a);
+    border: 1px solid var(--border-soft, #555);
+    border-right: none;
+    border-radius: 6px 0 0 6px;
+    cursor: pointer;
+}
+.wiki-quick-tab:hover,
+.wiki-quick-tab:focus {
+    border-color: var(--accent, #7aa2f7);
+    outline: none;
+}
+.wiki-quick-panel {
+    order: 1;
+    width: 18rem;
+    max-width: 80vw;
+    max-height: 60vh;
+    overflow-y: auto;
+    padding: 0.6rem;
+    font-size: 0.8rem;
+    color: var(--text-primary, #eee);
+    background: var(--bg-elev, #1a1a1a);
+    border: 1px solid var(--border-soft, #555);
+    border-right: none;
+    border-radius: 8px 0 0 8px;
+}
+.wiki-quick-panel[hidden] { display: none; }
+.wiki-quick-search {
+    width: 100%;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.8rem;
+    background: var(--bg-secondary, #2a2a3a);
+    color: var(--text-primary, #eee);
+    border: 1px solid var(--border-color, #555);
+    border-radius: 4px;
+}
+.wiki-quick-search:focus {
+    outline: none;
+    border-color: var(--accent, #7aa2f7);
+}
+.wiki-quick-results { margin-top: 0.4rem; }
+.wiki-quick-hit {
+    display: block;
+    padding: 0.3rem 0.4rem;
+    border-radius: 4px;
+    text-decoration: none;
+}
+.wiki-quick-hit:hover,
+.wiki-quick-hit:focus {
+    background: var(--bg-secondary, #2a2a3a);
+}
+.wiki-quick-hit-title {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--accent, #7aa2f7);
+}
+.wiki-quick-hit-snippet {
+    display: block;
+    font-size: 0.72rem;
+    color: var(--text-muted, #ccc);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wiki-quick-empty {
+    padding: 0.3rem 0.4rem;
+    font-size: 0.75rem;
+    color: var(--text-muted, #ccc);
+}
+.wiki-quick-recent {
+    margin-top: 0.5rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--border-color, #555);
+}
+.wiki-quick-recent-head {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--text-muted, #ccc);
+    margin-bottom: 0.2rem;
+}
+.wiki-quick-recent-item {
+    display: flex;
+    align-items: baseline;
+    gap: 0.3rem;
+    padding: 0.15rem 0.4rem;
+    border-radius: 4px;
+    text-decoration: none;
+    color: var(--text-primary, #eee);
+}
+.wiki-quick-recent-item:hover,
+.wiki-quick-recent-item:focus {
+    background: var(--bg-secondary, #2a2a3a);
+}
+.wiki-quick-recent-item .wiki-dot { margin-left: 0; }
+.wiki-quick-recent-title { font-size: 0.78rem; }
+.wiki-quick-recent-date {
+    margin-left: auto;
+    font-size: 0.68rem;
+    color: var(--text-muted, #ccc);
+    white-space: nowrap;
+}
+.wiki-quick-sections {
+    margin-top: 0.5rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--border-color, #555);
+}
+.wiki-quick-sections-head {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--text-muted, #ccc);
+    margin-bottom: 0.2rem;
+}
+.wiki-quick-group { margin: 0.1rem 0; }
+.wiki-quick-group > summary {
+    padding: 0.2rem 0.4rem;
+    border-radius: 4px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-primary, #eee);
+    cursor: pointer;
+    list-style-position: inside;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wiki-quick-group > summary:hover,
+.wiki-quick-group > summary:focus {
+    background: var(--bg-secondary, #2a2a3a);
+    outline: none;
+}
+.wiki-quick-group > summary.current { color: var(--accent, #7aa2f7); }
+.wiki-quick-sect {
+    display: block;
+    padding: 0.15rem 0.4rem 0.15rem 1.2rem;
+    border-radius: 4px;
+    font-size: 0.75rem;
+    text-decoration: none;
+    color: var(--text-primary, #eee);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wiki-quick-sect.lvl-3 { padding-left: 2rem; font-size: 0.72rem; }
+.wiki-quick-sect-page {
+    font-style: italic;
+    color: var(--text-muted, #ccc);
+}
+.wiki-quick-sect:hover,
+.wiki-quick-sect:focus {
+    background: var(--bg-secondary, #2a2a3a);
+}
+
+/* Status badges (e.g. Files-tab backup/zip result) — persistent until the
+   next action, unlike the transient toast. */
+.badge-ok,
+.badge-error {
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    border: 1px solid var(--border);
+    max-width: 32rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.badge-ok { background: var(--success, #2ea043); color: #fff; }
+.badge-error { background: var(--danger, #d33); color: #fff; }
+
+/* Review pass verdict badge (Argus §3.2) — Response card header.
+   Follows the .badge-ok/.badge-error pattern above. */
+.review-badge {
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    border: 1px solid var(--border);
+    max-width: 32rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    align-self: center;
+}
+.review-badge.done { background: var(--success, #2ea043); color: #fff; }
+.review-badge.continue { background: var(--warning, #d29922); color: #fff; }
+.review-badge.blocked { background: var(--danger, #d33); color: #fff; }
+
+/* ── Clerk auth (static/js/clerk-auth.js) ──────────────────────────
+   Full-screen sign-in gate shown only when a Clerk key is configured
+   AND the server requires auth; plus the header UserButton slot. */
+#clerkGate {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    background: var(--bg, #0d1117);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+}
+#clerkGate .clerk-gate-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--text, #e6edf3);
+    font-size: 20px;
+    font-weight: 600;
+}
+#clerkGate .clerk-gate-brand img {
+    height: 40px;
+    width: 40px;
+    object-fit: contain;
+}
+#clerkUserButton {
+    display: inline-flex;
+    align-items: center;
+    align-self: center;
 }

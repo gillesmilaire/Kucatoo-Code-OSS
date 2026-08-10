@@ -390,6 +390,10 @@ class Schedule:
     event_type: str = ""
     webhook_secret: str = ""
     initial_vars: dict = field(default_factory=dict)
+    # Optional model override for AGENT steps in the triggered workflow
+    # ("" = the step's own model_id or the harness default). Persisted so
+    # a per-job model choice survives restarts.
+    model_id: str = ""
     enabled: bool = True
     last_run: Optional[datetime] = None
     next_run: Optional[datetime] = None
@@ -410,6 +414,7 @@ class Schedule:
             "event_type": self.event_type,
             "webhook_secret": self.webhook_secret,
             "initial_vars": dict(self.initial_vars),
+            "model_id": self.model_id,
             "enabled": self.enabled,
             "last_run": self.last_run.isoformat() if self.last_run else None,
             "next_run": self.next_run.isoformat() if self.next_run else None,

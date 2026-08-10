@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kucatoo-Code — Wiki</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ css_version }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile.css') }}?v={{ css_version }}">
+    <style>
+        .wiki-wrap { display: grid; grid-template-columns: 220px 1fr; gap: 1rem;
+                     max-width: 1100px; margin: 1rem auto; padding: 0 1rem; }
+        .wiki-nav { position: sticky; top: 1rem; align-self: start; }
+        .wiki-nav a { display: block; padding: 0.3rem 0.5rem; border-radius: 6px;
+                      color: var(--text-primary); text-decoration: none; font-size: 0.85rem; }
+        .wiki-nav a.active { background: var(--bg-secondary, #2a2a3a); font-weight: 600; }
+        .wiki-content { min-width: 0; line-height: 1.55; }
+        .wiki-content h1 { font-size: 1.45rem; margin: 0 0 0.7rem; }
+        .wiki-content h2 { font-size: 1.15rem; margin: 1.2rem 0 0.4rem; }
+        .wiki-content h3 { font-size: 1rem; margin: 1rem 0 0.3rem; }
+        .wiki-content h4 { font-size: 0.9rem; margin: 0.8rem 0 0.25rem; }
+        .wiki-content h1, .wiki-content h2, .wiki-content h3,
+        .wiki-content h4 { color: var(--text-primary); font-weight: 600; }
+        .wiki-content a { color: #7aa2f7; }
+        .wiki-meta { color: var(--text-muted); font-size: 0.75rem;
+                     margin-top: 1.5rem; border-top: 1px solid
+                     var(--border-color, #555); padding-top: 0.4rem; }
+        .wiki-content pre { overflow-x: auto; padding: 0.75rem;
+                            background: var(--bg-secondary, #2a2a3a); border-radius: 8px; }
+        .wiki-content table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+        .wiki-content th, .wiki-content td { border: 1px solid var(--border-color, #555);
+                                             padding: 0.3rem 0.5rem; text-align: left; }
+        .wiki-content img { max-width: 100%; }
+        @media (max-width: 900px) {
+            .wiki-wrap { grid-template-columns: 1fr; }
+            .wiki-nav { position: static; }
+        }
+    </style>
+</head>
+<body class="theme-{{ theme }} wiki-page">
+
+    <header class="app-header help-head">
+        <div class="header-row">
+            <div class="header-section header-left">
+                <a href="/" class="btn btn-mode active" title="Back to the app">&larr; Back to app</a>
+            </div>
+            <div class="header-section header-right">
+                <span class="logo-chip">
+                    <img src="{{ url_for('static', filename='kucatoo_logo.png') }}"
+                         alt="Kucatoo-Code" class="header-logo">
+                </span>
+                <span class="header-title">Kucatoo-Code · Wiki</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="wiki-wrap">
+        <nav class="wiki-nav">
+            {% for p in pages %}
+            {% set ch = changed_pages.get(p.slug) %}
+            <a href="/wiki{{ '' if p.is_index else '/' + p.slug }}"
+               class="{{ 'active' if p.slug == current }}"
+               {% if ch %}title="Changed {{ ch.date }}"{% endif %}>
+                <span class="wiki-nav-title">{{ p.title }}</span>
+                {%- if ch %}<span class="wiki-dot {{ 'recent' if ch.recent else 'older' }}" aria-hidden="true"></span>{% endif %}
+            </a>
+            {% endfor %}
+            {% if changed_pages %}
+            <div class="wiki-legend">
+                <span><span class="wiki-dot recent" aria-hidden="true"></span> changed &lt; 2 days</span>
+                <span><span class="wiki-dot older" aria-hidden="true"></span> changed &lt; 7 days</span>
+            </div>
+            {% endif %}
+        </nav>
+        <main class="wiki-content">
+            {{ content | safe }}
+        </main>
+    </div>
+
+    <aside class="wiki-quick" id="wikiQuick">
+        <div class="wiki-quick-panel" id="wikiQuickPanel" role="region"
+             aria-label="Wiki quick access">
+            <input type="search" id="wikiQuickSearch" class="wiki-quick-search"
+                   placeholder="Search wiki&hellip;" autocomplete="off"
+                   aria-label="Search wiki pages">
+            <div class="wiki-quick-results" id="wikiQuickResults"></div>
+            <div class="wiki-quick-sections">
+                <div class="wiki-quick-sections-head">Sections</div>
+                {% for p in outline %}
+                <details class="wiki-quick-group" {% if p.slug == current %}open{% endif %}>
+                    <summary class="{{ 'current' if p.slug == current }}"
+                             title="{{ p.title }}">{{ p.title }}</summary>
+                    <a class="wiki-quick-sect wiki-quick-sect-page"
+                       href="/wiki{{ '' if p.is_index else '/' + p.slug }}">{{ p.title }} &mdash; top</a>
+                    {% for s in p.sections %}
+                    <a class="wiki-quick-sect lvl-{{ s.level }}"
+                       href="/wiki{{ '' if p.is_index else '/' + p.slug }}#{{ s.anchor }}"
+                       title="{{ s.text }}">{{ s.text }}</a>
+                    {% endfor %}
+                </details>
+                {% endfor %}
+            </div>
+            {% if changed_pages %}
+            <div class="wiki-quick-recent">
+                <div class="wiki-quick-recent-head">Recently changed</div>
+                {% for slug, ch in changed_pages.items() %}
+                {% if loop.index <= 12 %}
+                <a href="/wiki{{ '' if slug == 'INDEX' else '/' + slug }}"
+                   class="wiki-quick-recent-item">
+                    <span class="wiki-dot {{ 'recent' if ch.recent else 'older' }}" aria-hidden="true"></span>
+                    <span class="wiki-quick-recent-title">{{ ch.title }}</span>
+                    <span class="wiki-quick-recent-date">{{ ch.date }}</span>
+                </a>
+                {% endif %}
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+        <button type="button" class="wiki-quick-tab" id="wikiQuickTab"
+                aria-expanded="true" aria-controls="wikiQuickPanel"
+                title="Wiki search &amp; recent changes">&#9776;</button>
+    </aside>
+
+    <script>
+    // Floating quick-access panel: debounced full-wiki search against
+    // /api/wiki/search + collapse toggle. Results link straight to page
+    // sections via the heading anchors rendered server-side.
+    (function () {
+        var tab = document.getElementById('wikiQuickTab');
+        var panel = document.getElementById('wikiQuickPanel');
+        var input = document.getElementById('wikiQuickSearch');
+        var results = document.getElementById('wikiQuickResults');
+        tab.addEventListener('click', function () {
+            var open = panel.hidden;
+            panel.hidden = !open;
+            tab.setAttribute('aria-expanded', String(open));
+            if (open) input.focus();
+        });
+        var timer = null;
+        input.addEventListener('input', function () {
+            clearTimeout(timer);
+            timer = setTimeout(runSearch, 250);
+        });
+        function runSearch() {
+            var q = input.value.trim();
+            if (q.length < 2) { results.innerHTML = ''; return; }
+            fetch('/api/wiki/search?q=' + encodeURIComponent(q))
+                .then(function (r) { return r.json(); })
+                .then(function (data) { renderResults(data.results || []); })
+                .catch(function () { results.innerHTML = ''; });
+        }
+        function pageHref(slug) {
+            return slug === 'INDEX' ? '/wiki' : '/wiki/' + slug;
+        }
+        function renderResults(items) {
+            results.innerHTML = '';
+            if (!items.length) {
+                var empty = document.createElement('div');
+                empty.className = 'wiki-quick-empty';
+                empty.textContent = 'No matches';
+                results.appendChild(empty);
+                return;
+            }
+            items.forEach(function (it) {
+                var a = document.createElement('a');
+                a.className = 'wiki-quick-hit';
+                a.href = pageHref(it.slug) + (it.anchor ? '#' + it.anchor : '');
+                var title = document.createElement('span');
+                title.className = 'wiki-quick-hit-title';
+                title.textContent = it.title + (it.heading ? ' › ' + it.heading : '');
+                var snippet = document.createElement('span');
+                snippet.className = 'wiki-quick-hit-snippet';
+                snippet.textContent = it.snippet;
+                a.appendChild(title);
+                a.appendChild(snippet);
+                results.appendChild(a);
+            });
+        }
+    })();
+    </script>
+
+    <script src="{{ url_for('static', filename='js/vendor/mermaid.min.js') }}"></script>
+    <script>
+    // Render ```mermaid fenced blocks as diagrams. markdown-it emits them
+    // as <code class="language-mermaid"> inside <pre>; convert to divs and
+    // run mermaid over them.
+    (function () {
+        var dark = document.body.classList.contains('theme-dark');
+        mermaid.initialize({ startOnLoad: false, theme: dark ? 'dark' : 'default' });
+        var blocks = document.querySelectorAll('pre > code.language-mermaid');
+        var targets = [];
+        blocks.forEach(function (code) {
+            var pre = code.parentElement;
+            var div = document.createElement('div');
+            div.className = 'mermaid';
+            div.textContent = code.textContent;
+            pre.replaceWith(div);
+            targets.push(div);
+        });
+        if (targets.length) mermaid.run({ nodes: targets });
+    })();
+    </script>
+</body>
+</html>

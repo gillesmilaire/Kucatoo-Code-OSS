@@ -1,0 +1,21 @@
+Done. I read the attached PDF in full (all 29 pages: main text pp. 1–23, appendices pp. 24–26, references pp. 27–29) and generated the requested summary + terminology dictionary.
+
+**File written:**
+`docs/explore/Argus A General-Purpose Agentic Runtime-2608.05144v1-summary-v1.md` (21,425 bytes)
+
+**Naming convention** — derived from the PDF document name (`Argus A General-Purpose Agentic Runtime-2608.05144v1.pdf`) with `-summary-v1` appended (the `v1` keeps the arXiv version identifier from the source document name).
+
+**Source of the document** (included at the top of the MD file):
+- File: `docs/explore/Argus A General-Purpose Agentic Runtime-2608.05144v1.pdf`
+- Title: *Argus: A General-Purpose Agentic Runtime for Long-Horizon Reasoning — Verification-Guided Persistence, Pivoting, and Runtime Self-Evolution*
+- Argus Technical Report · Aug 2026 · arXiv:2608.05144v1 [cs.AI] · 5 Aug 2026 (29 pages)
+- Project links: argusbot.cn · github.com/lbx154/Argus
+
+**Contents of the MD file:**
+1. **One-paragraph summary** — core thesis (persist vs. pivot, verification-gated admission, fixed-model runtime self-evolution, four roles over durable state).
+2. **Detailed summary** — problem statement; architecture (Manager/Planner/Engineer/Reviewer, control/execution/records planes, bounded missions, `CHECKPOINT.md`); the contractual model `Kt = (ι, ot, ct, vt)` and `ManagerAdmit`; verification-gated fixed-model self-evolution; reliability/resource governance; evaluation methodology.
+3. **Key results table** — SWE-Bench Pro ≈78% vs Direct Copilot ≈59% at 1.41× tokens; SOL-ExecBench (global #6, 2× #1, 7 top-3); nanochat B200 0.9636 BPB; nanochat H100 0.9855 BPB; nanoGPT speedrun 79.77 s; AARRI-Bench 63/82 (76.8%); Math-Reasoning Data 28.0 gap; plus the in-progress GLM-5.2 run at 70.94%.
+4. **Longitudinal and Reviewer findings** — mature Waves use 21% fewer solve input tokens and 15% less active time per task than startup; Reviewer invoked on 466/731 tasks, 388 accepted first-pass, 43 revision requests, 34 verifier recoveries, 22 strict rescues, 35 blocked.
+5. **Vertical case studies** — Erdős–Gyárfás mathematical campaign (35 missions, 1 falsified route, 6 theorem-frontier updates, efficiency attribution); six paper-production campaigns (640 campaign-hours, 254 missions, 576 Engineer rounds, 286 Reviewer revisions, 89 session rolls, 16 Stage rollbacks); ACE-2 chip vertical; MOF materials campaign; RWKV6 kernel merged into `fla-org:main` (PR #1045).
+6. **Terminology / Dictionary** — a paginated glossary of ~45 key terms from the paper (e.g., bounded mission, dense-intelligence task, verification-gated admission, ManagerAdmit, strict Reviewer rescue, process-data dominance, GL reuse value, Rtok, Reviewer verdicts done/continue/blocked).
+7. **Notation appendix** — key symbols from Appendix F (Kt, Ht, τt, ρI, ηr/ηa/ηv, GL, YPRI, etc.) and references to related work.

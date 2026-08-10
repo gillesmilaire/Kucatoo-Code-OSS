@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kucatoo-Code — Scheduled Jobs</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ css_version }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile.css') }}?v={{ css_version }}">
+    <style>
+        body { overflow-y: auto; }
+        .jobs-wrap { max-width: 1000px; margin: 1rem auto; padding: 0 1rem 3rem; }
+        .jobs-section { margin-bottom: 1.5rem; }
+        .jobs-section h2 { font-size: 1.1rem; margin-bottom: 0.5rem; }
+        .jobs-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+        .jobs-table th, .jobs-table td { border: 1px solid var(--border-color, #555);
+                                         padding: 0.35rem 0.5rem; text-align: left; }
+        .jobs-table th { font-size: 0.75rem; text-transform: uppercase;
+                         letter-spacing: 0.03em; color: var(--text-muted); }
+        .jobs-muted { color: var(--text-muted); font-size: 0.8rem; }
+        .jobs-form { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;
+                     margin-bottom: 0.75rem; }
+        .jobs-form select, .jobs-form input { font-size: 0.85rem; padding: 0.25rem 0.4rem;
+            background: var(--bg-secondary, #2a2a3a); color: var(--text-primary, #eee);
+            border: 1px solid var(--border-color, #555); border-radius: 4px; }
+        #diffViewer { background: var(--bg-secondary, #2a2a3a); border-radius: 8px;
+                      padding: 0.75rem; overflow-x: auto; font-size: 0.78rem;
+                      white-space: pre; max-height: 480px; overflow-y: auto; }
+        .diff-name { cursor: pointer; color: #7aa2f7; }
+        .diff-name:hover { text-decoration: underline; }
+        /* style.css pins .loader-overlay absolutely inside the console column;
+           on this page it becomes a fixed corner badge. */
+        #jobsLoader { position: fixed; right: 1rem; bottom: 1rem; }
+        .jobs-loader-label { margin-left: 0.6rem; font-size: 0.8rem;
+                             color: var(--text, #eee); max-width: 16rem; }
+    </style>
+</head>
+<body class="theme-{{ theme }}">
+
+    <header class="app-header help-head">
+        <div class="header-row">
+            <div class="header-section header-left">
+                <a href="/" class="btn btn-mode active" title="Back to the app">&larr; Back to app</a>
+            </div>
+            <div class="header-section header-right">
+                <span class="logo-chip">
+                    <img src="{{ url_for('static', filename='kucatoo_logo.png') }}"
+                         alt="Kucatoo-Code" class="header-logo">
+                </span>
+                <span class="header-title">Kucatoo-Code · Scheduled Jobs</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="jobs-wrap">
+        <div class="jobs-section">
+            <h2>Schedules</h2>
+            <div class="jobs-form">
+                <select id="newWorkflow" title="Workflow to schedule"></select>
+                <select id="newModel" title="Model the job runs on"></select>
+                <select id="newFreq" title="Frequency">
+                    <option value="86400">daily</option>
+                    <option value="604800" selected>weekly</option>
+                    <option value="custom">custom (days)</option>
+                </select>
+                <input id="newCustomDays" type="number" min="1" max="90" value="3"
+                       style="width:5rem" hidden title="Days between runs">
+                <button class="btn btn-primary" id="createBtn">Add schedule</button>
+                <span class="jobs-muted">Frequency is interval-based (the engine's cron support is minimal).</span>
+            </div>
+            <table class="jobs-table" id="schedTable">
+                <thead><tr>
+                    <th>Schedule</th><th>Workflow</th><th>Model</th><th>Frequency</th>
+                    <th>Enabled</th><th>Last run</th><th>Next run</th><th></th>
+                </tr></thead>
+                <tbody id="schedBody"></tbody>
+            </table>
+        </div>
+
+        <div class="jobs-section">
+            <h2>Recent executions</h2>
+            <table class="jobs-table" id="execTable">
+                <thead><tr><th>Execution</th><th>Workflow</th><th>Status</th></tr></thead>
+                <tbody id="execBody"></tbody>
+            </table>
+        </div>
+
+        <div class="jobs-section">
+            <h2>Wiki-update diffs</h2>
+            <div class="jobs-muted" id="diffEmpty">No diffs yet — they appear after a wiki-update run that changes pages.</div>
+            <table class="jobs-table" id="diffTable" hidden>
+                <thead><tr><th>Diff</th><th>Size</th><th>When</th></tr></thead>
+                <tbody id="diffBody"></tbody>
+            </table>
+            <div id="diffViewer" hidden></div>
+        </div>
+    </div>
+
+    <!-- Run-now loader: same rainbow counter-rotating ellipses + elapsed
+         timer as the main console badge (style.css .loader-overlay). -->
+    <div class="loader-overlay" id="jobsLoader" hidden>
+        <div class="loader-stage">
+            <svg class="loader-svg" viewBox="-90 -60 180 120"
+                 preserveAspectRatio="xMidYMid meet"
+                 aria-hidden="true">
+                <defs>
+                    <linearGradient id="rainbow" x1="0" y1="0"
+                                    x2="1" y2="1">
+                        <stop offset="0%"   stop-color="#ff0000"/>
+                        <stop offset="14%"  stop-color="#ff7f00"/>
+                        <stop offset="28%"  stop-color="#ffff00"/>
+                        <stop offset="42%"  stop-color="#00ff00"/>
+                        <stop offset="56%"  stop-color="#00ffff"/>
+                        <stop offset="70%"  stop-color="#0066ff"/>
+                        <stop offset="84%"  stop-color="#8b00ff"/>
+                        <stop offset="100%" stop-color="#ff0000"/>
+                    </linearGradient>
+                </defs>
+                <g class="spin-cw">
+                    <ellipse cx="0" cy="0" rx="78" ry="44"
+                             fill="none"
+                             stroke="url(#rainbow)"
+                             stroke-width="8"
+                             stroke-linecap="round"/>
+                </g>
+                <g class="spin-ccw">
+                    <ellipse cx="0" cy="0" rx="48" ry="26"
+                             fill="none"
+                             stroke="url(#rainbow)"
+                             stroke-width="7"
+                             stroke-linecap="round"
+                             opacity="0.92"/>
+                </g>
+            </svg>
+            <div class="loader-timer" id="jobsLoaderTimer">0.0s</div>
+        </div>
+        <div class="jobs-loader-label" id="jobsLoaderLabel">Running…</div>
+    </div>
+
+    <script>
+    async function api(path, opts) {
+        const r = await fetch(path, opts);
+        return { status: r.status, data: await r.json().catch(() => ({})) };
+    }
+    function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+    function fmtInterval(sec) {
+        if (!sec) return '—';
+        const d = sec / 86400;
+        if (d >= 1 && d === Math.floor(d)) return d + (d === 1 ? ' day' : ' days');
+        if (sec % 3600 === 0) return (sec / 3600) + ' h';
+        return sec + ' s';
+    }
+
+    let SCHEDULES = [];
+    let MODELS = [];
+    const NEW_MODEL_KEY = 'jobs.newModel';
+
+    // Run-now loader (rainbow badge + elapsed timer). RUN_IN_PROGRESS also
+    // guards against a second run while one is already going.
+    let RUN_IN_PROGRESS = false;
+    let jobsLoaderTimerId = null;
+    let jobsLoaderStartedAt = 0;
+
+    function showJobsLoader(label) {
+        document.getElementById('jobsLoaderLabel').textContent = label;
+        document.getElementById('jobsLoader').hidden = false;
+        const t = document.getElementById('jobsLoaderTimer');
+        jobsLoaderStartedAt = performance.now();
+        t.textContent = '0.0s';
+        if (jobsLoaderTimerId) clearInterval(jobsLoaderTimerId);
+        jobsLoaderTimerId = setInterval(() => {
+            t.textContent = ((performance.now() - jobsLoaderStartedAt) / 1000).toFixed(1) + 's';
+        }, 100);
+    }
+
+    function hideJobsLoader() {
+        document.getElementById('jobsLoader').hidden = true;
+        if (jobsLoaderTimerId) {
+            clearInterval(jobsLoaderTimerId);
+            jobsLoaderTimerId = null;
+        }
+    }
+
+    async function loadWorkflows() {
+        const { data } = await api('/api/workflows/definitions');
+        const sel = document.getElementById('newWorkflow');
+        sel.innerHTML = (data.workflows || []).map(w =>
+            `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
+    }
+
+    async function loadModels() {
+        const { data } = await api('/api/models');
+        MODELS = (data.models || []).map(m => m.id);
+        const sel = document.getElementById('newModel');
+        sel.innerHTML =
+            '<option value="">default model</option>' +
+            MODELS.map(id => `<option value="${esc(id)}">${esc(id)}</option>`).join('');
+        // Restore the last chosen model (survives reloads); ignore values
+        // that no longer exist in the registry.
+        const saved = localStorage.getItem(NEW_MODEL_KEY) || '';
+        if (saved && MODELS.includes(saved)) sel.value = saved;
+        sel.addEventListener('change', () => {
+            localStorage.setItem(NEW_MODEL_KEY, sel.value);
+        });
+    }
+
+    function modelSelect(sid, current) {
+        const opts = ['<option value="">default</option>']
+            .concat(MODELS.map(id =>
+                `<option value="${esc(id)}" ${id === current ? 'selected' : ''}>${esc(id)}</option>`));
+        return `<select data-model="${esc(sid)}" title="Model for this job">${opts.join('')}</select>`;
+    }
+
+    async function loadSchedules() {
+        const { data } = await api('/api/schedules');
+        SCHEDULES = data.schedules || [];
+        const body = document.getElementById('schedBody');
+        body.innerHTML = SCHEDULES.map(s => `<tr>
+            <td>${esc(s.id)}</td>
+            <td>${esc(s.workflow_id)}</td>
+            <td>${modelSelect(s.id, s.model_id || '')}</td>
+            <td>${esc(fmtInterval(s.interval_seconds))}</td>
+            <td><input type="checkbox" ${s.enabled ? 'checked' : ''} data-toggle="${esc(s.id)}"></td>
+            <td>${esc(s.last_run || '—')}</td>
+            <td>${esc(s.next_run || '—')}</td>
+            <td>
+                <button class="btn btn-icon" data-run="${esc(s.id)}" title="Run now">&#9654;</button>
+                <select data-retime="${esc(s.id)}" title="Change frequency">
+                    <option value="">retime…</option>
+                    <option value="86400">daily</option>
+                    <option value="604800">weekly</option>
+                </select>
+                <button class="btn btn-icon" data-del="${esc(s.id)}" title="Delete">&#10005;</button>
+            </td>
+        </tr>`).join('');
+        body.querySelectorAll('[data-model]').forEach(sel => sel.addEventListener('change', async () => {
+            await api('/api/schedules/' + sel.dataset.model, {
+                method: 'PATCH', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ model_id: sel.value }) });
+            loadSchedules();
+        }));
+        body.querySelectorAll('[data-toggle]').forEach(cb => cb.addEventListener('change', async () => {
+            await api('/api/schedules/' + cb.dataset.toggle, {
+                method: 'PATCH', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ enabled: cb.checked }) });
+            loadSchedules();
+        }));
+        body.querySelectorAll('[data-retime]').forEach(sel => sel.addEventListener('change', async () => {
+            if (!sel.value) return;
+            await api('/api/schedules/' + sel.dataset.retime, {
+                method: 'PATCH', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ interval_seconds: parseInt(sel.value, 10) }) });
+            loadSchedules();
+        }));
+        body.querySelectorAll('[data-run]').forEach(btn => btn.addEventListener('click', async () => {
+            if (RUN_IN_PROGRESS) return;
+            RUN_IN_PROGRESS = true;
+            btn.disabled = true;
+            showJobsLoader('Running ' + btn.dataset.run + '…');
+            try {
+                const { data } = await api('/api/schedules/' + btn.dataset.run + '/run', { method: 'POST' });
+                alert(data.ok ? 'Run finished: ' + data.status : 'Run failed: ' + (data.error || data.status));
+            } catch (err) {
+                alert('Run failed: ' + err.message);
+            } finally {
+                hideJobsLoader();
+                RUN_IN_PROGRESS = false;
+                btn.disabled = false;
+            }
+            loadSchedules(); loadExecutions(); loadDiffs();
+        }));
+        body.querySelectorAll('[data-del]').forEach(btn => btn.addEventListener('click', async () => {
+            if (!confirm('Delete schedule ' + btn.dataset.del + '?')) return;
+            await api('/api/schedules/' + btn.dataset.del, { method: 'DELETE' });
+            loadSchedules();
+        }));
+    }
+
+    async function loadExecutions() {
+        const { data } = await api('/api/workflows/executions');
+        document.getElementById('execBody').innerHTML = (data.executions || []).map(e =>
+            `<tr><td>${esc(e.execution_id)}</td><td>${esc(e.workflow_id || '')}</td><td>${esc(e.status)}</td></tr>`
+        ).join('') || '<tr><td colspan="3" class="jobs-muted">none yet</td></tr>';
+    }
+
+    async function loadDiffs() {
+        const { data } = await api('/api/wiki/history');
+        const diffs = data.diffs || [];
+        document.getElementById('diffEmpty').hidden = diffs.length > 0;
+        document.getElementById('diffTable').hidden = diffs.length === 0;
+        document.getElementById('diffBody').innerHTML = diffs.map(d =>
+            `<tr><td><span class="diff-name" data-diff="${esc(d.name)}">${esc(d.name)}</span></td>
+             <td>${d.size} B</td><td>${esc(d.mtime)}</td></tr>`).join('');
+        document.querySelectorAll('[data-diff]').forEach(el => el.addEventListener('click', async () => {
+            const { data } = await api('/api/wiki/history/' + el.dataset.diff);
+            const viewer = document.getElementById('diffViewer');
+            viewer.hidden = false;
+            viewer.textContent = data.content || '(empty)';
+            viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }));
+    }
+
+    document.getElementById('newFreq').addEventListener('change', (e) => {
+        document.getElementById('newCustomDays').hidden = e.target.value !== 'custom';
+    });
+    document.getElementById('createBtn').addEventListener('click', async () => {
+        const freq = document.getElementById('newFreq').value;
+        const days = freq === 'custom'
+            ? parseInt(document.getElementById('newCustomDays').value || '3', 10)
+            : parseInt(freq, 10) / 86400;
+        const { data } = await api('/api/schedules', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                workflow_id: document.getElementById('newWorkflow').value,
+                model_id: document.getElementById('newModel').value,
+                interval_seconds: days * 86400,
+                enabled: true,
+            }) });
+        if (!data.ok) alert(data.error || 'Create failed');
+        loadSchedules();
+    });
+
+    loadWorkflows(); loadModels().then(loadSchedules); loadExecutions(); loadDiffs();
+    </script>
+</body>
+</html>

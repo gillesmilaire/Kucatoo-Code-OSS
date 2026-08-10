@@ -140,12 +140,29 @@ def _dedup_lines(text: str, max_repeats: int = 2) -> str:
     return "\n".join(out)
 
 
+# Single trace lines can be huge (one line = a whole tool call, e.g. a
+# 20KB write_file payload). Cap each line so no single call crowds out
+# the rest of the trace — and say how much was cut, so analyzers can
+# still verify sizes (the full content lives in the run record).
+_MAX_LINE_CHARS = 2_000
+
+
+def _clip_line(line: str) -> str:
+    if len(line) <= _MAX_LINE_CHARS:
+        return line
+    return (line[:_MAX_LINE_CHARS]
+            + " … [content truncated for display, %d chars total]" % len(line))
+
+
 def summarize_trace(raw: str) -> str:
     """Reduce a raw trace to a compact skeleton for LLM analysis.
 
     Strips model-echoed reflection blocks, collapses duplicate lines,
     and keeps only the structurally important lines ([thought], [tool],
-    [reflecting], [obs], [Retry], [Change of plan], [BUDGET]).
+    [reflecting], [obs], [Retry], [Change of plan], [BUDGET]). Lines
+    longer than _MAX_LINE_CHARS are clipped with an explicit
+    "[content truncated for display, N chars total]" marker; the whole
+    summary is then capped at _MAX_SUMMARY_CHARS.
     """
     text = _REFLECTION_BLOCK_RE.sub("", raw)
     text = _dedup_lines(text, max_repeats=1)
@@ -160,7 +177,7 @@ def summarize_trace(raw: str) -> str:
         if not stripped:
             continue
         if stripped.startswith(keep_prefixes):
-            lines.append(stripped)
+            lines.append(_clip_line(stripped))
         elif stripped.startswith("Goal:") or stripped.startswith("Starting"):
             lines.append(stripped)
 
@@ -198,6 +215,12 @@ Focus on:
 - Concrete, actionable recommendations
 
 Be specific. Reference step numbers. Don't repeat the trace back — analyze it.
+
+Trace display conventions: a line ending in "[content truncated for \
+display, N chars total]" means that tool call/result was longer than the \
+per-line display cap — the full content exists in the run record, and N \
+tells you its total size. Do not report such truncation as data loss; \
+only flag it if the missing portion is material to the analysis.
 """
 
 #: Appended to every analysis system prompt: the LLM must finish with a

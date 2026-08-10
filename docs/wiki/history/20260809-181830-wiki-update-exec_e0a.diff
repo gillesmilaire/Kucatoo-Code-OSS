@@ -1,0 +1,1132 @@
+# wiki-update diff — 20260809-181830 (execution exec_e0ad4fd8)
+
+## Committed since last wiki refresh (e0ce880..HEAD)
+
+(none)
+
+## Working-tree changes (uncommitted, incl. this run)
+
+diff --git a/PROJECT_RULES.md b/PROJECT_RULES.md
+index 40a906c..6948020 100644
+--- a/PROJECT_RULES.md
++++ b/PROJECT_RULES.md
+@@ -1,5 +1,10 @@
+ # Kucatoo-Code — Project Rules
+ 
++## Project Wiki (docs/wiki/)
++- Questions about Kucatoo-Code itself: read `docs/wiki/INDEX.md` first, then the one relevant topic page. Treat it as current truth — each page lists the code it describes under `sources:` in its front matter.
++- When a change alters architecture, agents, tools, routes, voice, or configuration, update the affected wiki pages in the same change. If tools or routes changed, also run `venv\Scripts\python.exe scripts\wiki_tables.py` to regenerate the AUTO tables.
++- Deep design rationale: `guidance-library/Model-Harness_*.md` (the wiki links there, don't duplicate it).
++
+ ## Provider Mesh & Models
+ - Routing is strategy-based (first_available, round_robin, least_cost, etc.), NOT prefix-based. See `model_harness/mesh/mesh.py`. Default model: `kimi-for-coding`. Default agent: `reflective`.
+ - All providers use INTERNATIONAL endpoints (api.kimi.com, api.deepseek.com, dashscope-intl.aliyuncs.com). Keys from .cn portals will NOT authenticate.
+diff --git a/model_harness/agents/base.py b/model_harness/agents/base.py
+index 595f3eb..1540b62 100644
+--- a/model_harness/agents/base.py
++++ b/model_harness/agents/base.py
+@@ -552,6 +552,21 @@ class BaseAgent(ABC):
+         r"\.txt|\.md|\.py|\.json|\.html|\.css|\.js|\.csv|\.yaml|\.yml|\.xml)\b",
+         re.IGNORECASE,
+     )
++
++    # BLOCKED terminal state: the agent declines to claim completion when
++    # verification is impossible or the objective underspecified. This is
++    # a legitimate outcome (Argus-style stopping discipline), distinct
++    # from failure — stop_reason="blocked".
++    _BLOCKED_RE = re.compile(r"(?m)^\s*BLOCKED:")
++
++    def _extract_blocked(self, text: str) -> str | None:
++        """Return the BLOCKED explanation when the response declares a
++        blocked terminal state at a line start, else None."""
++        if not self._BLOCKED_RE.search(text or ""):
++            return None
++        body = re.split(self._BLOCKED_RE, text)[-1].strip().strip("`'\"")
++        return body or "The agent declined to claim completion (blocked)."
++
+     # Any tool that mutates files counts as a "save" for the file-action
+     # guard. Previously only write_file/create_file/append_file counted,
+     # so an agent that edited files via replace_in_file/apply_diff/etc.
+@@ -588,8 +603,9 @@ class BaseAgent(ABC):
+ 
+     _MUTATING_TOOL_ACTIONS = _WRITE_TOOL_ACTIONS | {"delete_file"}
+     _READ_TOOL_ACTIONS = {
+-        "read_file", "read_file_lines", "file_exists", "list_files",
+-        "find_files", "file_tree", "grep_search", "compare_file_content",
++        "read_file", "read_file_lines", "read_pdf", "file_exists",
++        "list_files", "find_files", "file_tree", "grep_search",
++        "compare_file_content",
+     }
+ 
+     def _invalidate_read_cache(
+diff --git a/model_harness/agents/react.py b/model_harness/agents/react.py
+index 3381602..a9019b7 100644
+--- a/model_harness/agents/react.py
++++ b/model_harness/agents/react.py
+@@ -80,6 +80,23 @@ TASKS WITH SIDE EFFECTS (files, edits, search results) — CRITICAL:
+ When the ENTIRE goal is complete, respond with:
+ FINAL_ANSWER: [your final response, summarizing everything you did]
+ 
++When completion CANNOT be verified — missing verification criteria,
++unreachable evidence, or an underspecified objective — do NOT guess a
++completion. Respond at a line start with:
++BLOCKED: [why it cannot be verified, plus the evidence boundary: what WAS
++verified and what was NOT]
++BLOCKED is a legitimate outcome, not a failure — it is always better than
++a confident-but-unverified completion.
++
++For tasks with side effects (files, edits), close the final response with
++a scope section:
++Verified: [what the evidence covers]
++Not verified: [what it does not cover]
++
++If during the run you had to ask the user a clarifying question or make a
++significant guess, close the final answer with one line:
++"Next time: <a tighter version of the original prompt the user could reuse>"
++
+ Available tools:
+ {tool_descriptions}
+ """
+@@ -348,6 +365,24 @@ class ReActAgent(BaseAgent):
+                 # Parse tool calls
+                 parsed_tool_calls = self._parse_tool_calls(raw_tool_calls)
+ 
++                # ═══ Check for BLOCKED first: the agent declines to claim
++                # completion (verification impossible, objective
++                # underspecified) — a legitimate terminal state, NOT a
++                # failure. The file-action guard does not apply: blocking
++                # *because* a write can't be verified is the point.
++                blocked = self._extract_blocked(thought)
++                if blocked is not None:
++                    step.output = blocked
++                    step.status = AgentStatus.COMPLETED
++                    step.duration_ms = (time.time() - step_start) * 1000
++                    self.state.add_step(step)
++                    self.state.status = AgentStatus.COMPLETED
++                    self.state.stop_reason = "blocked"
++                    collected_steps.append(step)
++                    yield step
++                    await self._finalize_run_memory()
++                    return
++
+                 # ═══ Check for FINAL_ANSWER ═══
+                 # Require FINAL_ANSWER: at a line start (the documented
+                 # format) so a long answer that merely contains the substring
+@@ -372,7 +407,10 @@ class ReActAgent(BaseAgent):
+                             "You claimed the task is done and a file was saved, "
+                             "but you have NOT actually called write_file yet this "
+                             "run. Printing the file's contents in your answer does "
+-                            "NOT create it. You MUST call the write_file tool with "
++                            "NOT create it. If you still need to gather content "
++                            "(e.g. finish reading a document — read_pdf supports "
++                            "start_page for later pages), call those tools FIRST. "
++                            "You MUST then call the write_file tool with "
+                             "the full content and the correct path before the task "
+                             "is complete. Do not emit FINAL_ANSWER until write_file "
+                             "has returned success."
+@@ -444,7 +482,10 @@ class ReActAgent(BaseAgent):
+                             "You claimed the task is done and a file was saved, "
+                             "but you have NOT actually called write_file yet this "
+                             "run. Printing the file's contents in your answer does "
+-                            "NOT create it. You MUST call the write_file tool with "
++                            "NOT create it. If you still need to gather content "
++                            "(e.g. finish reading a document — read_pdf supports "
++                            "start_page for later pages), call those tools FIRST. "
++                            "You MUST then call the write_file tool with "
+                             "the full content and the correct path before the task "
+                             "is complete. Do not emit FINAL_ANSWER until write_file "
+                             "has returned success."
+diff --git a/model_harness/agents/reflective.py b/model_harness/agents/reflective.py
+index ab542fc..4d18d72 100644
+--- a/model_harness/agents/reflective.py
++++ b/model_harness/agents/reflective.py
+@@ -43,10 +43,20 @@ CRITICAL RULES:
+ - Always think before acting
+ - Use tools to gather information, not to guess
+ - If a tool fails, try a different approach with different arguments
+-- If requirements are ambiguous or you need a decision from the user
+-  (tech stack, hosting, scope, etc.), use the ask_user tool IMMEDIATELY
+-  instead of guessing or saying "I should ask the user" — actually call it
++- If a choice is material and hard to reverse or infer (overwriting an
++  existing deliverable, output location, scope), use the ask_user tool
++  IMMEDIATELY instead of guessing or saying "I should ask the user" —
++  actually call it. When a reasonable default exists, state it and proceed.
+ - When the goal is complete, respond with: FINAL_ANSWER: [your final response]
++- If you asked a question or made a significant guess during the run, close
++  with one line: "Next time: <a tighter version of the original prompt>"
++- If completion CANNOT be verified (missing verification criteria,
++  unreachable evidence, underspecified objective), do NOT guess a
++  completion — choose "blocked" as the reflection's next_action and state
++  the evidence boundary (what WAS and was NOT verified).
++- For tasks with side effects (files, edits), close the final response
++  with a scope section: "Verified: …" and "Not verified: …" — say plainly
++  what the evidence does not cover.
+ - If stuck after multiple attempts, explain what you know and what you're missing
+ 
+ Available tools:
+@@ -66,18 +76,28 @@ Result: {observation}
+ Reflect on:
+ 1. Did the action succeed? If not, why?
+ 2. Are we making progress toward the goal?
+-3. Should we continue with the current plan or change approach?
++3. Should we continue with the current plan or change approach? If you
++   change it, say WHY: name the trigger (what failed, or what new
++   information appeared) and state the new plan explicitly, so the run
++   log shows why the original plan was abandoned.
+ 4. Is there a simpler or more direct path?
+ 
+ Output your analysis as JSON:
+ {{
+     "assessment": "success|partial|failure",
+     "reasoning": "explanation of assessment",
+-    "next_action": "continue|retry|change_plan|complete",
+-    "revised_approach": "description of what to do next, if changing plan"
++    "next_action": "continue|retry|change_plan|complete|blocked",
++    "revised_approach": "if changing plan: the new plan AND the trigger for abandoning the old one; if blocked: the evidence boundary — what WAS verified and what could NOT be, and why"
+ }}
+ """
+ 
++# Outcome semantics for next_action:
++# - complete: goal achieved and verifiably done.
++# - blocked: legitimate terminal state when completion cannot be verified
++#   (missing verification criteria, unreachable evidence, underspecified
++#   objective) — the agent declines to claim success rather than guess.
++#   Prefer blocked over a confident-but-unverified completion.
++
+ 
+ _REFLECTION_BLOCK_RE = re.compile(
+     r"\[Reflection:\s*\w+\]\s*\[Reasoning:[^\]]*\]", re.DOTALL
+@@ -477,7 +497,9 @@ class ReflectiveAgent(BaseAgent):
+                         step.observation = (
+                             "You claimed the task is done and a file was saved, "
+                             "but you have NOT actually called write_file yet this "
+-                            "run. You MUST call the write_file tool with the full "
++                            "run. If you still need to gather content (e.g. "
++                            "finish reading a document), call those tools FIRST. "
++                            "You MUST then call the write_file tool with the full "
+                             "content before the task is complete."
+                         )
+                         step.status = AgentStatus.OBSERVING
+@@ -509,6 +531,23 @@ class ReflectiveAgent(BaseAgent):
+                 # ("You didn't use any tools") burned the whole step
+                 # budget.  The file-action guard still applies.
+                 if not parsed_tool_calls:
++                    # BLOCKED terminal state (line-start "BLOCKED:"), same
++                    # semantics as react.py: declining an unverifiable
++                    # completion is legitimate, checked before the file
++                    # guard and the genuine-final-answer path.
++                    blocked = self._extract_blocked(thought)
++                    if blocked is not None:
++                        step.output = blocked
++                        step.status = AgentStatus.COMPLETED
++                        step.duration_ms = (time.time() - step_start) * 1000
++                        self.state.add_step(step)
++                        self.state.status = AgentStatus.COMPLETED
++                        self.state.stop_reason = "blocked"
++                        collected_steps.append(step)
++                        yield step
++                        await self._finalize_run_memory()
++                        return
++
+                     # Leaked-markup recovery: the model emitted a tool call
+                     # as text (e.g. DeepSeek DSML) instead of a native
+                     # tool_call. Nudge it to re-issue a proper call rather
+@@ -537,7 +576,9 @@ class ReflectiveAgent(BaseAgent):
+                         step.observation = (
+                             "You claimed the task is done and a file was saved, "
+                             "but you have NOT actually called write_file yet this "
+-                            "run. You MUST call the write_file tool with the full "
++                            "run. If you still need to gather content (e.g. "
++                            "finish reading a document), call those tools FIRST. "
++                            "You MUST then call the write_file tool with the full "
+                             "content before the task is complete."
+                         )
+                         step.status = AgentStatus.OBSERVING
+@@ -748,6 +789,25 @@ class ReflectiveAgent(BaseAgent):
+                     yield step
+                     continue
+ 
++                # Handle blocked: the agent declines to claim completion
++                # (verification impossible, objective underspecified) — a
++                # legitimate terminal state, not a failure. stop_reason
++                # "blocked" reaches the trace and the UI's done event.
++                if next_action == "blocked":
++                    step.status = AgentStatus.COMPLETED
++                    step.output = (
++                        revised or reasoning
++                        or f"Blocked after {step_num} steps"
++                    )
++                    step.duration_ms = (time.time() - step_start) * 1000
++                    self.state.add_step(step)
++                    self.state.status = AgentStatus.COMPLETED
++                    self.state.stop_reason = "blocked"
++                    collected_steps.append(step)
++                    yield step
++                    await self._finalize_run_memory()
++                    return
++
+                 # Handle complete
+                 if next_action == "complete":
+                     step.status = AgentStatus.COMPLETED
+diff --git a/model_harness/core/config.py b/model_harness/core/config.py
+index 33398f9..898eea8 100644
+--- a/model_harness/core/config.py
++++ b/model_harness/core/config.py
+@@ -363,8 +363,9 @@ KIMI_K3_256K = ProviderConfig(
+ DEEPSEEK_V4_PRO = ProviderConfig(
+     model_id="deepseek-v4-pro",
+     provider="deepseek",
+-    api_base="https://api.deepseek.com",
+-    api_key_env="DEEPSEEK_API_KEY",
++    # Served through the Bailian Coding Plan (token plan) endpoint.
++    api_base="https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
++    api_key_env="BAILIAN_CODING_PLAN_API_KEY",
+     label="DeepSeek V4 Pro",
+     description="DeepSeek V4 Pro - professional-grade reasoning & multimodal",
+     temperature=0.2,
+@@ -411,9 +412,11 @@ DEEPSEEK_V4_FLASH = ProviderConfig(
+ GLM_52_CODE = ProviderConfig(
+     model_id="glm-5.2",
+     provider="glm",
+-    api_base="https://api.z.ai/api/coding/paas/v4",
+-    api_key_env="GLM_API_KEY",
+-    api_key_env_fallback="ZAI_API_KEY",
++    # Served through the Bailian Coding Plan (token plan) endpoint.
++    # No ZAI_API_KEY fallback: a Zhipu key would be sent to the wrong
++    # (Alibaba) endpoint and fail auth anyway.
++    api_base="https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
++    api_key_env="BAILIAN_CODING_PLAN_API_KEY",
+     label="GLM 5.2 Code",
+     description="Zhipu GLM 5.2 - optimized for code generation",
+     temperature=0.2,
+@@ -457,8 +460,10 @@ MINIMAX_M3 = ProviderConfig(
+ QWEN_37_MAX = ProviderConfig(
+     model_id="qwen3.7-max",
+     provider="qwen",
+-    api_base="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+-    api_key_env="DASHSCOPE_API_KEY",
++    # Bailian Coding Plan endpoint (token plan) — not the free-quota
++    # dashscope-intl endpoint, which TTS/voiceclone/imagegen still use.
++    api_base="https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
++    api_key_env="BAILIAN_CODING_PLAN_API_KEY",
+     label="Qwen 3.7 Max",
+     description="Alibaba Qwen 3.7 Max - multimodal model",
+     temperature=0.2,
+@@ -474,8 +479,10 @@ QWEN_37_MAX = ProviderConfig(
+ QWEN_38_MAX = ProviderConfig(
+     model_id="qwen3.8-max",
+     provider="qwen",
+-    api_base="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+-    api_key_env="DASHSCOPE_API_KEY",
++    # Bailian Coding Plan endpoint (token plan) — not the free-quota
++    # dashscope-intl endpoint, which TTS/voiceclone/imagegen still use.
++    api_base="https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
++    api_key_env="BAILIAN_CODING_PLAN_API_KEY",
+     label="Qwen 3.8 Max",
+     description="Alibaba Qwen 3.8 Max - flagship multimodal model (vision, tools, thinking)",
+     temperature=0.2,
+diff --git a/model_harness/factory.py b/model_harness/factory.py
+index 75d7f69..bc1973b 100644
+--- a/model_harness/factory.py
++++ b/model_harness/factory.py
+@@ -261,6 +261,9 @@ async def create_full_harness(
+             storage_path=str(Path(base) / "schedules"),
+         )
+         harness.use(workflow_scheduler)
++        # Built-in jobs (wiki-update workflow + default weekly schedule).
++        from model_harness.workflow.wiki_job import register_wiki_update_job
++        register_wiki_update_job(workflow_scheduler)
+         if start_scheduler:
+             # Fire-and-forget: start_scheduler() runs a `while self._running`
+             # loop that only returns on stop(), so awaiting it directly would
+diff --git a/model_harness/tools/builtin.py b/model_harness/tools/builtin.py
+index a4e2cbc..ba91b3d 100644
+--- a/model_harness/tools/builtin.py
++++ b/model_harness/tools/builtin.py
+@@ -158,11 +158,15 @@ SAFE_GLOBALS_BASE = {
+ ASK_USER_TOOL_SPEC = ToolSpec(
+     name="ask_user",
+     description=(
+-        "Ask the user a clarifying question. Use when multiple viable "
+-        "approaches exist or the requirements are ambiguous. Provide "
+-        "multiple-choice options via 'choices' when the alternatives are "
+-        "enumerable (set multi=True to allow several selections), or omit "
+-        "'choices' for an open-ended answer."
++        "Ask the user a clarifying question. Use ONLY when a choice is "
++        "material and hard to reverse or infer — e.g. a write would "
++        "overwrite an existing deliverable, the output location is "
++        "unclear, or the requested format is ambiguous. Do NOT ask when a "
++        "reasonable default exists — state the default and proceed. At "
++        "most one question per run; always name your recommended default "
++        "('…or I'll do X'). Provide multiple-choice options via 'choices' "
++        "when the alternatives are enumerable (set multi=True to allow "
++        "several selections), or omit 'choices' for an open-ended answer."
+     ),
+     parameters={
+         "question": {
+@@ -236,6 +240,87 @@ def register_builtin_tools(
+                 content += f"\n... ({len(lines) - max_lines} more lines)"
+         return content
+ 
++    # ── read_pdf ─────────────────────────────────────────────────────
++    @registry.register(
++        name="read_pdf",
++        description=(
++            "Extract text from a PDF file in the workspace. "
++            "Returns page-numbered text starting at start_page (1-based); "
++            "long documents are truncated to max_pages pages / max_chars "
++            "characters — call again with a later start_page for the rest."
++        ),
++        tags=["filesystem", "knowledge"],
++        timeout_sec=30.0,
++        read_only=True,
++    )
++    def read_pdf(filepath: str, start_page: int = 1,
++                 max_pages: int = 40, max_chars: int = 20000) -> str:
++        """Extract text from a PDF, page by page, with truncation notes.
++
++        ``start_page`` (1-based) allows multi-pass reads of long documents:
++        the truncation note names the exact start_page for the next pass.
++        Scanned (image-only) PDFs yield no text — there is no OCR here;
++        say so plainly so the agent can relay that instead of guessing.
++        """
++        try:
++            from pypdf import PdfReader
++        except ImportError:
++            return ("Error: pypdf is not installed — run `pip install pypdf` "
++                    "in the project venv to enable PDF reading.")
++        path = _resolve_path(filepath, "read_pdf")
++        if not path.exists():
++            return f"Error: File '{filepath}' not found"
++        if not path.is_file():
++            return f"Error: '{filepath}' is not a file"
++        if path.suffix.lower() != ".pdf":
++            return f"Error: '{filepath}' is not a .pdf file"
++
++        try:
++            reader = PdfReader(str(path))
++        except Exception as exc:
++            return f"Error: cannot open PDF '{filepath}': {exc}"
++        if reader.is_encrypted:
++            try:
++                opened = reader.decrypt("")
++            except Exception:
++                opened = 0
++            if not opened:
++                return f"Error: PDF '{filepath}' is password-protected."
++
++        total_pages = len(reader.pages)
++        start = max(1, int(start_page or 1))
++        if start > total_pages:
++            return (f"Error: start_page {start} is past the end of "
++                    f"'{filepath}' ({total_pages} pages).")
++        parts: list[str] = []
++        used_chars = 0
++        end = start - 1  # last page actually read (1-based)
++        for i in range(start - 1, total_pages):
++            if len(parts) >= max_pages or used_chars >= max_chars:
++                break
++            try:
++                text = (reader.pages[i].extract_text() or "").strip()
++            except Exception as exc:
++                text = f"[extraction failed: {exc}]"
++            chunk = f"--- page {i + 1} ---\n{text}"
++            parts.append(chunk)
++            used_chars += len(chunk)
++            end = i + 1
++
++        body = "\n\n".join(parts)
++        if not body.replace("--- page", "").strip("0123456789 -\n"):
++            return (f"PDF '{filepath}' has {total_pages} page(s) but no "
++                    "extractable text — it is probably scanned images, and "
++                    "this tool does no OCR.")
++        if end == start and end == total_pages:
++            note = f"[page {start} of {total_pages}]"
++        elif end >= total_pages:
++            note = f"[pages {start}-{end} of {total_pages}]"
++        else:
++            note = (f"[pages {start}-{end} of {total_pages} — truncated; "
++                    f"call read_pdf again with start_page={end + 1} for the rest]")
++        return note + "\n" + body
++
+     # ── write_file ───────────────────────────────────────────────────
+     @registry.register(
+         name="write_file",
+@@ -250,8 +335,12 @@ def register_builtin_tools(
+         """Write content to a file in the workspace."""
+         path = _resolve_path(filepath, "write_file")
+         path.parent.mkdir(parents=True, exist_ok=True)
++        # Flag overwrites so the agent can't silently clobber an existing
++        # file (e.g. a versioned deliverable that should have been bumped).
++        existed = path.exists()
+         path.write_text(content, encoding="utf-8")
+-        return f"Written {len(content)} bytes to '{filepath}'"
++        note = " (overwrote an existing file)" if existed else ""
++        return f"Written {len(content)} bytes to '{filepath}'{note}"
+ 
+     # ── list_files ───────────────────────────────────────────────────
+     @registry.register(
+diff --git a/model_harness/web/app.py b/model_harness/web/app.py
+index 3541957..e7c81b5 100644
+--- a/model_harness/web/app.py
++++ b/model_harness/web/app.py
+@@ -284,6 +284,16 @@ def create_app() -> Flask:
+                 break
+ 
+             if msg is not None:
++                # Log voice selections (persona switches ride session.update).
++                # Cheap substring guard first: audio frames are big JSON blobs.
++                if '"session.update"' in msg:
++                    try:
++                        sess = (_json.loads(msg).get("session") or {})
++                        if "voice" in sess:
++                            logger.info("Voice proxy: session voice -> %s",
++                                        sess["voice"])
++                    except (ValueError, TypeError, AttributeError):
++                        pass
+                 ups = upstream_ref.get("ws")
+                 if ups is not None:
+                     asyncio.run_coroutine_threadsafe(ups.send(msg), loop)
+diff --git a/model_harness/web/routes.py b/model_harness/web/routes.py
+index 6122b24..8ac1649 100644
+--- a/model_harness/web/routes.py
++++ b/model_harness/web/routes.py
+@@ -83,6 +83,7 @@ from model_harness.web import (
+     routes_memory,
+     routes_pages,
+     routes_query,
++    routes_scheduler,
+     routes_server,
+     routes_skill_examples,
+     routes_sites,
+@@ -173,6 +174,7 @@ def register_routes(app: Flask) -> None:
+     app.register_blueprint(routes_skill_examples.bp)
+     app.register_blueprint(routes_sites.bp)
+     app.register_blueprint(routes_workflows.bp)
++    app.register_blueprint(routes_scheduler.bp)
+     app.register_blueprint(routes_workspaces.bp)
+     app.register_blueprint(routes_files.bp)
+     app.register_blueprint(routes_trace.bp)
+diff --git a/model_harness/web/routes_audio.py b/model_harness/web/routes_audio.py
+index d6f3433..c1d11cc 100644
+--- a/model_harness/web/routes_audio.py
++++ b/model_harness/web/routes_audio.py
+@@ -54,6 +54,8 @@ _SETTING_KEYS = (
+     "tts_provider", "tts_model", "tts_voice",
+     "stt_provider", "stt_model",
+     "budget_usd",
++    # Wake-word persona voice map: {"bob": {"minimax": …, "omni": …}, …}.
++    "personas",
+ )
+ 
+ # Sensible defaults surfaced to the UI when no preference is saved yet.
+@@ -64,6 +66,9 @@ _DEFAULT_SETTINGS = {
+     "stt_provider": "",       # "" = use the browser's Web Speech API
+     "stt_model": "",
+     "budget_usd": 0,          # 0 = no soft cap
++    # Per-persona voice overrides keyed by wake name ("bob", "dick",
++    # "jane", "pat"); {} = use the built-in defaults in app.js.
++    "personas": {},
+ }
+ 
+ 
+diff --git a/model_harness/web/routes_pages.py b/model_harness/web/routes_pages.py
+index 4423582..67683e3 100644
+--- a/model_harness/web/routes_pages.py
++++ b/model_harness/web/routes_pages.py
+@@ -8,9 +8,13 @@ from __future__ import annotations
+ 
+ import logging
+ import os
++import re
++from datetime import datetime, timedelta
++from html import unescape as _html_unescape
+ 
+ from flask import (
+     Blueprint,
++    abort,
+     current_app,
+     jsonify,
+     render_template,
+@@ -115,6 +119,253 @@ def video_page() -> str:
+     return render_template("video.html", theme=theme, css_version=css_version)
+ 
+ 
++# ── Technical wiki (docs/wiki) ──────────────────────────────────────
++# Markdown pages rendered server-side; ```mermaid fences are rendered
++# client-side by the vendored mermaid.min.js. Dual audience: humans via
++# these pages, LLMs via the raw .md files.
++
++_WIKI_DIR = BASE_DIR / "docs" / "wiki"
++
++# Changed-page detection: scan the newest wiki-update diffs and map each
++# touched page to its most recent change timestamp.
++_WIKI_HISTORY_MAX_FILES = 20
++_WIKI_CHANGED_WINDOW_DAYS = 7
++_WIKI_CHANGED_RECENT_DAYS = 2
++
++_DIFF_NAME_RE = re.compile(
++    r"^(\d{8}-\d{6})-wiki-update(?:-exec_\w+)?\.diff$")
++# `[^/\s]+` excludes the history/ subtree (diffs of diffs) automatically.
++_DIFF_GIT_RE = re.compile(r"^diff --git a/docs/wiki/([^/\s]+)\.md b/")
++_UNTRACKED_RE = re.compile(r"^\?\? docs/wiki/([^/\s]+)\.md\s*$")
++
++
++def _wiki_changed_pages(now: datetime | None = None) -> dict:
++    """Map wiki slug -> most recent change info, newest-change first.
++
++    Scans ``docs/wiki/history/*.diff`` (newest first, capped, within the
++    7-day window) for ``diff --git a/docs/wiki/<page>.md`` and
++    ``?? docs/wiki/<page>.md`` lines. Fail-open: any missing dir, bad
++    filename or unreadable file just narrows the result. Values:
++    ``{"title", "date", "recent"}`` — ``recent`` means < 2 days old.
++    """
++    now = now or datetime.now()
++    history = _WIKI_DIR / "history"
++    try:
++        candidates = []
++        for path in history.glob("*.diff"):
++            m = _DIFF_NAME_RE.match(path.name)
++            if not m:
++                continue
++            try:
++                ts = datetime.strptime(m.group(1), "%Y%m%d-%H%M%S")
++            except ValueError:
++                continue
++            if now - ts >= timedelta(days=_WIKI_CHANGED_WINDOW_DAYS):
++                continue
++            candidates.append((ts, path))
++    except OSError:
++        return {}
++    candidates.sort(key=lambda item: item[0], reverse=True)
++    changed: dict[str, dict] = {}
++    for ts, path in candidates[:_WIKI_HISTORY_MAX_FILES]:
++        try:
++            lines = path.read_text(encoding="utf-8",
++                                   errors="replace").splitlines()
++        except OSError:
++            continue
++        for line in lines:
++            m = _DIFF_GIT_RE.match(line) or _UNTRACKED_RE.match(line)
++            if not m:
++                continue
++            slug = m.group(1)
++            if slug == "wiki-update-prompt" or slug in changed:
++                continue  # files are newest-first: first hit wins
++            changed[slug] = {
++                "date": ts.strftime("%Y-%m-%d %H:%M"),
++                "recent": now - ts < timedelta(days=_WIKI_CHANGED_RECENT_DAYS),
++            }
++    titles = {p["slug"]: p["title"] for p in _wiki_pages()}
++    for slug, info in changed.items():
++        info["title"] = titles.get(slug, slug)
++    return changed
++
++
++_MD_HEADING_RE = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
++
++
++def _slugify_heading(text: str) -> str:
++    """Slug for a heading, from rendered inner HTML or raw markdown text:
++    strip tags/entities/backticks, lowercase, collapse non-alnum to '-'."""
++    text = _html_unescape(re.sub(r"<[^>]+>", "", text))
++    text = text.replace("`", "").lower()
++    return re.sub(r"[^a-z0-9]+", "-", text).strip("-")
++
++
++def _add_heading_anchors(html: str) -> str:
++    """Give every rendered heading an id (slugified text, deduplicated
++    with -1/-2 suffixes) so /wiki/<slug>#<heading> deep links work."""
++    seen: dict[str, int] = {}
++
++    def repl(m: re.Match) -> str:
++        level, inner = m.group(1), m.group(2)
++        slug = _slugify_heading(inner)
++        if not slug:
++            return m.group(0)
++        count = seen.get(slug, 0)
++        seen[slug] = count + 1
++        if count:
++            slug = f"{slug}-{count}"
++        return f'<h{level} id="{slug}">{inner}</h{level}>'
++
++    return re.sub(r"<h([1-6])>(.*?)</h\1>", repl, html)
++
++
++def _wiki_pages() -> list[dict]:
++    """List wiki pages (filename + title from the first heading)."""
++    pages = []
++    if not _WIKI_DIR.is_dir():
++        return pages
++    for path in sorted(_WIKI_DIR.glob("*.md")):
++        if path.stem == "wiki-update-prompt":
++            continue  # maintenance scaffolding, not content
++        title = path.stem
++        try:
++            for line in path.read_text(encoding="utf-8").splitlines():
++                if line.startswith("# "):
++                    title = line[2:].strip()
++                    break
++        except OSError:
++            pass
++        pages.append({"slug": path.stem, "title": title,
++                      "is_index": path.stem == "INDEX"})
++    pages.sort(key=lambda p: (not p["is_index"], p["title"].lower()))
++    return pages
++
++
++def _render_wiki(slug: str):
++    """Render one wiki page to HTML, or None if it doesn't exist."""
++    if not slug or not slug.replace("-", "").replace("_", "").isalnum():
++        return None
++    path = _WIKI_DIR / (slug + ".md")
++    if not path.is_file():
++        return None
++    try:
++        text = path.read_text(encoding="utf-8")
++    except OSError:
++        return None
++    # Strip the front-matter block (title/sources/verified_at) — rendered
++    # separately as a small meta line, not as raw markdown.
++    meta = {}
++    m = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
++    if m:
++        for line in m.group(1).splitlines():
++            if ":" in line:
++                key, _, value = line.partition(":")
++                meta[key.strip()] = value.strip()
++        text = text[m.end():]
++    # Point wiki-internal page links (page.md) at the /wiki reader.
++    text = re.sub(r"\]\(([a-zA-Z0-9_-]+)\.md\)", r"](/wiki/\1)", text)
++    from markdown_it import MarkdownIt
++    md = MarkdownIt("commonmark", {"html": False}).enable("table")
++    html = md.render(text)
++    html = _add_heading_anchors(html)
++    if meta.get("verified_at"):
++        html += ('<p class="wiki-meta">verified against code: '
++                 + meta["verified_at"] + "</p>")
++    return html
++
++
++@bp.route("/wiki")
++def wiki_index() -> str:
++    theme = session.get("theme", "dark")
++    content = _render_wiki("INDEX")
++    return render_template("wiki.html", theme=theme,
++                           css_version=_css_version(),
++                           pages=_wiki_pages(), content=content,
++                           changed_pages=_wiki_changed_pages(),
++                           current="INDEX")
++
++
++@bp.route("/wiki/<slug>")
++def wiki_page(slug: str) -> str:
++    theme = session.get("theme", "dark")
++    content = _render_wiki(slug)
++    if content is None:
++        abort(404)
++    return render_template("wiki.html", theme=theme,
++                           css_version=_css_version(),
++                           pages=_wiki_pages(), content=content,
++                           changed_pages=_wiki_changed_pages(),
++                           current=slug)
++
++
++def _wiki_search(query: str, limit: int = 50) -> list[dict]:
++    """Case-insensitive substring search across all wiki pages.
++
++    Each hit: slug, page title, 1-based line number, the trimmed matching
++    line (capped), and the nearest preceding heading (+ its anchor slug,
++    matching the ids ``_add_heading_anchors`` renders). Fail-open.
++    """
++    query = (query or "").strip()
++    if len(query) < 2:
++        return []
++    needle = query.lower()
++    results = []
++    for page in _wiki_pages():
++        try:
++            lines = (_WIKI_DIR / (page["slug"] + ".md")).read_text(
++                encoding="utf-8", errors="replace").splitlines()
++        except OSError:
++            continue
++        in_front_matter = bool(lines) and lines[0].strip() == "---"
++        heading = None
++        anchor = ""
++        heading_counts: dict[str, int] = {}
++        for lineno, line in enumerate(lines, 1):
++            if in_front_matter:
++                if lineno > 1 and line.strip() == "---":
++                    in_front_matter = False
++                continue
++            hm = _MD_HEADING_RE.match(line)
++            if hm:
++                heading = hm.group(1).strip()
++                base = _slugify_heading(heading)
++                count = heading_counts.get(base, 0)
++                heading_counts[base] = count + 1
++                anchor = base if not count else f"{base}-{count}"
++            if needle not in line.lower():
++                continue
++            snippet = line.strip()
++            if len(snippet) > 160:
++                snippet = snippet[:157] + "..."
++            results.append({
++                "slug": page["slug"],
++                "title": page["title"],
++                "line": lineno,
++                "snippet": snippet,
++                "heading": heading,
++                "anchor": anchor if heading else "",
++            })
++            if len(results) >= limit:
++                return results
++    return results
++
++
++@bp.route("/api/wiki/search")
++def api_wiki_search():
++    """Full-wiki search backing the floating quick-access panel."""
++    query = request.args.get("q", "")
++    return jsonify({"q": query, "results": _wiki_search(query)})
++
++
++@bp.route("/jobs")
++def jobs_page() -> str:
++    """Scheduled jobs page: schedule management + wiki-update diffs."""
++    theme = session.get("theme", "dark")
++    return render_template("jobs.html", theme=theme,
++                           css_version=_css_version())
++
++
+ # ── Theme persistence (unchanged from Kucatoo) ──────────────────────
+ @bp.route("/api/theme", methods=["POST"])
+ def api_theme():
+diff --git a/model_harness/web/routes_query.py b/model_harness/web/routes_query.py
+index 83187a2..707eba0 100644
+--- a/model_harness/web/routes_query.py
++++ b/model_harness/web/routes_query.py
+@@ -1265,6 +1265,82 @@ async def _agent_run_async(
+ 
+ 
+ 
++
++
++@bp.route("/api/prompt/tighten", methods=["POST"])
++def tighten_prompt():
++    """Rewrite a draft prompt tighter via the mesh (one non-streaming call).
++
++    The companion to the "Tighten" button: deterministic, user-triggered
++    prompt improvement (with up to 3 clarifying questions when the model
++    finds a genuine forking ambiguity), instead of relying on the agent
++    deciding to ask mid-run.
++    """
++    from model_harness.web.runtime import run as harness_run
++    import json as _json
++
++    body = request.get_json(silent=True) or {}
++    text = (body.get("text") or "").strip()
++    if not text:
++        return jsonify(ok=False, error="No prompt text provided."), 400
++    if len(text) > 12000:
++        return jsonify(
++            ok=False, error="Prompt too long to tighten (max 12000 chars)."
++        ), 400
++
++    harness = get_harness()
++    mesh = getattr(harness, "provider_mesh", None)
++    if mesh is None:
++        return jsonify(ok=False, error="No provider mesh available."), 503
++
++    meta = (
++        "You rewrite prompts for an AI coding/agent console. Tighten the "
++        "user's prompt: make it unambiguous and actionable, with concrete "
++        "deliverables, paths, and acceptance criteria where inferable - "
++        "WITHOUT changing its intent or language, and WITHOUT answering "
++        "the prompt itself. If it contains a material ambiguity you cannot "
++        "infer (a forking choice, an irreversible action, a missing "
++        "target), include up to 3 short clarifying questions.\n"
++        "Respond with ONLY a JSON object: {\"prompt\": \"<tightened "
++        "prompt>\", \"questions\": [\"<optional question>\", ...]}\n\n"
++        "Prompt to tighten:\n" + text
++    )
++    try:
++        resp = harness_run(mesh.query_complete(meta), timeout=90)
++    except Exception as exc:
++        return jsonify(ok=False, error="Tighten call failed: %s" % exc), 502
++
++    raw = (getattr(resp.message, "content", "") or "").strip()
++    # Lenient JSON parse: tolerate code fences or surrounding prose.
++    candidate = raw
++    fence = re.search(r"```(?:json)?\s*(.*?)```", candidate, re.DOTALL)
++    if fence:
++        candidate = fence.group(1).strip()
++    start, end = candidate.find("{"), candidate.rfind("}")
++    data = {}
++    if start != -1 and end > start:
++        try:
++            data = _json.loads(candidate[start:end + 1])
++        except ValueError:
++            data = {}
++    tightened = str(data.get("prompt") or "").strip()
++    questions = [
++        str(q).strip() for q in (data.get("questions") or [])
++        if str(q).strip()
++    ][:3]
++    if not tightened:
++        # Model ignored the JSON contract: fall back to its raw reply.
++        tightened = raw
++        questions = []
++    return jsonify(
++        ok=True,
++        prompt=tightened,
++        questions=questions,
++        model_used=getattr(resp, "model_used", ""),
++        cost_usd=getattr(resp, "cost_usd", 0.0),
++    )
++
++
+ __all__ = [
+     "bp",
+     "MAX_QUERY_IMAGES",
+diff --git a/model_harness/web/routes_trace.py b/model_harness/web/routes_trace.py
+index 2b7848c..2b69058 100644
+--- a/model_harness/web/routes_trace.py
++++ b/model_harness/web/routes_trace.py
+@@ -140,12 +140,29 @@ def _dedup_lines(text: str, max_repeats: int = 2) -> str:
+     return "\n".join(out)
+ 
+ 
++# Single trace lines can be huge (one line = a whole tool call, e.g. a
++# 20KB write_file payload). Cap each line so no single call crowds out
++# the rest of the trace — and say how much was cut, so analyzers can
++# still verify sizes (the full content lives in the run record).
++_MAX_LINE_CHARS = 2_000
++
++
++def _clip_line(line: str) -> str:
++    if len(line) <= _MAX_LINE_CHARS:
++        return line
++    return (line[:_MAX_LINE_CHARS]
++            + " … [content truncated for display, %d chars total]" % len(line))
++
++
+ def summarize_trace(raw: str) -> str:
+     """Reduce a raw trace to a compact skeleton for LLM analysis.
+ 
+     Strips model-echoed reflection blocks, collapses duplicate lines,
+     and keeps only the structurally important lines ([thought], [tool],
+-    [reflecting], [obs], [Retry], [Change of plan], [BUDGET]).
++    [reflecting], [obs], [Retry], [Change of plan], [BUDGET]). Lines
++    longer than _MAX_LINE_CHARS are clipped with an explicit
++    "[content truncated for display, N chars total]" marker; the whole
++    summary is then capped at _MAX_SUMMARY_CHARS.
+     """
+     text = _REFLECTION_BLOCK_RE.sub("", raw)
+     text = _dedup_lines(text, max_repeats=1)
+@@ -160,7 +177,7 @@ def summarize_trace(raw: str) -> str:
+         if not stripped:
+             continue
+         if stripped.startswith(keep_prefixes):
+-            lines.append(stripped)
++            lines.append(_clip_line(stripped))
+         elif stripped.startswith("Goal:") or stripped.startswith("Starting"):
+             lines.append(stripped)
+ 
+@@ -198,6 +215,12 @@ Focus on:
+ - Concrete, actionable recommendations
+ 
+ Be specific. Reference step numbers. Don't repeat the trace back — analyze it.
++
++Trace display conventions: a line ending in "[content truncated for \
++display, N chars total]" means that tool call/result was longer than the \
++per-line display cap — the full content exists in the run record, and N \
++tells you its total size. Do not report such truncation as data loss; \
++only flag it if the missing portion is material to the analysis.
+ """
+ 
+ #: Appended to every analysis system prompt: the LLM must finish with a
+diff --git a/model_harness/web/routes_workspaces.py b/model_harness/web/routes_workspaces.py
+index f8c3376..546cc03 100644
+--- a/model_harness/web/routes_workspaces.py
++++ b/model_harness/web/routes_workspaces.py
+@@ -219,25 +219,41 @@ def _provider_for_model(model: str) -> str | None:
+ 
+ 
+ def _by_provider(records: list[dict]) -> dict:
+-    """Per-provider breakdown; old records fall back to a registry lookup."""
++    """Per-provider breakdown; old records fall back to a registry lookup.
++
++    Each provider bucket carries its own ``by_model`` sub-breakdown so the
++    UI can nest models under the provider they actually ran on.
++    """
+     breakdown: dict[str, dict] = {}
+     for rec in records:
+         provider = rec.get("provider")
+         if not provider:
+             provider = _provider_for_model(str(rec.get("model") or ""))
+         provider = str(provider or "unknown")
++        model = str(rec.get("model") or "unknown")
+         bucket = breakdown.setdefault(provider, {
+             "queries": 0,
+             "tokens": {"prompt": 0, "completion": 0, "cached": 0, "total": 0},
+             "cost_usd": 0.0,
+             "elapsed_s": 0.0,
++            "by_model": {},
++        })
++        mbucket = bucket["by_model"].setdefault(model, {
++            "queries": 0,
++            "tokens": {"prompt": 0, "completion": 0, "cached": 0, "total": 0},
++            "cost_usd": 0.0,
+         })
+         tokens = rec.get("tokens") or {}
++        cost = float(rec.get("cost_usd") or 0.0)
+         bucket["queries"] += 1
+-        bucket["cost_usd"] += float(rec.get("cost_usd") or 0.0)
++        bucket["cost_usd"] += cost
+         bucket["elapsed_s"] += float(rec.get("elapsed_s") or 0.0)
++        mbucket["queries"] += 1
++        mbucket["cost_usd"] += cost
+         for key in ("prompt", "completion", "cached", "total"):
+-            bucket["tokens"][key] += int(tokens.get(key) or 0)
++            v = int(tokens.get(key) or 0)
++            bucket["tokens"][key] += v
++            mbucket["tokens"][key] += v
+     return breakdown
+ 
+ 
+@@ -454,6 +470,62 @@ def api_workspaces_usage():
+     })
+ 
+ 
++# TSV export columns: flat cost/usage fields first, then the (already
++# truncated) prompt/response text. Text fields are sanitized of tabs and
++# newlines so every record stays on one line.
++_EXPORT_COLUMNS = [
++    "ts", "workspace", "mode", "kind", "provider", "model",
++    "temperature", "thinking", "reasoning_effort",
++    "prompt_tokens", "completion_tokens", "cached_tokens", "total_tokens",
++    "cost_usd", "elapsed_s", "skilldag_chars", "audio_chars", "audio_seconds",
++    "prompt", "response",
++]
++
++
++def _tsv_cell(value) -> str:
++    text = "" if value is None else str(value)
++    return text.replace("\t", " ").replace("\r", " ").replace("\n", " ")
++
++
++@bp.route("/api/workspaces/usage/export")
++def api_workspaces_usage_export():
++    """Write the workspace's full usage log to a tab-delimited file under
++    ``<project>/docs/costs/`` and return the saved path."""
++    rel = _resolve_usage_rel(request.args.get("workspace", ""))
++    if rel is None:
++        return jsonify({"ok": False, "error": "Unknown workspace."}), 400
++    records = _read_stats(rel)
++
++    rows = []
++    for rec in records:
++        tokens = rec.get("tokens") or {}
++        flat = dict(rec)
++        flat.update({
++            "workspace": rel,
++            "prompt_tokens": tokens.get("prompt", 0),
++            "completion_tokens": tokens.get("completion", 0),
++            "cached_tokens": tokens.get("cached", 0),
++            "total_tokens": tokens.get("total", 0),
++        })
++        rows.append("\t".join(_tsv_cell(flat.get(col)) for col in _EXPORT_COLUMNS))
++
++    out_dir = BASE_DIR / "docs" / "costs"
++    out_dir.mkdir(parents=True, exist_ok=True)
++    filename = "usage-%s-%s.tsv" % (
++        _safe_filename(_stats_slug(rel)), datetime.now().strftime("%Y%m%d-%H%M%S"))
++    path = out_dir / filename
++    lines = ["\t".join(_EXPORT_COLUMNS)] + rows
++    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
++    logger.info("Usage export: wrote %d rows to %s", len(rows), path)
++    return jsonify({
++        "ok": True,
++        "workspace": rel,
++        "rows": len(rows),
++        "filename": filename,
++        "path": str(path),
++    })
++
++
+ @bp.route("/api/projects")
+ def api_projects_list():
+     """List the Kucatoo-Sites projects registry (projects.json)."""
+diff --git a/model_harness/web/streaming.py b/model_harness/web/streaming.py
+index 1fe120c..c10fc92 100644
+--- a/model_harness/web/streaming.py
++++ b/model_harness/web/streaming.py
+@@ -63,9 +63,12 @@ def _json_default(obj: Any) -> Any:
+     return str(obj)
+ 
+ 
+-def json_dumps(obj: Any) -> str:
+-    """``json.dumps`` with the same lenient default as :func:`sse_event`."""
+-    return json.dumps(obj, default=_json_default)
++def json_dumps(obj: Any, **kwargs: Any) -> str:
++    """``json.dumps`` with the same lenient default as :func:`sse_event`.
++
++    Extra kwargs (e.g. ``indent=2``) are forwarded to ``json.dumps``.
++    """
++    return json.dumps(obj, default=_json_default, **kwargs)
+ 
+ 
+ def jsonify_safe(obj: Any) -> Any:
+diff --git a/model_harness/workflow/dtos.py b/model_harness/workflow/dtos.py
+index 7741378..8f896ae 100644
+--- a/model_harness/workflow/dtos.py
++++ b/model_harness/workflow/dtos.py
+@@ -390,6 +390,10 @@ class Schedule:
+     event_type: str = ""
+     webhook_secret: str = ""
+     initial_vars: dict = field(default_factory=dict)
++    # Optional model override for AGENT steps in the triggered workflow
++    # ("" = the step's own model_id or the harness default). Persisted so
++    # a per-job model choice survives restarts.
++    model_id: str = ""
+     enabled: bool = True
+     last_run: Optional[datetime] = None
+     next_run: Optional[datetime] = None
+@@ -410,6 +414,7 @@ class Schedule:
+             "event_type": self.event_type,
+             "webhook_secret": self.webhook_secret,
+             "initial_vars": dict(self.initial_vars),
++            "model_id": self.model_id,
+             "enabled": self.enabled,
+             "last_run": self.last_run.isoformat() if self.last_run else None,
+             "next_run": self.next_run.isoformat() if self.next_run else None,
+diff --git a/model_harness/workflow/scheduler.py b/model_harness/workflow/scheduler.py
+index 1c46796..70835ed 100644
+--- a/model_harness/workflow/scheduler.py
++++ b/model_harness/workflow/scheduler.py
+@@ -366,17 +366,32 @@ class WorkflowSchedulerEngine:
+             )
+             return
+ 
++        initial_vars = dict(schedule.initial_vars)
++        if schedule.model_id:
++            initial_vars.setdefault("model_id", schedule.model_id)
+         ctx = await self.executor.execute(
+             workflow_def,
+-            initial_vars=dict(schedule.initial_vars),
++            initial_vars=initial_vars,
+             triggered_by=f"schedule:{schedule.id}",
+         )
++        status = (
++            ctx.status.value if hasattr(ctx.status, "value") else str(ctx.status)
++        )
+         logger.info(
+             "Scheduled workflow '%s' executed: status=%s, exec=%s",
+             schedule.workflow_id,
+-            ctx.status.value if hasattr(ctx.status, "value") else str(ctx.status),
++            status,
+             ctx.execution_id,
+         )
++        # Built-in wiki-update job: leav
+... (truncated)

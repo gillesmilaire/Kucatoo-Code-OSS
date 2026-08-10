@@ -248,3 +248,26 @@ class TestStateRoute:
     def test_missing_session_id_is_400(self, client):
         resp = client.get("/api/trace/state")
         assert resp.status_code == 400
+
+
+class TestSummarizeTrace:
+    def test_long_tool_line_is_clipped_with_size_marker(self):
+        big = "[tool] write_file " + "x" * 5000
+        raw = "[thought] checking\n" + big + "\n[obs] done"
+        out = routes_trace.summarize_trace(raw)
+        marker = "[content truncated for display, %d chars total]" % len(big)
+        assert marker in out
+        assert big not in out
+
+    def test_short_lines_pass_through_unclipped(self):
+        raw = "[thought] ok\n[tool] read_file {\"a\": 1}\n[obs] done"
+        out = routes_trace.summarize_trace(raw)
+        assert "truncated for display" not in out
+        assert "[tool] read_file" in out
+
+    def test_goal_and_structural_lines_kept(self):
+        raw = "Goal: do the thing\nnoise line\n[reflecting] #1: read_pdf\n"
+        out = routes_trace.summarize_trace(raw)
+        assert "Goal: do the thing" in out
+        assert "noise line" not in out
+        assert "[reflecting] #1: read_pdf" in out

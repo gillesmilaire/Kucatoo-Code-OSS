@@ -158,11 +158,15 @@ SAFE_GLOBALS_BASE = {
 ASK_USER_TOOL_SPEC = ToolSpec(
     name="ask_user",
     description=(
-        "Ask the user a clarifying question. Use when multiple viable "
-        "approaches exist or the requirements are ambiguous. Provide "
-        "multiple-choice options via 'choices' when the alternatives are "
-        "enumerable (set multi=True to allow several selections), or omit "
-        "'choices' for an open-ended answer."
+        "Ask the user a clarifying question. Use ONLY when a choice is "
+        "material and hard to reverse or infer — e.g. a write would "
+        "overwrite an existing deliverable, the output location is "
+        "unclear, or the requested format is ambiguous. Do NOT ask when a "
+        "reasonable default exists — state the default and proceed. At "
+        "most one question per run; always name your recommended default "
+        "('…or I'll do X'). Provide multiple-choice options via 'choices' "
+        "when the alternatives are enumerable (set multi=True to allow "
+        "several selections), or omit 'choices' for an open-ended answer."
     ),
     parameters={
         "question": {
@@ -236,6 +240,87 @@ def register_builtin_tools(
                 content += f"\n... ({len(lines) - max_lines} more lines)"
         return content
 
+    # ── read_pdf ─────────────────────────────────────────────────────
+    @registry.register(
+        name="read_pdf",
+        description=(
+            "Extract text from a PDF file in the workspace. "
+            "Returns page-numbered text starting at start_page (1-based); "
+            "long documents are truncated to max_pages pages / max_chars "
+            "characters — call again with a later start_page for the rest."
+        ),
+        tags=["filesystem", "knowledge"],
+        timeout_sec=30.0,
+        read_only=True,
+    )
+    def read_pdf(filepath: str, start_page: int = 1,
+                 max_pages: int = 40, max_chars: int = 20000) -> str:
+        """Extract text from a PDF, page by page, with truncation notes.
+
+        ``start_page`` (1-based) allows multi-pass reads of long documents:
+        the truncation note names the exact start_page for the next pass.
+        Scanned (image-only) PDFs yield no text — there is no OCR here;
+        say so plainly so the agent can relay that instead of guessing.
+        """
+        try:
+            from pypdf import PdfReader
+        except ImportError:
+            return ("Error: pypdf is not installed — run `pip install pypdf` "
+                    "in the project venv to enable PDF reading.")
+        path = _resolve_path(filepath, "read_pdf")
+        if not path.exists():
+            return f"Error: File '{filepath}' not found"
+        if not path.is_file():
+            return f"Error: '{filepath}' is not a file"
+        if path.suffix.lower() != ".pdf":
+            return f"Error: '{filepath}' is not a .pdf file"
+
+        try:
+            reader = PdfReader(str(path))
+        except Exception as exc:
+            return f"Error: cannot open PDF '{filepath}': {exc}"
+        if reader.is_encrypted:
+            try:
+                opened = reader.decrypt("")
+            except Exception:
+                opened = 0
+            if not opened:
+                return f"Error: PDF '{filepath}' is password-protected."
+
+        total_pages = len(reader.pages)
+        start = max(1, int(start_page or 1))
+        if start > total_pages:
+            return (f"Error: start_page {start} is past the end of "
+                    f"'{filepath}' ({total_pages} pages).")
+        parts: list[str] = []
+        used_chars = 0
+        end = start - 1  # last page actually read (1-based)
+        for i in range(start - 1, total_pages):
+            if len(parts) >= max_pages or used_chars >= max_chars:
+                break
+            try:
+                text = (reader.pages[i].extract_text() or "").strip()
+            except Exception as exc:
+                text = f"[extraction failed: {exc}]"
+            chunk = f"--- page {i + 1} ---\n{text}"
+            parts.append(chunk)
+            used_chars += len(chunk)
+            end = i + 1
+
+        body = "\n\n".join(parts)
+        if not body.replace("--- page", "").strip("0123456789 -\n"):
+            return (f"PDF '{filepath}' has {total_pages} page(s) but no "
+                    "extractable text — it is probably scanned images, and "
+                    "this tool does no OCR.")
+        if end == start and end == total_pages:
+            note = f"[page {start} of {total_pages}]"
+        elif end >= total_pages:
+            note = f"[pages {start}-{end} of {total_pages}]"
+        else:
+            note = (f"[pages {start}-{end} of {total_pages} — truncated; "
+                    f"call read_pdf again with start_page={end + 1} for the rest]")
+        return note + "\n" + body
+
     # ── write_file ───────────────────────────────────────────────────
     @registry.register(
         name="write_file",
@@ -250,8 +335,12 @@ def register_builtin_tools(
         """Write content to a file in the workspace."""
         path = _resolve_path(filepath, "write_file")
         path.parent.mkdir(parents=True, exist_ok=True)
+        # Flag overwrites so the agent can't silently clobber an existing
+        # file (e.g. a versioned deliverable that should have been bumped).
+        existed = path.exists()
         path.write_text(content, encoding="utf-8")
-        return f"Written {len(content)} bytes to '{filepath}'"
+        note = " (overwrote an existing file)" if existed else ""
+        return f"Written {len(content)} bytes to '{filepath}'{note}"
 
     # ── list_files ───────────────────────────────────────────────────
     @registry.register(

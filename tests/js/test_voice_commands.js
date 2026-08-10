@@ -32,6 +32,39 @@ test('non-wake utterances are not commands', () => {
     assert.equal(VC.extractWake(''), null);
 });
 
+test('persona wake names are recognized once injected', () => {
+    VC.setWakeNames(['bob', 'dick', 'jane', 'pat']);
+    assert.equal(VC.extractWake('bob approve'), 'approve');
+    assert.equal(VC.extractWake('Dick, show trace'), 'show trace');
+    assert.equal(VC.extractWake('Jane: run query'), 'run query');
+    assert.equal(VC.extractWake('pat stop'), 'stop');
+});
+
+test('extractWakeName reports which persona was addressed', () => {
+    VC.setWakeNames(['bob', 'dick', 'jane', 'pat']);
+    assert.equal(VC.extractWakeName('bob approve'), 'bob');
+    assert.equal(VC.extractWakeName('DICK, hi'), 'dick');
+    assert.equal(VC.extractWakeName('Jane run query'), 'jane');
+    assert.equal(VC.extractWakeName('Pat, stop'), 'pat');
+    assert.equal(VC.extractWakeName('computer approve'), 'computer');
+    assert.equal(VC.extractWakeName('approve'), null);
+    // \b guard: longer words starting with a name must not match.
+    assert.equal(VC.extractWakeName('patrick approve'), null);
+    assert.equal(VC.extractWakeName('bobby approve'), null);
+    assert.equal(VC.extractWakeName('jane\'s approve'), 'jane');  // possessive ok
+});
+
+test('setWakeNames rebuilds the matcher from user-defined names', () => {
+    VC.setWakeNames(['xander', 'lydia']);
+    assert.equal(VC.extractWakeName('xander hello'), 'xander');
+    assert.equal(VC.extractWake('Lydia, run query'), 'run query');
+    assert.equal(VC.extractWakeName('bob approve'), null);  // no longer a wake word
+    assert.equal(VC.extractWakeName('computer hi'), 'computer');  // always kept
+    VC.setWakeNames([]);  // back to the neutral default only
+    assert.equal(VC.extractWakeName('xander hello'), null);
+    assert.equal(VC.extractWakeName('computer hi'), 'computer');
+});
+
 test('bare wake word yields an empty remainder', () => {
     assert.equal(VC.extractWake('computer'), '');
     assert.equal(VC.matchCommand(''), null);  // empty is not a command

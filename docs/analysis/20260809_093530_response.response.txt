@@ -1,0 +1,18 @@
+I've read the attached PDF and created the summary/terminology document:
+
+**📄 Output file:** `docs/explore/Argus A General-Purpose Agentic Runtime-2608.05144v1-Summary-and-Terminology.md` (19,352 bytes) — named per the source PDF's document name, and it cites the attached document as its source.
+
+**What's inside:**
+
+1. **Source section** — full bibliographic details of the attached PDF (title, arXiv ID 2608.05144v1, authors, affiliations, project links).
+
+2. **Executive Summary** — covering:
+   - The core thesis: long-horizon agents must **persist** when evidence supports the route and **pivot** when it doesn't — with every pivot evidence-backed, role-gated, and recorded
+   - The architecture: Manager / Planner / Engineer / Reviewer roles running bounded missions over durable state across control, execution, and record planes
+   - The contract model K_t = (ι, o_t, c_t, v_t) and the ManagerAdmit operator
+   - Verification-gated fixed-model runtime self-evolution (model weights frozen; persistent state evolves)
+   - All key results: ~78% on SWE-Bench Pro (vs. 59% Direct Copilot), 76.8% AARRI-Bench, 28.0 math-data gap, 21%/15% mature-wave efficiency gains, 34 verifier recoveries / 22 strict rescues, the 6-project paper-production study, the merged RWKV6 kernel, and the ACE-2 chip
+
+3. **Terminology / Dictionary** — ~60 terms organized into tables: Core Concepts (campaign, bounded mission, Stage, Wave), the Working Contract (ι, o_t, c_t, v_t, X_t, goal drift, verified pivoting), Roles & Review (strict Reviewer rescue, blocked verdict, Engineer self-review), Planes & Persistence (H_t, CHECKPOINT.md, session roll), Formal Measures (ρ_I, η_r/η_a/η_v, G_L, Y_PRI, process-data dominance), and Evaluation Terms (all seven benchmark arenas, ACE-2, W4A8, capability floor).
+
+**One caveat, noted inside the document:** the PDF text extraction reliably captured pages 1–18 of 29 (abstract through §6.8 "ACE-2"). Sections 7–9 (interpretation, limitations, conclusions) and the appendices weren't fully extractable, so the summary is based on the captured content — which includes the abstract, all seven stated contributions, and complete results tables, so nothing material is misrepresented.

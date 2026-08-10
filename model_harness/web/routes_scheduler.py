@@ -1,0 +1,225 @@
+"""
+Schedule management routes: list/create/update/delete/trigger schedules
+on the harness's workflow scheduler, plus the wiki-update diff history.
+
+The scheduler engine persists schedules to <DATA_DIR>/schedules/*.json;
+these routes are the GUI's (the /jobs page) control surface over it.
+The engine's cron matcher is minimal, so the API is interval-based:
+``interval_seconds`` is the canonical frequency field.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import datetime
+from pathlib import Path
+
+from flask import Blueprint, jsonify, request
+
+from model_harness.web.routes_common import BASE_DIR, get_harness
+
+logger = logging.getLogger(__name__)
+
+bp = Blueprint("schedules", __name__)
+
+_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+
+
+def _scheduler():
+    """The harness's scheduling engine, or None (503 at the call site).
+
+    The factory wires the WorkflowScheduler facade; the schedule CRUD
+    surface lives on its composed engine.
+    """
+    ws = getattr(get_harness(), "workflow_scheduler", None)
+    return getattr(ws, "engine", ws) if ws is not None else None
+
+
+def _no_scheduler():
+    return jsonify({"ok": False, "error": "Workflow scheduler not wired."}), 503
+
+
+def _write_wiki_diff(execution_id: str = "") -> None:
+    """Best-effort post-run diff for wiki-update (fail-open)."""
+    try:
+        from model_harness.workflow.wiki_job import write_update_diff
+        write_update_diff(execution_id=execution_id)
+    except Exception:
+        logger.warning("wiki-update diff write failed", exc_info=True)
+
+
+@bp.route("/api/schedules")
+def api_schedules_list():
+    ws = _scheduler()
+    if ws is None:
+        return _no_scheduler()
+    out = [s.to_dict() for s in ws._schedules.values()]
+    out.sort(key=lambda s: s["id"])
+    return jsonify({"ok": True, "schedules": out})
+
+
+@bp.route("/api/workflows/definitions")
+def api_workflow_definitions():
+    ws = _scheduler()
+    if ws is None:
+        return _no_scheduler()
+    out = [
+        {"id": w.id, "name": w.name or w.id,
+         "description": getattr(w, "description", "")}
+        for w in ws._workflows.values()
+    ]
+    out.sort(key=lambda w: w["id"])
+    return jsonify({"ok": True, "workflows": out})
+
+
+@bp.route("/api/schedules", methods=["POST"])
+def api_schedules_create():
+    ws = _scheduler()
+    if ws is None:
+        return _no_scheduler()
+    from model_harness.workflow.dtos import Schedule, TriggerType
+
+    body = request.get_json(silent=True) or {}
+    workflow_id = str(body.get("workflow_id") or "").strip()
+    if workflow_id not in ws._workflows:
+        return jsonify({"ok": False,
+                        "error": f"Unknown workflow: {workflow_id!r}"}), 400
+    sid = str(body.get("id") or f"{workflow_id}-job").strip()
+    if not _ID_RE.match(sid):
+        return jsonify({"ok": False, "error": f"Bad schedule id: {sid!r}"}), 400
+    if sid in ws._schedules:
+        return jsonify({"ok": False,
+                        "error": f"Schedule '{sid}' already exists."}), 409
+    try:
+        interval = max(60, int(body.get("interval_seconds") or 0))
+    except (TypeError, ValueError):
+        return jsonify(
+            {"ok": False, "error": "interval_seconds must be an integer >= 60."}
+        ), 400
+
+    schedule = Schedule(
+        id=sid,
+        workflow_id=workflow_id,
+        trigger_type=TriggerType.INTERVAL,
+        interval_seconds=interval,
+        model_id=str(body.get("model_id") or "").strip(),
+        enabled=bool(body.get("enabled", True)),
+    )
+    ws.add_schedule(schedule)
+    return jsonify({"ok": True, "schedule": schedule.to_dict()})
+
+
+@bp.route("/api/schedules/<sid>", methods=["PATCH"])
+def api_schedules_update(sid):
+    ws = _scheduler()
+    if ws is None:
+        return _no_scheduler()
+    schedule = ws._schedules.get(sid)
+    if schedule is None:
+        return jsonify({"ok": False, "error": f"Unknown schedule: {sid!r}"}), 404
+    body = request.get_json(silent=True) or {}
+    if "enabled" in body:
+        schedule.enabled = bool(body["enabled"])
+    if "model_id" in body:
+        schedule.model_id = str(body["model_id"] or "").strip()
+    if "interval_seconds" in body:
+        try:
+            interval = max(60, int(body["interval_seconds"]))
+        except (TypeError, ValueError):
+            return jsonify(
+                {"ok": False,
+                 "error": "interval_seconds must be an integer >= 60."}
+            ), 400
+        schedule.interval_seconds = interval
+        # Retimed: next run counts from now, not from the old schedule.
+        schedule.next_run = ws._next_run_time(schedule) \
+            if hasattr(ws, "_next_run_time") else schedule.next_run
+    ws._persist_schedule(schedule)
+    return jsonify({"ok": True, "schedule": schedule.to_dict()})
+
+
+@bp.route("/api/schedules/<sid>", methods=["DELETE"])
+def api_schedules_delete(sid):
+    ws = _scheduler()
+    if ws is None:
+        return _no_scheduler()
+    schedule = ws._schedules.pop(sid, None)
+    if schedule is None:
+        return jsonify({"ok": False, "error": f"Unknown schedule: {sid!r}"}), 404
+    persisted = ws.storage_path / f"{sid}.json"
+    try:
+        persisted.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("Could not delete %s: %s", persisted, exc)
+    return jsonify({"ok": True})
+
+
+@bp.route("/api/schedules/<sid>/run", methods=["POST"])
+def api_schedules_run(sid):
+    """Trigger one immediate execution of a schedule's workflow."""
+    ws = _scheduler()
+    if ws is None:
+        return _no_scheduler()
+    schedule = ws._schedules.get(sid)
+    if schedule is None:
+        return jsonify({"ok": False, "error": f"Unknown schedule: {sid!r}"}), 404
+    workflow = ws._workflows.get(schedule.workflow_id)
+    if workflow is None:
+        return jsonify({"ok": False,
+                        "error": f"Workflow '{schedule.workflow_id}' missing."}), 404
+
+    from model_harness.web.runtime import run as harness_run
+    try:
+        initial_vars = dict(schedule.initial_vars)
+        if schedule.model_id:
+            initial_vars.setdefault("model_id", schedule.model_id)
+        ctx = harness_run(
+            ws.executor.execute(
+                workflow,
+                initial_vars=initial_vars,
+                triggered_by=f"manual:{sid}",
+            ),
+            timeout=float(workflow.timeout_minutes or 60) * 60 + 60,
+        )
+        status = ctx.status.value if hasattr(ctx.status, "value") else str(ctx.status)
+        # Only successful runs leave a diff artifact (failed/cancelled
+        # runs produced no wiki changes worth recording).
+        if schedule.workflow_id == "wiki-update" and status == "completed":
+            _write_wiki_diff(getattr(ctx, "execution_id", ""))
+        return jsonify({"ok": status == "completed", "status": status})
+    except Exception as exc:
+        logger.warning("Manual run of '%s' failed", sid, exc_info=True)
+        return jsonify({"ok": False, "error": str(exc)[:300]}), 500
+
+
+# ── Wiki-update diff history ─────────────────────────────────────────
+
+_HISTORY_DIR = BASE_DIR / "docs" / "wiki" / "history"
+
+
+@bp.route("/api/wiki/history")
+def api_wiki_history():
+    out = []
+    if _HISTORY_DIR.is_dir():
+        for path in sorted(_HISTORY_DIR.glob("*.diff"), reverse=True):
+            stat = path.stat()
+            out.append({
+                "name": path.name,
+                "size": stat.st_size,
+                "mtime": datetime.fromtimestamp(stat.st_mtime)
+                .isoformat(timespec="seconds"),
+            })
+    return jsonify({"ok": True, "diffs": out[:50]})
+
+
+@bp.route("/api/wiki/history/<name>")
+def api_wiki_history_item(name):
+    if not re.fullmatch(r"[a-zA-Z0-9_.-]+", name):
+        return jsonify({"ok": False, "error": "Bad name."}), 400
+    path = _HISTORY_DIR / name
+    if not path.is_file():
+        return jsonify({"ok": False, "error": "Not found."}), 404
+    return jsonify({"ok": True, "name": name,
+                    "content": path.read_text(encoding="utf-8",
+                                              errors="replace")})
