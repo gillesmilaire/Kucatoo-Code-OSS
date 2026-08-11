@@ -33,6 +33,12 @@ os.environ["SKILLDAG_MINE_ENABLED"] = "false"
 @pytest.fixture(autouse=True)
 def _clerk_require_signin_off(monkeypatch):
     monkeypatch.setenv("CLERK_REQUIRE_SIGNIN", "false")
+    # The developer .env may also carry Google OAuth keys (sign-in gate /
+    # Drive backup): with them present, page gating activates and breaks
+    # open-by-default fixtures. Tests that exercise Google set the keys
+    # explicitly themselves.
+    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+    monkeypatch.delenv("GOOGLE_CLIENT_SECRET", raising=False)
 
 
 @pytest.fixture(autouse=True)

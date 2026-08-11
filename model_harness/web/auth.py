@@ -217,7 +217,11 @@ def init_auth(app: Flask) -> None:
             # except auth/static/favicon, which must stay reachable. With
             # only API_TOKEN set (local convenience), pages stay open so the
             # in-app token field works — the historical behavior.
-            if not oauth_configured() or role is not None:
+            # When Clerk enforces sign-in (CLERK_REQUIRE_SIGNIN), the in-app
+            # Clerk gate owns the sign-in UX — never redirect to the Google
+            # gate (Google keys may exist solely for the Drive backup flow).
+            if (not oauth_configured() or auth_clerk.require_signin()
+                    or role is not None):
                 return None
             if (request.path.startswith("/auth/")
                     or request.path.startswith("/static/")

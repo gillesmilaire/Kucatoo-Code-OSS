@@ -283,6 +283,19 @@ class TestRequireSignin:
         # the flag must not lock anything.
         assert app_open.test_client().get("/api/history").status_code == 200
 
+    def test_google_gate_suppressed_when_clerk_enforces(
+            self, app_open, clerk_keys, fake_harness, monkeypatch):
+        """Google keys may exist solely for the Drive backup flow — with
+        Clerk enforcing sign-in, pages must NOT redirect to the Google
+        OIDC gate (the in-app Clerk gate owns the UX)."""
+        monkeypatch.setenv("CLERK_REQUIRE_SIGNIN", "true")
+        monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
+        resp = app_open.test_client().get("/")
+        assert resp.status_code == 200
+        assert "/auth/login" not in (resp.headers.get("Location") or "")
+        # API enforcement is unaffected: anonymous API call still 401.
+        assert app_open.test_client().get("/api/history").status_code == 401
+
 
 class TestJwksFailure:
     def test_jwks_fetch_error_fails_closed(
