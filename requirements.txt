@@ -51,7 +51,8 @@ MarkupSafe==3.0.3
 mdurl==0.1.2
 mmh3==5.2.1
 multidict==6.7.1
-numpy>=2.5
+numpy>=2.2; python_version < "3.12"
+numpy>=2.5; python_version >= "3.12"
 oauthlib==3.3.1
 onnxruntime==1.27.0
 openai==2.44.0
