@@ -325,7 +325,10 @@ def api_drive_backup():
         folder_id = _find_or_create_folder(access_token)
         file_id = _upload_zip(access_token, folder_id, name, payload)
     except requests.RequestException as exc:
-        logger.warning("Drive upload failed: %s", type(exc).__name__)
+        # Google's error body says exactly why (Drive API disabled, scope
+        # insufficient, quota...) — log it, keep the response tidy.
+        gbody = getattr(getattr(exc, "response", None), "text", "")
+        logger.warning("Drive upload failed: %s — %s", exc, gbody[:500])
         return jsonify({"ok": False,
                         "error": f"Drive upload failed: {exc}"}), 502
 
