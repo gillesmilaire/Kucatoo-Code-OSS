@@ -70,6 +70,14 @@ def main() -> None:
 
     print(f" * Kucatoo-Code running on http://{host}:{port}")
     print(" * The harness will initialize on the first request (lazy).")
+    if os.environ.get("ENVIRONMENT") == "production":
+        # Production (fly.io): serve with waitress, a real WSGI server.
+        # Its worker threads handle SSE streaming the same way the
+        # threaded werkzeug dev server does locally.
+        import waitress
+        print(" * ENVIRONMENT=production — serving via waitress (8 threads)")
+        waitress.serve(app, host=host, port=port, threads=8)
+        return
     # threaded=True is required for SSE: it lets other requests proceed
     # while a streaming response is open.
     app.run(host=host, port=port, threaded=True, debug=False)

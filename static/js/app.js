@@ -7276,7 +7276,22 @@
         //    frame header".)
         const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
         const model = (els.voiceChatModel && els.voiceChatModel.value) || 'qwen3-omni-flash-realtime';
-        const url = proto + '//' + location.hostname + ':5002/voice?model=' + encodeURIComponent(model);
+        let url = proto + '//' + location.hostname + ':5002/voice?model=' + encodeURIComponent(model);
+        // The proxy requires a credential when server auth is configured
+        // (WS clients can't set headers, so it rides as ?token=). Prefer
+        // the Clerk session JWT when signed in, else the API token — same
+        // precedence as apiFetch. With no auth configured the server
+        // ignores the param entirely.
+        let wsToken = '';
+        if (window.KucatooClerk && window.KucatooClerk.enabled) {
+            try {
+                if (await window.KucatooClerk.isSignedIn()) {
+                    wsToken = await window.KucatooClerk.getToken() || '';
+                }
+            } catch (_) { /* Clerk hiccup — fall back to the API token */ }
+        }
+        if (!wsToken) wsToken = AUTH.getToken();
+        if (wsToken) url += '&token=' + encodeURIComponent(wsToken);
         try {
             voice.ws = new WebSocket(url);
         } catch (e) {

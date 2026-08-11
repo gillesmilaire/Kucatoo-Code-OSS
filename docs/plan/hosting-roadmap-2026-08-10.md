@@ -55,12 +55,16 @@ it reasonable. Not designed for now.
 
 ## Hardening checklist (applies at every stage)
 
-- [ ] Production WSGI server (waitress/gunicorn) — Dockerfile runs the
-      werkzeug dev server today.
-- [ ] Voice WS proxy (:5002) must not be exposed unauthenticated — fold
-      behind the single service port or require the session credential.
+- [x] Production WSGI server (waitress) — done 2026-08-11: `run_webapp.py`
+      serves via waitress (8 threads) when `ENVIRONMENT=production`
+      (set in fly.toml); werkzeug dev server remains for local dev.
+- [x] Voice WS proxy (:5002) must not be exposed unauthenticated — done
+      2026-08-11: connect-time auth on the proxy (`?token=` = API_TOKEN or
+      a Clerk session JWT, closed with 4401 otherwise), enforced whenever
+      any auth is configured; fully local dev stays open.
 - [ ] Hosted instances: `CLERK_REQUIRE_SIGNIN=true`, `API_TOKEN` +
-      `MANAGER_TOKEN` set, `KUCATOO_REMOTE=1` (already in fly.toml).
+      `MANAGER_TOKEN` set (via `fly secrets` — the :5001 supervisor does
+      not read .env), `KUCATOO_REMOTE=1` (already in fly.toml).
 - [ ] Stripe webhook signature verification; webhook endpoint is
       unauthenticated-but-signed.
 - [ ] Secrets only via `fly secrets` / env — never in the image (already
@@ -93,8 +97,9 @@ it reasonable. Not designed for now.
    reuses the GOOGLE_CLIENT_ID/SECRET OAuth client).
 5. **fly provisioning client** + "provision client VM" in the Sites tab
    (stage-2 enabler).
-6. Hardening pass (WSGI server, voice-WS exposure, tokens) before the
-   first real client VM.
+6. ~~Hardening pass (WSGI server, voice-WS exposure, tokens)~~ — done
+   2026-08-11: waitress in production + voice-WS connect auth (see the
+   hardening checklist); fly secrets still to be set per hosted deploy.
 7. Usage-cap enforcement for trial shared keys.
 
 ## Product tiers (first decision, 2026-08-10)

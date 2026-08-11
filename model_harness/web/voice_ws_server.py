@@ -29,6 +29,34 @@ DEFAULT_MODEL = "qwen3-omni-flash-realtime"
 
 _started = False
 
+#: WS close code used when the client presents no valid credential
+#: (4400-range = application-defined policy violation).
+CLOSE_UNAUTHORIZED = 4401
+
+
+def _ws_auth_required() -> bool:
+    """True when any auth is configured.
+
+    Mirrors ``auth.any_auth_configured(app)`` without needing the Flask app
+    object: API_TOKEN set, Google OAuth configured, or Clerk sign-in
+    enforced. When nothing is configured (fully local dev) the proxy stays
+    open, matching the HTTP side's behavior.
+    """
+    from model_harness.web import auth, auth_clerk
+    return bool(auth.configured_token()) or auth.oauth_configured() \
+        or auth_clerk.require_signin()
+
+
+def _ws_credential_ok(token: str | None) -> bool:
+    """Accept the configured API_TOKEN or a valid Clerk session JWT."""
+    from model_harness.web import auth, auth_clerk
+    expected = auth.configured_token()
+    if expected and auth.token_matches(token, expected):
+        return True
+    if token and auth_clerk.verify_token(token):
+        return True
+    return False
+
 
 def _voice_of(msg) -> str | None:
     """Extract the voice from a session.update control message, if any.
@@ -46,6 +74,26 @@ async def _handle(conn) -> None:
     """Relay one browser connection to one upstream connection."""
     import websockets
 
+    path = ""
+    try:
+        path = conn.request.path or ""  # websockets >=12 ServerConnection
+    except AttributeError:
+        path = getattr(conn, "path", "") or ""
+    query = parse_qs(urlparse(path).query)
+
+    # Connect-time auth: the proxy spends the operator's upstream key, so
+    # when any auth is configured the client must present a credential
+    # (?token= — WS clients can't set headers). Reject before any upstream
+    # connection is made.
+    if _ws_auth_required():
+        presented = (query.get("token") or [None])[0]
+        if not _ws_credential_ok(presented):
+            logger.warning(
+                "Voice WS: rejected unauthenticated connection from %s",
+                getattr(conn, "remote_address", "?"))
+            await conn.close(code=CLOSE_UNAUTHORIZED, reason="unauthorized")
+            return
+
     key = os.environ.get("DASHSCOPE_API_KEY", "").strip()
     if not key:
         await conn.send(json.dumps({
@@ -54,12 +102,7 @@ async def _handle(conn) -> None:
         await conn.close()
         return
 
-    path = ""
-    try:
-        path = conn.request.path or ""  # websockets >=12 ServerConnection
-    except AttributeError:
-        path = getattr(conn, "path", "") or ""
-    model = (parse_qs(urlparse(path).query).get("model") or [DEFAULT_MODEL])[0]
+    model = (query.get("model") or [DEFAULT_MODEL])[0]
 
     upstream_url = UPSTREAM + "?model=" + model
     try:
