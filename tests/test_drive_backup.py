@@ -176,6 +176,37 @@ class TestConnect:
         assert "access_type=offline" in location
         assert "prompt=consent" in location
 
+    def test_connect_exempt_from_api_guard(self, ws_env, google_configured,
+                                           monkeypatch):
+        """connect/callback are browser navigations — they can't carry a
+        Bearer token, so the API guard exempts them even under enforcement."""
+        monkeypatch.setenv("CLERK_REQUIRE_SIGNIN", "true")
+        monkeypatch.setenv("CLERK_PUBLISHABLE_KEY",
+                           "pk_test_" + "aG9zdC5leGFtcGxlJ")  # host.example$
+        flask_app = Flask("test_drive_exempt")
+        flask_app.secret_key = "test"
+        flask_app.config["STORAGE_PATHS"] = {"data_dir": ws_env["data_dir"]}
+        register_routes(flask_app)
+        resp = flask_app.test_client().get("/api/drive/connect")
+        assert resp.status_code == 302  # NOT 401
+
+    def test_reconnect_requires_auth_once_connected(
+            self, ws_env, google_configured, monkeypatch):
+        """Anti-hijack: with a token stored, an unauthenticated caller may
+        not restart the OAuth flow (would retarget backups)."""
+        monkeypatch.setenv("CLERK_REQUIRE_SIGNIN", "true")
+        monkeypatch.setenv("CLERK_PUBLISHABLE_KEY",
+                           "pk_test_" + "aG9zdC5leGFtcGxlJ")
+        ws_env["data_dir"].mkdir(parents=True, exist_ok=True)
+        (ws_env["data_dir"] / "drive_token.json").write_text(
+            '{"refresh_token": "x", "access_token": "y"}', encoding="utf-8")
+        flask_app = Flask("test_drive_reconnect")
+        flask_app.secret_key = "test"
+        flask_app.config["STORAGE_PATHS"] = {"data_dir": ws_env["data_dir"]}
+        register_routes(flask_app)
+        resp = flask_app.test_client().get("/api/drive/connect")
+        assert resp.status_code == 401
+
 
 # ──────────────────────────────────────────────────────────────────────
 # Backup

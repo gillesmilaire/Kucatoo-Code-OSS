@@ -249,6 +249,16 @@ def api_drive_connect():
             "message": "Google OAuth is not configured "
                        "(GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET).",
         }), 400
+    # connect/callback are guard-exempt (browser navigations can't carry a
+    # Bearer token). Anti-hijack: once a token exists, only an
+    # authenticated caller may re-run the connect flow.
+    from flask import g
+    if _load_token() and getattr(g, "user_role", None) is None:
+        return jsonify({
+            "ok": False,
+            "error": "unauthorized",
+            "message": "Drive is already connected; sign in to reconnect.",
+        }), 401
     callback = url_for("drive.api_drive_callback", _external=True)
     return _drive_client().authorize_redirect(
         callback, access_type="offline", prompt="consent"

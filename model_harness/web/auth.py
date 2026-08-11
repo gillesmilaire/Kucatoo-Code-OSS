@@ -235,6 +235,14 @@ def init_auth(app: Flask) -> None:
         if request.path == "/api/billing/webhook":
             return None
 
+        # The Drive OAuth connect/callback are browser navigations (Google
+        # redirects), which can't carry a Bearer token. The callback's
+        # protection is the OAuth state param; connect is harmless to start
+        # (and routes_drive refuses a NEW connect once a token exists
+        # unless the caller is authenticated — anti-hijack).
+        if request.path in ("/api/drive/connect", "/api/drive/callback"):
+            return None
+
         if not any_auth_configured(app):
             return None  # fully local setup — behave exactly as before
         if role is None:
