@@ -43,8 +43,8 @@ ROLE_OWNER = "owner"
 ROLE_TOKEN = "token"
 ROLE_GUEST = "guest"
 
-#: API prefixes guests may not use (video/vision generation).
-GUEST_BLOCKED_PREFIXES = ("/api/vision", "/api/video")
+#: API prefixes guests may not use (video/vision generation, fly.io VMs).
+GUEST_BLOCKED_PREFIXES = ("/api/vision", "/api/video", "/api/fly/")
 
 # Bind addresses considered local-only (no warning when auth is off).
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}

@@ -305,6 +305,11 @@
         sitesBackupBtn: $('sitesBackupBtn'),
         sitesList:      $('sitesList'),
         sitesOutput:    $('sitesOutput'),
+        // Fly.io client VMs (inside the Sites panel)
+        flyRefreshBtn:  $('flyRefreshBtn'),
+        flyProvisionBtn: $('flyProvisionBtn'),
+        flyAppsList:    $('flyAppsList'),
+        flyStatus:      $('flyStatus'),
         // Auth / guests
         roleBadge:      $('roleBadge'),
         quotaBadge:     $('quotaBadge'),
@@ -3994,6 +3999,7 @@
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             const data = await resp.json();
             renderSites(data.sites || []);
+            loadFlyApps();
         } catch (err) {
             console.error('Failed to load sites:', err);
             els.sitesList.innerHTML = '<div class="model-meta">Failed to load sites.</div>';
@@ -4147,6 +4153,150 @@
             toast('Backup request failed: ' + err.message, 'error');
         } finally {
             hideSitesLoader();
+        }
+    }
+
+    // ------------------------------------------------------ Fly.io client VMs
+    function setFlyStatus(text, kind, title) {
+        if (!els.flyStatus) return;
+        if (!text) { els.flyStatus.hidden = true; return; }
+        els.flyStatus.hidden = false;
+        els.flyStatus.textContent = text;
+        els.flyStatus.className = 'fly-status ' +
+            (kind === 'ok' ? 'badge-ok' : kind === 'error' ? 'badge-error' : 'badge-info');
+        els.flyStatus.title = title || '';
+    }
+
+    async function loadFlyApps() {
+        if (!els.flyAppsList) return;
+        try {
+            const resp = await apiFetch('/api/fly/apps');
+            const data = await resp.json();
+            if (data.cli === 'missing') {
+                els.flyAppsList.innerHTML =
+                    '<div class="model-meta">flyctl not found on this machine.</div>';
+                return;
+            }
+            if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            renderFlyApps(data.apps || []);
+        } catch (err) {
+            console.error('Failed to load fly apps:', err);
+            els.flyAppsList.innerHTML =
+                '<div class="model-meta">Failed to load fly apps: ' +
+                escapeHtml(err.message) + '</div>';
+        }
+    }
+
+    function renderFlyApps(apps) {
+        if (!apps.length) {
+            els.flyAppsList.innerHTML = '<div class="model-meta">No fly.io apps.</div>';
+            return;
+        }
+        const fragment = document.createDocumentFragment();
+        apps.forEach((a) => {
+            const row = document.createElement('div');
+            row.className = 'site-row';
+            row.innerHTML =
+                '<span class="site-name">' + escapeHtml(a.name) + '</span>' +
+                '<span class="site-meta">' +
+                    escapeHtml(a.status || '') +
+                    (a.latest_deploy ? ' · deployed ' + escapeHtml(a.latest_deploy) : '') +
+                    (a.created_at ? ' · created ' + escapeHtml(a.created_at) : '') +
+                '</span>';
+            const b = document.createElement('button');
+            b.className = 'btn';
+            b.textContent = 'Destroy';
+            b.title = 'Destroy ' + a.name + ' (irreversible)';
+            b.addEventListener('click', () => destroyFlyApp(a.name));
+            row.appendChild(b);
+            fragment.appendChild(row);
+        });
+        els.flyAppsList.innerHTML = '';
+        els.flyAppsList.appendChild(fragment);
+    }
+
+    async function pollFlyDeploy(name) {
+        // Poll the background deploy until done/failed; the badge carries the
+        // outcome and the log tail (on failure) in its tooltip.
+        for (;;) {
+            await new Promise((resolve) => setTimeout(resolve, 3000));
+            try {
+                const resp = await apiFetch('/api/fly/provision-status/' +
+                    encodeURIComponent(name));
+                const data = await resp.json();
+                if (!resp.ok || !data.ok) return;
+                if (data.deploy === 'running') {
+                    setFlyStatus(name + ': deploying…', 'info');
+                    continue;
+                }
+                if (data.deploy === 'done') setFlyStatus(name + ': deployed', 'ok');
+                else setFlyStatus(name + ': deploy failed', 'error',
+                                  (data.log_tail || []).join('\n'));
+                return;
+            } catch (err) {
+                setFlyStatus(name + ': status check failed', 'error', err.message);
+                return;
+            }
+        }
+    }
+
+    async function provisionFlyApp() {
+        const slug = window.prompt(
+            'Client app slug (lowercase letters, digits, dashes):', 'kucatoo-client-');
+        if (!slug) return;
+        showSitesLoader();
+        setFlyStatus(slug.trim() + ': creating app + volume…', 'info');
+        try {
+            const resp = await apiFetch('/api/fly/provision', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: slug.trim() }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) {
+                setFlyStatus('Provision failed', 'error', data.error || '');
+                toast(data.error || 'Provision failed', 'error');
+                return;
+            }
+            toast(data.name + ': created, deploying…', 'ok');
+            setFlyStatus(data.name + ': deploying…', 'info');
+            loadFlyApps();
+            await pollFlyDeploy(data.name);
+        } catch (err) {
+            setFlyStatus('Provision failed', 'error', err.message);
+            toast('Provision request failed: ' + err.message, 'error');
+        } finally {
+            hideSitesLoader();
+            loadFlyApps();
+        }
+    }
+
+    async function destroyFlyApp(name) {
+        if (!window.confirm('Destroy fly.io app ' + name + '? This is irreversible.')) return;
+        const confirmName = window.prompt('Type the app name to confirm destroy:', '');
+        if (confirmName === null) return;
+        showSitesLoader();
+        setFlyStatus(name + ': destroying…', 'info');
+        try {
+            const resp = await apiFetch('/api/fly/destroy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ app: name, confirm: confirmName }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) {
+                setFlyStatus('Destroy failed', 'error', data.error || '');
+                toast(data.error || 'Destroy failed', 'error');
+            } else {
+                setFlyStatus(name + ': destroyed', 'ok');
+                toast(name + ': destroyed', 'ok');
+            }
+        } catch (err) {
+            setFlyStatus('Destroy failed', 'error', err.message);
+            toast('Destroy request failed: ' + err.message, 'error');
+        } finally {
+            hideSitesLoader();
+            loadFlyApps();
         }
     }
 
@@ -4822,6 +4972,10 @@
         if (els.sitesRefreshBtn) {
             els.sitesRefreshBtn.addEventListener('click', loadSites);
             els.sitesBackupBtn.addEventListener('click', runSitesBackup);
+        }
+        if (els.flyRefreshBtn) {
+            els.flyRefreshBtn.addEventListener('click', loadFlyApps);
+            els.flyProvisionBtn.addEventListener('click', provisionFlyApp);
         }
         if (els.guestCreateBtn) {
             els.guestCreateBtn.addEventListener('click', createGuest);

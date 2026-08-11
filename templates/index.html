@@ -649,6 +649,19 @@
                         </div>
                         <div class="sites-list" id="sitesList"></div>
                         <pre class="tool-output" id="sitesOutput" hidden></pre>
+
+                        <!-- Fly.io client VMs: one micro-VM per paying client -->
+                        <div class="fly-section">
+                            <div class="sites-toolbar">
+                                <span class="fly-section-title">Fly.io client VMs</span>
+                                <button type="button" class="btn" id="flyRefreshBtn"
+                                        title="Reload the fly.io app list">Refresh</button>
+                                <button type="button" class="btn" id="flyProvisionBtn"
+                                        title="Create a new client app (kucatoo-<slug>), its data volume, and deploy it">Provision</button>
+                                <span id="flyStatus" class="badge-info fly-status" hidden></span>
+                            </div>
+                            <div class="sites-list" id="flyAppsList"></div>
+                        </div>
                         <!-- Sites-action spinner: same rainbow badge as the main
                              loader, owned by this panel so slow actions (backup,
                              start/stop, worktrees) show progress. -->

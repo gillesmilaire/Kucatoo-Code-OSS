@@ -2943,3 +2943,8 @@ body.theme-light .loader-timer {
 
 /* Drive backup: neutral "in progress" badge (matches .badge-ok/.badge-error). */
 .badge-info { background: var(--accent, #1f6feb); color: #fff; }
+
+/* Fly.io client VMs section (Sites tab). */
+.fly-section { margin-top: 14px; border-top: 1px solid var(--border, #333); padding-top: 10px; }
+.fly-section-title { font-weight: 600; margin-right: auto; }
+.fly-status { margin-left: 8px; padding: 2px 8px; border-radius: 10px; font-size: 12px; }
