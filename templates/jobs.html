@@ -139,6 +139,10 @@
     </div>
 
     <script>
+        window.CLERK_PUBLISHABLE_KEY = {{ (clerk_publishable_key | default(none)) | tojson }};
+    </script>
+    <script src="{{ url_for('static', filename='js/clerk-auth.js') }}?v={{ css_version }}"></script>
+    <script>
     async function api(path, opts) {
         const r = await fetch(path, opts);
         return { status: r.status, data: await r.json().catch(() => ({})) };
@@ -321,7 +325,22 @@
         loadSchedules();
     });
 
-    loadWorkflows(); loadModels().then(loadSchedules); loadExecutions(); loadDiffs();
+    // Wait for the Clerk SDK (when enabled) so the fetch wrapper with the
+    // session token is installed before any /api/* call; signed out with
+    // auth required, show the gate and stop (a post-sign-in reload boots
+    // the page fully).
+    (async () => {
+        try {
+            if (window.KucatooClerk) {
+                const signedIn = await window.KucatooClerk.isSignedIn();
+                if (window.KucatooClerk.enabled && !signedIn) {
+                    await window.KucatooClerk.mountUI();
+                    if (document.getElementById('clerkGate')) return;
+                }
+            }
+        } catch (e) {}
+        loadWorkflows(); loadModels().then(loadSchedules); loadExecutions(); loadDiffs();
+    })();
     </script>
 </body>
 </html>

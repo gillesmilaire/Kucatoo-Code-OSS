@@ -339,6 +339,7 @@ def wiki_index() -> str:
                            pages=_wiki_pages(), content=content,
                            changed_pages=_wiki_changed_pages(),
                            outline=_wiki_outline(),
+                           clerk_publishable_key=clerk_publishable_key(),
                            current="INDEX")
 
 
@@ -353,6 +354,7 @@ def wiki_page(slug: str) -> str:
                            pages=_wiki_pages(), content=content,
                            changed_pages=_wiki_changed_pages(),
                            outline=_wiki_outline(),
+                           clerk_publishable_key=clerk_publishable_key(),
                            current=slug)
 
 
@@ -415,7 +417,8 @@ def jobs_page() -> str:
     """Scheduled jobs page: schedule management + wiki-update diffs."""
     theme = session.get("theme", "dark")
     return render_template("jobs.html", theme=theme,
-                           css_version=_css_version())
+                           css_version=_css_version(),
+                           clerk_publishable_key=clerk_publishable_key())
 
 
 # ── Theme persistence (unchanged from Kucatoo) ──────────────────────

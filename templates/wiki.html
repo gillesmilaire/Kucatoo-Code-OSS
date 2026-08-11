@@ -123,6 +123,23 @@
     </aside>
 
     <script>
+        window.CLERK_PUBLISHABLE_KEY = {{ (clerk_publishable_key | default(none)) | tojson }};
+    </script>
+    <script src="{{ url_for('static', filename='js/clerk-auth.js') }}?v={{ css_version }}"></script>
+    <script>
+    // Clerk gate (when enabled + signed out + server requires auth).
+    (async () => {
+        try {
+            if (window.KucatooClerk) {
+                const signedIn = await window.KucatooClerk.isSignedIn();
+                if (window.KucatooClerk.enabled && !signedIn) {
+                    await window.KucatooClerk.mountUI();
+                }
+            }
+        } catch (e) {}
+    })();
+    </script>
+    <script>
     // Floating quick-access panel: debounced full-wiki search against
     // /api/wiki/search + collapse toggle. Results link straight to page
     // sections via the heading anchors rendered server-side.
