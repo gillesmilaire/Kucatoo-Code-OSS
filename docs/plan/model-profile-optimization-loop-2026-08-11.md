@@ -184,8 +184,18 @@ campaigns inside a daily token budget.
    writes `<stamp>-<model>.eval.json` plus a comparison table appended to
    the proposal `.md`. Adoption stays manual; eval failures never fail the
    workflow run.
-3. **Stage C**: full loop with Jobs-page review/adopt button, budget-gated
-   campaigns, second model onboarded.
+3. **Stage C** (shipped 2026-08-12): human-gated adoption from the Jobs page.
+   `POST /api/profile-proposals/<name>/adopt` (`web/routes_scheduler.py`,
+   logic in `evals/proposal_eval.adopt_proposal`) requires the auto-eval
+   artifact, re-checks the visible-split gates (pass_rate no regress
+   beyond 0.001, cost_per_success rise ≤ 15%), then runs the held-out
+   split once behind a budget cap (`heldout_budget_usd`, default $2.00)
+   against the stored held-out baseline in
+   `<DATA_DIR>/profile_adoptions/` (first run records the baseline). On
+   pass the patch is merged into `config/model_profiles/<model>.json` and
+   an adoption record appended to `adoptions.jsonl`; no git commit. The
+   Jobs page patch viewer shows an "Adopt profile" button + budget input.
+   Budget-gated campaigns and a second model onboarded remain open.
 
 ## 9. Testing
 

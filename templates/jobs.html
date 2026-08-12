@@ -93,6 +93,13 @@
                 <thead><tr><th>Diff</th><th>Size</th><th>When</th></tr></thead>
                 <tbody id="diffBody"></tbody>
             </table>
+            <div id="adoptBar" class="jobs-form" hidden style="margin-top:0.75rem">
+                <button class="btn btn-primary" id="adoptBtn">Adopt profile</button>
+                <label class="jobs-muted" for="adoptBudget">held-out budget cap (USD)</label>
+                <input id="adoptBudget" type="number" min="0" step="0.5" value="2.00"
+                       style="width:5rem" title="Skip the adoption if the held-out eval pass is estimated above this">
+                <span class="jobs-muted" id="adoptStatus"></span>
+            </div>
             <div id="diffViewer" hidden></div>
         </div>
     </div>
@@ -163,6 +170,9 @@
     // Run-now loader (rainbow badge + elapsed timer). RUN_IN_PROGRESS also
     // guards against a second run while one is already going.
     let RUN_IN_PROGRESS = false;
+    // Proposal artifact currently shown in the viewer ('' = none); the
+    // adopt bar posts against it.
+    let CURRENT_ARTIFACT = '';
     let jobsLoaderTimerId = null;
     let jobsLoaderStartedAt = 0;
 
@@ -295,9 +305,11 @@
             const md = mine.find(n => n.endsWith('.md') && !n.endsWith('.error.md'));
             const err = mine.find(n => n.endsWith('.error.md'));
             const ev = mine.find(n => n.endsWith('.eval.json'));
+            const patch = mine.find(n => n.endsWith('.patch.json'));
             const link = (label, name) =>
                 `<a href="#" data-artifact="${esc(name)}">${label}</a>`;
             if (md) links.push(link('proposal', md));
+            if (patch) links.push(link('patch', patch));
             if (err) links.push(link('error', err));
             if (ev) links.push(link('eval', ev));
             return links.join(' ');
@@ -325,6 +337,11 @@
                 const viewer = document.getElementById('diffViewer');
                 viewer.hidden = false;
                 viewer.textContent = (res.data && res.data.content) || '(empty)';
+                // Patch artifacts get the Stage C adoption controls.
+                CURRENT_ARTIFACT = a.dataset.artifact;
+                document.getElementById('adoptStatus').textContent = '';
+                document.getElementById('adoptBar').hidden =
+                    !CURRENT_ARTIFACT.endsWith('.patch.json');
                 viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             }));
     }
@@ -342,6 +359,7 @@
             const viewer = document.getElementById('diffViewer');
             viewer.hidden = false;
             viewer.textContent = data.content || '(empty)';
+            document.getElementById('adoptBar').hidden = true;
             viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }));
     }
@@ -364,6 +382,52 @@
             }) });
         if (!data.ok) alert(data.error || 'Create failed');
         loadSchedules();
+    });
+
+    document.getElementById('adoptBtn').addEventListener('click', async () => {
+        const name = CURRENT_ARTIFACT;
+        if (!name) return;
+        // Summarize the patch fields from the viewer content (best-effort).
+        let fields = '(unparseable patch)';
+        try {
+            const patch = JSON.parse(document.getElementById('diffViewer').textContent);
+            const body = patch.op ? (patch.profile || {}) : patch;
+            fields = Object.keys(body).join(', ') || '(none)';
+        } catch (e) { /* summary is best-effort */ }
+        const parsed = parseFloat(document.getElementById('adoptBudget').value);
+        const budget = isNaN(parsed) ? 2.00 : parsed;
+        if (!confirm('Adopt profile patch ' + name + '?\n\nFields: ' + fields +
+                     '\nHeld-out budget cap: $' + budget.toFixed(2) +
+                     '\n\nThis runs the held-out eval gate and rewrites the live profile JSON.')) return;
+        const btn = document.getElementById('adoptBtn');
+        const status = document.getElementById('adoptStatus');
+        btn.disabled = true;
+        showJobsLoader('Adopting ' + name + ' (held-out eval)…');
+        try {
+            const res = await api('/api/profile-proposals/' + encodeURIComponent(name) + '/adopt', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ heldout_budget_usd: budget }) });
+            const data = res.data || {};
+            if (res.status === 200 && data.ok) {
+                status.textContent = 'adopted → profile v' + data.profile_version +
+                    ' (held-out: ' + data.heldout + ')';
+                alert('Adopted. New profile version: ' + data.profile_version +
+                      '\nHeld-out gate: ' + data.heldout +
+                      '\nReview and commit config/model_profiles/ by hand.');
+            } else {
+                const detail = data.deltas ? '\nDeltas: ' + JSON.stringify(data.deltas)
+                    : (data.estimate ? '\nEstimate: ' + JSON.stringify(data.estimate)
+                    : (data.heldout ? '\nHeld-out: ' + JSON.stringify(data.heldout) : ''));
+                status.textContent = 'rejected: ' + (data.error || ('HTTP ' + res.status));
+                alert('Adoption rejected: ' + (data.error || ('HTTP ' + res.status)) + detail);
+            }
+        } catch (err) {
+            status.textContent = 'failed: ' + err.message;
+            alert('Adoption failed: ' + err.message);
+        } finally {
+            hideJobsLoader();
+            btn.disabled = false;
+        }
     });
 
     // Wait for the Clerk SDK (when enabled) so the fetch wrapper with the

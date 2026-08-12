@@ -302,3 +302,47 @@ def api_profile_proposal_item(name):
     return jsonify({"ok": True, "name": name,
                     "content": path.read_text(encoding="utf-8",
                                               errors="replace")})
+
+
+@bp.route("/api/profile-proposals/<name>/adopt", methods=["POST"])
+def api_profile_proposal_adopt(name):
+    """Human-gated adoption of a proposal patch (Stage C of the
+    model-profile optimization loop).
+
+    ``name`` is the ``.patch.json`` artifact; the subject model id is the
+    part of the basename after the ``<stamp>-`` prefix. Gates (all 409 on
+    failure, nothing written): an auto-eval artifact must exist, the
+    visible-split deltas must pass the adoption gates, and the held-out
+    split is run once with the candidate behind the request body's
+    ``heldout_budget_usd`` cap (default $2.00) against the stored
+    held-out baseline. On pass the patch is merged into the live profile
+    JSON and an adoption record is appended to
+    ``<DATA_DIR>/profile_adoptions/adoptions.jsonl`` — no git commit.
+
+    The held-out eval runs synchronously in this request (the Jobs page
+    shows a spinner); moving it to a job is a follow-up if it proves slow.
+    """
+    from model_harness.evals import proposal_eval
+
+    if not _proposal_name_ok(name) or not name.endswith(".patch.json"):
+        return jsonify({"ok": False, "error": "Bad name."}), 400
+    patch_path = _PROPOSALS_DIR / name
+    if not patch_path.is_file():
+        return jsonify({"ok": False, "error": "Not found."}), 404
+    stem = name[: -len(".patch.json")]
+    subject = stem.split("-", 1)[1] if "-" in stem else stem
+
+    body = request.get_json(silent=True) or {}
+    try:
+        budget = max(0.0, float(body.get("heldout_budget_usd")))
+    except (TypeError, ValueError):
+        budget = proposal_eval.DEFAULT_HELDOUT_BUDGET_USD
+
+    try:
+        result = proposal_eval.adopt_proposal(
+            patch_path, subject, heldout_budget_usd=budget)
+    except proposal_eval.AdoptionRejected as e:
+        return jsonify(e.payload), 409
+    except proposal_eval.ProposalPatchError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    return jsonify(result)

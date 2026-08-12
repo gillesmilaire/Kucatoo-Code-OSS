@@ -31,6 +31,14 @@ Budget gate: before running, ``budget.estimate_run`` estimates the cost
 of ONE visible-split pass; if two passes would exceed the cap (workflow
 var ``eval_budget_usd``, default $1.00) the evaluation is skipped and
 the artifact records ``{"skipped": "budget", "estimate": ...}``.
+
+Stage C (same spec, §8): ``adopt_proposal()`` is the human-gated
+adoption path behind ``POST /api/profile-proposals/<name>/adopt``. It
+re-checks the visible-split gates from the eval artifact, runs the
+held-out split once with the candidate behind a budget cap
+(``run_heldout_check()``), and only then merges the patch into the live
+``config/model_profiles/<model>.json`` and appends an adoption record to
+``<DATA_DIR>/profile_adoptions/adoptions.jsonl``. It never git-commits.
 """
 
 from __future__ import annotations
@@ -42,6 +50,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 from model_harness.evals.dataset import SUITES_DIR, load_suite_split
@@ -134,9 +143,15 @@ def validate_patch(patch_path, subject_model_id: str) -> tuple[str, dict]:
     return mode, fields
 
 
-def _apply_patch(src_dir: Path, dst_dir: Path, subject_model_id: str,
-                 mode: str, fields: dict) -> Path:
-    """Copy ``src_dir`` to ``dst_dir`` and apply the patch there."""
+def apply_patch(src_dir: Path, dst_dir: Path, subject_model_id: str,
+                mode: str, fields: dict) -> Path:
+    """Copy ``src_dir`` to ``dst_dir`` and apply the patch there.
+
+    Shared by the candidate evaluation and the Stage C adoption path so
+    both use identical merge semantics (field-level merge; ``agent`` /
+    ``mode_addenda`` / ``tool_hints`` deep-merged; ``replace`` op writes
+    the profile wholesale).
+    """
     if src_dir.is_dir():
         shutil.copytree(src_dir, dst_dir)
     else:
@@ -203,20 +218,26 @@ def _deltas(baseline: dict, candidate: dict) -> dict:
 
 
 def run_suite_subprocess(suite_path, subject_model_id: str,
-                         profiles_dir) -> dict:
-    """Run one visible-split eval pass as a run_evals.py subprocess.
+                         profiles_dir, split: str = SPLIT) -> dict:
+    """Run one eval pass as a run_evals.py subprocess.
 
     ``MODEL_PROFILES_DIR`` selects the profiles overlay (live dir for the
     baseline, temp patched dir for the candidate); ``EVAL_MODEL_ID`` the
-    subject model. Returns the parsed suite report. Exit code 1 (task
-    failures) still carries a valid report; exit code 2 is a run error.
+    subject model; ``split`` the suite slice (``visible`` for proposal
+    evaluation, ``heldout`` for the adoption gate). Returns the parsed
+    suite report. Exit code 1 (task failures) still carries a valid
+    report; exit code 2 is a run error.
     """
     env = dict(os.environ)
     env["EVAL_MODEL_ID"] = subject_model_id
     env["MODEL_PROFILES_DIR"] = str(profiles_dir)
+    # --no-judge: the loop's baseline/candidate comparison stays on the
+    # deterministic checks only (run_evals real runs default the rubric
+    # judge ON; here it would add cost and noise to the adoption gate).
     proc = subprocess.run(
         [sys.executable, str(_REPO_ROOT / "run_evals.py"),
-         "--suite", str(suite_path), "--split", SPLIT, "--output", "json"],
+         "--suite", str(suite_path), "--split", split, "--output", "json",
+         "--no-judge"],
         capture_output=True, text=True, env=env, timeout=3600)
     if proc.returncode == 2:
         raise RuntimeError(
@@ -288,8 +309,8 @@ def evaluate_proposal(
 
     with tempfile.TemporaryDirectory(prefix="profile-candidate-") as tmp:
         candidate_dir = Path(tmp) / "profiles"
-        _apply_patch(current_dir, candidate_dir, subject_model_id,
-                     mode, fields)
+        apply_patch(current_dir, candidate_dir, subject_model_id,
+                    mode, fields)
         baseline_report = run_suite(suite_path, subject_model_id, current_dir)
         candidate_report = run_suite(
             suite_path, subject_model_id, candidate_dir)
@@ -338,8 +359,271 @@ def append_comparison_md(md_path, comparison: dict) -> None:
         "",
         f"Budget estimate calibration (mean est/actual ratio): "
         f"{'uncalibrated (cold start)' if cal is None else f'{cal:.2f}'}. "
-        "Adoption remains manual; see the eval JSON next to this file.",
+        "Adopt via the Jobs page artifact viewer (Stage C gate); see the "
+        "eval JSON next to this file.",
         "",
     ]
     with path.open("a", encoding="utf-8") as f:
         f.write("\n".join(rows))
+
+
+# ── Stage C: human-gated adoption ────────────────────────────────
+
+HELDOUT_SPLIT = "heldout"
+DEFAULT_HELDOUT_BUDGET_USD = 2.00
+# Adoption-gate tolerances (spec §3 "Adoption rule"): pass rates may
+# wobble by a rounding epsilon; cost_per_success may rise at most 15%.
+PASS_RATE_TOLERANCE = 0.001
+COST_RISE_TOLERANCE = 0.15
+
+
+class AdoptionRejected(Exception):
+    """An adoption gate failed; ``payload`` is the 409 response body."""
+
+    def __init__(self, payload: dict):
+        super().__init__(str(payload.get("error")))
+        self.payload = payload
+
+
+def adoptions_dir(data_dir=None) -> Path:
+    """``<DATA_DIR>/profile_adoptions`` — adoption log + held-out baselines.
+
+    Resolution mirrors evals/budget.py (``DATA_DIR`` / ``HARNESS_DATA_DIR``
+    env vars), defaulting to the repo's ``data/`` dir.
+    """
+    base = data_dir or os.environ.get("DATA_DIR") \
+        or os.environ.get("HARNESS_DATA_DIR")
+    root = Path(base) if base else _REPO_ROOT / "data"
+    return root / "profile_adoptions"
+
+
+def check_visible_gates(comparison: dict) -> list[str]:
+    """Visible-split adoption gates from an eval.json comparison.
+
+    Returns the list of failure reasons (empty = pass). Rules:
+    ``pass_rate`` must not regress beyond ``PASS_RATE_TOLERANCE``;
+    ``cost_per_success`` must not rise by more than
+    ``COST_RISE_TOLERANCE`` — skipped when either side is null/0, since
+    no meaningful ratio exists (e.g. zero passes on one side);
+    ``judge_mean`` carries no gate and is skipped when null (suites
+    without a judge leave it null).
+    """
+    baseline = comparison.get("baseline")
+    candidate = comparison.get("candidate")
+    if not isinstance(baseline, dict) or not isinstance(candidate, dict):
+        return ["eval artifact has no baseline/candidate comparison "
+                "(evaluation was skipped or failed)"]
+    failures = []
+    b, c = baseline.get("pass_rate"), candidate.get("pass_rate")
+    if isinstance(b, (int, float)) and isinstance(c, (int, float)):
+        if c < b - PASS_RATE_TOLERANCE:
+            failures.append(f"pass_rate regressed: {b:.4g} -> {c:.4g}")
+    b, c = baseline.get("cost_per_success"), candidate.get("cost_per_success")
+    if isinstance(b, (int, float)) and b and isinstance(c, (int, float)):
+        rise = (c - b) / b
+        if rise > COST_RISE_TOLERANCE:
+            failures.append(
+                f"cost_per_success rose {rise:.1%}: {b:.4g} -> {c:.4g}")
+    return failures
+
+
+def run_heldout_check(
+    patch_path,
+    subject_model_id: str,
+    *,
+    profiles_dir=None,
+    suite_path=None,
+    budget_usd: float = DEFAULT_HELDOUT_BUDGET_USD,
+    data_dir=None,
+    run_suite_fn=None,
+) -> dict:
+    """Run the held-out split once with the candidate profile applied.
+
+    Same machinery as :func:`evaluate_proposal` — the patch is applied to
+    a temp copy of the profiles dir and one ``run_evals.py`` pass runs on
+    the held-out split — budget-gated by ``budget_usd`` (cap on ONE
+    pass). ``run_suite_fn(suite_path, subject, profiles_dir, split=...)``
+    is injectable for tests.
+
+    The result is compared against the stored held-out baseline
+    (``adoptions_dir()/heldout-baseline-<model>.json``): when none exists
+    the candidate's result is STORED as the baseline and the check passes
+    (``"baseline_recorded"``); otherwise the candidate's held-out
+    pass_rate must be >= baseline - ``PASS_RATE_TOLERANCE``. A missing
+    pass_rate on either side cannot regress, so it passes.
+
+    Returns a status dict: ``budget_skipped`` (with ``estimate``),
+    ``baseline_recorded``, ``passed``, or ``regressed`` (the last two
+    with both pass rates).
+    """
+    from model_harness.core import profiles
+    from model_harness.evals import budget
+
+    patch_path = Path(patch_path)
+    mode, fields = validate_patch(patch_path, subject_model_id)
+    current_dir = Path(profiles_dir) if profiles_dir else profiles.profiles_dir()
+    suite_path = Path(suite_path) if suite_path else DEFAULT_SUITE_PATH
+    run_suite = run_suite_fn or run_suite_subprocess
+
+    suite = load_suite_split(suite_path, HELDOUT_SPLIT)
+    estimate = budget.estimate_run(
+        subject_model_id, f"suite:{suite.name}", len(suite.tasks),
+        **_seed_from_suite(suite))
+    if estimate["cost_usd"] > budget_usd:
+        logger.info(
+            "held-out check skipped: est. $%.2f exceeds cap $%.2f",
+            estimate["cost_usd"], budget_usd)
+        return {"status": "budget_skipped", "estimate": estimate}
+
+    with tempfile.TemporaryDirectory(prefix="profile-heldout-") as tmp:
+        candidate_dir = Path(tmp) / "profiles"
+        apply_patch(current_dir, candidate_dir, subject_model_id,
+                    mode, fields)
+        report = run_suite(suite_path, subject_model_id, candidate_dir,
+                           split=HELDOUT_SPLIT)
+    candidate = _headline_metrics(report)
+
+    adir = adoptions_dir(data_dir)
+    baseline_path = adir / f"heldout-baseline-{subject_model_id}.json"
+    try:
+        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        baseline = None
+    if not isinstance(baseline, dict):
+        adir.mkdir(parents=True, exist_ok=True)
+        record = dict(candidate)
+        record.update({
+            "model_id": subject_model_id,
+            "recorded_from": patch_path.name,
+            "suite": str(suite_path),
+        })
+        baseline_path.write_text(
+            json.dumps(record, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8")
+        logger.info("held-out baseline recorded: %s", baseline_path)
+        return {"status": "baseline_recorded", "candidate": candidate}
+
+    b, c = baseline.get("pass_rate"), candidate.get("pass_rate")
+    out = {"candidate": candidate,
+           "baseline_pass_rate": b, "candidate_pass_rate": c}
+    if isinstance(b, (int, float)) and isinstance(c, (int, float)) \
+            and c < b - PASS_RATE_TOLERANCE:
+        out["status"] = "regressed"
+    else:
+        out["status"] = "passed"
+    return out
+
+
+def adopt_proposal(
+    patch_path,
+    subject_model_id: str,
+    *,
+    profiles_dir=None,
+    suite_path=None,
+    heldout_budget_usd: float = DEFAULT_HELDOUT_BUDGET_USD,
+    data_dir=None,
+    run_suite_fn=None,
+) -> dict:
+    """Adopt a proposal patch into the live profile (Stage C).
+
+    Gates, in order — every failure raises :class:`AdoptionRejected`
+    carrying the 409 response payload, and nothing is written:
+
+    1. an auto-evaluation artifact (``<patch base>.eval.json``) must
+       exist — adoption must be evidence-based;
+    2. the visible-split gates from that eval (:func:`check_visible_gates`);
+    3. the held-out gate (:func:`run_heldout_check`) behind the
+       ``heldout_budget_usd`` cap.
+
+    On pass the patch is merged into the live
+    ``config/model_profiles/<model>.json`` with the exact merge semantics
+    of the candidate evaluation (:func:`apply_patch`), and an adoption
+    record is appended to ``adoptions_dir()/adoptions.jsonl``. NO git
+    commit — the operator reviews and commits the profile diff by hand.
+    """
+    from model_harness.core import profiles
+
+    patch_path = Path(patch_path)
+    mode, fields = validate_patch(patch_path, subject_model_id)
+    current_dir = Path(profiles_dir) if profiles_dir else profiles.profiles_dir()
+
+    eval_path = patch_path.with_name(
+        patch_path.name.replace(".patch.json", ".eval.json"))
+    try:
+        comparison = json.loads(eval_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        comparison = None
+    if not isinstance(comparison, dict):
+        raise AdoptionRejected(
+            {"ok": False, "error": "no evaluation; run auto-evaluate first"})
+
+    failures = check_visible_gates(comparison)
+    if failures:
+        raise AdoptionRejected({
+            "ok": False,
+            "error": "visible-split gate failed",
+            "failures": failures,
+            "deltas": comparison.get("deltas"),
+        })
+
+    heldout = run_heldout_check(
+        patch_path, subject_model_id, profiles_dir=current_dir,
+        suite_path=suite_path, budget_usd=heldout_budget_usd,
+        data_dir=data_dir, run_suite_fn=run_suite_fn)
+    if heldout["status"] == "budget_skipped":
+        raise AdoptionRejected({
+            "ok": False,
+            "error": "heldout_skipped_budget",
+            "estimate": heldout["estimate"],
+        })
+    if heldout["status"] == "regressed":
+        raise AdoptionRejected({
+            "ok": False,
+            "error": "held-out gate failed",
+            "heldout": heldout,
+        })
+
+    target = current_dir / f"{subject_model_id}.json"
+    from_version = None
+    try:
+        current = json.loads(target.read_text(encoding="utf-8"))
+        version = current.get("version") if isinstance(current, dict) else None
+        from_version = version if isinstance(version, int) else None
+    except (OSError, json.JSONDecodeError):
+        pass
+
+    # Merge on a temp copy (apply_patch never writes into src_dir), then
+    # replace the live profile file with the merged result.
+    with tempfile.TemporaryDirectory(prefix="profile-adopt-") as tmp:
+        merged = apply_patch(current_dir, Path(tmp) / "profiles",
+                             subject_model_id, mode, fields)
+        new_profile = json.loads(merged.read_text(encoding="utf-8"))
+    current_dir.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(new_profile, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8")
+    version = new_profile.get("version")
+    to_version = version if isinstance(version, int) else None
+
+    record = {
+        "ts": datetime.utcnow().isoformat(timespec="seconds") + "Z",
+        "model": subject_model_id,
+        "patch_file": patch_path.name,
+        "from_version": from_version,
+        "to_version": to_version,
+        "eval_deltas": comparison.get("deltas"),
+        "heldout": heldout,
+    }
+    adir = adoptions_dir(data_dir)
+    adir.mkdir(parents=True, exist_ok=True)
+    with (adir / "adoptions.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    logger.info(
+        "profile adopted: %s v%s -> v%s (%s)",
+        subject_model_id, from_version, to_version, patch_path.name)
+    return {
+        "ok": True,
+        "profile_version": to_version,
+        "heldout": heldout["status"],
+        "eval_deltas": comparison.get("deltas"),
+    }
