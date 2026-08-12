@@ -21,6 +21,11 @@
         .jobs-muted { color: var(--text-muted); font-size: 0.8rem; }
         .jobs-form { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;
                      margin-bottom: 0.75rem; }
+        .jobs-form label { display: inline-flex; align-items: center; gap: 0.3rem;
+                           white-space: nowrap; }
+        .jobs-actions { display: flex; gap: 0.35rem; align-items: center;
+                        flex-wrap: nowrap; }
+        .jobs-actions select { max-width: 7.5rem; }
         .jobs-form select, .jobs-form input { font-size: 0.85rem; padding: 0.25rem 0.4rem;
             background: var(--bg-secondary, #2a2a3a); color: var(--text-primary, #eee);
             border: 1px solid var(--border-color, #555); border-radius: 4px; }
@@ -72,7 +77,7 @@
             <table class="jobs-table" id="schedTable">
                 <thead><tr>
                     <th>Schedule</th><th>Workflow</th><th>Model</th><th>Frequency</th>
-                    <th>Enabled</th><th>Last run</th><th>Next run</th><th></th>
+                    <th>Enabled</th><th>Last run</th><th>Next run</th><th>Actions</th>
                 </tr></thead>
                 <tbody id="schedBody"></tbody>
             </table>
@@ -272,9 +277,9 @@
     function profileControlsRow(s) {
         const vars = s.initial_vars || {};
         return `<tr><td></td><td colspan="7"><div class="jobs-form" style="margin-bottom:0">
-            <label>subject ${subjectModelSelect(s.id, vars.subject_model_id || '')}</label>
-            <label title="After a proposal, run the visible-split suite twice (baseline vs candidate) and attach the comparison"><input type="checkbox" data-autoeval="${esc(s.id)}" ${vars.auto_evaluate ? 'checked' : ''}> auto-evaluate</label>
-            <label title="Cost cap (USD) for the two auto-evaluation suite runs">budget <input type="text" inputmode="decimal" data-budget="${esc(s.id)}" value="${esc(vars.eval_budget_usd || '')}" placeholder="1.00" style="width:4.5rem"></label>
+            <label>Subject model ${subjectModelSelect(s.id, vars.subject_model_id || '')}</label>
+            <label title="After a proposal, run the visible-split suite twice (baseline vs candidate) and attach the comparison"><input type="checkbox" data-autoeval="${esc(s.id)}" ${vars.auto_evaluate ? 'checked' : ''}> Auto-evaluate</label>
+            <label title="Cost cap (USD) for the two auto-evaluation suite runs">Budget cap $ <input type="text" inputmode="decimal" data-budget="${esc(s.id)}" value="${esc(vars.eval_budget_usd || '')}" placeholder="1.00" style="width:4.5rem"></label>
         </div></td></tr>`;
     }
 
@@ -293,13 +298,15 @@
             <td>${esc(s.last_run || '—')}</td>
             <td>${esc(s.next_run || '—')}</td>
             <td>
-                <button class="btn btn-icon" data-run="${esc(s.id)}" title="Run now">&#9654;</button>
-                <select data-retime="${esc(s.id)}" title="Change frequency">
-                    <option value="">retime…</option>
-                    <option value="86400">daily</option>
-                    <option value="604800">weekly</option>
-                </select>
-                <button class="btn btn-icon" data-del="${esc(s.id)}" title="Delete">&#10005;</button>
+                <div class="jobs-actions">
+                    <button class="btn btn-icon" data-run="${esc(s.id)}" title="Run now">&#9654;</button>
+                    <select data-retime="${esc(s.id)}" title="Re-schedule: change how often this job runs automatically">
+                        <option value="">re-schedule&hellip;</option>
+                        <option value="86400">daily</option>
+                        <option value="604800">weekly</option>
+                    </select>
+                    <button class="btn btn-icon" data-del="${esc(s.id)}" title="Delete">&#10005;</button>
+                </div>
             </td>
         </tr>`;
             return isProfile ? row + profileControlsRow(s) : row;
