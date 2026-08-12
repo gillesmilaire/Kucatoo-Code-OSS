@@ -1670,6 +1670,26 @@ body.theme-light .loader-timer {
     margin: 0.8rem 0;
 }
 
+/* Tables in help prose (e.g. hosting tiers) */
+.help-main table.help-table {
+    border-collapse: collapse;
+    margin: 0.8rem 0;
+    font-size: 0.85rem;
+    max-width: 100%;
+    display: block;
+    overflow-x: auto;
+}
+.help-main table.help-table th,
+.help-main table.help-table td {
+    border: 1px solid var(--border-soft);
+    padding: 0.35rem 0.6rem;
+    text-align: left;
+    white-space: nowrap;
+}
+.help-main table.help-table th {
+    background: var(--bg-card);
+}
+
 /* small icon span (copy/save glyphs in prose) */
 .help-main .ic {
     display: inline-block;

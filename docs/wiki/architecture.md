@@ -1,7 +1,7 @@
 ---
 title: Architecture
-sources: [run_webapp.py, server_manager.py, model_harness/web/app.py, model_harness/web/runtime.py, model_harness/web/voice_ws_server.py, model_harness/web/routes_query.py, model_harness/web/auth.py, model_harness/web/guests.py, model_harness/web/streaming.py, model_harness/factory.py, model_harness/core/harness.py]
-verified_at: 2026-08-09
+sources: [run_webapp.py, server_manager.py, model_harness/web/app.py, model_harness/web/runtime.py, model_harness/web/voice_ws_server.py, model_harness/web/routes_query.py, model_harness/web/auth.py, model_harness/web/guests.py, model_harness/web/clients.py, model_harness/web/streaming.py, model_harness/factory.py, model_harness/core/harness.py]
+verified_at: 2026-08-11
 ---
 
 # Architecture
@@ -65,6 +65,25 @@ Generated-file locations are resolved once at startup by `_resolve_storage_paths
 Resolution rules (`_resolve_path`, `app.py:62-79`): unset/empty → default; `~` expands; relative paths resolve against the project root (`BASE_DIR`, `app.py:50`), not the cwd; absolute paths are honored. All directories are created with `mkdir(parents=True, exist_ok=True)`. `.env` is loaded from the project root with `override=True` so its keys win over stale shell exports (`app.py:52-59`).
 
 The app then sets the `HARNESS_DATA_DIR` env var (`app.py:137`) so the factory roots subsystem storage (memory DBs, schedules, skills, knowledge bases, user profiles) at the same place. Factory precedence: explicit `data_dir` arg > `DATA_DIR` env > `HARNESS_DATA_DIR` env > config default `"data"` (`factory.py:207-213`). The tool **workspace** root (where agent file tools write) is separate: explicit arg > persisted `active_workspace.json` > `WORKSPACE_DIR` env > sibling of the data dir (`factory.py:39-76`). Note: `server_manager.py` has its own fixed `DATA_DIR = ROOT / "data"` for `server.pid` (`server_manager.py:52`) — it ignores the app's `DATA_DIR` override.
+
+## Data stores
+
+Persistent state lives under DATA_DIR (`<DATA_DIR>`, default `<project>/data`). SQLite databases:
+
+| File | Module | Contents |
+|---|---|---|
+| `clients.db` | `web/clients.py` | `clients` (Stripe subscriptions per Clerk user + hosting deployment fields `tier`/`vm_size`/`memory_mb`/`volume_gb`, added by `_migrate()` on older DBs), `trial_usage` (trial query/token counters), `subscriber_keys` (BYOK provider keys per Clerk user, plaintext — mask to last-4 on read via `list_subscriber_keys`), `deployment_events` (append-only audit trail: deploys, tier changes, terminations — see [Hosting](hosting.md)) |
+| `guests.db` | `web/guests.py` | `guest_tokens` — shareable expiring guest tokens with quotas |
+| `memory/mtm.db` | `memory/mtm.py` | MTM mid-term memory (WAL + busy timeout) |
+| skills registry DB | `skills/registry.py` (path from `skills/system.py`) | versioned skill packages |
+
+JSONL file stores (not databases — the Usage tab reports are aggregated from these, no SQL involved):
+
+- `history.jsonl` — query history (`routes_common.py:107-118`)
+- `analysis_log.jsonl` — trace analyses (`routes_trace.py:266`)
+- `workspace_stats/<workspace>.jsonl` — per-workspace usage/cost events (`routes_workspaces.py:109`)
+
+In-memory only: per-run cost tracking (`mesh/cost_tracker.py`) resets on restart.
 
 ## Directory map
 
