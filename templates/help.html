@@ -59,6 +59,7 @@
                 <li><a href="#billing">17. Billing (Stripe)</a></li>
                 <li><a href="#settings-byok">18. Settings — your own provider keys (BYOK)</a></li>
                 <li><a href="#hosting-tiers">19. Hosting tiers</a></li>
+                <li><a href="#model-profiles">20. Model profiles &amp; the optimization loop</a></li>
             </ul>
         </nav>
 
@@ -940,6 +941,95 @@
                 applied to the running VM, and your data always stays on your
                 site's own volume. Disk can be grown but not shrunk — a
                 downgrade adjusts memory/CPU only.
+            </p>
+        </section>
+
+        <!-- ========================================================= 20 -->
+        <section id="model-profiles">
+            <h2>20. Model profiles &amp; the optimization loop</h2>
+            <p>
+                Kucatoo-Code can improve how each model behaves over time using
+                <strong>model profiles</strong> — small per-model JSON overlays
+                (<code>config/model_profiles/&lt;model&gt;.json</code>) that
+                adjust prompts and agent budgets, never code. A background job
+                (<code>profile-optimize</code>, on the Jobs page) diagnoses
+                recent failures, proposes a profile change, and — after your
+                review — the change is adopted. The loop is always
+                human-gated: nothing is applied without your click.
+            </p>
+
+            <h3>Do profile runs actually improve the app?</h3>
+            <p>
+                Yes — reliability, not speed. Profiles teach the harness to
+                prevent the failure modes your own traces diagnosed (claiming
+                completion without evidence, wandering reconnaissance, skipping
+                parts of a task). Example from the first iteration on
+                <code>deepseek-v4-flash</code>: pass rate on the 39-task
+                evaluation suite went from 53.8% to 61.5% at 7% lower cost per
+                success. Each profile takes effect immediately for every run of
+                that model — chat, agents, jobs, everything.
+            </p>
+
+            <h3>How do my everyday prompts help?</h3>
+            <p>
+                Every query you run produces a trace; when you run a trace or
+                response analysis, its scores are logged per model. The
+                diagnosis step aggregates exactly those scores — so your normal
+                usage, once analyzed, becomes the evidence the next profile
+                proposal is built on. Note: traces alone don't feed the loop;
+                <em>analyzed</em> traces do.
+            </p>
+
+            <h3>Can I switch between models?</h3>
+            <p>
+                Freely. Profiles, diagnosis and cost estimates are all tracked
+                per model — using glm-5.2 or k3 today touches nothing about
+                Flash's profile or evidence. The only rule: evaluation
+                comparisons are per-model (a suite run on glm is the start of
+                glm's own baseline, not comparable to Flash's).
+            </p>
+
+            <h3>Who grades the evaluations? (the judge)</h3>
+            <p>
+                Rubric scoring is done by a judge model you choose via the
+                <code>EVAL_JUDGE_MODEL</code> environment variable; unset, it
+                defaults to the cheapest configured model. Profiles never
+                influence the judge — that separation keeps the loop from
+                grading its own homework. Tip: point the judge at a
+                <em>different</em> model than the subject for an independent
+                signal.
+            </p>
+
+            <h3>The evaluation suite</h3>
+            <p>
+                The suite (<code>flash_opt_suite.json</code>) has 56 tasks in
+                four categories — tool sequences, document coverage, recon
+                discipline, planning — split 39 visible / 17 held-out. The
+                held-out slice is the adoption gate: proposals are tuned only
+                against visible tasks, so a held-out pass proves the gain is
+                real and not overfitting to the exam. The suite grows over
+                time: whatever weaknesses remain after profile tuning become
+                the next specialized task categories.
+            </p>
+
+            <h3>Adopting a proposal</h3>
+            <p>
+                On the Jobs page, open a run's <strong>patch</strong> artifact
+                and click <em>Adopt profile</em>. Adoption is gated: it needs a
+                completed evaluation, rejects any visible-split regression, and
+                runs the held-out split as a final check (budget-capped — the
+                first adoption records the held-out baseline). The merge is
+                written to the profile file and logged to an audit trail; the
+                git commit is yours to make.
+            </p>
+
+            <h3>Looking ahead: fine-tuning</h3>
+            <p>
+                The data you're accumulating today — traces with scores, eval
+                run records, adoption decisions — is the raw material for
+                future post-training (SFT/DPO) of specialized models. Profiles
+                improve the harness around a model; fine-tuning would improve
+                the model itself, and the two compound.
             </p>
         </section>
 
