@@ -582,3 +582,373 @@ class TestEvalSkilldagGate:
             monkeypatch.setenv("SKILLDAG_ENABLED", "true")
             assert run_evals._apply_skilldag_gate() is False
             assert os.environ["SKILLDAG_ENABLED"] == "false"
+
+
+# ================================================================
+# (g) Real-run workspace isolation (run_evals, offline)
+# ================================================================
+
+class TestEvalWorkspace:
+    """run_evals._make_eval_workspace / _seed_eval_workspace."""
+
+    def test_workspace_under_data_dir_and_unique(self, tmp_path, monkeypatch):
+        import run_evals
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.delenv("HARNESS_DATA_DIR", raising=False)
+        ws1 = run_evals._make_eval_workspace()
+        ws2 = run_evals._make_eval_workspace()
+        assert ws1 != ws2
+        for ws in (ws1, ws2):
+            assert ws.is_dir()
+            assert ws.parent == tmp_path / "eval_workspace"
+
+    def test_workspace_seeded_with_fixtures(self, tmp_path, monkeypatch):
+        import run_evals
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.delenv("HARNESS_DATA_DIR", raising=False)
+        ws = run_evals._make_eval_workspace()
+        # Flat authored fixtures the suite tasks name directly.
+        assert (ws / "fibonacci.py").is_file()
+        for name in ("4-Fruit-Pie-1.txt", "4-Fruit-Pie-2.txt", "4-Fruit-Pie-3.txt"):
+            assert (ws / name).is_file()
+        # recon-* tasks read the project wiki.
+        assert (ws / "docs" / "wiki" / "INDEX.md").is_file()
+        # doc-pdf-* tasks expect one PDF in the workspace (mirrors the
+        # docs/explore source — only asserted when the source exists).
+        explore_pdfs = sorted((run_evals.ROOT / "docs" / "explore").glob("*.pdf"))
+        ws_pdfs = list(ws.glob("*.pdf"))
+        assert len(ws_pdfs) == (1 if explore_pdfs else 0)
+
+    def test_fixture_contents_satisfy_suite_substrings(self, tmp_path, monkeypatch):
+        """Guard: the seeded files must carry what the suites grep for."""
+        import run_evals
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.delenv("HARNESS_DATA_DIR", raising=False)
+        ws = run_evals._make_eval_workspace()
+        pie1 = (ws / "4-Fruit-Pie-1.txt").read_text(encoding="utf-8").lower()
+        for sub in ("strawberr", "blueberr", "raspberr", "blackberr"):
+            assert sub in pie1
+        pie2 = (ws / "4-Fruit-Pie-2.txt").read_text(encoding="utf-8").lower()
+        for sub in ("mango", "pineapple", "coconut", "banana"):
+            assert sub in pie2
+        pie3 = (ws / "4-Fruit-Pie-3.txt").read_text(encoding="utf-8").lower()
+        assert "autumn orchard harvest" in pie3
+        fib_src = (ws / "fibonacci.py").read_text(encoding="utf-8")
+        assert "def fib" in fib_src
+
+    def test_seeding_writes_nothing_outside_workspace(self, tmp_path, monkeypatch):
+        import run_evals
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        monkeypatch.delenv("HARNESS_DATA_DIR", raising=False)
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        run_evals._make_eval_workspace()
+        assert list(elsewhere.iterdir()) == []
+
+
+# ================================================================
+# (h) Judge model resolution + preflight (run_evals, offline)
+# ================================================================
+
+def _fake_provider(model_id, api_key_env=None, fallback=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        model_id=model_id,
+        api_key_env=api_key_env,
+        api_key_env_fallback=fallback,
+        cost_per_1k_input=None,
+        cost_per_1k_output=None,
+    )
+
+
+def _fake_harness(providers=(), default_model="fake-model", mesh=None,
+                  framework=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        config=SimpleNamespace(default_model=default_model,
+                               providers=list(providers)),
+        provider_mesh=mesh,
+        agent_framework=framework,
+    )
+
+
+class TestJudgeModelResolution:
+    def test_env_override_wins(self, monkeypatch):
+        import run_evals
+
+        monkeypatch.setenv("EVAL_JUDGE_MODEL", "glm-5.2")
+        harness = _fake_harness([_fake_provider("deepseek-v4-flash")])
+        assert run_evals._resolve_judge_model(harness, "subject-x") == "glm-5.2"
+
+    def test_default_is_cheap_preset_when_configured(self, monkeypatch):
+        import run_evals
+
+        monkeypatch.delenv("EVAL_JUDGE_MODEL", raising=False)
+        harness = _fake_harness([_fake_provider("deepseek-v4-flash")])
+        assert run_evals._resolve_judge_model(harness, "subject-x") == "deepseek-v4-flash"
+
+    def test_falls_back_to_harness_default(self, monkeypatch):
+        import run_evals
+
+        monkeypatch.delenv("EVAL_JUDGE_MODEL", raising=False)
+        harness = _fake_harness([_fake_provider("other-model")],
+                                default_model="other-model")
+        assert run_evals._resolve_judge_model(harness, "subject-x") == "other-model"
+
+    def test_preflight_flags_missing_key_by_env_name(self, monkeypatch):
+        import run_evals
+
+        monkeypatch.delenv("EVAL_TEST_MISSING_KEY", raising=False)
+        harness = _fake_harness([
+            _fake_provider("judge-m", api_key_env="EVAL_TEST_MISSING_KEY"),
+        ])
+        reason = run_evals._judge_unavailable_reason(harness, "judge-m")
+        assert reason is not None
+        assert "EVAL_TEST_MISSING_KEY" in reason  # name only, never a value
+
+    def test_preflight_accepts_fallback_key_env(self, monkeypatch):
+        import run_evals
+
+        monkeypatch.delenv("EVAL_TEST_PRIMARY_KEY", raising=False)
+        monkeypatch.setenv("EVAL_TEST_FALLBACK_KEY", "dummy-not-a-real-key")
+        harness = _fake_harness([
+            _fake_provider("judge-m", api_key_env="EVAL_TEST_PRIMARY_KEY",
+                           fallback="EVAL_TEST_FALLBACK_KEY"),
+        ])
+        assert run_evals._judge_unavailable_reason(harness, "judge-m") is None
+
+    def test_preflight_flags_unknown_model(self):
+        import run_evals
+
+        harness = _fake_harness([_fake_provider("some-model")])
+        reason = run_evals._judge_unavailable_reason(harness, "nope")
+        assert reason is not None
+        assert "nope" in reason
+
+
+class TestMeshJudgeShim:
+    """The shim + RubricJudge against a fake provider mesh (offline)."""
+
+    async def test_shim_response_feeds_judge_score(self):
+        import run_evals
+        from types import SimpleNamespace
+
+        class FakeMesh:
+            def __init__(self):
+                self.calls = []
+
+            async def query_complete(self, prompt, model_id=None):
+                self.calls.append({"prompt": prompt, "model_id": model_id})
+                return SimpleNamespace(
+                    message=SimpleNamespace(
+                        content='{"score": 5, "rationale": "on rubric"}'))
+
+        mesh = FakeMesh()
+        judge = RubricJudge(run_evals._MeshJudgeShim(mesh, "judge-model"))
+        result = await judge.grade("q", "some output", "the rubric")
+        assert result.parse_ok is True
+        assert result.score == 5
+        assert result.passed is True
+        # The shim must route to the judge model, not the subject model.
+        assert mesh.calls[0]["model_id"] == "judge-model"
+        assert "the rubric" in mesh.calls[0]["prompt"]
+
+    async def test_mesh_failure_degrades_without_raising(self):
+        import run_evals
+
+        class BrokenMesh:
+            async def query_complete(self, prompt, model_id=None):
+                raise RuntimeError("provider down")
+
+        judge = RubricJudge(run_evals._MeshJudgeShim(BrokenMesh(), "m"))
+        result = await judge.grade("q", "out", "rubric")
+        assert result.parse_ok is False
+        assert result.passed is False
+        assert result.score is None
+
+
+# ================================================================
+# (i) _run_real end-to-end with fakes (offline)
+# ================================================================
+
+def _write_rubric_suite(tmp_path) -> "Path":
+    from pathlib import Path as _P
+
+    suite = _suite_dict([
+        {
+            "id": "rj-1",
+            "query": "Compute and report the answer.",
+            "required_substrings": ["42"],
+            "rubric": "Score 5 only if the answer is reported.",
+            "max_steps": 4,
+        },
+    ])
+    path = _P(tmp_path) / "rubric_suite.json"
+    path.write_text(json.dumps(suite), encoding="utf-8")
+    return path
+
+
+def _install_fake_harness(monkeypatch, mesh, script):
+    """Monkeypatch create_agent_harness; return the capture dict."""
+    captured = {}
+
+    class FakeFramework:
+        def __init__(self):
+            self.created = []
+
+        def create_agent(self, agent_type, model_id=None, max_steps=10,
+                         auto_confirm_tools=False):
+            self.created.append({
+                "agent_type": agent_type,
+                "model_id": model_id,
+                "auto_confirm_tools": auto_confirm_tools,
+            })
+            return ScriptedFakeAgent(script)
+
+    harness = _fake_harness(
+        providers=[_fake_provider("deepseek-v4-flash",
+                                  api_key_env="DEEPSEEK_API_KEY")],
+        default_model="fake-model",
+        mesh=mesh,
+        framework=FakeFramework(),
+    )
+
+    async def fake_create_agent_harness(*args, **kwargs):
+        captured["workspace_root"] = kwargs.get("workspace_root")
+        captured["harness"] = harness
+        return harness
+
+    monkeypatch.setattr(
+        "model_harness.factory.create_agent_harness", fake_create_agent_harness)
+    return captured
+
+
+class TestRunRealOffline:
+    async def test_isolated_workspace_and_judge_scores(self, tmp_path,
+                                                       monkeypatch):
+        import run_evals
+        from types import SimpleNamespace
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.delenv("HARNESS_DATA_DIR", raising=False)
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "dummy-not-a-real-key")
+        monkeypatch.delenv("EVAL_JUDGE_MODEL", raising=False)
+
+        class FakeMesh:
+            async def query_complete(self, prompt, model_id=None):
+                return SimpleNamespace(
+                    message=SimpleNamespace(
+                        content='{"score": 5, "rationale": "complete"}'))
+
+        captured = _install_fake_harness(
+            monkeypatch, FakeMesh(),
+            script=[{"output": "The answer is 42.", "tokens": 10}],
+        )
+        suite_path = _write_rubric_suite(tmp_path)
+        args = run_evals._parse_args(["--suite", str(suite_path)])
+        suite_result, meta = await run_evals._run_real(args)
+
+        # Workspace isolation: explicit root, per-run dir under DATA_DIR,
+        # fixtures seeded — nothing points at the repo.
+        ws = captured["workspace_root"]
+        assert ws is not None
+        assert ws.parent == tmp_path / "eval_workspace"
+        assert (ws / "fibonacci.py").is_file()
+        assert ws != run_evals.ROOT
+
+        # Judge: default-ON for real runs; score lands per task + summary.
+        task = suite_result.task_results[0]
+        assert task.judge is not None
+        assert task.judge.score == 5
+        assert task.checks["judge"] is True
+        report = build_suite_report(suite_result)
+        assert report["judge"]["graded"] == 1
+        assert report["judge"]["mean_score"] == 5.0
+        assert report["tasks"][0]["judge_score"] == 5
+        assert meta["model_id"] == "fake-model"
+
+    async def test_judge_disabled_without_api_key(self, tmp_path, monkeypatch,
+                                                  capsys):
+        import run_evals
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.delenv("HARNESS_DATA_DIR", raising=False)
+        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+        monkeypatch.delenv("EVAL_JUDGE_MODEL", raising=False)
+
+        captured = _install_fake_harness(
+            monkeypatch, mesh=object(),  # mesh exists; key does not
+            script=[{"output": "The answer is 42.", "tokens": 10}],
+        )
+        suite_path = _write_rubric_suite(tmp_path)
+        args = run_evals._parse_args(["--suite", str(suite_path)])
+        suite_result, meta = await run_evals._run_real(args)
+
+        task = suite_result.task_results[0]
+        assert task.judge is None  # judge never wired
+        assert "judge" not in task.checks  # and does not fail the task
+        assert task.passed is True
+        report = build_suite_report(suite_result)
+        assert report["judge"]["graded"] == 0
+        assert report["judge"]["mean_score"] is None
+        err = capsys.readouterr().err
+        assert "judge" in err and "DEEPSEEK_API_KEY" in err
+        assert captured["workspace_root"] is not None
+
+    async def test_judge_provider_error_never_crashes(self, tmp_path,
+                                                      monkeypatch):
+        import run_evals
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.delenv("HARNESS_DATA_DIR", raising=False)
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "dummy-not-a-real-key")
+        monkeypatch.delenv("EVAL_JUDGE_MODEL", raising=False)
+
+        class BrokenMesh:
+            async def query_complete(self, prompt, model_id=None):
+                raise RuntimeError("provider down")
+
+        _install_fake_harness(
+            monkeypatch, BrokenMesh(),
+            script=[{"output": "The answer is 42.", "tokens": 10}],
+        )
+        suite_path = _write_rubric_suite(tmp_path)
+        args = run_evals._parse_args(["--suite", str(suite_path)])
+        suite_result, meta = await run_evals._run_real(args)
+
+        task = suite_result.task_results[0]
+        assert task.judge is not None
+        assert task.judge.parse_ok is False
+        assert task.judge.score is None
+        report = build_suite_report(suite_result)
+        assert report["judge"]["graded"] == 1
+        assert report["judge"]["parse_failures"] == 1
+        assert report["judge"]["mean_score"] is None
+
+    async def test_no_judge_flag_disables(self, tmp_path, monkeypatch):
+        import run_evals
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.delenv("HARNESS_DATA_DIR", raising=False)
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "dummy-not-a-real-key")
+
+        class ExplodingMesh:
+            async def query_complete(self, prompt, model_id=None):
+                raise AssertionError("judge must not be called")
+
+        _install_fake_harness(
+            monkeypatch, ExplodingMesh(),
+            script=[{"output": "The answer is 42.", "tokens": 10}],
+        )
+        suite_path = _write_rubric_suite(tmp_path)
+        args = run_evals._parse_args(["--suite", str(suite_path), "--no-judge"])
+        suite_result, meta = await run_evals._run_real(args)
+        assert suite_result.task_results[0].judge is None
+        assert suite_result.task_results[0].passed is True

@@ -16,6 +16,22 @@ Without --demo the CLI builds a real agent harness (provider mesh, tools)
 and needs configured provider API keys; set EVAL_MODEL_ID to pick the
 model and EVAL_AGENT_TYPE (default "react") to pick the agent type.
 
+Real runs are workspace-isolated: the agent harness gets a fresh per-run
+workspace under <DATA_DIR>/eval_workspace/<stamp>_<rand>/ (seeded with the
+read-task fixtures from model_harness/evals/fixtures plus a live copy of
+docs/wiki and one docs/explore PDF), so agent file tools never write into
+the repo root or the user's active workspace, and artifacts stay
+inspectable after the run.
+
+Real runs default to rubric judging ON for tasks that declare a rubric
+(--no-judge to disable; --demo stays opt-in via --judge). EVAL_JUDGE_MODEL
+picks the judge model; the default is deepseek-v4-flash when configured
+(cheapest preset), else the harness default model — which may be the
+subject itself (self-judging is acceptable for v1; noted on stderr). A
+judge that cannot run (no API key, mesh missing, provider errors) degrades
+gracefully: the report's judge_mean stays null with a stderr warning and
+the run completes.
+
 SkillDAG prompt enrichment (normally web-layer only, but the agent loop
 also honors it via BaseAgent._think) is gated for evals by EVAL_SKILLDAG:
 set EVAL_SKILLDAG=1 to run the enrichment arm; otherwise enrichment is
@@ -102,15 +118,16 @@ def _parse_args(argv=None) -> argparse.Namespace:
         "--judge",
         dest="judge",
         action="store_true",
-        default=False,
+        default=None,
         help="Enable LLM-as-judge rubric grading (offline heuristic judge "
-             "in --demo mode).",
+             "in --demo mode). Default: ON for real runs when tasks declare "
+             "rubrics, OFF for --demo.",
     )
     p.add_argument(
         "--no-judge",
         dest="judge",
         action="store_false",
-        help="Disable the judge even if tasks declare rubrics (default).",
+        help="Disable the judge even if tasks declare rubrics.",
     )
     p.add_argument(
         "--split",
@@ -143,6 +160,93 @@ def _data_dir() -> Path:
         or os.environ.get("HARNESS_DATA_DIR")
         or (ROOT / "data")
     )
+
+
+# Authored fixtures seeded into every real-run workspace (pie notes,
+# fibonacci.py) — the paths the suite tasks name.
+EVAL_FIXTURES_DIR = ROOT / "model_harness" / "evals" / "fixtures"
+
+#: Default judge model: the cheapest preset in DEFAULT_PROVIDERS.
+DEFAULT_JUDGE_MODEL = "deepseek-v4-flash"
+
+
+def _seed_eval_workspace(ws: Path) -> None:
+    """Copy the read-task fixtures into a fresh eval workspace.
+
+    Tool reads are workspace-scoped (resolve_path rejects paths outside the
+    root), so without seeding every read task in the suites would fail with
+    "file not found" once the workspace moved off the repo root.
+    """
+    import shutil
+
+    if EVAL_FIXTURES_DIR.is_dir():
+        for item in sorted(EVAL_FIXTURES_DIR.iterdir()):
+            if item.is_file():
+                shutil.copy2(item, ws / item.name)
+    # recon-* tasks consult the project wiki — copied live (not snapshotted
+    # into fixtures/) so wiki-first answers track the real docs.
+    wiki_src = ROOT / "docs" / "wiki"
+    if wiki_src.is_dir():
+        shutil.copytree(wiki_src, ws / "docs" / "wiki", dirs_exist_ok=True)
+    # doc-pdf-* tasks expect one PDF in the workspace; take the first
+    # explore PDF (live copy, so page counts track the repo).
+    pdfs = sorted((ROOT / "docs" / "explore").glob("*.pdf"))
+    if pdfs:
+        shutil.copy2(pdfs[0], ws / pdfs[0].name)
+
+
+def _make_eval_workspace() -> Path:
+    """Create a per-run isolated workspace under DATA_DIR.
+
+    ``<DATA_DIR>/eval_workspace/<stamp>_<rand>/`` — under DATA_DIR (not the
+    system temp dir) so agent-produced artifacts stay inspectable after the
+    run. Passed to create_agent_harness as the explicit workspace_root,
+    which wins over active_workspace.json / WORKSPACE_DIR / the default.
+    """
+    import tempfile
+    import time
+
+    parent = _data_dir() / "eval_workspace"
+    parent.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
+    ws = Path(tempfile.mkdtemp(prefix=f"{stamp}_", dir=parent))
+    _seed_eval_workspace(ws)
+    return ws
+
+
+def _resolve_judge_model(harness, subject_model_id=None):
+    """Pick the judge model: EVAL_JUDGE_MODEL > cheap preset > harness default.
+
+    The preset default (deepseek-v4-flash) may coincide with the subject
+    model — self-judging is accepted for v1 and noted on stderr by the
+    caller.
+    """
+    env = os.environ.get("EVAL_JUDGE_MODEL")
+    if env:
+        return env
+    configured = {p.model_id for p in getattr(harness.config, "providers", [])}
+    if DEFAULT_JUDGE_MODEL in configured:
+        return DEFAULT_JUDGE_MODEL
+    return getattr(harness.config, "default_model", None) or subject_model_id
+
+
+def _judge_unavailable_reason(harness, judge_model):
+    """Preflight the judge model; return a warning string when unusable.
+
+    Checks env var NAMES from the provider config only — never key values.
+    """
+    if not judge_model:
+        return "no judge model resolved (set EVAL_JUDGE_MODEL)"
+    cfg = next((p for p in getattr(harness.config, "providers", [])
+                if p.model_id == judge_model), None)
+    if cfg is None:
+        return f"no provider config for judge model '{judge_model}'"
+    key_envs = [k for k in (getattr(cfg, "api_key_env", None),
+                            getattr(cfg, "api_key_env_fallback", None)) if k]
+    if key_envs and not any(os.environ.get(k) for k in key_envs):
+        return (f"no API key configured for judge model '{judge_model}' "
+                f"(looked for env vars: {', '.join(key_envs)})")
+    return None
 
 
 def _seed_from_suite(suite) -> dict:
@@ -189,7 +293,7 @@ def _format_estimate(est: dict, model_id: str) -> str:
 async def _run_demo(args) -> object:
     from model_harness.evals.demo import run_demo
 
-    return await run_demo(judge_enabled=args.judge, suite_path=args.suite,
+    return await run_demo(judge_enabled=bool(args.judge), suite_path=args.suite,
                           split=args.split)
 
 
@@ -207,10 +311,18 @@ async def _run_real(args) -> object:
     model_id = os.environ.get("EVAL_MODEL_ID")
     agent_type = os.environ.get("EVAL_AGENT_TYPE", "react")
     skilldag_enabled = _apply_skilldag_gate()
-    harness = await create_agent_harness()
+
+    # Workspace isolation: give the run its own seeded workspace under
+    # DATA_DIR. The explicit workspace_root arg outranks the persisted
+    # active workspace / WORKSPACE_DIR, so agent writes can no longer land
+    # in the repo root (which the active workspace often points at).
+    workspace = _make_eval_workspace()
+    print(f"eval workspace: {workspace}", file=sys.stderr)
+    harness = await create_agent_harness(workspace_root=workspace)
     framework = getattr(harness, "agent_framework", None)
     if framework is None:
         raise RuntimeError("agent_framework not wired on the harness")
+    effective_model = model_id or getattr(harness.config, "default_model", None)
 
     def factory(example):
         return framework.create_agent(
@@ -242,17 +354,34 @@ async def _run_real(args) -> object:
         print("skilldag enrichment: OFF (control arm)", file=sys.stderr)
 
     judge = None
-    if args.judge:
+    # Real runs default to judge ON when any task declares a rubric;
+    # --judge/--no-judge override either way. A judge that cannot run
+    # degrades to judge_mean=null with a stderr warning — never a crash.
+    judge_on = args.judge if args.judge is not None else True
+    rubric_tasks = [t for t in suite.tasks if t.rubric]
+    if not judge_on:
+        print("judge: disabled (--no-judge)", file=sys.stderr)
+    elif not rubric_tasks:
+        print("judge: no tasks declare rubrics; judge skipped", file=sys.stderr)
+    else:
         mesh = getattr(harness, "provider_mesh", None)
-        if mesh is None:
-            raise RuntimeError("provider_mesh not wired; cannot run the judge")
-        judge = RubricJudge(_MeshJudgeShim(mesh, model_id))
+        judge_model = _resolve_judge_model(harness, model_id)
+        unavailable = ("provider_mesh not wired" if mesh is None
+                       else _judge_unavailable_reason(harness, judge_model))
+        if unavailable:
+            print(f"judge: {unavailable} — judge disabled "
+                  f"(judge_mean will be null)", file=sys.stderr)
+        else:
+            judge = RubricJudge(_MeshJudgeShim(mesh, judge_model))
+            self_note = (" (same as subject — self-judging, v1 default)"
+                         if judge_model == effective_model else "")
+            print(f"judge: rubric grading via {judge_model}{self_note} "
+                  f"for {len(rubric_tasks)} rubric task(s)", file=sys.stderr)
 
     # ── Budget estimate + gate (optimization loop Stage A, §5) ──────
     from model_harness.core import profiles
     from model_harness.evals import budget
 
-    effective_model = model_id or getattr(harness.config, "default_model", None)
     task_kind = f"suite:{suite.name}"
     n_tasks = len(suite.tasks)
     cost_rates = next(
