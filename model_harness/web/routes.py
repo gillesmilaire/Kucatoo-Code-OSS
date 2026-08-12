@@ -92,6 +92,7 @@ from model_harness.web import (
     routes_query,
     routes_scheduler,
     routes_server,
+    routes_settings,
     routes_skill_examples,
     routes_sites,
     routes_skills,
@@ -198,3 +199,4 @@ def register_routes(app: Flask) -> None:
     # this app's storage dirs.
     app.register_blueprint(routes_history.create_blueprint(storage))
     app.register_blueprint(routes_server.bp)
+    app.register_blueprint(routes_settings.bp)

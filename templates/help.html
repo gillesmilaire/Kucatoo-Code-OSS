@@ -57,6 +57,8 @@
                 <li><a href="#memory-landscape">15. Memory landscape &amp; the coder-memory docs</a></li>
                 <li><a href="#drive-backup">16. Google Drive backup</a></li>
                 <li><a href="#billing">17. Billing (Stripe)</a></li>
+                <li><a href="#settings-byok">18. Settings — your own provider keys (BYOK)</a></li>
+                <li><a href="#hosting-tiers">19. Hosting tiers</a></li>
             </ul>
         </nav>
 
@@ -855,6 +857,89 @@
                 <code>STRIPE_WEBHOOK_SECRET</code> and
                 <code>STRIPE_PRICE_ID</code>; with none of them set the billing
                 routes stay inert and the console runs exactly as before.
+            </p>
+        </section>
+
+        <!-- ========================================================= 18 -->
+        <section id="settings-byok">
+            <h2>18. Settings — your own provider keys (BYOK)</h2>
+            <p>
+                The <a href="/settings">Settings page</a> (also linked from the
+                header) lets signed-in users store their <em>own</em> provider
+                API keys — Kimi, DeepSeek, GLM, Qwen, MiniMax and OpenRouter —
+                and run those models on their own quota instead of the server's
+                shared keys. Stored keys take effect immediately for your
+                requests and make the corresponding models available in the
+                model list (trial accounts can use non-trial models whose
+                provider key they have added).
+            </p>
+            <ul>
+                <li>Each provider also accepts an optional <strong>custom base
+                    URL</strong> — leave it blank for the default international
+                    endpoint; Chinese-mainland endpoints can be entered here as
+                    they become available.</li>
+                <li><strong>OpenRouter</strong> key storage is ready for
+                    upcoming OpenRouter model routing — no OpenRouter models
+                    are registered yet.</li>
+                <li>Only a masked hint (last 4 characters) of a stored key is
+                    ever shown; full keys never leave the server.</li>
+            </ul>
+        </section>
+
+        <!-- ========================================================= 19 -->
+        <section id="hosting-tiers">
+            <h2>19. Hosting tiers</h2>
+            <p>
+                Hosted Kucatoo-Code sites run on their own micro-VM (fly.io),
+                one per client — your workspace, history and memory are fully
+                isolated. Each site is deployed on one of these tiers:
+            </p>
+            <table class="help-table">
+                <thead>
+                    <tr><th>Tier</th><th>VM</th><th>Memory</th><th>Disk</th><th>Build</th><th>Indicative cost</th><th>Fits</th></tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>Basic</strong></td>
+                        <td>shared-cpu-1x</td><td>512 MB</td><td>3 GB</td>
+                        <td>slim</td><td>~$2/mo</td>
+                        <td>BYOK chat, agents, TTS via provider APIs</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Plus</strong></td>
+                        <td>shared-cpu-1x</td><td>1 GB</td><td>8 GB</td>
+                        <td>full</td><td>~$5–6/mo</td>
+                        <td>Semantic memory recall running offline</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Pro</strong> (later)</td>
+                        <td>shared-cpu-2x</td><td>2 GB</td><td>10 GB</td>
+                        <td>full</td><td>~$10–12/mo</td>
+                        <td>Heavy multi-agent / teams usage</td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <h3>What tier do I need?</h3>
+            <ul>
+                <li><strong>Basic</strong> is enough for almost everyone: chat,
+                    agent runs and tools, with model calls going to the providers
+                    whose keys you added in
+                    <a href="/settings">Settings</a>. The slim build leaves out
+                    the heavy local-embedding libraries, which is what lets it
+                    run comfortably in 512 MB.</li>
+                <li><strong>Plus</strong> adds the <em>full</em> build — local
+                    sentence embeddings for semantic memory recall — and more
+                    memory and disk to carry them. Pick it when you want memory
+                    recall to work without any provider calls.</li>
+                <li><strong>Pro</strong> is planned for heavier multi-agent and
+                    team workloads and becomes available later.</li>
+            </ul>
+            <p class="note">
+                You can move between tiers at any time: memory/disk changes are
+                applied to the running VM, and your data always stays on your
+                site's own volume. Disk can be grown but not shrunk — a
+                downgrade adjusts memory/CPU only.
             </p>
         </section>
 

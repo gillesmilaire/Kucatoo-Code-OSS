@@ -16,6 +16,7 @@ from flask import (
     Blueprint,
     abort,
     current_app,
+    g,
     jsonify,
     render_template,
     request,
@@ -23,7 +24,7 @@ from flask import (
     session,
 )
 
-from model_harness.web.auth import request_authenticated
+from model_harness.web.auth import ROLE_OWNER, request_authenticated
 from model_harness.web.auth_clerk import publishable_key as clerk_publishable_key
 from model_harness.web.routes_common import (
     BASE_DIR,
@@ -419,6 +420,16 @@ def jobs_page() -> str:
     return render_template("jobs.html", theme=theme,
                            css_version=_css_version(),
                            clerk_publishable_key=clerk_publishable_key())
+
+
+@bp.route("/settings")
+def settings_page() -> str:
+    """Settings page: per-user BYOK provider API keys (signed-in users)."""
+    theme = session.get("theme", "dark")
+    return render_template("settings.html", theme=theme,
+                           css_version=_css_version(),
+                           clerk_publishable_key=clerk_publishable_key(),
+                           is_owner=getattr(g, "user_role", None) == ROLE_OWNER)
 
 
 # ── Theme persistence (unchanged from Kucatoo) ──────────────────────

@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kucatoo-Code — Settings</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ css_version }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile.css') }}?v={{ css_version }}">
+    <style>
+        body { overflow-y: auto; }
+        .settings-wrap { max-width: 860px; margin: 1rem auto; padding: 0 1rem 3rem; }
+        .settings-intro { color: var(--text-muted); font-size: 0.85rem;
+                          margin-bottom: 1rem; }
+        .provider-card { background: var(--bg-secondary, #2a2a3a);
+                         border: 1px solid var(--border-color, #555);
+                         border-radius: 8px; padding: 0.9rem 1rem;
+                         margin-bottom: 0.9rem; }
+        .provider-card h2 { font-size: 1rem; margin: 0 0 0.25rem; }
+        .provider-meta { color: var(--text-muted); font-size: 0.78rem;
+                         margin-bottom: 0.6rem; }
+        .provider-status { font-size: 0.8rem; margin-bottom: 0.6rem; }
+        .provider-status.configured { color: #4ade80; }
+        .provider-status.missing { color: var(--text-muted); }
+        .provider-form { display: flex; gap: 0.5rem; flex-wrap: wrap;
+                         align-items: center; }
+        .provider-form input { font-size: 0.85rem; padding: 0.3rem 0.45rem;
+            background: var(--bg-primary, #1e1e2e); color: var(--text-primary, #eee);
+            border: 1px solid var(--border-color, #555); border-radius: 4px; }
+        .provider-form input.key-input { flex: 1 1 16rem; }
+        .provider-form input.url-input { flex: 1 1 22rem; }
+        .provider-help { color: var(--text-muted); font-size: 0.72rem;
+                         margin-top: 0.35rem; }
+        .provider-links { font-size: 0.78rem; margin-bottom: 0.5rem; }
+        .provider-links a { color: var(--accent, #4a9); text-decoration: none; }
+        .provider-links a:hover { text-decoration: underline; }
+        .operator-links { margin-top: 2rem; padding-top: 1rem;
+                          border-top: 1px solid var(--border-color, #555); }
+        .operator-links h2 { font-size: 1rem; }
+        .operator-links p { color: var(--text-muted); font-size: 0.82rem; }
+        .operator-links a { color: var(--accent, #4a9); text-decoration: none;
+                            margin-right: 1rem; }
+        .operator-links a:hover { text-decoration: underline; }
+        #settingsGate { max-width: 30rem; margin: 3rem auto; text-align: center; }
+    </style>
+</head>
+<body class="theme-{{ theme }}">
+
+    <header class="app-header help-head">
+        <div class="header-row">
+            <div class="header-section header-left">
+                <a href="/" class="btn btn-mode active" title="Back to the app">&larr; Back to app</a>
+            </div>
+            <div class="header-section header-right">
+                <span class="logo-chip">
+                    <img src="{{ url_for('static', filename='kucatoo_logo.png') }}"
+                         alt="Kucatoo-Code" class="header-logo">
+                </span>
+                <span class="header-title">Kucatoo-Code · Settings</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="settings-wrap">
+        <h2 style="font-size:1.1rem;">Your provider API keys (BYOK)</h2>
+        <p class="settings-intro">
+            Add your own provider API keys to run models on your own quota.
+            Keys are stored with your account and take precedence over the
+            server's shared keys for your requests. The optional
+            <em>base URL</em> overrides the provider's default international
+            endpoint — Chinese-mainland endpoints can be entered here when
+            available. <strong>OpenRouter</strong> key storage is ready for
+            upcoming OpenRouter model routing — no OpenRouter models are
+            registered yet.
+        </p>
+        <div id="settingsGate" hidden>
+            <p>Sign in to manage your provider API keys.</p>
+        </div>
+        <div id="providerCards"></div>
+
+        {% if is_owner %}
+        <div class="operator-links">
+            <h2>Operator dashboards</h2>
+            <p>
+                <a href="https://fly.io/dashboard" target="_blank" rel="noopener">Fly.io &#8599;</a>
+                <a href="https://dashboard.stripe.com" target="_blank" rel="noopener">Stripe &#8599;</a>
+                <a href="https://dashboard.clerk.com" target="_blank" rel="noopener">Clerk &#8599;</a>
+            </p>
+        </div>
+        {% endif %}
+    </div>
+
+    <script>
+        window.CLERK_PUBLISHABLE_KEY = {{ (clerk_publishable_key | default(none)) | tojson }};
+    </script>
+    <script src="{{ url_for('static', filename='js/clerk-auth.js') }}?v={{ css_version }}"></script>
+    <script>
+    async function api(path, opts) {
+        const r = await fetch(path, opts);
+        return { status: r.status, data: await r.json().catch(() => ({})) };
+    }
+    function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+    let PROVIDERS = [];
+    let KEYS = {};  // provider -> masked row
+
+    function cardHtml(p) {
+        const k = KEYS[p.id];
+        const status = k
+            ? `<div class="provider-status configured">Configured — key ${esc(k.key_hint || '')}` +
+              (k.base_url ? ` · custom base URL <code>${esc(k.base_url)}</code>` : '') + '</div>'
+            : '<div class="provider-status missing">Not configured — using the server key (if set).</div>';
+        const models = p.models.length
+            ? `Models: ${p.models.map(esc).join(', ')}`
+            : 'No models registered yet (key stored for future use).';
+        const links = p.links || {};
+        const linkParts = [];
+        if (links.keys_url) linkParts.push(
+            `<a href="${esc(links.keys_url)}" target="_blank" rel="noopener">Get a key &#8599;</a>`);
+        if (links.plan_url) linkParts.push(
+            `<a href="${esc(links.plan_url)}" target="_blank" rel="noopener">Manage plan &#8599;</a>`);
+        const linksHtml = linkParts.length
+            ? `<div class="provider-links">${linkParts.join(' &middot; ')}</div>` : '';
+        return `<div class="provider-card" data-provider="${esc(p.id)}">
+            <h2>${esc(p.name)} <span style="color:var(--text-muted);font-weight:normal;">(${esc(p.id)})</span></h2>
+            <div class="provider-meta">${models} · env <code>${esc(p.api_key_env)}</code> ·
+                default base URL <code>${esc(p.default_base_url)}</code></div>
+            ${linksHtml}
+            ${status}
+            <div class="provider-form">
+                <input type="password" class="key-input" data-key="${esc(p.id)}"
+                       autocomplete="off" placeholder="${k ? 'Replace key (leave blank to keep)' : 'API key'}">
+                <input type="text" class="url-input" data-url="${esc(p.id)}"
+                       value="${k && k.base_url ? esc(k.base_url) : ''}"
+                       placeholder="${esc(p.default_base_url)}">
+                <button class="btn btn-primary" data-save="${esc(p.id)}">Save</button>
+                ${k ? `<button class="btn btn-icon" data-del="${esc(p.id)}" title="Delete stored key">&#10005;</button>` : ''}
+            </div>
+            <div class="provider-help">Base URL optional — leave blank for the default international endpoint.
+                Chinese-mainland endpoints: coming soon; you'll be able to enter them here.</div>
+        </div>`;
+    }
+
+    function renderCards() {
+        document.getElementById('providerCards').innerHTML =
+            PROVIDERS.map(cardHtml).join('');
+        document.querySelectorAll('[data-save]').forEach(btn =>
+            btn.addEventListener('click', () => saveKey(btn.dataset.save)));
+        document.querySelectorAll('[data-del]').forEach(btn =>
+            btn.addEventListener('click', () => deleteKey(btn.dataset.del)));
+    }
+
+    async function loadKeys() {
+        const { status, data } = await api('/api/settings/keys');
+        if (status === 401) {
+            document.getElementById('settingsGate').hidden = false;
+            return;
+        }
+        PROVIDERS = data.providers || [];
+        KEYS = {};
+        (data.keys || []).forEach(k => { KEYS[k.provider] = k; });
+        renderCards();
+    }
+
+    async function saveKey(provider) {
+        const keyInput = document.querySelector(`[data-key="${provider}"]`);
+        const urlInput = document.querySelector(`[data-url="${provider}"]`);
+        const apiKey = (keyInput.value || '').trim();
+        if (!apiKey) {
+            alert(KEYS[provider]
+                ? 'To change the base URL, re-enter the API key as well.'
+                : 'Enter an API key first.');
+            return;
+        }
+        const body = { provider: provider, api_key: apiKey,
+                       base_url: (urlInput.value || '').trim() };
+        const { data } = await api('/api/settings/keys', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(body) });
+        if (!data.ok) { alert(data.error || 'Save failed'); return; }
+        KEYS = {};
+        (data.keys || []).forEach(k => { KEYS[k.provider] = k; });
+        renderCards();
+    }
+
+    async function deleteKey(provider) {
+        if (!confirm('Delete your stored ' + provider + ' key?')) return;
+        const { data } = await api('/api/settings/keys/' + provider, { method: 'DELETE' });
+        if (!data.ok) { alert(data.error || 'Delete failed'); return; }
+        KEYS = {};
+        (data.keys || []).forEach(k => { KEYS[k.provider] = k; });
+        renderCards();
+    }
+
+    // Wait for the Clerk SDK (when enabled) so the fetch wrapper with the
+    // session token is installed before any /api/* call; signed out with
+    // auth required, show the gate and stop (a post-sign-in reload boots
+    // the page fully).
+    (async () => {
+        try {
+            if (window.KucatooClerk) {
+                const signedIn = await window.KucatooClerk.isSignedIn();
+                if (window.KucatooClerk.enabled && !signedIn) {
+                    await window.KucatooClerk.mountUI();
+                    if (document.getElementById('clerkGate')) return;
+                }
+            }
+        } catch (e) {}
+        loadKeys();
+    })();
+    </script>
+</body>
+</html>

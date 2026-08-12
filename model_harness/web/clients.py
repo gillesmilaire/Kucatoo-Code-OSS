@@ -2,11 +2,14 @@
 Clients store — Stripe subscription state mapped to hosted client
 deployments (fly.io subdomain/app, assigned later).
 
-Storage is SQLite at ``<DATA_DIR>/clients.db`` — two tables (``clients``
-plus the hosted-trial ``trial_usage``), no ORM, same
-fail-open log discipline as the other stores (guests.py): any sqlite error
-is logged and the caller gets None/[]/False instead of an exception — a
-billing hiccup must never take the app down.
+Storage is SQLite at ``<DATA_DIR>/clients.db`` — four tables:
+``clients`` (subscription + deployment/tier fields), ``trial_usage``
+(hosted-trial query/token counters), ``subscriber_keys`` (BYOK provider
+keys) and ``deployment_events`` (audit trail for deploys, tier changes
+and terminations). No ORM, same fail-open log discipline as the other
+stores (guests.py): any sqlite error is logged and the caller gets
+None/[]/False instead of an exception — a billing hiccup must never take
+the app down.
 """
 
 from __future__ import annotations
@@ -32,6 +35,10 @@ CREATE TABLE IF NOT EXISTS clients (
     status TEXT,
     subdomain TEXT,
     fly_app TEXT,
+    tier TEXT,
+    vm_size TEXT,
+    memory_mb INTEGER,
+    volume_gb INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -41,7 +48,36 @@ CREATE TABLE IF NOT EXISTS trial_usage (
     queries_used INTEGER NOT NULL DEFAULT 0,
     tokens_used INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS subscriber_keys (
+    clerk_user_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    api_key TEXT NOT NULL,
+    base_url TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (clerk_user_id, provider)
+);
+CREATE TABLE IF NOT EXISTS deployment_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_id INTEGER,
+    fly_app TEXT,
+    event_type TEXT NOT NULL,
+    operator TEXT,
+    reason TEXT,
+    detail TEXT,
+    created_at TEXT NOT NULL
+);
 """
+
+# Column additions for databases created before the hosting-tiers schema.
+# SQLite has no ADD COLUMN IF NOT EXISTS, so _migrate() checks
+# PRAGMA table_info on every connect and applies whatever is missing
+# (CREATE TABLE IF NOT EXISTS above never alters an existing table).
+_CLIENTS_EXTRA_COLUMNS = (
+    ("tier", "TEXT"),
+    ("vm_size", "TEXT"),
+    ("memory_mb", "INTEGER"),
+    ("volume_gb", "INTEGER"),
+)
 
 # Hosted trial limits (shared-key DeepSeek Flash trial for signed-in Clerk
 # users without an active subscription). Defaults; overridable via env.
@@ -72,6 +108,14 @@ def _utcnow() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def _migrate(db) -> None:
+    """Apply column additions missing from pre-hosting-tiers databases."""
+    have = {row[1] for row in db.execute("PRAGMA table_info(clients)")}
+    for name, coltype in _CLIENTS_EXTRA_COLUMNS:
+        if name not in have:
+            db.execute(f"ALTER TABLE clients ADD COLUMN {name} {coltype}")
+
+
 @contextmanager
 def _connect():
     path = _db_file()
@@ -80,6 +124,7 @@ def _connect():
     db.row_factory = sqlite3.Row
     try:
         db.executescript(SCHEMA)
+        _migrate(db)
         yield db
         db.commit()
     finally:
@@ -186,6 +231,113 @@ def list_clients() -> list[dict]:
         return [dict(row) for row in rows]
     except sqlite3.Error as exc:
         logger.warning("clients store list failed: %s", exc)
+        return []
+
+
+# ── Deployment / tier fields ───────────────────────────────────────────
+# The hosting tier chosen at deploy time (or changed by an up/downgrade)
+# is persisted on the client row so billing proration and the Sites tab
+# know the current VM shape. Paired with deployment_events below: every
+# change is also recorded there with who/when/old→new.
+
+def set_client_deployment(
+    stripe_customer_id: str,
+    *,
+    tier: str | None = None,
+    vm_size: str | None = None,
+    memory_mb: int | None = None,
+    volume_gb: int | None = None,
+    subdomain: str | None = None,
+    fly_app: str | None = None,
+) -> bool:
+    """Update the deployment fields for a client row (fail-open).
+
+    Non-None fields overwrite; None fields keep the stored value (same
+    semantics as ``upsert_from_subscription``). Returns True when a row
+    was updated.
+    """
+    if not stripe_customer_id:
+        return False
+    fields = {
+        "tier": tier,
+        "vm_size": vm_size,
+        "memory_mb": memory_mb,
+        "volume_gb": volume_gb,
+        "subdomain": subdomain,
+        "fly_app": fly_app,
+    }
+    sets = ["updated_at = ?"]
+    params: list = [_utcnow()]
+    for key, value in fields.items():
+        if value is not None:
+            sets.append(f"{key} = ?")
+            params.append(value)
+    if len(sets) == 1:
+        return False  # nothing to change
+    try:
+        with _connect() as db:
+            params.append(stripe_customer_id)
+            cur = db.execute(
+                f"UPDATE clients SET {', '.join(sets)}"
+                " WHERE stripe_customer_id = ?", params)
+        return cur.rowcount > 0
+    except sqlite3.Error as exc:
+        logger.warning("clients store deployment update failed: %s", exc)
+        return False
+
+
+# ── Deployment event audit trail ───────────────────────────────────────
+# Deploys, tier changes and terminations (including near-terminations)
+# are appended here: operator identity, reason, and a free-form detail
+# string — callers pass a JSON dump of old→new values, a backup URL, or
+# an error message. Rows are never deleted: the clients row and its
+# events are the billing/audit record even after a site is terminated.
+
+def record_deployment_event(
+    event_type: str,
+    *,
+    fly_app: str | None = None,
+    client_id: int | None = None,
+    operator: str | None = None,
+    reason: str | None = None,
+    detail: str | None = None,
+) -> bool:
+    """Append an audit row to ``deployment_events`` (fail-open)."""
+    if not event_type:
+        return False
+    try:
+        with _connect() as db:
+            db.execute(
+                "INSERT INTO deployment_events"
+                " (client_id, fly_app, event_type, operator, reason,"
+                "  detail, created_at)"
+                " VALUES (?,?,?,?,?,?,?)",
+                (client_id, fly_app, event_type, operator, reason, detail,
+                 _utcnow()))
+        return True
+    except sqlite3.Error as exc:
+        logger.warning("clients store event insert failed: %s", exc)
+        return False
+
+
+def list_deployment_events(
+    fly_app: str | None = None,
+    limit: int = 200,
+) -> list[dict]:
+    """Audit rows, newest first; optionally filtered by ``fly_app``."""
+    try:
+        with _connect() as db:
+            if fly_app:
+                rows = db.execute(
+                    "SELECT * FROM deployment_events WHERE fly_app = ?"
+                    " ORDER BY id DESC LIMIT ?", (fly_app, limit)).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT * FROM deployment_events"
+                    " ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(row) for row in rows]
+    except sqlite3.Error as exc:
+        logger.warning("clients store event list failed: %s", exc)
         return []
 
 
@@ -319,3 +471,122 @@ def has_active_subscription(clerk_user_id: str) -> bool:
     except sqlite3.Error as exc:
         logger.warning("clients store subscription check failed: %s", exc)
         return False
+
+
+# ── Subscriber BYOK provider keys ───────────────────────────────────────
+# Per-user provider API keys entered on the Settings page. NOTE: keys are
+# stored in PLAINTEXT in clients.db — acceptable for this local/self-hosted
+# stage; revisit (encryption at rest) before any multi-tenant hosting.
+# Full keys are only ever returned by get_subscriber_key() (internal use);
+# list_subscriber_keys() masks them down to a last-4 hint.
+
+def set_subscriber_key(
+    clerk_user_id: str,
+    provider: str,
+    api_key: str,
+    base_url: str | None = None,
+) -> bool:
+    """Insert or replace the user's key for ``provider`` (fail-open)."""
+    if not clerk_user_id or not provider or not api_key:
+        return False
+    try:
+        with _connect() as db:
+            db.execute(
+                "INSERT INTO subscriber_keys"
+                " (clerk_user_id, provider, api_key, base_url, updated_at)"
+                " VALUES (?,?,?,?,?)"
+                " ON CONFLICT (clerk_user_id, provider) DO UPDATE SET"
+                " api_key = excluded.api_key,"
+                " base_url = excluded.base_url,"
+                " updated_at = excluded.updated_at",
+                (clerk_user_id, provider, api_key, base_url or None, _utcnow()))
+        return True
+    except sqlite3.Error as exc:
+        logger.warning("clients store subscriber key save failed: %s", exc)
+        return False
+
+
+def delete_subscriber_key(clerk_user_id: str, provider: str) -> bool:
+    """Remove the user's key for ``provider`` (fail-open)."""
+    if not clerk_user_id or not provider:
+        return False
+    try:
+        with _connect() as db:
+            cur = db.execute(
+                "DELETE FROM subscriber_keys"
+                " WHERE clerk_user_id = ? AND provider = ?",
+                (clerk_user_id, provider))
+        return cur.rowcount > 0
+    except sqlite3.Error as exc:
+        logger.warning("clients store subscriber key delete failed: %s", exc)
+        return False
+
+
+def _mask_key(api_key: str) -> str:
+    """A display hint for a stored key — last 4 chars only, never the key."""
+    if not api_key:
+        return ""
+    return "…" + api_key[-4:] if len(api_key) > 4 else "…"
+
+
+def list_subscriber_keys(clerk_user_id: str) -> list[dict]:
+    """The user's stored keys, MASKED (``key_hint`` only) — safe for the API."""
+    if not clerk_user_id:
+        return []
+    try:
+        with _connect() as db:
+            rows = db.execute(
+                "SELECT provider, api_key, base_url, updated_at"
+                " FROM subscriber_keys WHERE clerk_user_id = ?"
+                " ORDER BY provider",
+                (clerk_user_id,)).fetchall()
+        return [{
+            "provider": row["provider"],
+            "base_url": row["base_url"],
+            "key_hint": _mask_key(row["api_key"]),
+            "updated_at": row["updated_at"],
+        } for row in rows]
+    except sqlite3.Error as exc:
+        logger.warning("clients store subscriber key list failed: %s", exc)
+        return []
+
+
+def get_subscriber_key(clerk_user_id: str, provider: str) -> dict | None:
+    """The FULL stored row (plaintext api_key) — internal use only, never
+    ship this to the browser."""
+    if not clerk_user_id or not provider:
+        return None
+    try:
+        with _connect() as db:
+            row = db.execute(
+                "SELECT provider, api_key, base_url, updated_at"
+                " FROM subscriber_keys"
+                " WHERE clerk_user_id = ? AND provider = ?",
+                (clerk_user_id, provider)).fetchone()
+        return dict(row) if row else None
+    except sqlite3.Error as exc:
+        logger.warning("clients store subscriber key lookup failed: %s", exc)
+        return None
+
+
+def get_subscriber_overrides(clerk_user_id: str) -> dict:
+    """All of the user's keys as a ``{provider: {"api_key", "base_url"}}``
+    map — internal use only (plaintext keys); feeds the request-scoped
+    override contextvar in web/auth.py."""
+    if not clerk_user_id:
+        return {}
+    try:
+        with _connect() as db:
+            rows = db.execute(
+                "SELECT provider, api_key, base_url FROM subscriber_keys"
+                " WHERE clerk_user_id = ?",
+                (clerk_user_id,)).fetchall()
+        return {
+            row["provider"]: {
+                "api_key": row["api_key"],
+                "base_url": row["base_url"],
+            } for row in rows
+        }
+    except sqlite3.Error as exc:
+        logger.warning("clients store subscriber overrides failed: %s", exc)
+        return {}

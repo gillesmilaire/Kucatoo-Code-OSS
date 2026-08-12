@@ -211,6 +211,17 @@ def init_auth(app: Flask) -> None:
         g.auth_via = "clerk" if clerk_claims else role
         g.clerk_user_id = (clerk_claims or {}).get("sub")
 
+        # BYOK: load the signed-in user's own provider keys into the
+        # request-scoped override map (core/user_keys.py) so
+        # ProviderConfig.get_api_key()/get_api_base() resolve them for the
+        # rest of this request. Cleared in teardown_request below.
+        if g.clerk_user_id:
+            from model_harness.core import user_keys
+            from model_harness.web import clients as clients_store
+            overrides = clients_store.get_subscriber_overrides(g.clerk_user_id)
+            if overrides:
+                user_keys.set_user_key_overrides(overrides)
+
         if not request.path.startswith("/api/"):
             # Page gating: with Google OAuth configured, unauthenticated page
             # requests go to the gate (/auth/login) instead of the app —
@@ -271,6 +282,10 @@ def init_auth(app: Flask) -> None:
         # the next request it serves would inherit the guest's sandbox.
         from model_harness.tools.ported import common as ported_common
         ported_common.set_scoped_root(None)
+        # BYOK: drop the request's per-user provider key overrides (same
+        # thread-reuse concern as the guest scoped root above).
+        from model_harness.core import user_keys
+        user_keys.clear_user_key_overrides()
 
     if app.config["API_TOKEN"]:
         logger.info(
