@@ -113,6 +113,13 @@ def _parse_args(argv=None) -> argparse.Namespace:
         help="Disable the judge even if tasks declare rubrics (default).",
     )
     p.add_argument(
+        "--split",
+        choices=["visible", "heldout", "all"],
+        default="all",
+        help="Run only one suite split (optimization loop: visible for "
+             "proposal evals, heldout for the adoption gate; default: all).",
+    )
+    p.add_argument(
         "--output",
         choices=["text", "json"],
         default="text",
@@ -182,7 +189,8 @@ def _format_estimate(est: dict, model_id: str) -> str:
 async def _run_demo(args) -> object:
     from model_harness.evals.demo import run_demo
 
-    return await run_demo(judge_enabled=args.judge, suite_path=args.suite)
+    return await run_demo(judge_enabled=args.judge, suite_path=args.suite,
+                          split=args.split)
 
 
 async def _run_real(args) -> object:
@@ -192,6 +200,7 @@ async def _run_real(args) -> object:
         EvalRunner,
         RubricJudge,
         load_suite,
+        load_suite_split,
     )
     from model_harness.factory import create_agent_harness
 
@@ -213,7 +222,9 @@ async def _run_real(args) -> object:
             auto_confirm_tools=True,
         )
 
-    suite = load_suite(args.suite or DEFAULT_SUITE_PATH)
+    suite_path = args.suite or DEFAULT_SUITE_PATH
+    suite = (load_suite(suite_path) if args.split == "all"
+             else load_suite_split(suite_path, args.split))
 
     if skilldag_enabled:
         # Report the enrichment overhead (chars of SkillDAG context that

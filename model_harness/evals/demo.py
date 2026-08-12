@@ -27,7 +27,11 @@ from typing import Any, Optional
 
 from model_harness.agents.dtos import AgentStep  # noqa: F401  (re-exported for demos)
 from model_harness.agents.react import ReActAgent
-from model_harness.evals.dataset import DEFAULT_SUITE_PATH, load_suite
+from model_harness.evals.dataset import (
+    DEFAULT_SUITE_PATH,
+    load_suite,
+    load_suite_split,
+)
 from model_harness.evals.dtos import GoldenExample, GoldenSuite, SuiteResult
 from model_harness.evals.judge import RubricJudge
 from model_harness.evals.runner import EvalRunner
@@ -169,9 +173,11 @@ def build_demo_agent_factory(suite: GoldenSuite):
     return factory
 
 
-async def run_demo(judge_enabled: bool = False, suite_path: Optional[str] = None) -> SuiteResult:
+async def run_demo(judge_enabled: bool = False, suite_path: Optional[str] = None,
+                   split: str = "all") -> SuiteResult:
     """Load the bundled (or given) suite and run it fully offline."""
-    suite = load_suite(suite_path or DEFAULT_SUITE_PATH)
+    path = suite_path or DEFAULT_SUITE_PATH
+    suite = load_suite(path) if split == "all" else load_suite_split(path, split)
     judge = RubricJudge(OfflineJudgeAdapter()) if judge_enabled else None
     runner = EvalRunner(build_demo_agent_factory(suite), judge=judge)
     return await runner.run_suite(suite)

@@ -193,6 +193,17 @@ def api_schedules_run(sid):
         # runs produced no wiki changes worth recording).
         if schedule.workflow_id == "wiki-update" and status == "completed":
             _write_wiki_diff(getattr(ctx, "execution_id", ""))
+        # profile-optimize: optional auto-evaluation of the proposal patch
+        # (toggle-gated, fail-open — same as the scheduled path).
+        if schedule.workflow_id == "profile-optimize" and status == "completed":
+            try:
+                from model_harness.workflow.profile_job import (
+                    maybe_evaluate_proposal,
+                )
+                maybe_evaluate_proposal(initial_vars)
+            except Exception:
+                logger.warning(
+                    "profile-optimize proposal eval failed", exc_info=True)
         return jsonify({"ok": status == "completed", "status": status})
     except Exception as exc:
         logger.warning("Manual run of '%s' failed", sid, exc_info=True)

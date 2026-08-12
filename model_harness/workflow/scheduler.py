@@ -406,6 +406,17 @@ class WorkflowSchedulerEngine:
                 write_update_diff(execution_id=ctx.execution_id)
             except Exception:
                 logger.warning("wiki-update diff write failed", exc_info=True)
+        # Built-in profile-optimize job: optional auto-evaluation of the
+        # proposal patch (toggle-gated, fail-open — never fails the run).
+        if schedule.workflow_id == "profile-optimize" and status == "completed":
+            try:
+                from model_harness.workflow.profile_job import (
+                    maybe_evaluate_proposal,
+                )
+                maybe_evaluate_proposal(initial_vars)
+            except Exception:
+                logger.warning(
+                    "profile-optimize proposal eval failed", exc_info=True)
 
     async def handle_webhook(
         self,

@@ -175,6 +175,15 @@ campaigns inside a daily token budget.
 2. **Stage B**: diagnosis job (pattern aggregation from eval reports +
    `analysis_log.jsonl`), proposals written by a strong model, human applies
    manually. Suite ≥ 50 tasks with held-out split.
+   Optional auto-evaluation: when the `auto_evaluate` workflow var is set
+   (schedule `initial_vars`, or `PROFILE_OPTIMIZE_AUTO_EVALUATE=1` as the
+   operator default), a post-run hook (`evals/proposal_eval.py`,
+   `profile_job.maybe_evaluate_proposal`) applies the proposal patch to a
+   temp copy of the profiles dir, runs the visible split twice (current vs
+   candidate) behind a budget cap (`eval_budget_usd`, default $1.00), and
+   writes `<stamp>-<model>.eval.json` plus a comparison table appended to
+   the proposal `.md`. Adoption stays manual; eval failures never fail the
+   workflow run.
 3. **Stage C**: full loop with Jobs-page review/adopt button, budget-gated
    campaigns, second model onboarded.
 
