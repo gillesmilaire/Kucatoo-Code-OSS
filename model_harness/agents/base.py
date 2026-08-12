@@ -128,6 +128,16 @@ class BaseAgent(ABC):
         self.model_id = model_id or getattr(
             harness.config, "default_model", None
         )
+        # Model-profile budget override: a profile's agent.max_steps wins
+        # only when the caller left max_steps at the class default (10) —
+        # an explicitly chosen budget always beats the profile
+        # (model_harness/core/profiles.py documents the rule).
+        if max_steps == 10:
+            from model_harness.core import profiles
+
+            profile_steps = profiles.get_agent_max_steps(self.model_id)
+            if profile_steps is not None:
+                max_steps = profile_steps
         self.max_steps = max_steps
         self.max_retries = max_retries
         self.max_token_budget = max_token_budget
@@ -230,12 +240,24 @@ class BaseAgent(ABC):
         return self._default_system_prompt()
 
     def _system_prompt_with_mode(self) -> str:
-        """System prompt plus the active mode's policy addendum."""
+        """System prompt plus the active mode's policy addendum, plus any
+        model-profile addenda (mode_addenda[mode] right after the policy
+        addendum, system_prompt_suffix at the very end — see
+        model_harness/core/profiles.py).
+        """
+        from model_harness.core import profiles
+
         prompt = self.system_prompt
         addendum = POLICIES[self.mode].system_prompt_addendum
         if addendum:
             prompt = f"{prompt}\n\n{addendum}"
+        mode_addendum = profiles.get_mode_addendum(self.model_id, self.mode.value)
+        if mode_addendum:
+            prompt = f"{prompt}\n\n{mode_addendum}"
         prompt = f"{prompt}\n\n{self._environment_context()}"
+        suffix = profiles.get_system_prompt_suffix(self.model_id)
+        if suffix:
+            prompt = f"{prompt}\n\n{suffix}"
         return prompt
 
     @staticmethod
@@ -1104,12 +1126,17 @@ class BaseAgent(ABC):
         """Get the adapter for a model, creating one if needed.
 
         Looks for an existing adapter in the mesh, or creates a new one.
+        While per-user BYOK key overrides are active the mesh cache is
+        bypassed so one user's key never leaks via a cached client.
         """
+        from model_harness.core import user_keys
+
         # Check if the mesh has an adapter
-        if hasattr(self.harness, "provider_mesh") and self.harness.provider_mesh:
-            mesh = self.harness.provider_mesh
-            if model_id in mesh._adapters:
-                return mesh._adapters[model_id]
+        if not user_keys.user_key_overrides_active():
+            if hasattr(self.harness, "provider_mesh") and self.harness.provider_mesh:
+                mesh = self.harness.provider_mesh
+                if model_id in mesh._adapters:
+                    return mesh._adapters[model_id]
 
         # Create adapter directly from config
         from model_harness.mesh.adapter import OpenAIAdapter

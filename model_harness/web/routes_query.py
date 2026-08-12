@@ -325,7 +325,16 @@ def api_query():
     # Default 60: multi-file/multi-part agent tasks need more steps than
     # a single Q&A, and 30 was hit often enough in practice to stall
     # longer runs. The UI exposes this as the "steps" input (max 60).
+    # When the caller didn't choose a value, a model profile's
+    # agent.max_steps (model_harness/core/profiles.py) may override the
+    # default; an explicit request value always wins.
     max_steps = int(body.get("max_steps", 60))
+    if "max_steps" not in body:
+        from model_harness.core import profiles
+
+        profile_steps = profiles.get_agent_max_steps(model_id)
+        if profile_steps is not None:
+            max_steps = profile_steps
     # Wall-clock budget for an agent run, in seconds. 0 = unlimited (the
     # default). The UI exposes this as the "time(s)" input.
     try:
@@ -364,12 +373,20 @@ def api_query():
     trial_user = _trial_user_id()
     if trial_user:
         if model_id and model_id not in TRIAL_MODELS:
-            return Response(
-                json_dumps({"event": "error", "data":
-                    "Trial accounts include DeepSeek V4 Flash — add your own "
-                    "provider keys for other models."}),
-                status=400, mimetype="application/json",
-            )
+            # BYOK bypass: a trial user with their OWN key for the model's
+            # provider runs on their quota, not the operator's shared key.
+            own_key = False
+            cfg = get_harness().registry.get(model_id)
+            if cfg is not None:
+                own_key = bool(clients_store.get_subscriber_key(
+                    trial_user, cfg.provider))
+            if not own_key:
+                return Response(
+                    json_dumps({"event": "error", "data":
+                        "Trial accounts include DeepSeek V4 Flash — add your own "
+                        "provider keys for other models (Settings page)."}),
+                    status=400, mimetype="application/json",
+                )
         if not model_id:
             model_id = TRIAL_MODELS[0]
         record = clients_store.trial_record(trial_user)
@@ -565,6 +582,14 @@ def api_agent_continue():
         max_steps = int(body.get("max_steps", 60))
     except (TypeError, ValueError):
         max_steps = 60
+    if "max_steps" not in body:
+        # Same profile override rule as api_query: profile agent.max_steps
+        # fills the default; an explicit request value always wins.
+        from model_harness.core import profiles
+
+        profile_steps = profiles.get_agent_max_steps(model_id)
+        if profile_steps is not None:
+            max_steps = profile_steps
     try:
         max_time_sec = float(body.get("max_time_sec", 0) or 0)
     except (TypeError, ValueError):

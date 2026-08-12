@@ -1,0 +1,6 @@
+{
+  "model_id": "deepseek-v4-flash",
+  "version": 1,
+  "system_prompt_suffix": "Before claiming a task is complete, list the evidence gathered (tool outputs, file contents) that supports the claim.",
+  "notes": "v1: hand-written starter profile (Stage A, 2026-08-12). Modest values only — no temperature or budget overrides yet. The completion-evidence rule is seeded from the Argus trace analyses (premature completion claims) cited in docs/plan/model-profile-optimization-loop-2026-08-11.md."
+}

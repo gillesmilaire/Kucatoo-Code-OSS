@@ -615,7 +615,19 @@ class ProviderMesh:
             )
 
     def _get_adapter(self, model_id: str) -> OpenAIAdapter:
-        """Get or create an adapter for a model."""
+        """Get or create an adapter for a model.
+
+        While per-user BYOK key overrides are active (signed-in user's own
+        provider keys), a FRESH uncached adapter is built so the user's key
+        never leaks into the cached client shared with other users.
+        """
+        from model_harness.core import user_keys
+
+        if user_keys.user_key_overrides_active():
+            cfg = self.harness.registry.get(model_id)
+            if cfg is None:
+                raise ValueError(f"Unknown model: {model_id}")
+            return OpenAIAdapter(cfg)
         if model_id not in self._adapters:
             cfg = self.harness.registry.get(model_id)
             if cfg is None:

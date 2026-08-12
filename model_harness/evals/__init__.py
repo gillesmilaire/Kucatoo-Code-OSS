@@ -70,6 +70,7 @@ from model_harness.evals.report import (
     build_suite_report,
     render_text,
     report_to_json,
+    save_eval_report,
 )
 
 __all__ = [
@@ -107,4 +108,5 @@ __all__ = [
     "build_suite_report",
     "render_text",
     "report_to_json",
+    "save_eval_report",
 ]

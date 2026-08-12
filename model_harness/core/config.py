@@ -27,6 +27,8 @@ PROVIDER_BASE_URLS: dict[str, str] = {
     "minimax":  "https://api.minimax.io/v1",
     "qwen":     "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     "deepseek": "https://api.deepseek.com",
+    # OpenRouter: BYOK key storage + future routing; no models registered yet.
+    "openrouter": "https://openrouter.ai/api/v1",
 }
 
 
@@ -171,7 +173,13 @@ class ProviderConfig:
         )
 
     def get_api_key(self) -> Optional[str]:
-        """Resolve the API key -- direct key, then primary env var, then fallback."""
+        """Resolve the API key -- request-scoped user override (BYOK), then
+        direct key, then primary env var, then fallback."""
+        from model_harness.core import user_keys
+
+        override = user_keys.get_user_key_override(self.provider)
+        if override and override.get("api_key"):
+            return override["api_key"]
         if self.api_key:
             return self.api_key
         if self.api_key_env:
@@ -181,6 +189,16 @@ class ProviderConfig:
         if self.api_key_env_fallback:
             return os.environ.get(self.api_key_env_fallback)
         return None
+
+    def get_api_base(self) -> str:
+        """Resolve the base URL -- request-scoped user override (BYOK custom
+        endpoint, e.g. a Chinese-mainland mirror), else ``self.api_base``."""
+        from model_harness.core import user_keys
+
+        override = user_keys.get_user_key_override(self.provider)
+        if override and override.get("base_url"):
+            return override["base_url"]
+        return self.api_base
 
     def has_api_key(self) -> bool:
         """Check if an API key is available."""

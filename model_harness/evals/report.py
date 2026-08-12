@@ -89,6 +89,32 @@ def report_to_json(report: dict, indent: int = 2) -> str:
     return json.dumps(report, indent=indent, ensure_ascii=False)
 
 
+def save_eval_report(
+    report: dict,
+    model_id: str,
+    data_dir,
+    *,
+    profile_version=None,
+) -> "Path":
+    """Persist a suite report under ``<data_dir>/eval_runs/``.
+
+    Filename: ``<UTCstamp>_<model_id>[_profilev<N>].json`` — the profile
+    segment is included only when the model had a versioned profile loaded
+    (Stage A of the optimization loop; gives the A/B diff trail the loop
+    needs). Returns the written path.
+    """
+    import time
+    from pathlib import Path
+
+    stamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
+    suffix = f"_profilev{profile_version}" if profile_version is not None else ""
+    out_dir = Path(data_dir) / "eval_runs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"{stamp}_{model_id}{suffix}.json"
+    path.write_text(report_to_json(report), encoding="utf-8")
+    return path
+
+
 def render_text(report: dict) -> str:
     """Human-readable suite summary for terminal output."""
     lines = [

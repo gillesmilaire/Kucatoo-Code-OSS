@@ -73,6 +73,32 @@ class OpenAIAdapter:
                 f"Model '{self.model_id}' does not support the thinking toggle"
             )
 
+    def _default_temperature(self) -> float:
+        """Default temperature for this model: the model profile's
+        ``temperature`` when set (model_harness/core/profiles.py), else the
+        ProviderConfig value. Only consulted when the caller passed no
+        explicit temperature and ``lock_temperature`` is off.
+        """
+        from model_harness.core import profiles
+
+        profile_temp = profiles.get_temperature(self.model_id)
+        return profile_temp if profile_temp is not None else self.config.temperature
+
+    def _compose_system_prompt(self, system_prompt: Optional[str]) -> str:
+        """System prompt for direct requests: ProviderConfig.system_prompt,
+        then the caller's prompt, then the model profile's
+        ``system_prompt_suffix`` (empty parts skipped). Agent runs compose
+        their own system message (BaseAgent._system_prompt_with_mode) and
+        pass it inside ``messages``, so they never go through here.
+        """
+        from model_harness.core import profiles
+
+        return profiles.compose_system_prompt(
+            self.model_id,
+            config_system_prompt=getattr(self.config, "system_prompt", "") or "",
+            caller_system_prompt=system_prompt or "",
+        )
+
     def _resolve_locked_temperature(
         self,
         thinking: Optional[bool],
@@ -298,7 +324,7 @@ class OpenAIAdapter:
 
         self._client = AsyncOpenAI(
             api_key=api_key,
-            base_url=self.config.api_base,
+            base_url=self.config.get_api_base(),
         )
         return self._client
 
@@ -364,8 +390,9 @@ class OpenAIAdapter:
 
         if messages is None:
             messages = []
-            if system_prompt:
-                messages.append({"role": "system", "content": system_prompt})
+            composed_prompt = self._compose_system_prompt(system_prompt)
+            if composed_prompt:
+                messages.append({"role": "system", "content": composed_prompt})
             messages.append({
                 "role": "user",
                 "content": self._user_content(prompt, images),
@@ -383,7 +410,7 @@ class OpenAIAdapter:
         if getattr(self.config, "lock_temperature", False):
             temp = self._resolve_locked_temperature(thinking)
         else:
-            temp = temperature if temperature is not None else self.config.temperature
+            temp = temperature if temperature is not None else self._default_temperature()
         api_kwargs: dict[str, Any] = {"temperature": temp}
         if max_tokens is not None:
             api_kwargs["max_tokens"] = max_tokens
@@ -464,14 +491,15 @@ class OpenAIAdapter:
         client = self._get_client()
 
         messages: list[dict] = []
-        if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
+        composed_prompt = self._compose_system_prompt(system_prompt)
+        if composed_prompt:
+            messages.append({"role": "system", "content": composed_prompt})
         messages.append({"role": "user", "content": prompt})
 
         if getattr(self.config, "lock_temperature", False):
             temp = self._resolve_locked_temperature(None)
         else:
-            temp = temperature if temperature is not None else self.config.temperature
+            temp = temperature if temperature is not None else self._default_temperature()
         api_kwargs: dict[str, Any] = {"temperature": temp}
         if max_tokens is not None:
             api_kwargs["max_tokens"] = max_tokens
@@ -613,8 +641,9 @@ class OpenAIAdapter:
         # Build messages
         if messages is None:
             messages = []
-            if system_prompt:
-                messages.append({"role": "system", "content": system_prompt})
+            composed_prompt = self._compose_system_prompt(system_prompt)
+            if composed_prompt:
+                messages.append({"role": "system", "content": composed_prompt})
             if prompt:
                 messages.append({
                     "role": "user",
@@ -637,7 +666,7 @@ class OpenAIAdapter:
         if getattr(self.config, "lock_temperature", False):
             temp = self._resolve_locked_temperature(thinking)
         else:
-            temp = temperature if temperature is not None else self.config.temperature
+            temp = temperature if temperature is not None else self._default_temperature()
         if not getattr(self.config, "omit_temperature", False):
             api_kwargs["temperature"] = temp
 

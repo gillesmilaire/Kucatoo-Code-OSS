@@ -118,7 +118,65 @@ def _parse_args(argv=None) -> argparse.Namespace:
         default="text",
         help="Report format (default: text).",
     )
+    p.add_argument(
+        "--budget-usd",
+        type=float,
+        default=None,
+        help="Refuse to run when the estimated cost exceeds this budget "
+             "(default: no gate). Real (non-demo) runs only.",
+    )
     return p.parse_args(argv)
+
+
+def _data_dir() -> Path:
+    """DATA_DIR resolution matching the app (factory.py / web/app.py):
+    DATA_DIR env, then HARNESS_DATA_DIR, then <project>/data."""
+    return Path(
+        os.environ.get("DATA_DIR")
+        or os.environ.get("HARNESS_DATA_DIR")
+        or (ROOT / "data")
+    )
+
+
+def _seed_from_suite(suite) -> dict:
+    """Cold-start seeds for the budget estimator from suite caps."""
+    token_caps = [t.max_tokens for t in suite.tasks if t.max_tokens]
+    step_caps = [t.max_steps for t in suite.tasks if t.max_steps]
+    seeds: dict = {}
+    if token_caps:
+        seeds["seed_tokens_per_task"] = sum(token_caps) / len(token_caps)
+    if step_caps:
+        # ~2k tokens per allowed step when no token cap is declared.
+        seeds.setdefault(
+            "seed_tokens_per_task", sum(step_caps) / len(step_caps) * 2000
+        )
+        seeds["seed_seconds_per_task"] = sum(step_caps) / len(step_caps) * 10
+    return seeds
+
+
+def _format_estimate(est: dict, model_id: str) -> str:
+    """One-line budget estimate for the CLI ("est. ~1.8M tokens, ...")."""
+    from model_harness.evals import budget
+
+    tokens = est["tokens"]
+    if tokens >= 1_000_000:
+        tokens_s = f"~{tokens / 1_000_000:.1f}M tokens"
+    else:
+        tokens_s = f"~{tokens / 1_000:.0f}K tokens"
+    minutes = est["seconds"] / 60
+    time_s = f"~{minutes:.0f} min" if minutes >= 1 else f"~{est['seconds']:.0f} s"
+    if est["calibrated"]:
+        report = budget.calibration_report(model_id)
+        mean = report["mean_ratio"]
+        deviation = abs(mean - 1.0) * 100 if mean is not None else None
+        cal_s = (
+            f"calibrated ±{deviation:.0f}%"
+            if deviation is not None
+            else f"calibrated ({est['observations']} obs)"
+        )
+    else:
+        cal_s = "uncalibrated (cold start)"
+    return f"est. {tokens_s}, ~${est['cost_usd']:.2f}, {time_s}, {cal_s}"
 
 
 async def _run_demo(args) -> object:
@@ -179,22 +237,90 @@ async def _run_real(args) -> object:
             raise RuntimeError("provider_mesh not wired; cannot run the judge")
         judge = RubricJudge(_MeshJudgeShim(mesh, model_id))
 
+    # ── Budget estimate + gate (optimization loop Stage A, §5) ──────
+    from model_harness.core import profiles
+    from model_harness.evals import budget
+
+    effective_model = model_id or getattr(harness.config, "default_model", None)
+    task_kind = f"suite:{suite.name}"
+    n_tasks = len(suite.tasks)
+    cost_rates = next(
+        (p for p in getattr(harness.config, "providers", [])
+         if p.model_id == effective_model),
+        None,
+    )
+    estimate = budget.estimate_run(
+        effective_model, task_kind, n_tasks,
+        cost_per_1k_input=getattr(cost_rates, "cost_per_1k_input", None),
+        cost_per_1k_output=getattr(cost_rates, "cost_per_1k_output", None),
+        **_seed_from_suite(suite),
+    )
+    print(f"budget: {_format_estimate(estimate, effective_model)}", file=sys.stderr)
+    if args.budget_usd is not None and estimate["cost_usd"] > args.budget_usd:
+        print(
+            f"budget gate: estimated cost ${estimate['cost_usd']:.2f} exceeds "
+            f"--budget-usd ${args.budget_usd:.2f}; refusing to run",
+            file=sys.stderr,
+        )
+        return None
+
     runner = EvalRunner(factory, judge=judge)
-    return await runner.run_suite(suite)
+    suite_result = await runner.run_suite(suite)
+
+    # Record actuals so the estimator converges on reality.
+    totals = {
+        "tokens": sum(t.tokens_used for t in suite_result.task_results),
+        "steps": sum(t.steps_used for t in suite_result.task_results),
+    }
+    budget.record_run(
+        effective_model, task_kind, n_tasks,
+        total_tokens=totals["tokens"],
+        total_steps=totals["steps"],
+        seconds=suite_result.wall_time_sec,
+        estimated_tokens=estimate["tokens"],
+    )
+
+    meta = {
+        "model_id": effective_model,
+        "profile_version": profiles.get_version(effective_model),
+    }
+    return suite_result, meta
 
 
 def main(argv=None) -> int:
     args = _parse_args(argv)
     try:
-        suite_result = asyncio.run(_run_demo(args) if args.demo else _run_real(args))
+        outcome = asyncio.run(_run_demo(args) if args.demo else _run_real(args))
     except Exception as e:
         hint = "" if args.demo else " (hint: use --demo for a fully offline run)"
         print(f"eval run failed: {type(e).__name__}: {e}{hint}", file=sys.stderr)
         return 2
 
+    if outcome is None:
+        # Budget gate refused the run (message already printed).
+        return 2
+
+    # Real runs return (suite_result, run meta); demo runs return the bare
+    # SuiteResult and are never persisted.
+    meta = None
+    if isinstance(outcome, tuple):
+        suite_result, meta = outcome
+    else:
+        suite_result = outcome
+
     from model_harness.evals import build_suite_report, render_text, report_to_json
 
     report = build_suite_report(suite_result)
+    if meta is not None:
+        from model_harness.evals import save_eval_report
+
+        saved = save_eval_report(
+            report,
+            meta["model_id"],
+            _data_dir(),
+            profile_version=meta["profile_version"],
+        )
+        print(f"eval run saved: {saved}", file=sys.stderr)
     if args.output == "json":
         print(report_to_json(report))
     else:
