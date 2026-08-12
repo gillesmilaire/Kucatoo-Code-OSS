@@ -150,6 +150,26 @@ def _aggregate_eval(reports: list[dict]) -> dict:
     }
 
 
+def _subject_str(rec: dict) -> str:
+    """Normalize an analysis-log ``subject`` to a display string.
+
+    Trace analyses log a plain string; response/series analyses log a dict
+    like ``{"prompt_sha1": ..., "trace_path": ...}`` — use the trace
+    filename when present, else the prompt hash.
+    """
+    subj = rec.get("subject")
+    if isinstance(subj, str):
+        return subj or "?"
+    if isinstance(subj, dict):
+        trace_path = subj.get("trace_path")
+        if isinstance(trace_path, str) and trace_path:
+            return trace_path.replace("\\", "/").rsplit("/", 1)[-1]
+        sha = subj.get("prompt_sha1")
+        if isinstance(sha, str) and sha:
+            return f"prompt:{sha}"
+    return "?"
+
+
 def _aggregate_traces(records: list[dict]) -> dict:
     """Score aggregate over analysis-log records, grouped by kind."""
     by_kind: dict[str, dict] = {}
@@ -170,7 +190,7 @@ def _aggregate_traces(records: list[dict]) -> dict:
                 low.append(name)
         if low:
             low_records.append({
-                "subject": rec.get("subject") or "?",
+                "subject": _subject_str(rec),
                 "kind": kind,
                 "low_scores": low,
             })

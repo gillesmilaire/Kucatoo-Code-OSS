@@ -109,6 +109,22 @@ class TestDiagnosisPatterns:
         assert sorted(patterns["coverage-gap"]["evidence"]) == [
             "doc-a", "doc-b"]
 
+    def test_dict_subject_normalized_to_string(self, tmp_path):
+        # response/series analyses log subject as a dict, not a string
+        _write_log(tmp_path, [
+            _rec({"prompt_sha1": "a2713eb7ee6d",
+                  "trace_path": "D:\\saved\\t1.trace.txt"},
+                 kind="response", quality=3),
+            _rec({"prompt_sha1": "a43e7713e66f", "trace_path": ""},
+                 kind="response", process=2),
+        ])
+        result = diagnose(MODEL, tmp_path, now=NOW)
+        patterns = {p["name"]: p for p in result["patterns"]}
+        assert patterns["premature-completion"]["evidence"] == [
+            "t1.trace.txt"]
+        assert patterns["recon-drift"]["evidence"] == [
+            "prompt:a43e7713e66f"]
+
     def test_thrash_and_low_judge(self, tmp_path):
         _write_report(tmp_path, "20260811_100000", [
             _task("t-thrash", passed=False, thrash=True),
