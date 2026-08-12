@@ -170,43 +170,72 @@ def _subject_str(rec: dict) -> str:
     return "?"
 
 
+def _workspace_str(rec: dict) -> str:
+    """Normalize an analysis-log ``workspace`` to a display name.
+
+    May be a plain name or a path — use the basename when it is a path.
+    Empty/missing yields "".
+    """
+    ws = rec.get("workspace")
+    if not isinstance(ws, str) or not ws.strip():
+        return ""
+    return ws.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+
+
 def _aggregate_traces(records: list[dict]) -> dict:
-    """Score aggregate over analysis-log records, grouped by kind."""
+    """Score aggregate over analysis-log records, grouped by kind and by
+    workspace (same mean math for both; workspaces additionally carry a
+    low-record count)."""
     by_kind: dict[str, dict] = {}
+    by_workspace: dict[str, dict] = {}
     low_records: list[dict] = []
     for rec in records:
         kind = str(rec.get("kind") or "unknown")
-        bucket = by_kind.setdefault(kind, {"count": 0, "_sums": {}})
-        bucket["count"] += 1
+        workspace = _workspace_str(rec)
+        kind_bucket = by_kind.setdefault(kind, {"count": 0, "_sums": {}})
+        ws_bucket = by_workspace.setdefault(
+            workspace or "unknown", {"count": 0, "_sums": {}, "_low": 0})
+        for bucket in (kind_bucket, ws_bucket):
+            bucket["count"] += 1
         scores = rec.get("scores") or {}
         low = []
         for name, value in scores.items():
             if not isinstance(value, (int, float)):
                 continue
-            sums = bucket["_sums"].setdefault(name, [0.0, 0])
-            sums[0] += value
-            sums[1] += 1
+            for bucket in (kind_bucket, ws_bucket):
+                sums = bucket["_sums"].setdefault(name, [0.0, 0])
+                sums[0] += value
+                sums[1] += 1
             if value < LOW_SCORE_THRESHOLD:
                 low.append(name)
         if low:
+            ws_bucket["_low"] += 1
             low_records.append({
                 "subject": _subject_str(rec),
                 "kind": kind,
+                "workspace": workspace,
                 "low_scores": low,
             })
-    means = {
-        kind: {
-            "count": b["count"],
-            "mean_scores": {
-                name: round(total / n, 2)
-                for name, (total, n) in b["_sums"].items() if n
-            },
+
+    def _means(buckets: dict[str, dict]) -> dict:
+        return {
+            key: {
+                "count": b["count"],
+                "mean_scores": {
+                    name: round(total / n, 2)
+                    for name, (total, n) in b["_sums"].items() if n
+                },
+            }
+            for key, b in buckets.items()
         }
-        for kind, b in by_kind.items()
-    }
+
+    ws_means = _means(by_workspace)
+    for key, b in by_workspace.items():
+        ws_means[key]["low_count"] = b["_low"]
     return {
         "record_count": len(records),
-        "by_kind": means,
+        "by_kind": _means(by_kind),
+        "by_workspace": ws_means,
         "low_records": low_records,
     }
 
@@ -214,12 +243,21 @@ def _aggregate_traces(records: list[dict]) -> dict:
 # ── Pattern rules ─────────────────────────────────────────────────
 # Each rule maps the aggregates to evidence refs (task ids / trace
 # subjects); an empty evidence list means the pattern does not fire.
+# Trace-subject refs are prefixed with the workspace basename when known
+# — "[workspace] subject" — so the evidence shows where failures happen.
+
+def _trace_ref(entry: dict) -> str:
+    """Evidence ref for a low trace record: ``[workspace] subject`` when
+    the workspace is known, else the bare subject."""
+    ws = entry.get("workspace") or ""
+    return f"[{ws}] {entry['subject']}" if ws else entry["subject"]
+
 
 def _rule_premature_completion(ev: dict, tr: dict) -> list[str]:
     """Claimed done without the goods: failed substring checks in evals,
     or production traces scored low on quality."""
     refs = list(ev["failing_checks"].get("substrings") or [])
-    refs += [r["subject"] for r in tr["low_records"]
+    refs += [_trace_ref(r) for r in tr["low_records"]
              if "quality" in r["low_scores"]]
     return refs
 
@@ -227,7 +265,7 @@ def _rule_premature_completion(ev: dict, tr: dict) -> list[str]:
 def _rule_recon_drift(ev: dict, tr: dict) -> list[str]:
     """Wandering recon: production traces scored low on process, or eval
     tasks that blew the step-efficiency bar."""
-    refs = [r["subject"] for r in tr["low_records"]
+    refs = [_trace_ref(r) for r in tr["low_records"]
             if "process" in r["low_scores"]]
     refs += list(ev["low_efficiency_tasks"])
     return refs
@@ -238,7 +276,7 @@ def _rule_coverage_gap(ev: dict, tr: dict) -> list[str]:
     multi-file coverage regression) or traces scored low on efficiency."""
     refs = list(ev["failing_checks"].get("tool_set") or [])
     refs += list(ev["failing_checks"].get("tool_sequence") or [])
-    refs += [r["subject"] for r in tr["low_records"]
+    refs += [_trace_ref(r) for r in tr["low_records"]
              if "efficiency" in r["low_scores"]]
     return refs
 

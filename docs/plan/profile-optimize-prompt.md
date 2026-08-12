@@ -37,7 +37,10 @@ these copies only.
    (task ids, failed checks, thrash events, low judge scores) and
    production trace scores (quality/efficiency/process, low-scoring
    records with their subjects), plus a rule-derived `patterns` list
-   with evidence refs and severity.
+   with evidence refs and severity. Trace scores are also broken down
+   per workspace (`traces.by_workspace`) — you may note
+   workspace-dependent weaknesses in the rationale, but patches stay
+   global per model: profiles have no per-workspace field.
 
 ```json
 {{ diagnosis_json }}

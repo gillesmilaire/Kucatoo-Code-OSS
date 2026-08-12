@@ -72,11 +72,11 @@ def _write_log(data_dir: Path, records: list[dict]) -> Path:
 
 
 def _rec(subject, *, kind="trace", quality=8, efficiency=8, process=8,
-         days_ago=1, model=MODEL):
+         days_ago=1, model=MODEL, workspace="ws"):
     return {
         "ts": (NOW - timedelta(days=days_ago)).isoformat(timespec="seconds"),
         "kind": kind,
-        "workspace": "ws",
+        "workspace": workspace,
         "model": model,
         "subject": subject,
         "metrics": {"steps": 5, "failures": 0},
@@ -121,9 +121,9 @@ class TestDiagnosisPatterns:
         result = diagnose(MODEL, tmp_path, now=NOW)
         patterns = {p["name"]: p for p in result["patterns"]}
         assert patterns["premature-completion"]["evidence"] == [
-            "t1.trace.txt"]
+            "[ws] t1.trace.txt"]
         assert patterns["recon-drift"]["evidence"] == [
-            "prompt:a43e7713e66f"]
+            "[ws] prompt:a43e7713e66f"]
 
     def test_thrash_and_low_judge(self, tmp_path):
         _write_report(tmp_path, "20260811_100000", [
@@ -143,7 +143,7 @@ class TestDiagnosisPatterns:
         ])
         result = diagnose(MODEL, tmp_path, now=NOW)
         patterns = {p["name"]: p for p in result["patterns"]}
-        assert patterns["recon-drift"]["evidence"] == ["trace-1"]
+        assert patterns["recon-drift"]["evidence"] == ["[ws] trace-1"]
         # quality 8 / efficiency 8 → no other pattern fires
         assert set(patterns) == {"recon-drift"}
 
@@ -151,7 +151,8 @@ class TestDiagnosisPatterns:
         _write_log(tmp_path, [_rec("trace-q", quality=3)])
         result = diagnose(MODEL, tmp_path, now=NOW)
         patterns = {p["name"]: p for p in result["patterns"]}
-        assert patterns["premature-completion"]["evidence"] == ["trace-q"]
+        assert patterns["premature-completion"]["evidence"] == [
+            "[ws] trace-q"]
 
     def test_severity_high_at_three_evidence_refs(self, tmp_path):
         _write_report(tmp_path, "20260811_100000", [
@@ -194,7 +195,7 @@ class TestDiagnosisWindow:
         result = diagnose(MODEL, tmp_path, window_days=30, now=NOW)
         assert result["traces"]["record_count"] == 1
         patterns = {p["name"]: p for p in result["patterns"]}
-        assert patterns["recon-drift"]["evidence"] == ["trace-new"]
+        assert patterns["recon-drift"]["evidence"] == ["[ws] trace-new"]
 
     def test_other_models_excluded(self, tmp_path):
         _write_report(tmp_path, "20260811_100000", [
@@ -249,6 +250,57 @@ class TestDiagnosisWindow:
         assert result["eval"]["report_count"] == 0
         assert result["traces"]["record_count"] == 1
         assert result["patterns"] == []
+
+
+# ── Diagnosis: workspace stratification ──────────────────────────
+
+class TestDiagnosisWorkspace:
+    def test_trace_aggregates_by_workspace(self, tmp_path):
+        _write_log(tmp_path, [
+            _rec("a", quality=8, workspace="ws-a"),
+            _rec("b", quality=4, workspace="ws-a"),
+            _rec("c", quality=10, workspace="ws-b"),
+        ])
+        result = diagnose(MODEL, tmp_path, now=NOW)
+        by_ws = result["traces"]["by_workspace"]
+        assert by_ws["ws-a"]["count"] == 2
+        assert by_ws["ws-a"]["mean_scores"]["quality"] == 6.0
+        assert by_ws["ws-a"]["low_count"] == 1
+        assert by_ws["ws-b"]["count"] == 1
+        assert by_ws["ws-b"]["mean_scores"]["quality"] == 10.0
+        assert by_ws["ws-b"]["low_count"] == 0
+
+    def test_low_records_tagged_with_workspace(self, tmp_path):
+        _write_log(tmp_path, [
+            _rec("t1.trace.txt", quality=3,
+                 workspace="F:\\Kucatoo\\Sites\\Kucatoo-Authoring-Assistant"),
+        ])
+        result = diagnose(MODEL, tmp_path, now=NOW)
+        low = result["traces"]["low_records"]
+        assert low[0]["workspace"] == "Kucatoo-Authoring-Assistant"
+        patterns = {p["name"]: p for p in result["patterns"]}
+        assert patterns["premature-completion"]["evidence"] == [
+            "[Kucatoo-Authoring-Assistant] t1.trace.txt"]
+
+    def test_missing_workspace_falls_back_to_unprefixed(self, tmp_path):
+        _write_log(tmp_path, [
+            _rec("trace-nows", process=3, workspace=""),
+            _rec("trace-nofield", process=3),
+        ])
+        # strip the workspace field from the second record entirely
+        log = tmp_path / "analysis_log.jsonl"
+        records = [json.loads(line) for line in
+                   log.read_text(encoding="utf-8").splitlines()]
+        del records[1]["workspace"]
+        log.write_text("".join(json.dumps(r) + "\n" for r in records),
+                       encoding="utf-8")
+        result = diagnose(MODEL, tmp_path, now=NOW)
+        by_ws = result["traces"]["by_workspace"]
+        assert by_ws["unknown"]["count"] == 2
+        assert by_ws["unknown"]["low_count"] == 2
+        patterns = {p["name"]: p for p in result["patterns"]}
+        assert patterns["recon-drift"]["evidence"] == [
+            "trace-nows", "trace-nofield"]
 
 
 # ── Suite split ──────────────────────────────────────────────────
