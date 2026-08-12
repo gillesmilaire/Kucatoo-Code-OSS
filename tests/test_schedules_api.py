@@ -201,6 +201,64 @@ class TestSchedulesApi:
         data = env["client"].get("/api/workflows/definitions").get_json()
         assert any(w["id"] == WORKFLOW_ID for w in data["workflows"])
 
+    def test_list_exposes_initial_vars(self, env):
+        data = env["client"].get("/api/schedules").get_json()
+        s = next(x for x in data["schedules"] if x["id"] == DEFAULT_SCHEDULE_ID)
+        assert s["initial_vars"] == {}
+
+    def test_patch_initial_vars_merge_clear_and_persist(self, env):
+        resp = env["client"].patch(
+            f"/api/schedules/{DEFAULT_SCHEDULE_ID}",
+            json={"initial_vars": {"subject_model_id": "glm-5.2",
+                                   "auto_evaluate": "1"}})
+        data = resp.get_json()
+        assert data["ok"] is True
+        assert data["schedule"]["initial_vars"] == {
+            "subject_model_id": "glm-5.2", "auto_evaluate": "1"}
+        # A second patch merges shallowly — the first keys survive.
+        resp = env["client"].patch(
+            f"/api/schedules/{DEFAULT_SCHEDULE_ID}",
+            json={"initial_vars": {"eval_budget_usd": "2.50"}})
+        vars_ = resp.get_json()["schedule"]["initial_vars"]
+        assert vars_["subject_model_id"] == "glm-5.2"
+        assert vars_["eval_budget_usd"] == "2.50"
+        # Empty string / null clear a key; unrelated keys stay.
+        resp = env["client"].patch(
+            f"/api/schedules/{DEFAULT_SCHEDULE_ID}",
+            json={"initial_vars": {"auto_evaluate": "",
+                                   "eval_budget_usd": None}})
+        vars_ = resp.get_json()["schedule"]["initial_vars"]
+        assert vars_ == {"subject_model_id": "glm-5.2"}
+        # Persisted: an engine reload from disk sees the same vars.
+        ws2 = WorkflowSchedulerEngine(
+            executor=_FakeExecutor(),
+            storage_path=str(env["scheduler"].storage_path))
+        ws2._load_schedules()
+        assert ws2._schedules[DEFAULT_SCHEDULE_ID].initial_vars == \
+            {"subject_model_id": "glm-5.2"}
+
+    def test_patch_initial_vars_rejects_bad_shapes(self, env):
+        url = f"/api/schedules/{DEFAULT_SCHEDULE_ID}"
+        for bad in (["a"], "x", 3):
+            resp = env["client"].patch(url, json={"initial_vars": bad})
+            assert resp.status_code == 400
+        # Non-scalar values are rejected…
+        resp = env["client"].patch(
+            url, json={"initial_vars": {"k": {"nested": 1}}})
+        assert resp.status_code == 400
+        # …oversized values are rejected…
+        resp = env["client"].patch(
+            url, json={"initial_vars": {"k": "v" * 201}})
+        assert resp.status_code == 400
+        # …too many keys are rejected…
+        resp = env["client"].patch(
+            url, json={"initial_vars": {f"k{i}": "v" for i in range(21)}})
+        assert resp.status_code == 400
+        # …and a rejected patch changes nothing.
+        data = env["client"].get("/api/schedules").get_json()
+        s = next(x for x in data["schedules"] if x["id"] == DEFAULT_SCHEDULE_ID)
+        assert s["initial_vars"] == {}
+
 
 def _git(root, *args):
     subprocess.run(

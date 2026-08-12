@@ -246,23 +246,50 @@
         });
     }
 
-    function modelSelect(sid, current) {
+    function modelSelect(sid, current, title) {
         const opts = ['<option value="">default</option>']
             .concat(MODELS.map(id =>
                 `<option value="${esc(id)}" ${id === current ? 'selected' : ''}>${esc(id)}</option>`));
-        return `<select data-model="${esc(sid)}" title="Model for this job">${opts.join('')}</select>`;
+        return `<select data-model="${esc(sid)}" title="${esc(title || 'Model for this job')}">${opts.join('')}</select>`;
+    }
+
+    // profile-optimize only: the subject model (whose profile is optimized)
+    // is a workflow var — initial_vars.subject_model_id — not the
+    // schedule's model_id (which picks the OPTIMIZER model).
+    function subjectModelSelect(sid, current) {
+        const opts = ['<option value="">deepseek-v4-flash (default)</option>']
+            .concat(MODELS.map(id =>
+                `<option value="${esc(id)}" ${id === current ? 'selected' : ''}>${esc(id)}</option>`));
+        // Keep a current value visible even if it left the model registry.
+        if (current && !MODELS.includes(current)) {
+            opts.push(`<option value="${esc(current)}" selected>${esc(current)}</option>`);
+        }
+        return `<select data-subject="${esc(sid)}" title="Subject model — the model whose profile is optimized">${opts.join('')}</select>`;
+    }
+
+    // Sub-row with the profile-optimize controls; all persist via
+    // initial_vars PATCHes (empty values clear the var server-side).
+    function profileControlsRow(s) {
+        const vars = s.initial_vars || {};
+        return `<tr><td></td><td colspan="7"><div class="jobs-form" style="margin-bottom:0">
+            <label>subject ${subjectModelSelect(s.id, vars.subject_model_id || '')}</label>
+            <label title="After a proposal, run the visible-split suite twice (baseline vs candidate) and attach the comparison"><input type="checkbox" data-autoeval="${esc(s.id)}" ${vars.auto_evaluate ? 'checked' : ''}> auto-evaluate</label>
+            <label title="Cost cap (USD) for the two auto-evaluation suite runs">budget <input type="text" inputmode="decimal" data-budget="${esc(s.id)}" value="${esc(vars.eval_budget_usd || '')}" placeholder="1.00" style="width:4.5rem"></label>
+        </div></td></tr>`;
     }
 
     async function loadSchedules() {
         const { data } = await api('/api/schedules');
         SCHEDULES = data.schedules || [];
         const body = document.getElementById('schedBody');
-        body.innerHTML = SCHEDULES.map(s => `<tr>
+        body.innerHTML = SCHEDULES.map(s => {
+            const isProfile = s.workflow_id === 'profile-optimize';
+            const row = `<tr>
             <td>${esc(s.id)}</td>
             <td>${esc(s.workflow_id)}</td>
-            <td>${modelSelect(s.id, s.model_id || '')}</td>
+            <td>${modelSelect(s.id, s.model_id || '', isProfile ? 'Optimizer model — writes the profile proposals' : '')}</td>
             <td>${esc(fmtInterval(s.interval_seconds))}</td>
-            <td><input type="checkbox" ${s.enabled ? 'checked' : ''} data-toggle="${esc(s.id)}"></td>
+            <td><input type="checkbox" ${s.enabled ? 'checked' : ''} data-toggle="${esc(s.id)}"${isProfile ? ' title="Enable weekly automatic runs (manual button works regardless)"' : ''}></td>
             <td>${esc(s.last_run || '—')}</td>
             <td>${esc(s.next_run || '—')}</td>
             <td>
@@ -274,11 +301,31 @@
                 </select>
                 <button class="btn btn-icon" data-del="${esc(s.id)}" title="Delete">&#10005;</button>
             </td>
-        </tr>`).join('');
+        </tr>`;
+            return isProfile ? row + profileControlsRow(s) : row;
+        }).join('');
         body.querySelectorAll('[data-model]').forEach(sel => sel.addEventListener('change', async () => {
             await api('/api/schedules/' + sel.dataset.model, {
                 method: 'PATCH', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ model_id: sel.value }) });
+            loadSchedules();
+        }));
+        body.querySelectorAll('[data-subject]').forEach(sel => sel.addEventListener('change', async () => {
+            await api('/api/schedules/' + sel.dataset.subject, {
+                method: 'PATCH', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ initial_vars: { subject_model_id: sel.value } }) });
+            loadSchedules();
+        }));
+        body.querySelectorAll('[data-autoeval]').forEach(cb => cb.addEventListener('change', async () => {
+            await api('/api/schedules/' + cb.dataset.autoeval, {
+                method: 'PATCH', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ initial_vars: { auto_evaluate: cb.checked ? '1' : '' } }) });
+            loadSchedules();
+        }));
+        body.querySelectorAll('[data-budget]').forEach(inp => inp.addEventListener('change', async () => {
+            await api('/api/schedules/' + inp.dataset.budget, {
+                method: 'PATCH', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ initial_vars: { eval_budget_usd: inp.value.trim() } }) });
             loadSchedules();
         }));
         body.querySelectorAll('[data-toggle]').forEach(cb => cb.addEventListener('change', async () => {

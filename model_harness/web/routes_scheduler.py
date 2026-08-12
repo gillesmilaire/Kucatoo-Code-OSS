@@ -40,6 +40,32 @@ def _no_scheduler():
     return jsonify({"ok": False, "error": "Workflow scheduler not wired."}), 503
 
 
+def _merge_initial_vars(schedule, patch):
+    """Shallow-merge a validated string->scalar patch into
+    ``schedule.initial_vars``. ``None``/empty-string values remove the key
+    (so the UI can clear a var). Returns an error message, or None on
+    success — validation runs fully before anything is applied."""
+    if not isinstance(patch, dict):
+        return "initial_vars must be a JSON object."
+    if len(patch) > 20:
+        return "initial_vars accepts at most 20 keys."
+    for key, value in patch.items():
+        if not isinstance(key, str) or not key:
+            return "initial_vars keys must be non-empty strings."
+        if value is None or value == "":
+            continue
+        if not isinstance(value, (str, int, float, bool)):
+            return f"initial_vars[{key!r}] must be a scalar value."
+        if len(str(value)) > 200:
+            return f"initial_vars[{key!r}] exceeds 200 characters."
+    for key, value in patch.items():
+        if value is None or value == "":
+            schedule.initial_vars.pop(key, None)
+        else:
+            schedule.initial_vars[key] = str(value)
+    return None
+
+
 def _write_wiki_diff(execution_id: str = "") -> None:
     """Best-effort post-run diff for wiki-update (fail-open)."""
     try:
@@ -135,6 +161,10 @@ def api_schedules_update(sid):
         # Retimed: next run counts from now, not from the old schedule.
         schedule.next_run = ws._next_run_time(schedule) \
             if hasattr(ws, "_next_run_time") else schedule.next_run
+    if "initial_vars" in body:
+        err = _merge_initial_vars(schedule, body["initial_vars"])
+        if err:
+            return jsonify({"ok": False, "error": err}), 400
     ws._persist_schedule(schedule)
     return jsonify({"ok": True, "schedule": schedule.to_dict()})
 
