@@ -35,6 +35,10 @@ def api_workflow_executions():
                 "execution_id": eid,
                 "status": ctx.status.value if hasattr(ctx.status, "value") else str(ctx.status),
                 "workflow_id": getattr(ctx, "workflow_id", None),
+                "started_at": ctx.started_at.isoformat(timespec="seconds")
+                    if getattr(ctx, "started_at", None) else None,
+                "completed_at": ctx.completed_at.isoformat(timespec="seconds")
+                    if getattr(ctx, "completed_at", None) else None,
             }
             # profile-optimize runs carry stamp/subject in their vars —
             # expose them so the Jobs page can link run -> artifacts.

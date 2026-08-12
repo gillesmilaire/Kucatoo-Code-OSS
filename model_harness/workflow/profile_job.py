@@ -129,6 +129,7 @@ def register_profile_optimize_job(scheduler) -> None:
                 agent_type="react",
                 goal_template=_goal_text(),
                 timeout_sec=1800,
+                max_steps=40,
             )],
             tags=["builtin", "profiles"],
             timeout_minutes=45,

@@ -281,6 +281,44 @@ class TestStepExecution:
         assert len(mock_af.created_agents) == 1
         assert mock_af.created_agents[0].agent_type == "reflective"
 
+    @pytest.mark.asyncio
+    async def test_agent_step_max_steps_passthrough(self):
+        """AGENT step: WFStep.max_steps is forwarded to create_agent."""
+        class KwMockAF(MockAgentFramework):
+            def create_agent(self, agent_type="reflective", model_id=None,
+                             **kwargs):
+                self.kwargs = kwargs
+                return super().create_agent(agent_type, model_id)
+        mock_af = KwMockAF(output="done")
+        executor = WorkflowExecutor(agent_framework=mock_af)
+        step = make_step(
+            "propose", WFStepType.AGENT, agent_type="react",
+            goal_template="go", max_steps=40,
+        )
+        ctx = await executor.execute(make_workflow(steps=[step]))
+        assert ctx.status == WorkflowStatus.COMPLETED
+        assert mock_af.kwargs == {"max_steps": 40}
+
+    @pytest.mark.asyncio
+    async def test_agent_step_max_steps_from_vars(self):
+        """AGENT step: run-var max_steps applies when the step sets none;
+        nothing is forwarded when both are absent (agent default wins)."""
+        class KwMockAF(MockAgentFramework):
+            def create_agent(self, agent_type="reflective", model_id=None,
+                             **kwargs):
+                self.kwargs = kwargs
+                return super().create_agent(agent_type, model_id)
+        mock_af = KwMockAF(output="done")
+        executor = WorkflowExecutor(agent_framework=mock_af)
+        step = make_step("a", WFStepType.AGENT, goal_template="go")
+        ctx = await executor.execute(
+            make_workflow(steps=[step]), initial_vars={"max_steps": 25})
+        assert ctx.status == WorkflowStatus.COMPLETED
+        assert mock_af.kwargs == {"max_steps": 25}
+        ctx2 = await executor.execute(make_workflow(steps=[step]))
+        assert ctx2.status == WorkflowStatus.COMPLETED
+        assert mock_af.kwargs == {}
+
     # AC-5.5: TOOL step invokes tool with args
     @pytest.mark.asyncio
     async def test_ac5_5_tool_step(self):

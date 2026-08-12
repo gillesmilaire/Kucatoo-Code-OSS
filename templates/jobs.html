@@ -81,7 +81,7 @@
         <div class="jobs-section">
             <h2>Recent executions</h2>
             <table class="jobs-table" id="execTable">
-                <thead><tr><th>Execution</th><th>Workflow</th><th>Status</th><th>Artifacts</th></tr></thead>
+                <thead><tr><th>Execution</th><th>Workflow</th><th>Status</th><th>Started</th><th>Duration</th><th>Artifacts</th></tr></thead>
                 <tbody id="execBody"></tbody>
             </table>
         </div>
@@ -302,9 +302,22 @@
             if (ev) links.push(link('eval', ev));
             return links.join(' ');
         };
+        const fmtStarted = (iso) => {
+            if (!iso) return '—';
+            const d = new Date(iso);
+            return isNaN(d) ? esc(iso) : d.toLocaleString();
+        };
+        const fmtDuration = (e) => {
+            if (!e.started_at) return '—';
+            const start = new Date(e.started_at);
+            const end = e.completed_at ? new Date(e.completed_at) : null;
+            if (!end || isNaN(start) || isNaN(end)) return '—';
+            const s = Math.round((end - start) / 1000);
+            return s >= 60 ? Math.floor(s / 60) + 'm ' + (s % 60) + 's' : s + 's';
+        };
         document.getElementById('execBody').innerHTML = (data.executions || []).map(e =>
-            `<tr><td>${esc(e.execution_id)}</td><td>${esc(e.workflow_id || '')}</td><td>${esc(e.status)}</td><td>${artifactLinks(e)}</td></tr>`
-        ).join('') || '<tr><td colspan="4" class="jobs-muted">none yet</td></tr>';
+            `<tr><td>${esc(e.execution_id)}</td><td>${esc(e.workflow_id || '')}</td><td>${esc(e.status)}</td><td>${fmtStarted(e.started_at)}</td><td>${fmtDuration(e)}</td><td>${artifactLinks(e)}</td></tr>`
+        ).join('') || '<tr><td colspan="6" class="jobs-muted">none yet</td></tr>';
         document.querySelectorAll('#execBody a[data-artifact]').forEach(a =>
             a.addEventListener('click', async (ev) => {
                 ev.preventDefault();

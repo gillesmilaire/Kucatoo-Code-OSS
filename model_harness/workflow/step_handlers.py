@@ -91,9 +91,17 @@ class StepHandlers:
 
         # Model resolution: step config wins, then a per-run override from
         # the schedule (ctx variable), then the harness default.
+        agent_kwargs: dict = {}
+        # Step budget: explicit step config, then a per-run override. When
+        # unset, create_agent's default (and any model-profile override)
+        # applies.
+        max_steps = step.max_steps or ctx.variables.get("max_steps")
+        if max_steps:
+            agent_kwargs["max_steps"] = int(max_steps)
         agent = self.agent_framework.create_agent(
             agent_type=step.agent_type or "reflective",
             model_id=step.model_id or ctx.variables.get("model_id") or None,
+            **agent_kwargs,
         )
 
         result = await self.agent_framework.run_agent(agent, goal)

@@ -107,6 +107,7 @@ class WFStep:
     agent_type: Optional[str] = None
     goal_template: Optional[str] = None
     model_id: Optional[str] = None
+    max_steps: Optional[int] = None
     tool_name: Optional[str] = None
     tool_args: dict = field(default_factory=dict)
 
