@@ -142,6 +142,8 @@ EXPECTED_RULES = {
     ("/api/workflows/definitions", frozenset({"GET"})),
     ("/api/wiki/history", frozenset({"GET"})),
     ("/api/wiki/history/<name>", frozenset({"GET"})),
+    ("/api/profile-proposals", frozenset({"GET"})),
+    ("/api/profile-proposals/<name>", frozenset({"GET"})),
     ("/api/wiki/search", frozenset({"GET"})),
     ("/api/memory/candidates", frozenset({"GET"})),
     ("/api/memory/commit", frozenset({"POST"})),

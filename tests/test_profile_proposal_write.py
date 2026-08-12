@@ -1,0 +1,223 @@
+"""Regression tests for the profile-optimize proposal writer.
+
+Root cause this guards: the job agent's file tools are workspace-scoped
+to the *active workspace* (``active_workspace.json``), not this repo, so
+agent ``write_file`` calls for ``docs/plan/profile-proposals/`` were
+denied and runs "completed" with an empty proposals dir. The fix makes
+the agent RETURN the proposal as marked output and a deterministic
+post-step (``write_proposal_from_output``) persist it — fail-closed:
+parse failures write an ``.error.md`` artifact instead of partial files.
+
+Also covers the read-only artifact routes ``/api/profile-proposals`` and
+``/api/profile-proposals/<name>``.
+
+Run with:
+    venv\\Scripts\\python.exe -m pytest tests/test_profile_proposal_write.py -v
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from flask import Flask
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from model_harness.web.routes import register_routes
+from model_harness.workflow import profile_job
+from model_harness.workflow.profile_job import (
+    MD_BEGIN,
+    MD_END,
+    write_proposal_from_output,
+)
+
+STAMP = "20260812_120000"
+MODEL = "deepseek-v4-flash"
+
+PATCH = {"version": 2, "temperature": 0.2, "notes": "evidence: task-x"}
+
+GOOD_OUTPUT = (
+    "Some analysis prose first.\n\n"
+    f"{MD_BEGIN}\n"
+    "# Proposal\n\n"
+    "Patterns: thrash on `task-x`.\n\n"
+    "```json\n"
+    + json.dumps(PATCH) + "\n"
+    "```\n\n"
+    "Rationale: lower temperature reduces drift.\n"
+    f"{MD_END}\n"
+    "Summary: 1 pattern, 1 field, better pass_rate.\n"
+)
+
+
+def _vars(tmp_path: Path) -> dict:
+    base = tmp_path / f"{STAMP}-{MODEL}"
+    return {
+        "proposal_md_path": str(base.with_suffix(".md")),
+        "proposal_patch_path": str(base.with_suffix(".patch.json")),
+    }
+
+
+def _paths(tmp_path: Path):
+    base = tmp_path / f"{STAMP}-{MODEL}"
+    return (
+        base.with_suffix(".md"),
+        base.with_suffix(".patch.json"),
+        base.with_name(base.name + ".error.md"),
+    )
+
+
+class TestWriteProposalFromOutput:
+    def test_marked_output_writes_both_files(self, tmp_path):
+        md, patch, err = _paths(tmp_path)
+        out = write_proposal_from_output(_vars(tmp_path), GOOD_OUTPUT)
+        assert out == patch
+        assert md.is_file() and patch.is_file()
+        assert json.loads(patch.read_text(encoding="utf-8")) == PATCH
+        body = md.read_text(encoding="utf-8")
+        assert "# Proposal" in body and "```json" in body
+        assert MD_BEGIN not in body  # markers are stripped
+        assert not err.exists()
+
+    def test_missing_markers_fail_closed(self, tmp_path):
+        md, patch, err = _paths(tmp_path)
+        out = write_proposal_from_output(_vars(tmp_path), "no markers here")
+        assert out == err
+        assert not md.exists() and not patch.exists()
+        text = err.read_text(encoding="utf-8")
+        assert "markers missing" in text and "no markers here" in text
+
+    def test_unparseable_patch_json_fail_closed(self, tmp_path):
+        md, patch, err = _paths(tmp_path)
+        bad = GOOD_OUTPUT.replace(json.dumps(PATCH), "{not json")
+        out = write_proposal_from_output(_vars(tmp_path), bad)
+        assert out == err
+        assert not md.exists() and not patch.exists()
+        assert "does not parse" in err.read_text(encoding="utf-8")
+
+    def test_missing_json_fence_fail_closed(self, tmp_path):
+        md, patch, err = _paths(tmp_path)
+        body_only = f"{MD_BEGIN}\n# Proposal, no fence\n{MD_END}\n"
+        out = write_proposal_from_output(_vars(tmp_path), body_only)
+        assert out == err
+        assert not md.exists() and not patch.exists()
+
+    def test_existing_bundle_left_alone(self, tmp_path):
+        md, patch, err = _paths(tmp_path)
+        md.write_text("agent-written\n", encoding="utf-8")
+        patch.write_text("{}\n", encoding="utf-8")
+        out = write_proposal_from_output(_vars(tmp_path), "whatever")
+        assert out == patch
+        assert patch.read_text(encoding="utf-8") == "{}\n"
+
+    def test_success_clears_stale_error_artifact(self, tmp_path):
+        md, patch, err = _paths(tmp_path)
+        err.write_text("old failure\n", encoding="utf-8")
+        write_proposal_from_output(_vars(tmp_path), GOOD_OUTPUT)
+        assert patch.is_file() and not err.exists()
+
+    def test_no_paths_is_noop(self, tmp_path):
+        assert write_proposal_from_output({}, GOOD_OUTPUT) is None
+        assert write_proposal_from_output(None, GOOD_OUTPUT) is None
+
+
+class TestExecutorToWriterContract:
+    """The trigger paths feed ``ctx.step_results['propose']['output']``
+    into the writer — lock that contract with a fake agent framework."""
+
+    @pytest.mark.asyncio
+    async def test_agent_output_flows_to_proposal_files(self, tmp_path):
+        from dataclasses import dataclass, field
+
+        from model_harness.workflow.dtos import (
+            WFStep,
+            WFStepType,
+            WorkflowDefinition5,
+        )
+        from model_harness.workflow.executor import WorkflowExecutor
+
+        @dataclass
+        class _Result:
+            output: str
+            steps: list = field(default_factory=list)
+
+        class _Framework:
+            def create_agent(self, agent_type="react", model_id=None):
+                return object()
+
+            async def run_agent(self, agent, goal):
+                return _Result(output=GOOD_OUTPUT)
+
+        executor = WorkflowExecutor(agent_framework=_Framework())
+        wf = WorkflowDefinition5(
+            id="profile-optimize",
+            name="Profile optimize",
+            steps=[WFStep(id="propose", type=WFStepType.AGENT,
+                          goal_template="do it")],
+        )
+        ctx = await executor.execute(wf, initial_vars=_vars(tmp_path))
+        step_out = ctx.step_results.get("propose", {})
+        md, patch, err = _paths(tmp_path)
+        out = write_proposal_from_output(_vars(tmp_path),
+                                         step_out.get("output"))
+        assert out == patch and patch.is_file() and md.is_file()
+        assert not err.exists()
+
+
+# ── Artifact routes ──────────────────────────────────────────────
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    proposals = tmp_path / "proposals"
+    proposals.mkdir()
+    (proposals / f"{STAMP}-{MODEL}.md").write_text(
+        "# Proposal\n", encoding="utf-8")
+    (proposals / f"{STAMP}-{MODEL}.eval.json").write_text(
+        "{}\n", encoding="utf-8")
+    (proposals / "notes.txt").write_text("not served\n", encoding="utf-8")
+    from model_harness.web import routes_scheduler
+    monkeypatch.setattr(routes_scheduler, "_PROPOSALS_DIR", proposals)
+
+    app = Flask("test_profile_proposal_write")
+    app.secret_key = "test"
+    app.config["STORAGE_PATHS"] = {
+        "data_dir": tmp_path / "data",
+        "prompts_dir": tmp_path / "prompts",
+        "responses_dir": tmp_path / "responses",
+        "log_dir": tmp_path / "logs",
+    }
+    register_routes(app)
+    return app.test_client()
+
+
+class TestProposalRoutes:
+    def test_list_shows_only_md_and_json(self, client):
+        res = client.get("/api/profile-proposals")
+        assert res.status_code == 200
+        names = [f["name"] for f in res.get_json()["files"]]
+        assert f"{STAMP}-{MODEL}.md" in names
+        assert f"{STAMP}-{MODEL}.eval.json" in names
+        assert "notes.txt" not in names
+
+    def test_fetch_md_200(self, client):
+        res = client.get(f"/api/profile-proposals/{STAMP}-{MODEL}.md")
+        assert res.status_code == 200
+        assert res.get_json()["content"] == "# Proposal\n"
+
+    def test_fetch_missing_404(self, client):
+        res = client.get("/api/profile-proposals/20990101_000000-nope.md")
+        assert res.status_code == 404
+
+    def test_bad_suffix_rejected(self, client):
+        assert client.get("/api/profile-proposals/notes.txt") \
+            .status_code == 400
+
+    def test_traversal_rejected(self, client):
+        # ".." passes the char whitelist, so it needs the explicit guard.
+        assert client.get("/api/profile-proposals/..secret.md") \
+            .status_code == 400
+        assert client.get("/api/profile-proposals/..%2F..%2F.env") \
+            .status_code in (400, 404)

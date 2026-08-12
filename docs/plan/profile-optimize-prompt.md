@@ -12,9 +12,12 @@ instructions. The leading comment addresses human operators.
 Goal template for the optimizer model in Stage B of the optimization
 loop (`docs/plan/model-profile-optimization-loop-2026-08-11.md`). The
 diagnosis JSON is computed deterministically BEFORE this step (see
-`profile_job.prepare_run_vars`); the agent only reads it and writes the
-proposal bundle. A human applies accepted proposals by hand — the agent
-MUST NOT edit any profile file itself.
+`profile_job.prepare_run_vars`); the agent only reads it and RETURNS the
+proposal as marked output — the deterministic post-step
+`profile_job.write_proposal_from_output` writes the bundle (the agent's
+file tools are workspace-scoped and cannot reach this repo). A human
+applies accepted proposals by hand — the agent MUST NOT edit any
+profile file itself.
 
 ---
 
@@ -61,7 +64,7 @@ output is a proposal for a human reviewer — you never apply changes.
 2. For each diagnosed pattern (highest severity first), decide whether a
    profile delta could plausibly address it (prompt suffix, mode
    addendum, budget). Skip patterns with no profile lever.
-3. Write the proposal bundle to `{{ proposal_md_path }}` containing:
+3. Compose the proposal markdown containing:
    - the pattern list WITH the evidence refs you relied on,
    - the proposed profile delta as a fenced ```json patch block
      (a JSON object with only the changed profile fields, plus
@@ -70,7 +73,20 @@ output is a proposal for a human reviewer — you never apply changes.
    - one rationale paragraph per changed field,
    - the expected effect on the eval metrics (pass_rate, judge mean,
      cost_per_success) and how the reviewer should verify it.
-4. Write the SAME JSON patch (machine-readable, no prose) to
-   `{{ proposal_patch_path }}`.
-5. End your reply with a 3-line summary: patterns addressed, fields
-   changed, expected effect.
+
+## Output contract (MANDATORY)
+
+Do NOT write any files yourself — your file tools cannot reach the
+proposal directory; a deterministic post-step persists your output to
+`{{ proposal_md_path }}` and `{{ proposal_patch_path }}` for you. End
+your reply with the COMPLETE proposal markdown wrapped EXACTLY in these
+markers (on their own lines):
+
+<!-- BEGIN PROPOSAL -->
+...the full proposal markdown from step 3, including the fenced
+```json patch block (exactly one — it becomes the .patch.json file)...
+<!-- END PROPOSAL -->
+
+After the END marker, add a 3-line summary: patterns addressed, fields
+changed, expected effect. If either marker or the fenced json block is
+missing, the run produces NO proposal and your work is discarded.

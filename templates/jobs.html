@@ -81,7 +81,7 @@
         <div class="jobs-section">
             <h2>Recent executions</h2>
             <table class="jobs-table" id="execTable">
-                <thead><tr><th>Execution</th><th>Workflow</th><th>Status</th></tr></thead>
+                <thead><tr><th>Execution</th><th>Workflow</th><th>Status</th><th>Artifacts</th></tr></thead>
                 <tbody id="execBody"></tbody>
             </table>
         </div>
@@ -283,9 +283,37 @@
 
     async function loadExecutions() {
         const { data } = await api('/api/workflows/executions');
+        let proposalFiles = [];
+        try {
+            const res = await api('/api/profile-proposals');
+            proposalFiles = (res.data.files || []).map(f => f.name);
+        } catch (e) { /* proposals listing optional */ }
+        const artifactLinks = (e) => {
+            if (e.workflow_id !== 'profile-optimize' || !e.stamp) return '';
+            const mine = proposalFiles.filter(n => n.indexOf(e.stamp + '-') === 0);
+            const links = [];
+            const md = mine.find(n => n.endsWith('.md') && !n.endsWith('.error.md'));
+            const err = mine.find(n => n.endsWith('.error.md'));
+            const ev = mine.find(n => n.endsWith('.eval.json'));
+            const link = (label, name) =>
+                `<a href="#" data-artifact="${esc(name)}">${label}</a>`;
+            if (md) links.push(link('proposal', md));
+            if (err) links.push(link('error', err));
+            if (ev) links.push(link('eval', ev));
+            return links.join(' ');
+        };
         document.getElementById('execBody').innerHTML = (data.executions || []).map(e =>
-            `<tr><td>${esc(e.execution_id)}</td><td>${esc(e.workflow_id || '')}</td><td>${esc(e.status)}</td></tr>`
-        ).join('') || '<tr><td colspan="3" class="jobs-muted">none yet</td></tr>';
+            `<tr><td>${esc(e.execution_id)}</td><td>${esc(e.workflow_id || '')}</td><td>${esc(e.status)}</td><td>${artifactLinks(e)}</td></tr>`
+        ).join('') || '<tr><td colspan="4" class="jobs-muted">none yet</td></tr>';
+        document.querySelectorAll('#execBody a[data-artifact]').forEach(a =>
+            a.addEventListener('click', async (ev) => {
+                ev.preventDefault();
+                const res = await api('/api/profile-proposals/' + encodeURIComponent(a.dataset.artifact));
+                const viewer = document.getElementById('diffViewer');
+                viewer.hidden = false;
+                viewer.textContent = (res.data && res.data.content) || '(empty)';
+                viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }));
     }
 
     async function loadDiffs() {

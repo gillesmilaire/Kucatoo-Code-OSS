@@ -31,11 +31,18 @@ def api_workflow_executions():
     for eid in exec_ids:
         ctx = executor.get_execution(eid)
         if ctx is not None:
-            out.append({
+            entry = {
                 "execution_id": eid,
                 "status": ctx.status.value if hasattr(ctx.status, "value") else str(ctx.status),
                 "workflow_id": getattr(ctx, "workflow_id", None),
-            })
+            }
+            # profile-optimize runs carry stamp/subject in their vars —
+            # expose them so the Jobs page can link run -> artifacts.
+            if entry["workflow_id"] == "profile-optimize":
+                variables = getattr(ctx, "variables", {}) or {}
+                entry["stamp"] = variables.get("stamp")
+                entry["subject_model_id"] = variables.get("subject_model_id")
+            out.append(entry)
     return jsonify({"executions": out})
 
 

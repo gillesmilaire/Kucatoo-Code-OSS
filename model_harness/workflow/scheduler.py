@@ -406,6 +406,22 @@ class WorkflowSchedulerEngine:
                 write_update_diff(execution_id=ctx.execution_id)
             except Exception:
                 logger.warning("wiki-update diff write failed", exc_info=True)
+        # Built-in profile-optimize job: deterministic proposal writer —
+        # the agent returns the proposal as marked output (its file tools
+        # are workspace-scoped, not this repo); this post-step persists
+        # it. Runs BEFORE the eval hook, which reads the patch file.
+        if schedule.workflow_id == "profile-optimize" and status == "completed":
+            try:
+                from model_harness.workflow.profile_job import (
+                    write_proposal_from_output,
+                )
+                step_out = (getattr(ctx, "step_results", {}) or {}).get(
+                    "propose", {})
+                write_proposal_from_output(
+                    initial_vars, step_out.get("output"))
+            except Exception:
+                logger.warning(
+                    "profile-optimize proposal write failed", exc_info=True)
         # Built-in profile-optimize job: optional auto-evaluation of the
         # proposal patch (toggle-gated, fail-open — never fails the run).
         if schedule.workflow_id == "profile-optimize" and status == "completed":

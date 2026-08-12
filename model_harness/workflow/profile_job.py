@@ -3,8 +3,13 @@
 Stage B of the model-profile optimization loop
 (docs/plan/model-profile-optimization-loop-2026-08-11.md): one AGENT step
 runs the optimizer prompt from ``docs/plan/profile-optimize-prompt.md``
-(the file stays the source of truth for the procedure) and writes a
-human-reviewed proposal bundle under ``docs/plan/profile-proposals/``.
+(the file stays the source of truth for the procedure). The agent does
+NOT write the proposal bundle itself — its file tools are scoped to the
+active workspace, not this repo — it returns the proposal as marked
+final output and the deterministic post-step
+``write_proposal_from_output()`` writes the human-reviewed bundle under
+``docs/plan/profile-proposals/`` (fail-closed: on parse failure an
+``.error.md`` artifact is written instead of partial files).
 
 The diagnosis the agent reads is computed deterministically in Python
 BEFORE the agent step — never by the LLM: ``prepare_run_vars()`` runs
@@ -35,6 +40,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -56,12 +62,26 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _PROMPT_PATH = _REPO_ROOT / "docs" / "plan" / "profile-optimize-prompt.md"
 _PROPOSALS_DIR = _REPO_ROOT / "docs" / "plan" / "profile-proposals"
 
+# Output markers the optimizer agent must wrap its final proposal in.
+# The job agent's file tools are workspace-scoped to the *active
+# workspace* (``active_workspace.json``), which is generally NOT this
+# repo — agent write_file calls for the proposal paths get denied and
+# the run "completes" with an empty proposals dir. So the agent never
+# writes files: it returns the proposal as marked final output and the
+# deterministic post-step ``write_proposal_from_output()`` persists it
+# (same hook style as the diagnosis pre-step).
+MD_BEGIN = "<!-- BEGIN PROPOSAL -->"
+MD_END = "<!-- END PROPOSAL -->"
+
 _FALLBACK_GOAL = (
     "Read the diagnosis JSON at {{ diagnosis_path }} and the current model "
     "profile for {{ subject_model_id }} under config/model_profiles/, then "
-    "write a profile-change proposal bundle to "
+    "compose a profile-change proposal. Do NOT write files yourself — end "
+    "your reply with the full proposal markdown between the markers "
+    + MD_BEGIN + " and " + MD_END + ", containing a fenced ```json patch "
+    "block; a deterministic post-step writes it to "
     "docs/plan/profile-proposals/{{ stamp }}-{{ subject_model_id }}.md plus "
-    "a machine-readable JSON patch next to it (.patch.json). See "
+    "a machine-readable .patch.json next to it. See "
     "docs/plan/profile-optimize-prompt.md for the full procedure. Never "
     "invent evidence; cite only task ids and trace subjects from the "
     "diagnosis. Held-out eval tasks are off-limits."
@@ -172,9 +192,92 @@ def prepare_run_vars(data_dir, initial_vars: dict | None = None) -> dict:
     return out
 
 
+_JSON_FENCE_RE = re.compile(r"```json\s*\n(.*?)```", re.DOTALL)
+
+
+def write_proposal_from_output(run_vars: dict | None, output: str | None,
+                               ) -> Path | None:
+    """Deterministic post-step: persist the proposal bundle.
+
+    The optimizer agent cannot reliably write the proposal files itself
+    (its file tools are scoped to the active workspace, not this repo),
+    so the prompt makes it RETURN the proposal as marked final output
+    and this hook writes ``proposal_md_path`` / ``proposal_patch_path``
+    (run vars set by :func:`prepare_run_vars`).
+
+    Parse rules (fail-closed): the output must contain the full proposal
+    markdown between ``MD_BEGIN`` / ``MD_END``, and that markdown must
+    contain a fenced ```json block that parses as a JSON object. On any
+    parse/validation failure NO proposal files are written; instead an
+    error artifact ``<stamp>-<model>.error.md`` captures the raw output
+    for debugging. Never raises — the workflow run stays green either
+    way (same contract as the diagnosis pre-step is fail-hard, the
+    writer post-step is fail-closed-to-artifact).
+
+    Returns the patch path written, the error artifact path on parse
+    failure, or None when there was nothing to do (files already
+    present, or no paths in run_vars).
+    """
+    run_vars = run_vars or {}
+    md_raw = run_vars.get("proposal_md_path")
+    patch_raw = run_vars.get("proposal_patch_path")
+    if not md_raw or not patch_raw:
+        return None
+    md_path = Path(md_raw)
+    patch_path = Path(patch_raw)
+
+    # Agent managed to persist the bundle itself (e.g. workspace root
+    # happened to be this repo) — nothing to do.
+    if patch_path.is_file() and md_path.is_file():
+        return patch_path
+
+    error_path = patch_path.with_name(
+        patch_path.name.replace(".patch.json", ".error.md"))
+
+    def _fail(reason: str) -> Path:
+        logger.warning("profile-optimize proposal write failed: %s", reason)
+        try:
+            error_path.write_text(
+                f"# profile-optimize proposal write FAILED\n\n"
+                f"Reason: {reason}\n\n"
+                f"## Raw agent output\n\n```text\n{(output or '')[:20000]}\n"
+                f"```\n",
+                encoding="utf-8")
+        except OSError:
+            logger.warning("could not write %s", error_path, exc_info=True)
+        return error_path
+
+    text = output or ""
+    if MD_BEGIN not in text or MD_END not in text:
+        return _fail(f"output markers missing ({MD_BEGIN!r} / {MD_END!r})")
+    body = text.split(MD_BEGIN, 1)[1].split(MD_END, 1)[0].strip()
+    if not body:
+        return _fail("empty proposal body between markers")
+
+    match = _JSON_FENCE_RE.search(body)
+    if match is None:
+        return _fail("no fenced ```json patch block in proposal body")
+    try:
+        patch = json.loads(match.group(1))
+    except json.JSONDecodeError as e:
+        return _fail(f"patch JSON does not parse: {e}")
+    if not isinstance(patch, dict):
+        return _fail("patch JSON is not an object")
+
+    try:
+        md_path.parent.mkdir(parents=True, exist_ok=True)
+        md_path.write_text(body + "\n", encoding="utf-8")
+        patch_path.write_text(
+            json.dumps(patch, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8")
+    except OSError as e:
+        return _fail(f"file write failed: {e}")
+    error_path.unlink(missing_ok=True)  # clear a stale error artifact
+    logger.info("profile-optimize proposal written: %s", patch_path)
+    return patch_path
+
+
 _TRUTHY = ("1", "true", "yes", "on")
-
-
 def _is_truthy(value) -> bool:
     return str(value).strip().lower() in _TRUTHY
 

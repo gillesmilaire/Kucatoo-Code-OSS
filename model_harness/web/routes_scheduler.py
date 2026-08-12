@@ -193,6 +193,23 @@ def api_schedules_run(sid):
         # runs produced no wiki changes worth recording).
         if schedule.workflow_id == "wiki-update" and status == "completed":
             _write_wiki_diff(getattr(ctx, "execution_id", ""))
+        # profile-optimize: deterministic proposal writer — the agent
+        # returns the proposal as marked output (its file tools are
+        # workspace-scoped and cannot reach docs/plan/profile-proposals),
+        # this post-step persists it. Must run BEFORE the eval hook,
+        # which reads the patch file.
+        if schedule.workflow_id == "profile-optimize" and status == "completed":
+            try:
+                from model_harness.workflow.profile_job import (
+                    write_proposal_from_output,
+                )
+                step_out = (getattr(ctx, "step_results", {}) or {}).get(
+                    "propose", {})
+                write_proposal_from_output(
+                    initial_vars, step_out.get("output"))
+            except Exception:
+                logger.warning(
+                    "profile-optimize proposal write failed", exc_info=True)
         # profile-optimize: optional auto-evaluation of the proposal patch
         # (toggle-gated, fail-open — same as the scheduled path).
         if schedule.workflow_id == "profile-optimize" and status == "completed":
@@ -235,6 +252,51 @@ def api_wiki_history_item(name):
     if not re.fullmatch(r"[a-zA-Z0-9_.-]+", name):
         return jsonify({"ok": False, "error": "Bad name."}), 400
     path = _HISTORY_DIR / name
+    if not path.is_file():
+        return jsonify({"ok": False, "error": "Not found."}), 404
+    return jsonify({"ok": True, "name": name,
+                    "content": path.read_text(encoding="utf-8",
+                                              errors="replace")})
+
+
+# ── Profile-optimize proposal artifacts ──────────────────────────────
+
+_PROPOSALS_DIR = BASE_DIR / "docs" / "plan" / "profile-proposals"
+
+
+@bp.route("/api/profile-proposals")
+def api_profile_proposals():
+    """List proposal artifacts (md/patch/eval/error) for the Jobs page."""
+    out = []
+    if _PROPOSALS_DIR.is_dir():
+        for path in sorted(_PROPOSALS_DIR.iterdir(), reverse=True):
+            if not (path.is_file() and _proposal_name_ok(path.name)):
+                continue
+            stat = path.stat()
+            out.append({
+                "name": path.name,
+                "size": stat.st_size,
+                "mtime": datetime.fromtimestamp(stat.st_mtime)
+                .isoformat(timespec="seconds"),
+            })
+    return jsonify({"ok": True, "files": out[:100]})
+
+
+def _proposal_name_ok(name: str) -> bool:
+    """Basename-only, .md/.json suffix, no traversal."""
+    return (
+        re.fullmatch(r"[a-zA-Z0-9_.-]+", name) is not None
+        and ".." not in name
+        and (name.endswith(".md") or name.endswith(".json"))
+    )
+
+
+@bp.route("/api/profile-proposals/<name>")
+def api_profile_proposal_item(name):
+    """Read-only fetch of one proposal artifact (validated name)."""
+    if not _proposal_name_ok(name):
+        return jsonify({"ok": False, "error": "Bad name."}), 400
+    path = _PROPOSALS_DIR / name
     if not path.is_file():
         return jsonify({"ok": False, "error": "Not found."}), 404
     return jsonify({"ok": True, "name": name,
