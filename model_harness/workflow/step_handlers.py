@@ -29,6 +29,7 @@ from model_harness.workflow.dtos import (
     WorkflowStatus,
 )
 from model_harness.workflow.expressions import resolve_template, safe_eval
+from model_harness.workflow.job_runs import sum_agent_step_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +110,14 @@ class StepHandlers:
         output = result.output if hasattr(result, "output") else str(result)
         steps_count = len(result.steps) if hasattr(result, "steps") else 0
 
+        # Per-run cost tracking (workflow/job_runs.py): the resolved model
+        # actually used, plus token usage summed over the run's own steps
+        # (None when the agent reports no usage — cost stays null, never
+        # invented).
+        model_used = getattr(result, "model_used", "") or (
+            step.model_id or ctx.variables.get("model_id") or "")
+        tokens = sum_agent_step_tokens(result)
+
         if self.memory_manager and output:
             try:
                 await self.memory_manager.remember(
@@ -128,7 +137,12 @@ class StepHandlers:
                     "Memory store failed for step %s: %s", step.id, e,
                 )
 
-        return {"output": output, "agent_steps": steps_count}
+        return {
+            "output": output,
+            "agent_steps": steps_count,
+            "model_used": model_used,
+            "tokens": tokens,
+        }
 
     async def _execute_tool_step(
         self, step: WFStep, ctx: WorkflowContext,

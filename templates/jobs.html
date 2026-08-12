@@ -87,6 +87,33 @@
         </div>
 
         <div class="jobs-section">
+            <h2>Run costs</h2>
+            <div class="jobs-muted" id="runSubtotals"></div>
+            <div class="jobs-form">
+                <select id="runPeriod" title="Period filter (rolling windows ending now)">
+                    <option value="all" selected>all time</option>
+                    <option value="day">last 24 h</option>
+                    <option value="week">last 7 days</option>
+                    <option value="month">last 30 days</option>
+                    <option value="year">last 365 days</option>
+                </select>
+                <select id="runPageSize" title="Runs per page">
+                    <option value="10">10 / page</option>
+                    <option value="25" selected>25 / page</option>
+                    <option value="50">50 / page</option>
+                    <option value="100">100 / page</option>
+                </select>
+                <button class="btn btn-icon" id="runPrev" title="Previous page">&larr;</button>
+                <span class="jobs-muted" id="runPageInfo"></span>
+                <button class="btn btn-icon" id="runNext" title="Next page">&rarr;</button>
+            </div>
+            <table class="jobs-table" id="runTable">
+                <thead><tr><th>Time</th><th>Workflow</th><th>Model</th><th>Status</th><th>Duration</th><th>Tokens</th><th>Cost</th></tr></thead>
+                <tbody id="runBody"></tbody>
+            </table>
+        </div>
+
+        <div class="jobs-section">
             <h2>Wiki-update diffs</h2>
             <div class="jobs-muted" id="diffEmpty">No diffs yet — they appear after a wiki-update run that changes pages.</div>
             <table class="jobs-table" id="diffTable" hidden>
@@ -282,7 +309,7 @@
                 RUN_IN_PROGRESS = false;
                 btn.disabled = false;
             }
-            loadSchedules(); loadExecutions(); loadDiffs();
+            loadSchedules(); loadExecutions(); loadDiffs(); loadJobRuns();
         }));
         body.querySelectorAll('[data-del]').forEach(btn => btn.addEventListener('click', async () => {
             if (!confirm('Delete schedule ' + btn.dataset.del + '?')) return;
@@ -364,6 +391,51 @@
         }));
     }
 
+    // ── Run costs (per-run token/cost log, GET /api/job-runs) ───────
+    let RUN_PAGE = 1;
+
+    function fmtCost(c) { return (c === null || c === undefined) ? '—' : '$' + Number(c).toFixed(4); }
+    function fmtRunTokens(t) { return t && t.total ? String(t.total) : '—'; }
+    function fmtRunDur(s) {
+        if (s === null || s === undefined) return '—';
+        const r = Math.round(s);
+        return r >= 60 ? Math.floor(r / 60) + 'm ' + (r % 60) + 's' : r + 's';
+    }
+
+    async function loadJobRuns() {
+        const period = document.getElementById('runPeriod').value;
+        const pageSize = parseInt(document.getElementById('runPageSize').value, 10);
+        const { data } = await api('/api/job-runs?page=' + RUN_PAGE +
+            '&page_size=' + pageSize + '&period=' + encodeURIComponent(period));
+        if (!data.ok) return;
+        const subs = data.subtotals || {};
+        const labels = { day: '24h', week: '7d', month: '30d', year: '365d', all: 'all' };
+        document.getElementById('runSubtotals').textContent = ['day', 'week', 'month', 'year', 'all']
+            .filter(p => subs[p])
+            .map(p => labels[p] + ': ' + subs[p].runs + ' runs · ' +
+                subs[p].tokens + ' tok · ' + fmtCost(subs[p].cost_usd))
+            .join('  |  ');
+        const totalPages = Math.max(1, Math.ceil((data.total || 0) / (data.page_size || pageSize)));
+        if (RUN_PAGE > totalPages) { RUN_PAGE = totalPages; return loadJobRuns(); }
+        document.getElementById('runPageInfo').textContent =
+            'page ' + RUN_PAGE + ' / ' + totalPages + ' (' + (data.total || 0) + ' runs)';
+        document.getElementById('runPrev').disabled = RUN_PAGE <= 1;
+        document.getElementById('runNext').disabled = RUN_PAGE >= totalPages;
+        document.getElementById('runBody').innerHTML = (data.runs || []).map(r => {
+            const d = r.ts ? new Date(r.ts) : null;
+            const when = d && !isNaN(d) ? d.toLocaleString() : esc(r.ts || '—');
+            return `<tr><td>${when}</td><td>${esc(r.workflow_id || '')}</td>` +
+                `<td>${esc(r.model_id || '—')}</td><td>${esc(r.status || '')}</td>` +
+                `<td>${fmtRunDur(r.duration_s)}</td><td>${fmtRunTokens(r.tokens)}</td>` +
+                `<td>${fmtCost(r.cost_usd)}</td></tr>`;
+        }).join('') || '<tr><td colspan="7" class="jobs-muted">none yet</td></tr>';
+    }
+
+    document.getElementById('runPeriod').addEventListener('change', () => { RUN_PAGE = 1; loadJobRuns(); });
+    document.getElementById('runPageSize').addEventListener('change', () => { RUN_PAGE = 1; loadJobRuns(); });
+    document.getElementById('runPrev').addEventListener('click', () => { RUN_PAGE = Math.max(1, RUN_PAGE - 1); loadJobRuns(); });
+    document.getElementById('runNext').addEventListener('click', () => { RUN_PAGE += 1; loadJobRuns(); });
+
     document.getElementById('newFreq').addEventListener('change', (e) => {
         document.getElementById('newCustomDays').hidden = e.target.value !== 'custom';
     });
@@ -444,7 +516,7 @@
                 }
             }
         } catch (e) {}
-        loadWorkflows(); loadModels().then(loadSchedules); loadExecutions(); loadDiffs();
+        loadWorkflows(); loadModels().then(loadSchedules); loadExecutions(); loadDiffs(); loadJobRuns();
     })();
     </script>
 </body>

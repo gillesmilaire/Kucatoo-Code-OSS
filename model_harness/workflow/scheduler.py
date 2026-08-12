@@ -391,6 +391,17 @@ class WorkflowSchedulerEngine:
         status = (
             ctx.status.value if hasattr(ctx.status, "value") else str(ctx.status)
         )
+        # Per-run cost tracking (fail-open — never fails the run).
+        try:
+            from model_harness.workflow.job_runs import record_job_run
+            record_job_run(
+                ctx,
+                schedule_id=schedule.id,
+                initial_vars=initial_vars,
+                data_dir=str(Path(self.storage_path).parent),
+            )
+        except Exception:
+            logger.warning("job-run cost record failed", exc_info=True)
         logger.info(
             "Scheduled workflow '%s' executed: status=%s, exec=%s",
             schedule.workflow_id,

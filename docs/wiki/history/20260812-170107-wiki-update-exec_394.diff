@@ -1,0 +1,535 @@
+# wiki-update diff — 20260812-170107 (execution exec_3940953d)
+
+## Committed since last wiki refresh (172f43a..HEAD)
+
+diff --git a/config/model_profiles/deepseek-v4-flash.json b/config/model_profiles/deepseek-v4-flash.json
+new file mode 100644
+index 0000000..16d5138
+--- /dev/null
++++ b/config/model_profiles/deepseek-v4-flash.json
+@@ -0,0 +1,12 @@
++{
++  "model_id": "deepseek-v4-flash",
++  "version": 2,
++  "system_prompt_suffix": "Work from a written plan: after reconnaissance, state the plan and keep every subsequent tool call aligned with it; if you drift, return to the plan before continuing. Before claiming a task is complete, enumerate EVERY part of the original goal, list the evidence (tool outputs, file contents) that supports each part, and only finish when all parts are covered and verified. Declaring completion without that evidence is a failure.",
++  "notes": "v2 (optimizer proposal 20260812_192641): addresses high-severity patterns premature-completion, recon-drift, coverage-gap from traces window 2026-07-13..2026-08-11. premature-completion refs: 20260806_175804_for_analysis.trace.txt, 20260806_191629_for_analysis.trace.txt, 20260806_201508_for_response_analysis.trace.txt, 20260806_215351_for_analysis.trace.txt, 20260806_221950_for_response_analysis.trace.txt, 20260807_133515_for_response_analysis.trace.txt, 20260811_220125_for_analysis.trace.txt. recon-drift refs: the same seven plus 20260809_093446_for_response_analysis.trace.txt, 20260811_211742_for_analysis.trace.txt, and the '?' series record. coverage-gap refs: 20260806_175804_for_analysis.trace.txt, 20260806_201508_for_response_analysis.trace.txt, 20260806_215351_for_analysis.trace.txt, 20260806_221950_for_response_analysis.trace.txt, 20260807_133515_for_response_analysis.trace.txt, 20260811_211742_for_analysis.trace.txt, 20260811_220125_for_analysis.trace.txt, and the '?' series record. No temperature or max_steps change (no evidence in the diagnosis for either).",
++  "mode_addenda": {
++    "explore": "Reconnaissance mode: cover every part of the goal before answering - do not stop after the first finding.",
++    "plan": "Planning mode: base the plan strictly on the reconnaissance evidence you gathered; plans that ignore gathered evidence are rejected.",
++    "write_test": "Verify by running: before any completion claim, execute your work (tests or a runtime check) and enumerate the evidence per goal part. Never claim completion for parts you have not verified.",
++    "write_no_test": "Verify by re-reading: before any completion claim, enumerate every goal part and list the evidence (tool outputs, file contents) for each. Never claim completion for parts you have not done."
++  }
++}
+diff --git a/docs/analysis/20260811_212025_trace.analysis.md b/docs/analysis/20260811_212025_trace.analysis.md
+new file mode 100644
+index 0000000..b152d3d
+--- /dev/null
++++ b/docs/analysis/20260811_212025_trace.analysis.md
+@@ -0,0 +1,40 @@
++## assistant
++
++The agent did solid content research but burned most of its budget on redundant searches and only discovered a fatal output-path constraint at the very end. The file almost certainly never landed where the task required, and the agent chose not to ask the user even though the deliverable's location was the one contract the user explicitly stated.
++
++## Key problems
++
++### 1. Output-path/permission mismatch discovered far too late
++The mission contract named `Ram-Sub-Account-Keys-Info.md` in the current working directory, but at step #30 the agent wrote to `docs/explore/` and at step #31 discovered/complained about a root-path rejection. This conflict was knowable before any research: `read_file` / `grep_search` steps (#15–#19) were already inspecting the workspace, so a quick write-permission probe or environment-capability check could have surfaced the constraint in step 1–2 instead of step 30–31. The agent even said at #30 "the root path is outside the permitted write scope in this read-only mode," meaning it *knew* — then it still tried to write there and had to replan at #31. That is a process failure, not an information failure.
++
++The agent's justification for not using `ask_user` is also weak: it reasoned that asking "could only return a path that cannot be written." That assumes the user cannot change the mode, approve the `docs/explore/` alternative, or relax the constraint. When a task's primary deliverable cannot be placed where the user demanded, that is exactly the time to ask — or at minimum to fail loudly instead of silently substituting a different directory.
++
++### 2. Heavy search redundancy
++Roughly 27 of 31 steps are `web_search`. Several of those are near-duplicates chasing the same target:
++- #4, #5, #6, #7, #21, #22 are all attempts to pin down the `AliyunBSSReadOnlyAccess` policy page. After #7 found the Chinese page, the agent kept hunting for the English version instead of accepting the Chinese source (or fetching the known URL directly).
++- #13 and #14 are the same query about the `dashscope-intl.aliyuncs.com` base URL, reworded.
++- #23–#27 overlap heavily on Model Studio model IDs and third-party model availability.
++
++This is scavenger-hunt behavior: each failed/ambiguous search produces a slightly different query against the same search index. A better pattern is: after 1–2 attempts for a given fact, either fetch the official page directly, or mark it as "best available source" and move on. The trace shows ~8–10 steps that added no new information.
++
++### 3. Confused reflection at the critical moment
++Step #30's reflection says "research is complete, only file write + verification remains." Then step #31's thought claims "The write to docs/explore was denied" and simultaneously "the executor rejected the root-level path because EXPLORE mode only allows docs/explore." The agent's model of its own filesystem permissions is contradictory at the exact moment it should be most precise. That suggests the permission rules were not clearly represented in the agent's context, which is a harness/prompt issue more than a reasoning issue.
++
++### 4. Too little verification of the actual deliverable
++The trace ends at the second write attempt; there is no `read_file` back, no citation cross-check, no evidence the final file was confirmed on disk. For a research deliverable with dozens of URLs, at minimum one read-back is expected. The agent planned it in its step #31 "change of plan" but the trace doesn't show it executing.
++
++## Concrete recommendations
++
++1. **Preflight write permission check.** Add to the task template: before any research, determine the writable root and confirm the deliverable path is inside it. If not, call `ask_user` immediately with the constraint and concrete alternatives.
++
++2. **Make filesystem permissions part of the system context.** The harness should expose something like `allowed_write_paths: ["docs/explore"]` so the agent never reasons from guesses like "read-only mode" vs "docs/explore is okay." This removes the #30/#31 confusion entirely.
++
++3. **Search policy cap.** Add a rule: no more than 2 web searches per discrete fact. If the second is inconclusive, cite the best official source found, note the language/availability gap, and move on. This would have eliminated half the search steps here.
++
++4. **Use direct URL fetching for known doc pages.** Once a relevant Aliyun help page is identified, fetch it with a `read_url`-type tool instead of re-searching for its content. That is faster and verifies the citation more rigorously than a search snippet.
++
++5. **Reintroduce `ask_user` for contract deviations.** Do not let the agent silently redefine the deliverable's location. In EXPLORE mode, writing to `docs/explore/` may be the only option, but the user should be told — or the task should be considered blocked.
++
++6. **Re-read the deliverable after writing.** Make write-then-verify an explicit two-step expectation for all file-output tasks. A 20k-character document written in one shot has high risk of truncation or path mismatch that only a read-back catches.
++
++SCORES: {"quality": 6, "efficiency": 4, "process": 5}
+\ No newline at end of file
+diff --git a/docs/analysis/20260811_212025_trace.response.txt b/docs/analysis/20260811_212025_trace.response.txt
+new file mode 100644
+index 0000000..4592ebb
+--- /dev/null
++++ b/docs/analysis/20260811_212025_trace.response.txt
+@@ -0,0 +1 @@
++Goal achieved in 45 steps
+\ No newline at end of file
+diff --git a/docs/explore/Kucatoo-Code-Tools-Script-Audio-Tagged.txt b/docs/explore/Kucatoo-Code-Tools-Script-Audio-Tagged.txt
+new file mode 100644
+index 0000000..2367fda
+--- /dev/null
++++ b/docs/explore/Kucatoo-Code-Tools-Script-Audio-Tagged.txt
+@@ -0,0 +1,29 @@
++[natural pace] "This is Kucatoo-Code — a control console for a multi-model A.I. harness. One screen, four columns: you pick a [interest] model on the left, type a prompt, watch the response stream in the middle, and manage everything else — tools, sites, memory, skills, files, usage, status and history — in the console on the right. Everything you see is rendered in a high-contrast dark theme with a green accent, and the whole layout is live: every button on this page does something. [natural] Let's walk the page, top to bottom, left to right."
++
++"The top bar carries the global controls. Far left, the theme button — it reads Dark right now; one click flips the console to a light high-contrast theme, and the choice is remembered. Next to it, the font stepper: minus and plus around a number — here it's been raised to nineteen for readability.
++
++"Then the big fork in the road: Direct versus Agent. Direct sends your prompt straight to the model and streams the answer back — a normal chat. Agent hands the prompt to a reasoning loop that can think, call tools, and work in steps. Beside it sit the four agent modes — Explore, Plan, Write & Test, and Write-no-test — which decide what an agent run is allowed to do: from strictly read-only investigation all the way to writing and testing code. The little EXPLORE badge echoes whichever mode is active.
++
++"Centre of the bar, the temperature slider — zero to two, sent with each query. It snaps to each model's default; right now it reads zero-point-two zero. On the right, Start, Stop and Restart drive the web server itself through a supervisor, with a status dot that glows green when the server answers. And finally the branding — the little red devil logo, the name Kucatoo-Code, and a role badge: owner."
++
++"A second row links the companion pages: Vision for image generation, Video for video generation, and Help — a full illustrated guide that opens in its own tab so it can sit beside the app.
++
++"Below that, the workspace bar. A workspace is simply a project folder: the Workspaces / Projects toggle chooses the source list, the root button opens a tree picker for the active workspace, New creates one, Subdir scopes writes to a sub-folder, and Stats unfolds a per-project scoreboard — queries, tokens, cost and elapsed time. Everything the agent does to files stays inside the workspace you pick here."
++
++"Column one is the model rack. Every configured model gets a tile — Kimi K3 and its 256K sibling, kimi-for-coding, Kimi K2.7 HighSpeed, DeepSeek V4 Pro and Flash, GLM 5.2 Code, and more below the fold. Each tile shows the model's default temperature as a little t-equals pill, and its provider underneath. A no-key badge would warn you a provider key is missing.
++
++"Clicking a tile selects it — see the green glow — writes the model's description under the list, and snaps the temperature slider to that model's default. The Model options row at the bottom adapts to the model: a reasoning-effort dropdown, a vision checkbox to switch image input off, and — on thinking-capable models — a thinking toggle and an image-attach button."
++
++"Column two is where you talk to the harness. The header packs the utilities: a plus for a brand-new session, copy, save, and a folder icon that opens the save directory; a Voice chip that arms the wake word 'computer' for hands-free editing, and a question-mark button that opens the voice-command cheat sheet. On speech-capable browsers a microphone appears for assisted dictation, and the green Run button — or Control-Enter — sends the query.
++
++"The text in the box is a nice teaching example: 'note that Yuping arrived from China in 1997.' Phrases that lead with remember, note that, don't forget and friends are intercepted before the model is called: the app extracts the fact and proposes storing it — no tokens spent. You can also drag-and-drop files onto this panel to attach them as context."
++
++"Column three streams the answer. Its header: Pause freezes a stream mid-run; the amber bell and the green speaking-head toggle beep and spoken alerts for approvals and questions; the loudspeaker reads finished answers aloud; then copy, save, and the magnifier, which sends the prompt-and-response pair to an A.I. analysis panel.
++
++"Here the response confirms what we saw in the prompt column: 'Proposed memory — confirm with Remember, or Dismiss to keep chatting.' And at the bottom sits the memory proposal card — amber title 'Remember this?', the extracted fact, and two buttons. Remember stores it in the tiered memory store and stamps the card 'Remembered' with the memory's I.D.; Dismiss keeps it in this conversation only. The same spot hosts Approve-and-Deny cards whenever an agent wants to write a file or run code."
++
++"The fourth column is a console-within-the-console, with eight tabs. Tools lists every tool the agent can use, lets you tick which ones are enabled, and — with the Examples toggle on — fills a runner with a ready-made call you can fire with Run tool. Sites is the control panel for the whole Kucatoo site family: start and stop by port, watch live status dots, and stage releases from dev to beta to prod. Memory gives you semantic Recall and Remember over the short-, medium- and long-term stores. Skills runs prebuilt capabilities like summarizer or translator. Files is a full workspace explorer and editor — zip, backup, restore, gitignore, delete. Usage totals cost per project; Status shows provider health and capabilities — plus guest-access links for the owner.
++
++"And History — the tab on screen — records every completed run automatically: mode, time, model, duration. One click on an entry reloads its prompt and response; Refresh re-reads the log, and Analyze series asks an A.I. to review the whole sequence of runs for patterns."
++
++"Model, prompt, response, console — wrapped in one dark, keyboard-friendly screen: Control-Enter to run, Control-Enter to recall, and a Help tab one click away. That's the Kucatoo-Code control console. [long pause] Go talk to your models."
+diff --git a/docs/explore/Ram-Sub-Account-Keys-Info.md b/docs/explore/Ram-Sub-Account-Keys-Info.md
+new file mode 100644
+index 0000000..23d738d
+--- /dev/null
++++ b/docs/explore/Ram-Sub-Account-Keys-Info.md
+@@ -0,0 +1,183 @@
++# Aliyun RAM Sub-Account Keys — What an Operator Key Can and Cannot Do
++
++**Research date:** 2026 (sources verified via web search on official Aliyun domains)
++**Scope:** RAM sub-account (RAM user) AccessKeys vs. Alibaba Cloud Model Studio (DashScope) API keys — what each is for, which models an operator key unlocks, and what an IDE app needs.
++
++---
++
++## 1. Executive summary
++
++| Purpose | Credential | Where it is created | Used to call |
++|---|---|---|---|
++| Poll **spend / balance** for margin math | RAM user **AccessKey pair** (`AccessKeyId` + `AccessKeySecret`) | RAM console (or `CreateAccessKey` API) | Alibaba Cloud **BSS OpenAPI** (`QueryAccountBalance`, `QueryInstanceBill`, `QueryBillOverview`, …) |
++| Call **LLM models** (Qwen, DeepSeek, Kimi, GLM, …) | Model Studio (DashScope) **API key** (`sk-…`) | Model Studio console → API Key page | DashScope / Model Studio inference API (OpenAI-compatible) |
++
++**These are two different credentials. One key cannot do both.** A RAM AccessKey is a signed-request credential for the Alibaba Cloud OpenAPI ecosystem; a Model Studio API key is a Bearer token for the model-inference HTTP API. They are not interchangeable (see §4).
++
++---
++
++## 2. Official documentation links
++
++### (a) Creating a RAM sub-account / RAM user
++- Create a RAM user (console walkthrough): <https://www.alibabacloud.com/help/en/ram/user-guide/create-a-ram-user>
++- What is a RAM user / RAM user overview: <https://www.alibabacloud.com/help/en/ram/user-guide/overview-of-ram-users>
++- Create and authorize a RAM user (product overview): <https://www.alibabacloud.com/help/en/ram/product-overview/create-and-authorize-a-ram-user>
++- Create a RAM user as an account administrator: <https://www.alibabacloud.com/help/en/ram/create-admin-user>
++- RAM product home: <https://www.alibabacloud.com/help/en/ram>
++
++### (b) Generating an AccessKey pair for that RAM user
++- Create an AccessKey pair for a RAM user: <https://www.alibabacloud.com/help/en/ram/user-guide/create-an-accesskey-pair>
++- Quick start: create, use, and clean up AccessKey pairs for programmatic calls (recommends STS tokens as the more secure alternative): <https://help.aliyun.com/en/ram/product-overview/quick-start-create-and-use-accesskey-pairs-for-programmatic-calls>
++- Use the AccessKey pair of a RAM user to initiate requests (OSS example of the signing model): <https://www.alibabacloud.com/help/en/oss/developer-reference/use-the-accesskey-pair-of-a-ram-user-to-initiate-a-request>
++
++### (c) Granting read-only billing access (BSS)
++- **`AliyunBSSReadOnlyAccess`** system policy (official policy page; defines read-only access to Expenses and Costs / BSS, actions include `bss:Describe`, `bssapi:Describe`, `bssapi:Query`, …): <https://help.aliyun.com/zh/ram/developer-reference/aliyunbssreadonlyaccess>
++  - (English mirror of system-policy pages follows the pattern `https://help.aliyun.com/en/ram/developer-reference/<policyname>`; e.g. the sibling policy `AliyunBSSRenewReadOnlyAccess` is published at <https://www.alibabacloud.com/help/en/ram/developer-reference/aliyunbssrenewreadonlyaccess>.)
++- RAM authorization model for BSS OpenAPI (policy structure, `Action` elements for billing APIs): <https://help.aliyun.com/en/user-center/developer-reference/api-bssopenapi-2017-12-14-ram>
++- What is BSS OpenAPI (BOA) — programmatic billing management: <https://www.alibabacloud.com/help/doc-detail/118883.html>
++- API overview — transactions and bills (lists `QueryAccountBalance`, `QueryAccountTransactions`, bill queries): <https://www.alibabacloud.com/help/en/user-center/developer-reference/api-overview-1>
++- `QueryAccountBalance` API reference, incl. its **RAM authorization** section (which `Action` to grant a RAM user): <https://help.aliyun.com/en/user-center/developer-reference/api-bssopenapi-2017-12-14-queryaccountbalance>
++- Deny-by-default note: a RAM identity has no permissions until the account administrator grants a policy — see the billing policy list (`AliyunBSSReadOnlyAccess`, `AliyunBSSOrderAccess`, `AliyunBSSFullAccess`, …): <https://help.aliyun.com/zh/user-center/ram-policies-for-billing-management>
++
++### (d) Aliyun Model Studio (DashScope) API key setup for model inference
++- Obtain an API key (Model Studio console → API Key page → Create API key): <https://www.alibabacloud.com/help/en/model-studio/get-api-key>
++- Make your first API call to Qwen (activate service → get key → call): <https://www.alibabacloud.com/help/en/model-studio/first-api-call-to-qwen>
++- What is Alibaba Cloud Model Studio (one-stop model service; Qwen + third-party DeepSeek, Kimi, GLM): <https://help.aliyun.com/en/model-studio/what-is-model-studio>
++- Model Studio workspace permission management (grant a RAM user permission to create/view API keys in a workspace): <https://www.alibabacloud.com/help/en/model-studio/permission-management-overview>
++- Base URLs by region and plan (legacy DashScope domain, workspace-dedicated domain, trial domain): <https://help.aliyun.com/en/model-studio/base-url>
++- OpenAI-compatible interface (base URL + `Authorization: Bearer <API key>` usage): <https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope>
++
++---
++
++## 3. Model access: what an operator key unlocks
++
++A Model Studio **API key** unlocks every model deployed in the workspaces the key belongs to. The authoritative, up-to-date enumeration is the **ListModels API** (`GET /api/v1/models` on the DashScope/Model Studio endpoint): <https://help.aliyun.com/en/model-studio/list-models> — it returns the full catalog (e.g., 168 models at last check) with exact `model` IDs, features, and prices. The human-readable catalog is the **"Supported models and capabilities overview"** page: <https://www.alibabacloud.com/help/en/model-studio/models>, with pricing per model ID at <https://www.alibabacloud.com/help/en/model-studio/model-pricing>.
++
++Exact model IDs (verified in official pages; availability varies by region/workspace — always re-check with ListModels):
++
++| Category | Model IDs (as used in API calls) | Notes / source |
++|---|---|---|
++| Qwen flagship text (stable aliases) | `qwen-max`, `qwen-plus`, `qwen-turbo`, `qwen-flash` | "Most capable to most cost-effective" tiering on the models overview page; stable aliases that track the latest version (e.g. `qwen-max-2025-01-25` was the Qwen2.5-Max API name — Qwen blog <https://qwenlm.github.io/blog/qwen2.5-max>) |
++| Qwen3 closed-source text | `qwen3-max`, `qwen3-plus`, `qwen3-turbo`, `qwen3-flash` | `qwen3-max` confirmed via the ListModels example payload (<https://help.aliyun.com/en/model-studio/list-models>) |
++| Qwen3.5 / 3.6 / 3.7 / 3.8 series | `qwen3.5-plus`, `qwen3.6-plus`, `qwen3.6-flash`, `qwen3.7-plus`, `qwen3.7-max`, `qwen3.8-max`, … | Coding-plan & token-plan model lists on official pages: <https://help.aliyun.com/en/model-studio/qwen-code>; Qwen Code provider docs <https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers> |
++| Qwen open-weight text | `qwen3-235b-a22b-instruct`, `qwen3-32b`, `qwen3-14b`, `qwen3-30b-a3b-instruct`, `qwen2.5-72b-instruct`, `qwen2.5-32b-instruct`, `qwen2.5-14b-instruct`, `qwen2.5-7b-instruct`, … | Open-source Qwen models hosted on Model Studio; see the models overview page and ListModels API |
++| Qwen reasoning | `qwq-32b` | Reasoning-focused open model (Qwen/QwQ family, <https://qwen.ai/blog?id=qwq-32b>); listed on the models overview page |
++| Qwen coding | `qwen3-coder-480b-a35b-instruct`, `qwen3-coder-30b-a3b-instruct`, `qwen3-coder-plus`, `qwen3-coder-next` | Pricing table (US Virginia): <https://www.alibabacloud.com/help/en/model-studio/model-pricing>; Qwen Code docs |
++| Qwen vision / multimodal | `qwen-vl-max`, `qwen-vl-plus`, `qwen3-vl-235b-a22b-instruct`, `qwen3-vl-235b-a22b-thinking`, `qwen3-vl-32b-thinking`, `qwen3-vl-plus`, `qwen3-vl-flash`, `qwen-omni-turbo`, `qwen-omni-turbo-realtime` | Vision & pricing pages: <https://www.alibabacloud.com/help/en/model-studio/vision>, <https://www.alibabacloud.com/help/en/model-studio/model-pricing>; `qwen-vl-max` version updates: <https://www.alibabacloud.com/en/notice/model_studio_update_of_qwen_vlmax_4de> |
++| Qwen audio / speech | `qwen-audio-*`, `qwen3-asr-flash`, `qwen3-tts-flash-realtime`, `qwen3-omni-flash-realtime`, `qwen3.5-livetranslate-flash-realtime` | Speech/audio models on Model Studio; mirrored in this repo's audio pricing table (`model_harness/audio/pricing.py:60-99`) |
++| Qwen image / video | `qwen-image-max`, `qwen-image-edit-plus`, Wan series (`wan2.1-*`, …) | Image generation via DashScope service API (`model_harness/tools/ported/imagegen.py:35-36`); Wan video models listed on the Model Studio landing page <https://modelstudio.alibabacloud.com> |
++| Third-party: **DeepSeek** | `deepseek-v3`, `deepseek-v3.1`, `deepseek-r1`, `deepseek-v4-pro`, `deepseek-v4-flash-0731`, … | DeepSeek integration on Model Studio: <https://www.alibabacloud.com/help/en/model-studio/deepseek-api>; token-plan list: <https://help.aliyun.com/en/model-studio/qwen-code> |
++| Third-party: **Kimi (Moonshot)** | `kimi-k2.5`, … | Kimi integration on Model Studio: <https://www.alibabacloud.com/help/en/model-studio/kimi-api> |
++| Third-party: **GLM (Zhipu)** | `glm-5.2`, `glm-5`, `glm-4.7`, … | Listed under Model Studio third-party models (<https://help.aliyun.com/en/model-studio/what-is-model-studio>) and coding-plan model lists |
++| Third-party: **Meta Llama, Mistral, MiniMax, etc.** | `meta-llama/…` (Llama 3.1/3.2 hosted), `MiniMax-M2.5`, `MiniMax-M3`, … | Model Studio supports open third-party models (Llama 3 announcement: <https://www.alibabacloud.com/blog/alibaba-clouds-model-studio-supports-llama3-models_601116>); exact hosted IDs via ListModels |
++
++> **Important:** a RAM AccessKey does **not** unlock any of these models by itself. Model inference is authenticated with the Model Studio API key (see §4). The key's effective model list = the models deployed in the workspaces that key belongs to; a RAM user who is a member of a workspace can hold API keys for exactly that workspace's models (<https://www.alibabacloud.com/help/en/model-studio/get-api-key>, <https://www.alibabacloud.com/help/en/model-studio/permission-management-overview>).
++
++---
++
++## 4. Clarifying the misconception: billing AccessKey vs. inference API key
++
++### The two credentials are different things
++
++1. **RAM sub-account AccessKey (for billing)**
++   - A pair of strings: `AccessKeyId` + `AccessKeySecret`.
++   - Created in the **RAM console** (or via the RAM `CreateAccessKey` API) for a RAM user.
++   - Authenticates to **Alibaba Cloud OpenAPI** services (BSS, RAM, ECS, OSS, …) via **signed requests** (RPC/REST signatures, STS-supported). It is the standard programmatic identity for cloud-service APIs.
++   - With **read-only billing permission** (`AliyunBSSReadOnlyAccess` or a scoped custom policy), it can call BSS OpenAPI such as `QueryAccountBalance` (balance) and `QueryInstanceBill` / `QueryBillOverview` / `DescribeInstanceBill` (spend) — exactly what margin math needs: poll spend/balance.
++   - Sources: <https://www.alibabacloud.com/help/en/ram/user-guide/create-an-accesskey-pair>, <https://help.aliyun.com/zh/ram/developer-reference/aliyunbssreadonlyaccess>, <https://help.aliyun.com/en/user-center/developer-reference/api-bssopenapi-2017-12-14-queryaccountbalance>
++
++2. **Model Studio (DashScope) API key (for inference)**
++   - A single Bearer token, conventionally `sk-…`.
++   - Created in the **Model Studio console → API Key page** (a RAM user who has joined the workspace may create/view API keys there — but the resulting token is still a *Model Studio API key*, not the RAM AccessKey).
++   - Authenticates to the **model-inference HTTP API** via `Authorization: Bearer <key>` on the DashScope/Model Studio endpoint (OpenAI-compatible or native).
++   - It cannot call BSS OpenAPI, and it is not a RAM credential.
++   - Sources: <https://www.alibabacloud.com/help/en/model-studio/get-api-key>, <https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope>, <https://www.alibabacloud.com/help/en/model-studio/permission-management-overview>
++
++### Can one key do both? **No — two separate keys are required.**
++
++- A **RAM AccessKey cannot authenticate to the DashScope model API** (the model API expects a Bearer `sk-…` token, not an AccessKey/Secret pair with Alibaba signing).
++- A **Model Studio API key cannot call BSS OpenAPI** (billing APIs require signed requests with a RAM/root AccessKey).
++- The only overlap is at the **identity layer**: the *same RAM user* can own both credentials — an AccessKey for BSS polling and a workspace-membership that lets it mint a Model Studio API key. The credentials themselves remain distinct and non-interchangeable.
++
++### Correct minimal-permission setup
++
++| Purpose | Identity | Credential | Policy (least privilege) | APIs |
++|---|---|---|---|---|
++| Poll spend/balance (margin math) | RAM user (sub-account) | AccessKey pair | `AliyunBSSReadOnlyAccess` (system policy) — or a custom policy restricted to the needed `bss:Describe*` / `bssapi:Query*` actions; **no** `AliyunBSSFullAccess`, **no** `AdministratorAccess` | `QueryAccountBalance`, `QueryInstanceBill`, `QueryBillOverview` (BSS OpenAPI, version `2017-12-14`) |
++| Call LLM models from an IDE/harness | Any Alibaba Cloud account (or RAM user joined to the Model Studio workspace) | Model Studio API key (`sk-…`) | Workspace-level: grant only "API key" + model-call permissions in the workspace permission settings; the key itself needs **no RAM policy** | DashScope/Model Studio inference API (OpenAI-compatible `/compatible-mode/v1` or native `/api/v1`) |
++
++Sources for the policy details: <https://help.aliyun.com/zh/ram/developer-reference/aliyunbssreadonlyaccess>, <https://help.aliyun.com/en/user-center/developer-reference/api-bssopenapi-2017-12-14-ram>, <https://help.aliyun.com/zh/user-center/ram-policies-for-billing-management>, <https://www.alibabacloud.com/help/en/model-studio/permission-management-overview>.
++
++> **One nuance (Coding Plan / Token Plan):** Alibaba also sells subscription "Coding Plan / Token Plan" keys (e.g. `BAILIAN_CODING_PLAN_API_KEY`) that authenticate to a dedicated token-plan endpoint (`https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1`) and unlock coding models (Qwen, GLM, Kimi, MiniMax, DeepSeek). These are still **API keys**, not RAM AccessKeys — and are a separate billing surface from pay-as-you-go Model Studio usage. See <https://www.alibabacloud.com/help/en/model-studio/coding-plan> and <https://www.alibabacloud.com/help/en/model-studio/token-plan-team-management>.
++
++---
++
++## 5. IDE integration
++
++**Which key type does an IDE app need to call the models?** The **Model Studio API key** (`sk-…`). The IDE/harness sends it as a Bearer token to the OpenAI-compatible endpoint. The RAM AccessKey is **not** involved in model calls — it is only used (if at all) by the billing-poller component.
++
++**Endpoint / base URL configuration** (OpenAI-compatible chat/completions):
++
++| Environment | Base URL | Notes |
++|---|---|---|
++| International (Singapore region, `ap-southeast-1`) | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | Legacy shared international domain; used by this repo for its Qwen provider (`model_harness/core/config.py:28`; asserted in `tests/test_phase3.py:1924`) |
++| Mainland China (Beijing region) | `https://dashscope.aliyuncs.com/compatible-mode/v1` | Domestic DashScope domain |
++| Workspace-dedicated (recommended by Alibaba) | `https://<workspace-id>.<region>.maas.aliyuncs.com/compatible-mode/v1` | Per-region production domain; see <https://help.aliyun.com/en/model-studio/base-url> |
++| Coding Plan / Token Plan | `https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` | Subscription endpoint; used for `qwen3.7-max`/`qwen3.8-max`/`glm-5.2`/`deepseek-v4-pro` in this repo (`model_harness/core/config.py:463-485`; `docs/wiki/provider-mesh.md`) |
++
++Minimal OpenAI-compatible call shape (official example): <https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope>
++
++```
++POST {base_url}/chat/completions
++Authorization: Bearer sk-<MODEL_STUDIO_API_KEY>
++Content-Type: application/json
++
++{ "model": "qwen-plus", "messages": [ { "role": "user", "content": "Hello" } ] }
++```
++
++The same key also works against the native DashScope REST API at `{base_url}/api/v1` (`POST /api/v1/services/aigc/text-generation/generation`, etc.) and the DashScope SDKs — see the DashScope API reference: <https://help.aliyun.com/en/model-studio/qwen-api-via-dashscope>. API keys differ per region (Singapore vs. Beijing keys are not interchangeable) — <https://www.alibabacloud.com/help/en/model-studio/first-api-call-to-qwen>.
++
++---
++
++## 6. Sources (all official)
++
++1. <https://www.alibabacloud.com/help/en/ram/user-guide/create-a-ram-user>
++2. <https://www.alibabacloud.com/help/en/ram/user-guide/overview-of-ram-users>
++3. <https://www.alibabacloud.com/help/en/ram/product-overview/create-and-authorize-a-ram-user>
++4. <https://www.alibabacloud.com/help/en/ram/user-guide/create-an-accesskey-pair>
++5. <https://help.aliyun.com/en/ram/product-overview/quick-start-create-and-use-accesskey-pairs-for-programmatic-calls>
++6. <https://help.aliyun.com/zh/ram/developer-reference/aliyunbssreadonlyaccess>
++7. <https://www.alibabacloud.com/help/en/ram/developer-reference/aliyunbssrenewreadonlyaccess>
++8. <https://help.aliyun.com/en/user-center/developer-reference/api-bssopenapi-2017-12-14-ram>
++9. <https://www.alibabacloud.com/help/doc-detail/118883.html> (What is BOA)
++10. <https://www.alibabacloud.com/help/en/user-center/developer-reference/api-overview-1>
++11. <https://help.aliyun.com/en/user-center/developer-reference/api-bssopenapi-2017-12-14-queryaccountbalance>
++12. <https://help.aliyun.com/zh/user-center/ram-policies-for-billing-management>
++13. <https://www.alibabacloud.com/help/en/model-studio/get-api-key>
++14. <https://www.alibabacloud.com/help/en/model-studio/first-api-call-to-qwen>
++15. <https://help.aliyun.com/en/model-studio/what-is-model-studio>
++16. <https://www.alibabacloud.com/help/en/model-studio/permission-management-overview>
++17. <https://help.aliyun.com/en/model-studio/base-url>
++18. <https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope>
++19. <https://help.aliyun.com/en/model-studio/list-models>
++20. <https://www.alibabacloud.com/help/en/model-studio/models>
++21. <https://www.alibabacloud.com/help/en/model-studio/model-pricing>
++22. <https://www.alibabacloud.com/help/en/model-studio/vision>
++23. <https://www.alibabacloud.com/help/en/model-studio/deepseek-api>
++24. <https://www.alibabacloud.com/help/en/model-studio/kimi-api>
++25. <https://help.aliyun.com/en/model-studio/qwen-code>
++26. <https://www.alibabacloud.com/help/en/model-studio/coding-plan>
++27. <https://www.alibabacloud.com/help/en/model-studio/token-plan-team-management>
++28. <https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-dashscope>
++29. <https://qwenlm.github.io/blog/qwen2.5-max>
++30. <https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers>
++31. <https://www.alibabacloud.com/blog/alibaba-clouds-model-studio-supports-llama3-models_601116>
++32. <https://www.alibabacloud.com/en/notice/model_studio_update_of_qwen_vlmax_4de>
++
++Repo-local corroboration (file:line):
++- `model_harness/core/config.py:28` — Qwen provider base URL `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`
++- `model_harness/core/config.py:463-485` — Bailian token-plan endpoint for `qwen3.7-max` / `qwen3.8-max` / `glm-5.2` / `deepseek-v4-pro`
++- `model_harness/audio/pricing.py:60-99` — Qwen audio/ASR/TTS model IDs
++- `model_harness/tools/ported/imagegen.py:35-36` — `qwen-image-max`, `qwen-image-edit-plus`
++- `tests/test_phase3.py:1924` — test asserting the DashScope-intl compatible-mode base URL
++- `docs/wiki/provider-mesh.md` — provider mesh doc (endpoints, key env vars, Bailian plan vs direct)
+diff --git a/docs/plan/hosting-vm-tiers-and-lifecycle-2026-08-11.md b/docs/plan/hosting-vm-tiers-and-lifecycle-2026-08-11.md
+new file mode 100644
+index 0000000..9cd7908
+--- /dev/null
++++ b/docs/plan/hosting-vm-tiers-and-lifecycle-2026-08-11.md
+@@ -0,0 +1,143 @@
++# Hosting: VM Tiers, Sites-tab Deploy Options, Lifecycle, and Provider Links
++
++Date: 2026-08-11
++Status: phase 1 done (2026-08-11) — §1 docs, §5 provider links and the
++schema/migration (step 3) are implemented; §2 tier picker, §3 up/downgrade
++and §4 termination are pending
++Related: `docs/plan/hosting-roadmap-2026-08-10.md`
++
++This plan covers five connected pieces:
++
++1. Documenting micro-VM specs (help + wiki)
++2. Sites tab: choosing deployment parameters (tier) per client
++3. Upgrade / downgrade of a deployed client VM
++4. Terminating a customer site, with safeguards
++5. Settings page: provider plan / API-key links
++
++---
++
++## 1. VM tier specifications (documentation)
++
++Done 2026-08-11: customer-facing version as `templates/help.html` section
++19 ("Hosting tiers" + TOC entry + `.help-table` styles), operator-facing
++version as `docs/wiki/hosting.md` (linked from `INDEX.md`; the
++`architecture.md` clients.db row updated to match the new schema).
++
++Measured facts (2026-08-11, this repo):
++
++- Local `venv` = **1.4 GB** (Windows wheels; full build incl. torch/sentence-transformers lands ~2.5–3 GB in a Linux container).
++- `data/` = **< 1 MB** (SQLite DBs + JSONL logs grow slowly; the client workspace is the real growth variable).
++- No local model inference — CPU is mostly idle; **memory is the binding constraint**.
++- Heavy optional deps: `sentence-transformers`+torch (~2 GB), `chromadb`+`onnxruntime`. A "slim" requirements set (remote or keyword embeddings) installs in ~600–800 MB.
++
++Tier table to publish:
++
++| Tier | fly.io size | RAM | Volume | Build | Indicative cost | Fits |
++|---|---|---|---|---|---|---|
++| **Basic** | shared-cpu-1x | 512 MB | 3 GB | slim (no torch) | ~$2/mo | BYOK chat, agents, TTS via provider APIs |
++| **Plus** | shared-cpu-1x | 1 GB | 8 GB | full (local embeddings) | ~$5–6/mo | semantic memory recall offline |
++| **Pro** (later) | shared-cpu-2x | 2 GB | 10 GB | full | ~$10–12/mo | heavy multi-agent / teams usage |
++
++Rules to state plainly:
++
++- pip installs happen at **image build time only** — never on the VM (512 MB OOMs on builds). This matches fly.io's build-once/deploy-many model.
++- 512 MB serves steady-state fine (RSS ~250–400 MB); it OOMs only if torch is loaded → torch must stay out of the Basic image.
++- Volumes can be extended upward without rebuild (`fly volumes extend`); RAM/CPU changes require a machine update (see §3).
++
++**Where it goes:** both — a customer-facing short version in `templates/help.html` (Hosting tiers section) and the operator-facing detailed version in the wiki (`docs/wiki/architecture.md` or a new `docs/wiki/hosting.md`). The wiki version keeps the measured numbers and the slim/full build definition; help.html gets the tier table and "what tier do I need" guidance only.
++
++---
++
++## 2. Sites tab: deployment parameters per client
++
++Current state: the Sites tab can provision a client VM on fly.io (one size) and lists/destroys apps.
++
++Change deploy from one-size to **tier-selected**:
++
++- Deploy dialog gets a **tier picker** (Basic / Plus; Pro hidden until defined) showing the table from §1 with live fly.io pricing.
++- Selection maps to concrete fly parameters: `vm.size` (shared-cpu-1x), `memory_mb` (512/1024), volume size (3/8 GB), and **which Docker image tag** to deploy (`kucatoo-code:slim` vs `kucatoo-code:full`) — the slim/full split is a build-time decision, so the tier picker is really picking (image, memory, volume).
++- The chosen tier is persisted in `clients.db` (`clients` table: add `tier`, `vm_size`, `memory_mb`, `volume_gb` columns) so upgrade/downgrade (§3) and billing proration know the current state.
++- Guard: deploy is blocked unless the client has an active Stripe subscription for the matching price (Basic price exists: `price_1U2vnzLHj4B38tEsPP2oHvnH`; Plus price to be created in Stripe when the tier launches). Decision 2026-08-11: **Plus is shown in the picker but deploy is gated until `STRIPE_PRICE_ID_PLUS` is set** (env-driven; no code change needed at launch). Pro stays hidden like today.
++
++Open decision: two Docker images (slim/full) vs one image with a runtime flag. Two images is simpler to reason about and keeps torch out of Basic entirely — recommended. Resolved 2026-08-11: **two tagged images**; the build mechanism (one Dockerfile + build arg vs two Dockerfiles) is picked at implementation.
++
++---
++
++## 3. Upgrade / downgrade
++
++Two distinct mechanisms, both exposed in the Sites tab per client row:
++
++- **RAM/CPU/volume change (same build):** `fly machines update --vm-memory` + `fly volumes extend`. Volume **shrink is not supported** by fly.io — downgrade of disk requires a new volume + data copy, so v1: volume is extend-only; downgrades adjust RAM/CPU only. Document this.
++- **Build change (slim ↔ full):** redeploy the app with the other image tag. State lives on the volume, so a redeploy keeps data; brief downtime (~30–60 s) — warn in the UI.
++
++Flow:
++
++1. Operator picks new tier → confirmation dialog shows what changes (memory, disk, image, monthly delta) and the volume-shrink caveat.
++2. Stripe subscription is updated first (proration on); only on success do we touch fly.io. If the fly call fails, the Stripe change is reverted and the error surfaced — never leave billing and infra disagreeing silently.
++3. `clients.db` tier fields updated; the change is logged (who/when/old→new) to a `deployment_events` table so we have an audit trail.
++4. Post-change health check: poll the app's `/api/health` (or equivalent) until 200 or timeout; report in the Sites tab.
++
++---
++
++## 4. Terminating a customer site — with safeguards
++
++Termination destroys customer data. Safeguards, in order:
++
++1. **Pre-checks:** only allowed when subscription is cancelled/expired (Stripe status not active/trialing) OR operator explicitly overrides with a reason. Active-subscription termination requires typing the subdomain + a written reason.
++2. **Backup first, always:** before any destroy, trigger a Drive backup of the client VM's data dir to the client's Drive folder, and verify the upload completed. No verified backup → no destroy (override requires the written reason). Mechanism decided 2026-08-11: the Files-tab pipeline is sandboxed to the local workspace and cannot reach a client volume, so the backup is an **operator-side fly-ssh pull** — `flyctl ssh console -a <app> -C "tar czf - -C /data ."` streamed to a temp file, then uploaded via the existing Drive upload code. Nothing is added to the client app; the VM must be running (start it first if suspended).
++3. **Two-step confirm:** dialog 1 states exactly what will be destroyed (app name, volume, subdomain) and that it is irreversible; dialog 2 requires typing the app name.
++4. **Soft-delete window (recommended, cheap):** `fly apps suspend` (or scale to 0) for 7 days before `fly apps destroy`. A "pending deletion" state in `clients.db` with `deletion_scheduled_at`; a daily job destroys apps past the window. This gives an undo path for mistakes and billing disputes.
++5. **Audit:** every termination (and near-termination) logged to `deployment_events` with operator identity, reason, backup URL, timestamps.
++6. **Post-destroy cleanup:** remove subdomain DNS record (Alibaba DNS), mark `clients.status='terminated'`, keep the row (never delete the billing/audit record).
++
++Immediate-destroy path stays available for accidental/test resources (the current "destroy" button), but only for apps with no client row attached.
++
++---
++
++## 5. Settings page: provider plan & API-key links
++
++Done 2026-08-11: `_PROVIDER_LINKS` in `routes_settings.py` ships the link
++pair per provider in the `/api/settings/keys` payload; the cards render
++"Get a key ↗" / "Manage plan ↗" (new tab, `rel="noopener"`; one link when
++plan lives on the same console). Also shipped: the owner-only "Operator
++dashboards" block (Fly.io / Stripe / Clerk), gated on `ROLE_OWNER`.
++
++Add a "Get a key / manage plan" link pair to each provider card in `templates/settings.html`. URLs from the operator's own bookmarks (2026-08-11):
++
++| Provider | Models | API keys / console | Plan / billing |
++|---|---|---|---|
++| Kimi (Moonshot) | k3, k3-256k, kimi-for-coding, kimi-for-coding-highspeed | https://platform.kimi.com/console/api-keys | https://www.kimi.com/code/console |
++| DeepSeek | deepseek-v4-pro, deepseek-v4-flash | https://platform.deepseek.com/usage | (same console) |
++| GLM (Z.ai) | glm-5.2 | https://z.ai/manage-apikey/coding-plan/personal/usage | (same console) |
++| Qwen (Alibaba ModelStudio / Bailian) | qwen3.7-max, qwen3.8-max | https://modelstudio.console.alibabacloud.com/ap-southeast-1?tab=plan#/efm/subscription/overview | https://modelstudio.console.alibabacloud.com/ap-southeast-1?tab=plan&commonbuy=1&orderType=buy#/efm/subscription/token-plan/personal |
++| MiniMax | MiniMax-M3 | https://platform.minimax.io/console/personal-info | https://platform.minimax.io/subscribe/token-plan |
++| OpenRouter | (routing TBD) | https://openrouter.ai/keys | https://openrouter.ai/credits |
++
++Notes:
++
++- The Qwen console URLs are region-pinned (`ap-southeast-1`) — matches the current international token-plan endpoint. When Chinese-mainland endpoints land, add a second link pair (mainland console) alongside, per the Settings page's existing "mainland coming soon" copy.
++- OpenRouter URLs were not in the bookmarks; `/keys` and `/credits` are the canonical pages — verify before shipping.
++- Links open in a new tab (`target="_blank" rel="noopener"`).
++- These URLs are operator-console links (they require the user's own provider account) — that is exactly right for BYOK: the customer signs up with the provider, creates a key, pastes it into Settings.
++
++Operator quick-links (for our own dashboards, candidates for a small "Operator" section visible only to owner role): Fly.io https://fly.io/dashboard, Stripe https://dashboard.stripe.com, Clerk https://dashboard.clerk.com.
++
++---
++
++## Suggested implementation order
++
++1. ~~Settings provider links (§5)~~ — done 2026-08-11: `_PROVIDER_LINKS`
++   payload + card links + owner-only Operator dashboards block.
++2. ~~Tier documentation in help.html + wiki (§1)~~ — done 2026-08-11:
++   help.html section 19 + `docs/wiki/hosting.md`.
++3. ~~`clients.db` schema additions (`tier`, vm fields, `deployment_events`)
++   + migration~~ — done 2026-08-11: columns + `deployment_events` in
++   `SCHEMA`, `_migrate()` PRAGMA-based ALTER for older DBs,
++   `set_client_deployment()` / `record_deployment_event()` /
++   `list_deployment_events()` helpers, covered by
++   `tests/test_hosting_tiers.py`.
++4. Sites tab tier picker at deploy (§2) — requires the slim Docker image to exist, so image work slots in here.
++5. Upgrade/downgrade (§3).
++6. Termination safeguards (§4) — do not ship termination without backup verification; until then, keep destroys manual via `fly` CLI.
++
++Each step keeps the test suite green: new routes → `EXPECTED_RULES` + `scripts/wiki_tables.py`; schema changes → offline tests against tmp DBs.
+diff --git a/docs/plan/model-profile-optimization-loop-2026-08-11.md b/docs/plan/model-profile-optimization-loop-2026-08-11.md
+new file mode 100644
+index 0000000..8e2cae3
+--- /dev/null
++++ b/docs/plan/model-profile-optimization-loop-2026-08-11.md
+@@ -0,0 +1,208 @@
++# Model Profile Optimization Loop (human-in-the-middle RSI)
++
++Date: 2026-08-11
++Status: spec — not yet implemented
++Related: `docs/plan/argus-roadmap-status-2026-08-10.md`, video framing: agent = H(M), optimize H* = argmax_H J(H,M) per model.
++
++## Goal
++
++Close the loop that currently exists only in pieces: scored traces → pattern
++diagnosis → proposed harness changes → verified adoption — with a **human
++reviewing every proposal** and the harness customized **per model** via data
++profiles, never per-model code forks.
++
++First subject: **deepseek-v4-flash** (cheap to evaluate, and it is the
++trial/guest default, so improvements benefit every free user). Second: one
++contrast model (k3 or deepseek-v4-pro) once the loop is proven.
++
++## Core principle
++
++H stays one codebase. Per-model behavior lives in a **model profile**: a data
++overlay resolved at run time, exactly like the BYOK key overlay
++(`model_harness/core/user_keys.py` contextvar pattern). Profiles are data, so
++the optimizer can propose/evaluate/revert them without touching harness logic.
++
++## 1. Model profiles
++
++New store `model_profiles` (SQLite table in `clients.db`? No — these are
++operator-level, not per-customer: use a JSON file per model under
++`<DATA_DIR>/model_profiles/<model_id>.json`, versioned in git under
++`config/model_profiles/` — git gives us the diff/audit trail for free).
++
++Profile fields (all optional; absent = harness default):
++
++```json
++{
++  "model_id": "deepseek-v4-flash",
++  "version": 7,
++  "system_prompt_suffix": "Before claiming a task is complete, list the evidence gathered...",
++  "temperature": 0.2,
++  "agent": { "max_steps": 40, "recon_step_cap": 5 },
++  "mode_addenda": { "explore": "Consult docs/wiki/INDEX.md before source recon." },
++  "tool_hints": { "read_pdf": "Always note the page range returned and track coverage." },
++  "notes": "v7: added coverage-check rule after trace 20260809_100655 showed skipped pages 1-13"
++}
++```
++
++Application points (all already exist as seams):
++
++- `ProviderConfig.system_prompt` (config.py) — prepend/append profile text at
++  request build; resolved through a `model_harness/core/profiles.py` contextvar
++  or direct lookup in `OpenAIAdapter`/agent construction.
++- Agent budgets — `create_agent(max_steps=…)` call sites
++  (`routes_query.py`, `step_handlers.py:96`).
++- Mode addenda — appended after `POLICIES[mode].system_prompt_addendum` in
++  `BaseAgent._system_prompt_with_mode()` (agents/base.py:232).
++- Generation params — `temperature` etc. on the adapter request.
++
++Cache caveat: same as user-keys — adapters cache clients per model; profile
++changes take effect on next run (no cross-user issue here since profiles are
++global per model, but document restart/deploy semantics).
++
++## 2. The loop (one iteration)
++
++1. **Baseline J**: run an eval suite (`run_evals.py`, `EVAL_MODEL_ID=<subject>`,
++   golden JSON suite) with the current profile. Artifacts: report JSON
++   (`evals/report.py`) + scored traces.
++2. **Diagnose**: an analysis job aggregates failures — from the eval report
++   (`per_expectation` breakdown, `detect_thrash`, efficiency) and from
++   production trace scores (`analysis_log.jsonl` — quality/efficiency/process
++   means per model). Output: a pattern list ("premature completion claim",
++   "recon drift > N steps", "PDF coverage gaps") with example trace refs.
++3. **Propose**: a *different, stronger* model (optimizer ≠ optimizee) receives
++   the pattern list + current profile and proposes a profile delta. Output is a
++   JSON 
+... (truncated)
+
+## Working-tree changes (uncommitted, incl. this run)
+
+?? .kucatoo_deadends.jsonl

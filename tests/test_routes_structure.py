@@ -140,6 +140,7 @@ EXPECTED_RULES = {
     ("/api/schedules/<sid>", frozenset({"PATCH"})),
     ("/api/schedules/<sid>", frozenset({"DELETE"})),
     ("/api/schedules/<sid>/run", frozenset({"POST"})),
+    ("/api/job-runs", frozenset({"GET"})),
     ("/api/workflows/definitions", frozenset({"GET"})),
     ("/api/wiki/history", frozenset({"GET"})),
     ("/api/wiki/history/<name>", frozenset({"GET"})),

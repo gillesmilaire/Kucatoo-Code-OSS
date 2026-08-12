@@ -189,6 +189,17 @@ def api_schedules_run(sid):
             timeout=float(workflow.timeout_minutes or 60) * 60 + 60,
         )
         status = ctx.status.value if hasattr(ctx.status, "value") else str(ctx.status)
+        # Per-run cost tracking (fail-open — never fails the run).
+        try:
+            from model_harness.workflow.job_runs import record_job_run
+            record_job_run(
+                ctx,
+                schedule_id=sid,
+                initial_vars=initial_vars,
+                data_dir=str(Path(ws.storage_path).parent),
+            )
+        except Exception:
+            logger.warning("job-run cost record failed", exc_info=True)
         # Only successful runs leave a diff artifact (failed/cancelled
         # runs produced no wiki changes worth recording).
         if schedule.workflow_id == "wiki-update" and status == "completed":
@@ -225,6 +236,45 @@ def api_schedules_run(sid):
     except Exception as exc:
         logger.warning("Manual run of '%s' failed", sid, exc_info=True)
         return jsonify({"ok": False, "error": str(exc)[:300]}), 500
+
+
+@bp.route("/api/job-runs")
+def api_job_runs():
+    """Paginated per-run cost log for the Jobs page "Run costs" section.
+
+    Query params: ``page`` (1-based), ``page_size`` (1..100),
+    ``period`` (all|day|week|month|year — rolling windows ending now,
+    see workflow/job_runs.py). Subtotals are computed over ALL loaded
+    records (not the page). Fail-open on a missing/corrupt log.
+    """
+    from model_harness.workflow import job_runs as jr
+
+    try:
+        page = max(1, int(request.args.get("page", 1)))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        page_size = int(request.args.get("page_size", 25))
+    except (TypeError, ValueError):
+        page_size = 25
+    page_size = min(max(page_size, 1), 100)
+    period = str(request.args.get("period", "all"))
+
+    ws = _scheduler()
+    data_dir = str(Path(ws.storage_path).parent) if ws is not None else None
+    runs = jr.load_job_runs(data_dir)
+    subs = jr.subtotals(runs)
+    filtered = jr.filter_period(runs, period)
+    total = len(filtered)
+    start = (page - 1) * page_size
+    return jsonify({
+        "ok": True,
+        "runs": filtered[start:start + page_size],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "subtotals": subs,
+    })
 
 
 # ── Wiki-update diff history ─────────────────────────────────────────
