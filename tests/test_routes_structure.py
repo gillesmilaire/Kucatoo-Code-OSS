@@ -46,6 +46,7 @@ EXPECTED_RULES = {
     ("/api/auth/settings", frozenset({"GET", "POST"})),
     ("/api/domains", frozenset({"GET"})),
     ("/api/domains/detect", frozenset({"POST"})),
+    ("/api/feedback", frozenset({"POST"})),
     ("/api/files/backup", frozenset({"POST"})),
     ("/api/files/backups", frozenset({"GET"})),
     ("/api/files/delete", frozenset({"POST"})),

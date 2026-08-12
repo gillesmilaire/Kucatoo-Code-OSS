@@ -181,6 +181,8 @@
         copyRespBtn:    $('copyResponseBtn'),
         savePromptBtn:  $('savePromptBtn'),
         saveRespBtn:    $('saveResponseBtn'),
+        feedbackUpBtn:   $('feedbackUpBtn'),
+        feedbackDownBtn: $('feedbackDownBtn'),
         promptSaveDirLink:   $('promptSaveDirLink'),
         responseSaveDirLink: $('responseSaveDirLink'),
         loaderOverlay:  $('loaderOverlay'),
@@ -2846,6 +2848,7 @@
         els.responseOutput.value = '';
         resetThinking();
         hideReviewBadge();
+        resetFeedbackButtons();
         if (els.interactionArea) els.interactionArea.innerHTML = '';
         // Agent runs switch column 2 to the trace view until the user toggles back.
         if (state.mode === 'agent') { clearTrace(); setPromptTraceView(true); }
@@ -3084,6 +3087,7 @@
                 if (t.plan_file) toast('Plan saved: ' + t.plan_file, 'ok');
                 if (state.speakEnabled && state.mode === 'direct')
                     streamSpeaker.finish();
+                armFeedbackButtons();  // response complete — allow one vote
                 refreshWorkspaceStats();  // per-workspace totals moved
                 if (state.activeConsoleTab === 'usage') refreshUsage();
                 break;
@@ -3116,6 +3120,54 @@
     function appendResponse(text) {
         els.responseOutput.value += text;
         els.responseOutput.scrollTop = els.responseOutput.scrollHeight;
+    }
+
+    // ------------------------------------------------------------- Response feedback
+    // Thumbs up/down on the current response — one vote per response,
+    // appended server-side to <DATA_DIR>/feedback.jsonl (post-training
+    // data collection). Disabled while streaming; reset on each new query.
+    function resetFeedbackButtons() {
+        if (!els.feedbackUpBtn) return;
+        els.feedbackUpBtn.disabled = true;
+        els.feedbackDownBtn.disabled = true;
+        els.feedbackUpBtn.classList.remove('active');
+        els.feedbackDownBtn.classList.remove('active');
+    }
+
+    function armFeedbackButtons() {
+        if (!els.feedbackUpBtn) return;
+        const hasResponse = !!els.responseOutput.value.trim();
+        els.feedbackUpBtn.disabled = !hasResponse;
+        els.feedbackDownBtn.disabled = !hasResponse;
+    }
+
+    async function submitFeedback(rating) {
+        if (!els.feedbackUpBtn || els.feedbackUpBtn.disabled) return;
+        try {
+            const resp = await apiFetch('/api/feedback', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    rating: rating,
+                    model_id: state.activeModel,
+                    session_id: state.sessionId,
+                    excerpt: els.responseOutput.value.trim().slice(0, 200),
+                }),
+            });
+            const d = await resp.json().catch(() => ({}));
+            if (!resp.ok || d.ok === false) {
+                toast(d.error || 'Feedback not recorded', 'error');
+                return;
+            }
+        } catch (err) {
+            toast('Feedback not recorded: ' + err.message, 'error');
+            return;
+        }
+        // One vote per response: highlight the choice, lock both buttons.
+        (rating === 'up' ? els.feedbackUpBtn : els.feedbackDownBtn)
+            .classList.add('active');
+        els.feedbackUpBtn.disabled = true;
+        els.feedbackDownBtn.disabled = true;
     }
 
     // ------------------------------------------------------------- Thinking block
@@ -4954,6 +5006,10 @@
                 trace: collectTraceText(),
                 thinking: els.thinkingBody ? els.thinkingBody.textContent.trim() : '',
             }, 'Response'));
+        if (els.feedbackUpBtn) {
+            els.feedbackUpBtn.addEventListener('click', () => submitFeedback('up'));
+            els.feedbackDownBtn.addEventListener('click', () => submitFeedback('down'));
+        }
         if (els.promptSaveDirLink)
             els.promptSaveDirLink.addEventListener('click', () => openSaveDir('prompts'));
         if (els.responseSaveDirLink)

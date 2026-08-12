@@ -2968,3 +2968,8 @@ body.theme-light .loader-timer {
 .fly-section { margin-top: 14px; border-top: 1px solid var(--border, #333); padding-top: 10px; }
 .fly-section-title { font-weight: 600; margin-right: auto; }
 .fly-status { margin-left: 8px; padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+
+/* Response feedback thumbs (Response header): accent the recorded vote. */
+.feedback-btn.active { color: var(--accent); }
+.feedback-btn:disabled { opacity: 0.4; }
+.feedback-btn.active:disabled { opacity: 1; }

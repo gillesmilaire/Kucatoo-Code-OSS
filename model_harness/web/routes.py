@@ -33,6 +33,8 @@ The route handlers live in per-domain blueprint modules:
   write/zip/backup/restore/upload/.gitignore)
 - :mod:`model_harness.web.routes_drive` — "Backup to Drive": Google
   Drive OAuth (drive.file scope) + zip upload of Files-tab selections
+- :mod:`model_harness.web.routes_feedback` — thumbs up/down response
+  feedback collection (append-only JSONL)
 
 Shared helpers (runtime access, error/JSON helpers, the history store)
 live in :mod:`model_harness.web.routes_common`.
@@ -84,6 +86,7 @@ from model_harness.web.routes_query import (
 from model_harness.web import (
     routes_audio,
     routes_billing,
+    routes_feedback,
     routes_files,
     routes_fly,
     routes_history,
@@ -171,6 +174,8 @@ def register_routes(app: Flask) -> None:
     routes_drive.set_data_dir(storage.get("data_dir"))
     # Clients store (<DATA_DIR>/clients.db) for the billing routes.
     routes_billing.set_data_dir(storage.get("data_dir"))
+    # Response feedback (<DATA_DIR>/feedback.jsonl), same pattern.
+    routes_feedback.set_data_dir(storage.get("data_dir"))
 
     app.register_blueprint(routes_pages.bp)
     from model_harness.web.auth_google import bp as auth_google_bp
@@ -195,6 +200,7 @@ def register_routes(app: Flask) -> None:
     app.register_blueprint(routes_drive.bp)
     app.register_blueprint(routes_trace.bp)
     app.register_blueprint(routes_billing.bp)
+    app.register_blueprint(routes_feedback.bp)
     # The history blueprint is per-app: its save/serve routes close over
     # this app's storage dirs.
     app.register_blueprint(routes_history.create_blueprint(storage))

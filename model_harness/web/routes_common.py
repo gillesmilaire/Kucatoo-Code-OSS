@@ -25,6 +25,7 @@ from pathlib import Path
 
 from flask import Response
 
+from model_harness.core import profiles
 from model_harness.core.interfaces import HarnessError
 from model_harness.web.streaming import json_dumps
 
@@ -151,6 +152,15 @@ def _record_trace(entry: dict) -> None:
     if _TRACES_DIR is None:
         return
     try:
+        # Tag the run with the model + profile version that produced it
+        # (post-training data collection). ``model_id`` mirrors the
+        # historical "model" field; ``profile_version`` is None when the
+        # model has no profile. Additive only — trace readers ignore
+        # unknown keys.
+        model_id = entry.get("model_id") or entry.get("model")
+        if model_id and "model_id" not in entry:
+            entry["model_id"] = model_id
+        entry["profile_version"] = profiles.get_version(model_id)
         _TRACES_DIR.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         agent_type = entry.get("agent_type", "agent")
