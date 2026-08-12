@@ -377,6 +377,22 @@ class TestProfileJob:
         assert out["proposal_patch_path"].endswith(".patch.json")
         assert out["stamp"] in Path(out["proposal_md_path"]).name
 
+    def test_prepare_run_vars_inlines_evidence(self, tmp_path):
+        # The job agent cannot read either file (workspace-scoped tools),
+        # so both documents are inlined into the goal vars.
+        _write_report(tmp_path, "20260811_100000", [
+            _task("t-bad", passed=False, checks={"substrings": False})])
+        out = prepare_run_vars(tmp_path, {"subject_model_id": MODEL})
+        inlined = json.loads(out["diagnosis_json"])
+        assert inlined["model_id"] == MODEL
+        assert inlined["patterns"]
+        profile = json.loads(out["profile_json"])
+        assert profile["model_id"] == MODEL  # shipped starter profile
+
+    def test_prepare_run_vars_inlines_missing_profile(self, tmp_path):
+        out = prepare_run_vars(tmp_path, {"subject_model_id": "no-such-model"})
+        assert "no profile file" in out["profile_json"]
+
     def test_prepare_run_vars_defaults_subject(self, tmp_path):
         out = prepare_run_vars(tmp_path, None)
         assert out["subject_model_id"] == DEFAULT_SUBJECT_MODEL

@@ -74,17 +74,19 @@ MD_BEGIN = "<!-- BEGIN PROPOSAL -->"
 MD_END = "<!-- END PROPOSAL -->"
 
 _FALLBACK_GOAL = (
-    "Read the diagnosis JSON at {{ diagnosis_path }} and the current model "
-    "profile for {{ subject_model_id }} under config/model_profiles/, then "
-    "compose a profile-change proposal. Do NOT write files yourself — end "
-    "your reply with the full proposal markdown between the markers "
+    "You are the OPTIMIZER for subject model {{ subject_model_id }}. The "
+    "diagnosis JSON is inlined below (it is also at {{ diagnosis_path }}, "
+    "but your file tools cannot read it — use the inlined copy), followed "
+    "by the current profile JSON. Compose a profile-change proposal. Do "
+    "NOT write files yourself — end your reply with the full proposal "
+    "markdown between the markers "
     + MD_BEGIN + " and " + MD_END + ", containing a fenced ```json patch "
     "block; a deterministic post-step writes it to "
     "docs/plan/profile-proposals/{{ stamp }}-{{ subject_model_id }}.md plus "
-    "a machine-readable .patch.json next to it. See "
-    "docs/plan/profile-optimize-prompt.md for the full procedure. Never "
-    "invent evidence; cite only task ids and trace subjects from the "
-    "diagnosis. Held-out eval tasks are off-limits."
+    "a machine-readable .patch.json next to it. Never invent evidence; "
+    "cite only task ids and trace subjects from the diagnosis. Held-out "
+    "eval tasks are off-limits.\n\n## Diagnosis JSON\n{{ diagnosis_json }}"
+    "\n\n## Current profile\n{{ profile_json }}"
 )
 
 
@@ -185,8 +187,21 @@ def prepare_run_vars(data_dir, initial_vars: dict | None = None) -> dict:
     out.setdefault("subject_model_id", subject)
     out["stamp"] = stamp
     out["diagnosis_path"] = str(diag_path)
-    out["profile_path"] = str(
-        _REPO_ROOT / "config" / "model_profiles" / f"{subject}.json")
+    profile_path = _REPO_ROOT / "config" / "model_profiles" / f"{subject}.json"
+    out["profile_path"] = str(profile_path)
+    # The job agent's file tools are scoped to the active workspace (a
+    # different project tree), so it CANNOT read either file from disk —
+    # inline both documents into the goal template instead.
+    diag_text = diag_path.read_text(encoding="utf-8")
+    if len(diag_text) > 24000:  # keep the goal within prompt budgets
+        diag_text = diag_text[:24000] + "\n... (truncated)\n"
+    out["diagnosis_json"] = diag_text
+    try:
+        out["profile_json"] = profile_path.read_text(encoding="utf-8")
+    except OSError:
+        out["profile_json"] = (
+            "(no profile file yet — harness defaults apply; "
+            "your patch proposes version 1)")
     out["proposal_md_path"] = str(proposal_base.with_suffix(".md"))
     out["proposal_patch_path"] = str(
         proposal_base.with_suffix(".patch.json"))

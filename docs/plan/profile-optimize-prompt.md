@@ -25,21 +25,35 @@ You are the OPTIMIZER in a model-profile optimization loop. You are a
 different, stronger model than the subject you are optimizing. Your
 output is a proposal for a human reviewer — you never apply changes.
 
-## Inputs
+## Inputs (inlined — do NOT try to read any files)
 
-1. Diagnosis JSON: `{{ diagnosis_path }}` — aggregated failure evidence
-   for the subject model `{{ subject_model_id }}` over the recent window:
-   eval-report failures (task ids, failed checks, thrash events, low
-   judge scores) and production trace scores (quality/efficiency/process,
-   low-scoring records with their subjects), plus a rule-derived
-   `patterns` list with evidence refs and severity.
-2. Current profile: `{{ profile_path }}` — the versioned JSON profile
-   overlay for the subject model (may not exist yet; then the harness
-   defaults apply and your patch proposes version 1). Profile fields:
+Your file tools are scoped to a different workspace and CANNOT read the
+diagnosis or profile paths. Both documents are inlined below — work from
+these copies only.
+
+1. Diagnosis JSON — aggregated failure evidence for the subject model
+   `{{ subject_model_id }}` over the recent window (also stored at
+   `{{ diagnosis_path }}` for the human reviewer): eval-report failures
+   (task ids, failed checks, thrash events, low judge scores) and
+   production trace scores (quality/efficiency/process, low-scoring
+   records with their subjects), plus a rule-derived `patterns` list
+   with evidence refs and severity.
+
+```json
+{{ diagnosis_json }}
+```
+
+2. Current profile — the versioned JSON profile overlay for the subject
+   model (also at `{{ profile_path }}`; when absent, harness defaults
+   apply and your patch proposes version 1). Profile fields:
    `system_prompt_suffix`, `temperature`, `agent.max_steps`,
    `mode_addenda` (explore/plan/write_test/write_no_test), `tool_hints`
    (reserved), `notes`. Profiles touch prompts and budgets ONLY — never
    code, tool permissions, or routing.
+
+```json
+{{ profile_json }}
+```
 
 ## Hard rules
 
@@ -60,7 +74,7 @@ output is a proposal for a human reviewer — you never apply changes.
 
 ## Procedure
 
-1. Read the diagnosis JSON and the current profile (if it exists).
+1. Read the inlined diagnosis JSON and current profile above.
 2. For each diagnosed pattern (highest severity first), decide whether a
    profile delta could plausibly address it (prompt suffix, mode
    addendum, budget). Skip patterns with no profile lever.
