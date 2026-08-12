@@ -45,6 +45,7 @@ from model_harness.evals.dataset import (
     SUITES_DIR,
     load_suite,
     load_suite_from_dict,
+    load_suite_split,
 )
 
 # ── Runner ────────────────────────────────────────────────────────
@@ -90,6 +91,7 @@ __all__ = [
     # Dataset
     "load_suite",
     "load_suite_from_dict",
+    "load_suite_split",
     "DEFAULT_SUITE_PATH",
     "SUITES_DIR",
     # Runner

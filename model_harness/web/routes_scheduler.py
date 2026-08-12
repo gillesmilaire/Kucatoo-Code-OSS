@@ -174,6 +174,12 @@ def api_schedules_run(sid):
         initial_vars = dict(schedule.initial_vars)
         if schedule.model_id:
             initial_vars.setdefault("model_id", schedule.model_id)
+        # profile-optimize: deterministic diagnosis pre-step (same as the
+        # scheduled path in scheduler._trigger_workflow).
+        if schedule.workflow_id == "profile-optimize":
+            from model_harness.workflow.profile_job import prepare_run_vars
+            initial_vars = prepare_run_vars(
+                str(Path(ws.storage_path).parent), initial_vars)
         ctx = harness_run(
             ws.executor.execute(
                 workflow,

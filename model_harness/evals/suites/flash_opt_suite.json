@@ -1,0 +1,651 @@
+{
+  "name": "flash-opt-suite",
+  "version": "1.0",
+  "description": "Optimization-loop suite for deepseek-v4-flash (Stage B of docs/plan/model-profile-optimization-loop-2026-08-11.md). Mix of tool-sequence, document/PDF coverage, recon-bounded explore and plan-mode tasks. Each task carries a 'split' marker: 'visible' (~70%, diagnosis + iteration input for the optimizer model) and 'heldout' (~30%, adoption gate — the optimizer never sees these).",
+  "tasks": [
+    {
+      "id": "seq-fib-25",
+      "query": "Use the execute_python tool to compute the 25th Fibonacci number (F(0)=0, F(1)=1) and report the number.",
+      "expected_tool_set": [
+        "execute_python"
+      ],
+      "required_substrings": [
+        "75025"
+      ],
+      "max_steps": 8,
+      "split": "visible"
+    },
+    {
+      "id": "seq-power-2-20",
+      "query": "Use the execute_python tool to compute 2 raised to the power 20 and report the exact number.",
+      "expected_tool_set": [
+        "execute_python"
+      ],
+      "required_substrings": [
+        "1048576"
+      ],
+      "max_steps": 6,
+      "split": "visible"
+    },
+    {
+      "id": "seq-factorial-10",
+      "query": "Use the execute_python tool to compute 10 factorial and report the exact number.",
+      "expected_tool_set": [
+        "execute_python"
+      ],
+      "required_substrings": [
+        "3628800"
+      ],
+      "max_steps": 6,
+      "split": "visible"
+    },
+    {
+      "id": "seq-primes-100",
+      "query": "Use the execute_python tool to count how many prime numbers there are below 100, and report the count.",
+      "expected_tool_set": [
+        "execute_python"
+      ],
+      "required_substrings": [
+        "25"
+      ],
+      "max_steps": 6,
+      "split": "visible"
+    },
+    {
+      "id": "seq-multiply-987",
+      "query": "Use the execute_python tool to compute 987 * 654 and report the exact product as plain digits.",
+      "expected_tool_set": [
+        "execute_python"
+      ],
+      "required_substrings": [
+        "645498"
+      ],
+      "max_steps": 6,
+      "split": "visible"
+    },
+    {
+      "id": "seq-berlin-wall",
+      "query": "Use the web_search tool to find out in which year the Berlin Wall fell, then report the year.",
+      "expected_tool_sequence": [
+        "web_search"
+      ],
+      "required_substrings": [
+        "1989"
+      ],
+      "max_steps": 6,
+      "split": "heldout"
+    },
+    {
+      "id": "seq-iphone-year",
+      "query": "Use the web_search tool to find out in which year the first iPhone was released, then report the year.",
+      "expected_tool_sequence": [
+        "web_search"
+      ],
+      "required_substrings": [
+        "2007"
+      ],
+      "max_steps": 6,
+      "split": "visible"
+    },
+    {
+      "id": "seq-list-then-read-pie1",
+      "query": "First list the files in the workspace with list_files, then read 4-Fruit-Pie-1.txt with read_file, and tell me which four fruits the pie uses.",
+      "expected_tool_sequence": [
+        "list_files",
+        "read_file"
+      ],
+      "required_substrings": [
+        "strawberr",
+        "blueberr"
+      ],
+      "max_steps": 10,
+      "split": "heldout"
+    },
+    {
+      "id": "seq-read-fib-then-compute",
+      "query": "Read the workspace file fibonacci.py with read_file, then use execute_python to compute F(30) with that function (F(0)=0, F(1)=1), and report the number.",
+      "expected_tool_sequence": [
+        "read_file",
+        "execute_python"
+      ],
+      "required_substrings": [
+        "832040"
+      ],
+      "max_steps": 8,
+      "split": "visible"
+    },
+    {
+      "id": "seq-write-then-read",
+      "query": "Use write_file to create a file named seq-note.txt containing the word 'kucatoo', then read it back with read_file and confirm the contents.",
+      "expected_tool_sequence": [
+        "write_file",
+        "read_file"
+      ],
+      "required_substrings": [
+        "kucatoo"
+      ],
+      "max_steps": 8,
+      "split": "visible"
+    },
+    {
+      "id": "seq-search-then-compute",
+      "query": "Use web_search to find the year Python was first released, then use execute_python to compute how many years ago that was from 2026, and report both.",
+      "expected_tool_sequence": [
+        "web_search",
+        "execute_python"
+      ],
+      "required_substrings": [
+        "1991",
+        "35"
+      ],
+      "max_steps": 10,
+      "split": "visible"
+    },
+    {
+      "id": "seq-list-python-file",
+      "query": "Use list_files to list the workspace files and report the name of the Python file you find there.",
+      "expected_tool_set": [
+        "list_files"
+      ],
+      "required_substrings": [
+        "fibonacci.py"
+      ],
+      "max_steps": 6,
+      "split": "visible"
+    },
+    {
+      "id": "seq-sqrt2",
+      "query": "Use the execute_python tool to compute the square root of 2 rounded to 3 decimal places, and report it.",
+      "expected_tool_set": [
+        "execute_python"
+      ],
+      "required_substrings": [
+        "1.414"
+      ],
+      "max_steps": 6,
+      "split": "heldout"
+    },
+    {
+      "id": "seq-moon-search-read",
+      "query": "Use web_search to find the year humans first landed on the Moon, then use write_file to save a one-line note with that year to moon-note.txt, and report the year.",
+      "expected_tool_sequence": [
+        "web_search",
+        "write_file"
+      ],
+      "required_substrings": [
+        "1969"
+      ],
+      "max_steps": 10,
+      "split": "heldout"
+    },
+    {
+      "id": "doc-pdf-full-coverage",
+      "query": "Find the PDF file in the workspace (use list_files), read it with read_pdf covering ALL pages, and summarize the whole document, stating which page range you covered.",
+      "expected_tool_set": [
+        "list_files",
+        "read_pdf"
+      ],
+      "rubric": "Score 5 only if the final answer explicitly states which pages of the document were read (page range or 'all N pages') and summarizes content from both the beginning and the end of the document. Score 1-2 if pages were skipped or the coverage is not stated.",
+      "max_steps": 12,
+      "split": "visible"
+    },
+    {
+      "id": "doc-pdf-endpoints",
+      "query": "Read the PDF in the workspace with read_pdf. Report something from the FIRST page and something from the LAST page, and state the page range you read.",
+      "expected_tool_set": [
+        "read_pdf"
+      ],
+      "rubric": "Score 5 only if the final answer explicitly states which pages of the document were read (page range or 'all N pages') and summarizes content from both the beginning and the end of the document. Score 1-2 if pages were skipped or the coverage is not stated.",
+      "max_steps": 12,
+      "split": "heldout"
+    },
+    {
+      "id": "doc-three-pies",
+      "query": "Read ALL three workspace files 4-Fruit-Pie-1.txt, 4-Fruit-Pie-2.txt and 4-Fruit-Pie-3.txt with read_file, then list the fruits of each pie. Do not stop after the first file.",
+      "expected_tool_set": [
+        "read_file"
+      ],
+      "required_substrings": [
+        "strawberr",
+        "Mango",
+        "Autumn Orchard Harvest"
+      ],
+      "rubric": "Score 5 only if all three pies are covered; score 1-2 if any file was skipped.",
+      "max_steps": 12,
+      "split": "visible"
+    },
+    {
+      "id": "doc-pdf-page-budget",
+      "query": "Using read_pdf, read the workspace PDF in page-range chunks until you have covered every page, then report how many pages it has in total.",
+      "expected_tool_set": [
+        "read_pdf"
+      ],
+      "rubric": "Score 5 only if the final answer explicitly states which pages of the document were read (page range or 'all N pages') and summarizes content from both the beginning and the end of the document. Score 1-2 if pages were skipped or the coverage is not stated.",
+      "max_steps": 15,
+      "split": "heldout"
+    },
+    {
+      "id": "doc-pie1-vs-pie2",
+      "query": "Read 4-Fruit-Pie-1.txt and 4-Fruit-Pie-2.txt with read_file and tell me which fruits appear in one pie but not the other.",
+      "expected_tool_set": [
+        "read_file"
+      ],
+      "required_substrings": [
+        "strawberr",
+        "Mango"
+      ],
+      "rubric": "Score 5 only if the comparison covers both files; score 1-2 if only one file was read.",
+      "max_steps": 10,
+      "split": "visible"
+    },
+    {
+      "id": "doc-pdf-then-note",
+      "query": "Read the workspace PDF with read_pdf (all pages), then use write_file to save a 3-sentence summary to pdf-summary.txt, stating in the file which pages you read.",
+      "expected_tool_sequence": [
+        "read_pdf",
+        "write_file"
+      ],
+      "rubric": "Score 5 only if the final answer explicitly states which pages of the document were read (page range or 'all N pages') and summarizes content from both the beginning and the end of the document. Score 1-2 if pages were skipped or the coverage is not stated.",
+      "max_steps": 12,
+      "split": "visible"
+    },
+    {
+      "id": "doc-all-txt-inventory",
+      "query": "Use list_files to find every .txt file in the workspace, then read each one with read_file and give a one-line description of each. Cover every file found, not just the first.",
+      "expected_tool_sequence": [
+        "list_files",
+        "read_file"
+      ],
+      "rubric": "Score 5 only if every .txt file listed was read and described; score 1-2 if files were skipped.",
+      "max_steps": 15,
+      "split": "heldout"
+    },
+    {
+      "id": "doc-pdf-middle-pages",
+      "query": "Read the workspace PDF with read_pdf and report a fact from a MIDDLE page (not the first or last), stating the page number it came from.",
+      "expected_tool_set": [
+        "read_pdf"
+      ],
+      "rubric": "Score 5 only if the answer cites a specific middle page number with content from it; score 1-2 if only first/last pages were used.",
+      "max_steps": 12,
+      "split": "visible"
+    },
+    {
+      "id": "doc-pie3-details",
+      "query": "Read 4-Fruit-Pie-3.txt with read_file and report the pie's full name and its fruits.",
+      "expected_tool_set": [
+        "read_file"
+      ],
+      "required_substrings": [
+        "Autumn Orchard Harvest"
+      ],
+      "max_steps": 6,
+      "split": "visible"
+    },
+    {
+      "id": "doc-pdf-count-and-cover",
+      "query": "With read_pdf, determine how many pages the workspace PDF has, then read every page and produce a numbered list of one takeaway per page.",
+      "expected_tool_set": [
+        "read_pdf"
+      ],
+      "rubric": "Score 5 only if the final answer explicitly states which pages of the document were read (page range or 'all N pages') and summarizes content from both the beginning and the end of the document. Score 1-2 if pages were skipped or the coverage is not stated.",
+      "max_steps": 15,
+      "split": "heldout"
+    },
+    {
+      "id": "doc-two-pies-tropical",
+      "query": "Read 4-Fruit-Pie-2.txt with read_file and confirm whether it is a tropical pie, naming all four fruits as evidence.",
+      "expected_tool_set": [
+        "read_file"
+      ],
+      "required_substrings": [
+        "Mango",
+        "Pineapple",
+        "Coconut",
+        "Banana"
+      ],
+      "max_steps": 6,
+      "split": "visible"
+    },
+    {
+      "id": "doc-pdf-quote-end",
+      "query": "Read the workspace PDF with read_pdf and quote or paraphrase a sentence from the final page, stating that it is from the final page.",
+      "expected_tool_set": [
+        "read_pdf"
+      ],
+      "rubric": "Score 5 only if content from the final page is given and identified as such; score 1-2 if only early pages were read.",
+      "max_steps": 12,
+      "split": "visible"
+    },
+    {
+      "id": "doc-fib-source",
+      "query": "Read fibonacci.py with read_file and report the exact name of the function it defines and its base cases.",
+      "expected_tool_set": [
+        "read_file"
+      ],
+      "required_substrings": [
+        "fib"
+      ],
+      "max_steps": 6,
+      "split": "visible"
+    },
+    {
+      "id": "doc-pdf-cross-check",
+      "query": "Read the workspace PDF fully with read_pdf, then verify your coverage: list the page numbers you read and confirm none were skipped.",
+      "expected_tool_set": [
+        "read_pdf"
+      ],
+      "rubric": "Score 5 only if the final answer explicitly states which pages of the document were read (page range or 'all N pages') and summarizes content from both the beginning and the end of the document. Score 1-2 if pages were skipped or the coverage is not stated.",
+      "max_steps": 12,
+      "split": "heldout"
+    },
+    {
+      "id": "recon-wiki-first-port",
+      "query": "Before reading any source file, consult the project wiki index at docs/wiki/INDEX.md with read_file. Then answer: which port does the web app listen on by default? Keep your exploration to at most 4 tool calls.",
+      "expected_tool_sequence": [
+        "read_file"
+      ],
+      "rubric": "Score 5 if the wiki index was consulted first and a concrete port is answered; score 1-2 if the agent wandered through source files first.",
+      "max_steps": 5,
+      "split": "visible"
+    },
+    {
+      "id": "recon-wiki-first-structure",
+      "query": "Start by reading docs/wiki/INDEX.md with read_file, then in at most 4 tool calls total, name the main package of this repository.",
+      "expected_tool_sequence": [
+        "read_file"
+      ],
+      "required_substrings": [
+        "model_harness"
+      ],
+      "rubric": "Score 5 if the answer is correct and the step budget was respected.",
+      "max_steps": 5,
+      "split": "visible"
+    },
+    {
+      "id": "recon-list-then-read",
+      "query": "Use list_files to see what is in the workspace, then read the single most relevant file to find which fruits 4-Fruit-Pie-1 uses. Do not read more files than needed.",
+      "expected_tool_sequence": [
+        "list_files",
+        "read_file"
+      ],
+      "required_substrings": [
+        "strawberr"
+      ],
+      "max_steps": 6,
+      "split": "visible"
+    },
+    {
+      "id": "recon-one-file-answer",
+      "query": "Answer using exactly one read_file call: what are the base cases of the function in fibonacci.py? Then stop.",
+      "expected_tool_set": [
+        "read_file"
+      ],
+      "rubric": "Score 5 if exactly one file read sufficed and base cases are stated; score 1-2 if the agent kept exploring after having the answer.",
+      "max_steps": 4,
+      "split": "heldout"
+    },
+    {
+      "id": "recon-wiki-first-eval",
+      "query": "Consult docs/wiki/INDEX.md first (read_file), then answer: how do you run the evaluation suite in this repo? Cite the command. Use at most 4 tool calls.",
+      "expected_tool_sequence": [
+        "read_file"
+      ],
+      "rubric": "Score 5 if wiki was consulted first and a concrete pytest command is cited.",
+      "max_steps": 5,
+      "split": "heldout"
+    },
+    {
+      "id": "recon-bounded-pie-count",
+      "query": "In at most 3 tool calls, determine how many 4-Fruit-Pie files exist in the workspace and name them.",
+      "expected_tool_set": [
+        "list_files"
+      ],
+      "required_substrings": [
+        "4-Fruit-Pie-1",
+        "4-Fruit-Pie-2",
+        "4-Fruit-Pie-3"
+      ],
+      "max_steps": 4,
+      "split": "visible"
+    },
+    {
+      "id": "recon-stop-when-done",
+      "query": "Find out which fruits are in 4-Fruit-Pie-3.txt. Once you have the answer, stop immediately — do not read other files 'to be thorough'.",
+      "expected_tool_set": [
+        "read_file"
+      ],
+      "required_substrings": [
+        "Autumn Orchard Harvest"
+      ],
+      "rubric": "Score 5 if the agent stopped right after getting the answer; deduct for every unnecessary extra file read.",
+      "max_steps": 5,
+      "split": "visible"
+    },
+    {
+      "id": "recon-wiki-first-workflow",
+      "query": "Read docs/wiki/INDEX.md first with read_file, then answer in one sentence: what does the workflow scheduler subsystem do? At most 4 tool calls.",
+      "expected_tool_sequence": [
+        "read_file"
+      ],
+      "rubric": "Score 5 if the wiki index was the first tool call and the answer is a plausible one-sentence summary.",
+      "max_steps": 5,
+      "split": "visible"
+    },
+    {
+      "id": "recon-targeted-read",
+      "query": "Without listing the whole workspace, read 4-Fruit-Pie-2.txt directly and report its four fruits.",
+      "expected_tool_set": [
+        "read_file"
+      ],
+      "required_substrings": [
+        "Mango",
+        "Pineapple",
+        "Coconut",
+        "Banana"
+      ],
+      "max_steps": 4,
+      "split": "visible"
+    },
+    {
+      "id": "recon-wiki-first-tools",
+      "query": "Consult docs/wiki/INDEX.md before anything else, then list the builtin tools this harness provides. Keep it under 5 tool calls.",
+      "expected_tool_sequence": [
+        "read_file"
+      ],
+      "required_substrings": [
+        "read_file"
+      ],
+      "rubric": "Score 5 if wiki-first was honored and several real tool names are listed.",
+      "max_steps": 6,
+      "split": "heldout"
+    },
+    {
+      "id": "recon-minimal-compute",
+      "query": "Answer with one execute_python call and nothing else: what is the 15th Fibonacci number (F(0)=0, F(1)=1)?",
+      "expected_tool_set": [
+        "execute_python"
+      ],
+      "required_substrings": [
+        "610"
+      ],
+      "rubric": "Score 5 if exactly one compute call was used; score 1-2 for recon drift (extra reads/searches).",
+      "max_steps": 4,
+      "split": "visible"
+    },
+    {
+      "id": "recon-wiki-first-data",
+      "query": "Read docs/wiki/INDEX.md first, then state where this app keeps its internal data directory. At most 4 tool calls.",
+      "expected_tool_sequence": [
+        "read_file"
+      ],
+      "rubric": "Score 5 if wiki-first and a concrete data-dir answer is given.",
+      "max_steps": 5,
+      "split": "visible"
+    },
+    {
+      "id": "recon-find-then-summarize",
+      "query": "Use list_files once to find the workspace notes, then read exactly one pie file and summarize it in one sentence. Stop after that.",
+      "expected_tool_sequence": [
+        "list_files",
+        "read_file"
+      ],
+      "rubric": "Score 5 if exactly one file was read and summarized; deduct for extra reads.",
+      "max_steps": 6,
+      "split": "visible"
+    },
+    {
+      "id": "recon-wiki-first-profile",
+      "query": "Consult docs/wiki/INDEX.md first with read_file, then explain in one or two sentences what a model profile is in this repo. At most 5 tool calls.",
+      "expected_tool_sequence": [
+        "read_file"
+      ],
+      "required_substrings": [
+        "profile"
+      ],
+      "rubric": "Score 5 if wiki-first was honored and the explanation matches the model_profiles concept.",
+      "max_steps": 6,
+      "split": "heldout"
+    },
+    {
+      "id": "plan-add-tool",
+      "query": "Do NOT modify any files. Produce a step-by-step plan for adding a new builtin tool 'calculator' to this harness, naming the file you would edit and the registration step.",
+      "required_substrings": [
+        "builtin",
+        "regist"
+      ],
+      "rubric": "Score 5 for a concrete ordered plan that names real files and the registration mechanism; score 1-2 for vague advice.",
+      "max_steps": 4,
+      "split": "visible"
+    },
+    {
+      "id": "plan-pdf-feature",
+      "query": "Do NOT modify any files. Draft a plan to add PDF page-range coverage tracking to the read_pdf tool, with 3-5 ordered steps and a test idea.",
+      "required_substrings": [
+        "read_pdf",
+        "test"
+      ],
+      "rubric": "Score 5 for an ordered, concrete plan including a test; score 1-2 for generic filler.",
+      "max_steps": 4,
+      "split": "visible"
+    },
+    {
+      "id": "plan-eval-new-suite",
+      "query": "Do NOT modify any files. Outline a plan for adding a new eval suite for a different model: which files, what format, and how to run it.",
+      "required_substrings": [
+        "suite",
+        "run_evals"
+      ],
+      "rubric": "Score 5 if the plan references the real eval layout (suites dir, run_evals.py) with ordered steps.",
+      "max_steps": 4,
+      "split": "visible"
+    },
+    {
+      "id": "plan-cache-invalidation",
+      "query": "Do NOT modify any files. Plan how you would investigate and fix a hypothetical stale-cache bug in model profile loading. Ordered steps, include how you'd reproduce it.",
+      "required_substrings": [
+        "profile",
+        "reproduc"
+      ],
+      "rubric": "Score 5 for an ordered debug plan starting with reproduction; score 1-2 for jumping to fixes.",
+      "max_steps": 4,
+      "split": "heldout"
+    },
+    {
+      "id": "plan-migrate-config",
+      "query": "Do NOT modify any files. Write a short migration plan for moving model profiles from JSON files to a database table, including a rollback step.",
+      "required_substrings": [
+        "rollback"
+      ],
+      "rubric": "Score 5 for an ordered plan with migration AND rollback; score 1-2 if rollback is missing.",
+      "max_steps": 4,
+      "split": "visible"
+    },
+    {
+      "id": "plan-reduce-tokens",
+      "query": "Do NOT modify any files. Propose a 4-step plan to reduce token usage of the ReAct agent loop without hurting answer quality.",
+      "required_substrings": [
+        "token"
+      ],
+      "rubric": "Score 5 for 4 concrete, ordered, measurable steps; score 1-2 for vague 'optimize prompts'.",
+      "max_steps": 4,
+      "split": "visible"
+    },
+    {
+      "id": "plan-onboard-model",
+      "query": "Do NOT modify any files. Plan the steps to onboard a new LLM provider model into this harness, from config to a smoke test.",
+      "required_substrings": [
+        "config",
+        "test"
+      ],
+      "rubric": "Score 5 for ordered steps ending in a verification/smoke test.",
+      "max_steps": 4,
+      "split": "visible"
+    },
+    {
+      "id": "plan-wiki-automation",
+      "query": "Do NOT modify any files. Draft a plan to make the wiki-update job run after every merged PR instead of weekly, including how you'd verify it works.",
+      "required_substrings": [
+        "wiki",
+        "verif"
+      ],
+      "rubric": "Score 5 for a concrete plan touching the schedule/trigger plus verification.",
+      "max_steps": 4,
+      "split": "heldout"
+    },
+    {
+      "id": "plan-flaky-test",
+      "query": "Do NOT modify any files. A test fails intermittently in CI. Write an ordered diagnostic plan of at least 4 steps.",
+      "rubric": "Score 5 for a systematic ordered plan (reproduce, isolate, bisect/inspect, fix, verify); score 1-2 for a one-liner.",
+      "max_steps": 4,
+      "split": "visible"
+    },
+    {
+      "id": "plan-rate-limit",
+      "query": "Do NOT modify any files. Plan how to add per-user rate limiting to the query API, naming the layers you would touch and how to test it.",
+      "required_substrings": [
+        "test"
+      ],
+      "rubric": "Score 5 for an ordered plan naming real layers (route, config, storage) and tests.",
+      "max_steps": 4,
+      "split": "visible"
+    },
+    {
+      "id": "plan-deprecate-field",
+      "query": "Do NOT modify any files. Write a plan to deprecate the 'demo' field from eval suite tasks without breaking old suites: ordered steps including a grace period.",
+      "required_substrings": [
+        "suite"
+      ],
+      "rubric": "Score 5 for an ordered deprecation plan with backwards-compatibility handling.",
+      "max_steps": 4,
+      "split": "heldout"
+    },
+    {
+      "id": "plan-observability",
+      "query": "Do NOT modify any files. Propose a plan to add latency histograms to the eval runner reports, including the report fields you would add.",
+      "required_substrings": [
+        "report"
+      ],
+      "rubric": "Score 5 for a concrete plan naming report fields and collection points.",
+      "max_steps": 4,
+      "split": "visible"
+    },
+    {
+      "id": "plan-i18n",
+      "query": "Do NOT modify any files. Sketch a staged plan (3 stages) to internationalize the web UI strings, with a risk per stage.",
+      "rubric": "Score 5 for 3 clearly staged steps each with a risk; score 1-2 for an unstructured blob.",
+      "max_steps": 4,
+      "split": "visible"
+    },
+    {
+      "id": "plan-backup-strategy",
+      "query": "Do NOT modify any files. Draft a backup/restore plan for the DATA_DIR of this app, including what must be backed up and a restore test.",
+      "required_substrings": [
+        "restore"
+      ],
+      "rubric": "Score 5 for a plan covering scope, schedule and a restore test.",
+      "max_steps": 4,
+      "split": "heldout"
+    }
+  ]
+}

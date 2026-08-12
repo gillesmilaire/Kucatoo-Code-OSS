@@ -369,6 +369,20 @@ class WorkflowSchedulerEngine:
         initial_vars = dict(schedule.initial_vars)
         if schedule.model_id:
             initial_vars.setdefault("model_id", schedule.model_id)
+        # Built-in profile-optimize job: compute the diagnosis
+        # deterministically BEFORE the agent step (never LLM-derived) and
+        # hand the agent its paths via workflow vars.
+        if schedule.workflow_id == "profile-optimize":
+            try:
+                from model_harness.workflow.profile_job import (
+                    prepare_run_vars,
+                )
+                data_dir = str(Path(self.storage_path).parent)
+                initial_vars = prepare_run_vars(data_dir, initial_vars)
+            except Exception:
+                logger.warning(
+                    "profile-optimize diagnosis prep failed", exc_info=True)
+                return
         ctx = await self.executor.execute(
             workflow_def,
             initial_vars=initial_vars,

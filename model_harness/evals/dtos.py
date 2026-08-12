@@ -89,7 +89,14 @@ class GoldenExample:
     ``demo`` is an optional free-form payload used by the bundled
     offline demo (scripted adapter responses); it is not an
     expectation and is ignored by the grader.
+
+    ``split`` is an optional marker ("visible" | "heldout") used by the
+    optimization-loop suites (flash_opt_suite.json): the optimizer model
+    only ever sees visible-split task ids; the held-out slice is the
+    adoption gate. Not an expectation; ignored by the grader.
     """
+
+    SPLITS = ("visible", "heldout")
 
     id: str
     query: str
@@ -100,6 +107,7 @@ class GoldenExample:
     max_steps: Optional[int] = None
     max_tokens: Optional[int] = None
     demo: Optional[dict] = None
+    split: Optional[str] = None
 
     def expectation_names(self) -> list[str]:
         """Names of the expectation types declared by this example."""
@@ -138,6 +146,7 @@ class GoldenExample:
             "max_steps": self.max_steps,
             "max_tokens": self.max_tokens,
             "demo": dict(self.demo) if self.demo is not None else None,
+            "split": self.split,
         }
 
     @classmethod
@@ -193,6 +202,13 @@ class GoldenExample:
         if demo is not None and not isinstance(demo, dict):
             raise _err(f"Task '{task_id}': 'demo' must be an object when present")
 
+        split = d.get("split")
+        if split is not None and split not in cls.SPLITS:
+            raise _err(
+                f"Task '{task_id}': 'split' must be one of "
+                f"{', '.join(cls.SPLITS)} when present"
+            )
+
         if not any([
             expected_tool_sequence, expected_tool_set, required_substrings,
             rubric, max_steps is not None, max_tokens is not None,
@@ -213,6 +229,7 @@ class GoldenExample:
             max_steps=max_steps,
             max_tokens=max_tokens,
             demo=demo,
+            split=split,
         )
 
 

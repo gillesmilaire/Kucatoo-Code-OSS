@@ -35,6 +35,7 @@ from typing import Union
 from model_harness.evals.dtos import (
     DatasetError,
     DatasetNotFoundError,
+    GoldenExample,
     GoldenSuite,
 )
 
@@ -68,3 +69,26 @@ def load_suite(path: Union[str, Path]) -> GoldenSuite:
 def load_suite_from_dict(data: dict) -> GoldenSuite:
     """Validate an already-parsed suite dict (used by tests and embedders)."""
     return GoldenSuite.from_dict(data)
+
+
+def load_suite_split(path: Union[str, Path], split: str) -> GoldenSuite:
+    """Load a suite and keep only the tasks marked with ``split``.
+
+    Used by the optimization loop (docs/plan/model-profile-optimization-loop
+    -2026-08-11.md): the diagnosis/proposal job only ever receives the
+    ``visible`` slice; the ``heldout`` slice is the adoption gate. Tasks
+    without a split marker count as visible (they predate the split
+    scheme, so hiding them would silently shrink suites). The returned
+    suite keeps the original name/version/description.
+    """
+    if split not in GoldenExample.SPLITS:
+        raise DatasetError(
+            f"Unknown split '{split}' — expected one of "
+            f"{', '.join(GoldenExample.SPLITS)}"
+        )
+    suite = load_suite(path)
+    if split == "visible":
+        suite.tasks = [t for t in suite.tasks if t.split in (None, "visible")]
+    else:
+        suite.tasks = [t for t in suite.tasks if t.split == split]
+    return suite
