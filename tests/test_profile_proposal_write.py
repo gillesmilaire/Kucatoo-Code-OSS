@@ -105,6 +105,35 @@ class TestWriteProposalFromOutput:
         assert out == err
         assert not md.exists() and not patch.exists()
 
+    def test_template_echo_before_real_proposal(self, tmp_path):
+        # The full transcript can echo the goal template, which contains
+        # a BEGIN/END example pair with NO real fence; the parser must
+        # skip it and find the later, genuine proposal.
+        md, patch, err = _paths(tmp_path)
+        template_echo = (
+            "goal text...\n"
+            f"{MD_BEGIN}\n"
+            "...the full proposal markdown, including the fenced\n"
+            "```json patch block (exactly one)...\n"
+            f"{MD_END}\n"
+            "more transcript...\n"
+        )
+        out = write_proposal_from_output(
+            _vars(tmp_path), template_echo + GOOD_OUTPUT)
+        assert out == patch
+        assert json.loads(patch.read_text(encoding="utf-8")) == PATCH
+        assert not err.exists()
+
+    def test_last_valid_pair_wins(self, tmp_path):
+        # A broken draft pair followed by a valid one: the valid pair is
+        # used even though the broken one parses as markdown first.
+        md, patch, err = _paths(tmp_path)
+        broken = (f"{MD_BEGIN}\n# draft\n```json\n{{oops\n```\n{MD_END}\n")
+        out = write_proposal_from_output(
+            _vars(tmp_path), broken + GOOD_OUTPUT)
+        assert out == patch
+        assert not err.exists()
+
     def test_existing_bundle_left_alone(self, tmp_path):
         md, patch, err = _paths(tmp_path)
         md.write_text("agent-written\n", encoding="utf-8")

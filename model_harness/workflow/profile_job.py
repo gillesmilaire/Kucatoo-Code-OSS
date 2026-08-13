@@ -266,21 +266,49 @@ def write_proposal_from_output(run_vars: dict | None, output: str | None,
         return error_path
 
     text = output or ""
-    if MD_BEGIN not in text or MD_END not in text:
-        return _fail(f"output markers missing ({MD_BEGIN!r} / {MD_END!r})")
-    body = text.split(MD_BEGIN, 1)[1].split(MD_END, 1)[0].strip()
-    if not body:
-        return _fail("empty proposal body between markers")
+    # The transcript can contain MULTIPLE marker pairs: the echoed goal
+    # template itself shows a BEGIN/END example (with no real fence), and
+    # the model may draft the proposal more than once. Scan every pair,
+    # last-to-first, and take the first body with a parseable patch.
+    pairs = []
+    pos = 0
+    while True:
+        begin = text.find(MD_BEGIN, pos)
+        if begin < 0:
+            break
+        end = text.find(MD_END, begin + len(MD_BEGIN))
+        if end < 0:
+            break
+        pairs.append(text[begin + len(MD_BEGIN):end])
+        pos = end + len(MD_END)
+    if not pairs:
+        if MD_BEGIN not in text or MD_END not in text:
+            return _fail(
+                f"output markers missing ({MD_BEGIN!r} / {MD_END!r})")
+        return _fail("unbalanced output markers")
 
-    match = _JSON_FENCE_RE.search(body)
-    if match is None:
-        return _fail("no fenced ```json patch block in proposal body")
-    try:
-        patch = json.loads(match.group(1))
-    except json.JSONDecodeError as e:
-        return _fail(f"patch JSON does not parse: {e}")
-    if not isinstance(patch, dict):
-        return _fail("patch JSON is not an object")
+    body = None
+    patch = None
+    last_err = "no fenced ```json patch block in proposal body"
+    for candidate in reversed(pairs):
+        candidate = candidate.strip()
+        if not candidate:
+            continue
+        match = _JSON_FENCE_RE.search(candidate)
+        if match is None:
+            continue
+        try:
+            parsed = json.loads(match.group(1))
+        except json.JSONDecodeError as e:
+            last_err = f"patch JSON does not parse: {e}"
+            continue
+        if not isinstance(parsed, dict):
+            last_err = "patch JSON is not an object"
+            continue
+        body, patch = candidate, parsed
+        break
+    if body is None:
+        return _fail(last_err)
 
     try:
         md_path.parent.mkdir(parents=True, exist_ok=True)
