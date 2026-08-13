@@ -120,9 +120,14 @@ def _card(env, model=MODEL):
 
 
 class TestProfileLoopStatus:
-    def test_no_evidence_no_cards(self, env):
-        # Registered models with zero loop evidence get no card.
-        assert _cards(env) == []
+    def test_no_evidence_shows_unprofiled_cards(self, env):
+        # Models with zero loop evidence still get a card — the dashboard
+        # exists to show which models haven't started the loop.
+        cards = _cards(env)
+        assert len(cards) == 2  # both registered models
+        assert all(c["stage"] == "unprofiled" for c in cards)
+        assert all(c["next_action"]["kind"] == "run_baseline"
+                   for c in cards)
 
     def test_baseline_only(self, env):
         _write_baseline(env["root"], MODEL, "20260801_120000",

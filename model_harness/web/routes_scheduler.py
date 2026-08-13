@@ -457,8 +457,9 @@ def _next_action(stage, pending, last_baseline, suite_current) -> dict:
 
 def _loop_status_cards(models, data_dir, proposals_dir, suite_path
                        ) -> list[dict]:
-    """One card per registered model with any loop evidence (profile
-    file, proposal, or eval report). Deterministic — no LLM."""
+    """One card per registered model. Models with no loop evidence are
+    included as 'unprofiled' — the dashboard exists precisely to show
+    which models haven't started the loop. Deterministic — no LLM."""
     from model_harness.core import profiles
 
     suite_current = _suite_version_current(suite_path)
@@ -471,8 +472,8 @@ def _loop_status_cards(models, data_dir, proposals_dir, suite_path
         pending = _pending_patch(model, proposals_dir, adopted)
         if not (has_profile or baseline_runs or pending is not None
                 or _has_patch_on_record(model, proposals_dir)):
-            continue  # no loop evidence — no card
-        if not has_profile and baseline_runs == 0:
+            stage = "unprofiled"
+        elif not has_profile and baseline_runs == 0:
             stage = "unprofiled"
         elif not has_profile:
             stage = "baseline"
