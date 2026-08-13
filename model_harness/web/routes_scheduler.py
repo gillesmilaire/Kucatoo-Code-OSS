@@ -350,11 +350,14 @@ _PROPOSALS_DIR = BASE_DIR / "docs" / "plan" / "profile-proposals"
 def api_profile_proposals():
     """List proposal artifacts (md/patch/eval/error) for the Jobs page.
 
-    Patch files carry a ``status``: ``adopted`` (recorded in
-    profile_adoptions/adoptions.jsonl), ``evaluated`` (a sibling
-    .eval.json exists), else ``unevaluated`` — the UI shows it as a
-    chip so the user can tell which patch is adoptable at a glance."""
+    Patch files carry a ``status`` (adopted / evaluated / unevaluated)
+    and a ``verdict`` with a human-readable ``verdict_reason``:
+    ``adopt`` (visible gates pass), ``reject`` (regression), ``pending``
+    (no usable evaluation), ``adopted``. The response also carries a
+    ``loop`` summary per model: current profile version and a
+    recommendation for the next profile-optimize run."""
     adopted = set()
+    data_dir = None
     try:
         ws = _scheduler()
         data_dir = Path(ws.storage_path).parent if ws is not None else None
@@ -373,6 +376,7 @@ def api_profile_proposals():
         adopted = set()
 
     out = []
+    names = set()
     if _PROPOSALS_DIR.is_dir():
         names = {p.name for p in _PROPOSALS_DIR.iterdir() if p.is_file()}
         for path in sorted(_PROPOSALS_DIR.iterdir(), reverse=True):
@@ -388,26 +392,111 @@ def api_profile_proposals():
             if path.name.endswith(".patch.json"):
                 stem = path.name[: -len(".patch.json")]
                 eval_name = stem + ".eval.json"
-                if path.name in adopted:
-                    entry["status"] = "adopted"
-                elif eval_name in names:
-                    # "evaluated" only for a real comparison — an eval
-                    # artifact recording an error (e.g. missing patch at
-                    # eval time) does not count.
-                    try:
-                        ev = json.loads(
-                            (_PROPOSALS_DIR / eval_name).read_text(
-                                encoding="utf-8"))
-                        ok_eval = isinstance(ev, dict) and \
-                            "baseline" in ev and "candidate" in ev
-                    except Exception:
-                        ok_eval = False
-                    entry["status"] = "evaluated" if ok_eval \
-                        else "unevaluated"
-                else:
-                    entry["status"] = "unevaluated"
+                verdict, reason, status = _patch_verdict(
+                    path.name, eval_name, names, adopted)
+                entry["status"] = status
+                entry["verdict"] = verdict
+                entry["verdict_reason"] = reason
             out.append(entry)
-    return jsonify({"ok": True, "files": out[:100]})
+
+    return jsonify({"ok": True, "files": out[:100],
+                    "loop": _loop_summary(out)})
+
+
+def _read_eval(eval_name) -> dict | None:
+    """Parse a sibling .eval.json; only a real comparison (baseline +
+    candidate) counts — error records return None."""
+    try:
+        ev = json.loads(
+            (_PROPOSALS_DIR / eval_name).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if isinstance(ev, dict) and "baseline" in ev and "candidate" in ev:
+        return ev
+    return None
+
+
+def _patch_verdict(patch_name, eval_name, names, adopted):
+    """(verdict, reason, status) for one patch artifact."""
+    if patch_name in adopted:
+        return "adopted", "already adopted — no action needed", "adopted"
+    if eval_name not in names:
+        return ("pending",
+                "not evaluated yet — run profile-optimize with "
+                "auto-evaluate before adopting",
+                "unevaluated")
+    ev = _read_eval(eval_name)
+    if ev is None:
+        return ("pending",
+                "evaluation incomplete (an error was recorded) — re-run "
+                "auto-evaluate",
+                "unevaluated")
+    deltas = ev.get("deltas") or {}
+    base_cps = (ev.get("baseline") or {}).get("cost_per_success")
+    pr = deltas.get("pass_rate")
+    cps = deltas.get("cost_per_success")
+    parts, fail = [], []
+    if pr is not None:
+        (fail if pr < -0.001 else parts).append(
+            f"pass_rate {pr:+.1%}" + (" (regressed)" if pr < -0.001 else ""))
+    if cps is not None and base_cps:
+        pct = cps / base_cps
+        (fail if pct > 0.15 else parts).append(
+            f"cost/success {pct:+.0%}" + (" (>15%)" if pct > 0.15 else ""))
+    if fail:
+        return ("reject",
+                "do not adopt: " + ", ".join(fail + parts),
+                "evaluated")
+    return ("adopt",
+            "gates pass — " + (", ".join(parts) if parts
+                               else "no regressions detected"),
+            "evaluated")
+
+
+def _loop_summary(files: list[dict]) -> list[dict]:
+    """Per-model loop state for the 'when to run next' hint."""
+    profiles_dir = BASE_DIR / "config" / "model_profiles"
+    models: dict[str, dict] = {}
+    if profiles_dir.is_dir():
+        for pf in sorted(profiles_dir.glob("*.json")):
+            try:
+                data = json.loads(pf.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            model = data.get("model_id") or pf.stem
+            models[model] = {"model": model,
+                             "profile_version": data.get("version"),
+                             "pending": None, "recommendation": ""}
+    for f in files:
+        name = f.get("name", "")
+        if not name.endswith(".patch.json"):
+            continue
+        model = name.split("-", 1)[1].rsplit(".patch.json", 1)[0] \
+            if "-" in name else ""
+        entry = models.setdefault(
+            model, {"model": model, "profile_version": None,
+                    "pending": None, "recommendation": ""})
+        # files are newest-first: first patch seen per model is latest
+        if entry["pending"] is None and f.get("status") != "adopted":
+            entry["pending"] = f.get("verdict")
+    for entry in models.values():
+        if entry["pending"] == "adopt":
+            entry["recommendation"] = (
+                "adopt the pending patch, then next iteration after "
+                "~1 week of new traces")
+        elif entry["pending"] == "reject":
+            entry["recommendation"] = (
+                "rejected patch on record — next iteration when new "
+                "evidence justifies a different delta")
+        elif entry["pending"] == "pending":
+            entry["recommendation"] = (
+                "run profile-optimize with auto-evaluate to evaluate "
+                "the pending patch")
+        else:
+            entry["recommendation"] = (
+                "next iteration once new trace evidence accumulates "
+                "(~1 week of usage)")
+    return sorted(models.values(), key=lambda e: e["model"])
 
 
 def _proposal_name_ok(name: str) -> bool:

@@ -35,8 +35,8 @@
         /* Two-column layout: tables left, sticky viewer right (wide screens) */
         .jobs-cols { display: flex; gap: 1.25rem; align-items: flex-start;
                      justify-content: center; }
-        .jobs-main { flex: 0 1 1050px; min-width: 600px; }
-        .jobs-side { flex: 0 1 1050px; min-width: 380px; position: sticky;
+        .jobs-main { flex: 0 1 1155px; min-width: 600px; }
+        .jobs-side { flex: 0 1 945px; min-width: 380px; position: sticky;
                      top: 0.75rem; }
         .jobs-side #diffViewer { max-height: calc(100vh - 9rem); }
         @media (max-width: 1100px) {
@@ -51,6 +51,9 @@
         #execBody tr[data-stamp] { cursor: pointer; }
         #execBody tr[data-stamp]:hover td { background: rgba(122, 162, 247, 0.08); }
         .jobs-row-selected td { background: rgba(122, 162, 247, 0.15) !important; }
+        .verdict-ball { display: inline-block; width: 0.6rem; height: 0.6rem;
+                        border-radius: 50%; margin-right: 0.25rem;
+                        vertical-align: middle; cursor: help; }
         .diff-name:hover { text-decoration: underline; }
         /* style.css pins .loader-overlay absolutely inside the console column;
            on this page it becomes a fixed corner badge. */
@@ -112,6 +115,7 @@
 
         <div class="jobs-section">
             <h2>Profile proposals</h2>
+            <div class="jobs-muted" id="loopStatus" style="margin-bottom:0.4rem"></div>
             <div class="jobs-muted" id="proposalFilterNote" hidden></div>
             <div class="jobs-muted" id="proposalEmpty">Select a run in Recent executions above to view its artifacts.</div>
             <table class="jobs-table" id="proposalTable" hidden>
@@ -416,6 +420,13 @@
         // Filesystem-backed listing: survives restarts, unlike the
         // in-memory executions table.
         const { data } = await api('/api/profile-proposals');
+        // Per-model loop recommendation (always visible).
+        const loopEl = document.getElementById('loopStatus');
+        const loop = data.loop || [];
+        loopEl.innerHTML = loop.map(e =>
+            `<div><span class="jobs-chip" style="color:#7aa2f7">${esc(e.model)}` +
+            `${e.profile_version ? ' v' + e.profile_version : ''}</span> ${esc(e.recommendation)}</div>`
+        ).join('') || '<div>No profiled models yet.</div>';
         const note = document.getElementById('proposalFilterNote');
         const empty = document.getElementById('proposalEmpty');
         const table = document.getElementById('proposalTable');
@@ -459,8 +470,12 @@
             const p = parseName(f.name);
             const chip = f.status
                 ? ` <span class="jobs-chip" style="color:${chipColors[f.status] || '#9ca3af'}">${f.status}</span>` : '';
+            const ballColors = { adopt: '#4ade80', reject: '#f87171',
+                                 pending: '#9ca3af', adopted: '#7aa2f7' };
+            const ball = f.verdict
+                ? `<span class="verdict-ball" style="background:${ballColors[f.verdict] || '#9ca3af'}" title="${esc(f.verdict_reason || '')}"></span> ` : '';
             return `<tr><td>${esc(p.when)}</td><td>${esc(p.model)}</td>` +
-                `<td><span class="diff-name" data-artifact="${esc(f.name)}" title="${esc(f.name)}">${esc(p.kind)}</span>${chip}</td>` +
+                `<td>${ball}<span class="diff-name" data-artifact="${esc(f.name)}" title="${esc(f.name)}">${esc(p.kind)}</span>${chip}</td>` +
                 `<td>${f.size} B</td></tr>`;
         }).join('');
         document.querySelectorAll('#proposalBody [data-artifact]').forEach(el =>
@@ -474,13 +489,23 @@
         const { data } = await api('/api/workflows/executions');
         let proposalFiles = [];
         let proposalStatus = {};
+        let proposalVerdict = {};
         try {
             const res = await api('/api/profile-proposals');
             (res.data.files || []).forEach(f => {
                 proposalFiles.push(f.name);
                 if (f.status) proposalStatus[f.name] = f.status;
+                if (f.verdict) proposalVerdict[f.name] =
+                    { verdict: f.verdict, reason: f.verdict_reason || '' };
             });
         } catch (e) { /* proposals listing optional */ }
+        const VERDICT_COLORS = { adopt: '#4ade80', reject: '#f87171',
+                                 pending: '#9ca3af', adopted: '#7aa2f7' };
+        const verdictBall = (name) => {
+            const v = proposalVerdict[name];
+            if (!v) return '';
+            return `<span class="verdict-ball" style="background:${VERDICT_COLORS[v.verdict] || '#9ca3af'}" title="${esc(v.reason)}"></span>`;
+        };
         const statusChip = (name) => {
             const st = proposalStatus[name];
             if (!st) return '';
@@ -500,8 +525,8 @@
                 `<a href="#" data-artifact="${esc(name)}">${label}</a>`;
             if (md) links.push(link('proposal', md));
             if (patch) {
-                links.push(link('patch', patch) + statusChip(patch));
-                if (proposalStatus[patch] === 'evaluated') {
+                links.push(verdictBall(patch) + link('patch', patch) + statusChip(patch));
+                if ((proposalVerdict[patch] || {}).verdict === 'adopt') {
                     links.push(
                         `<button class="btn btn-primary" style="padding:0.1rem 0.5rem;font-size:0.75rem" data-adopt="${esc(patch)}">Adopt</button>` +
                         `<input type="number" min="0" step="0.5" value="2.00" data-adopt-budget="${esc(patch)}" ` +

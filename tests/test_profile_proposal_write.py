@@ -296,3 +296,31 @@ class TestProposalStatusHints:
         by_name = {f["name"]: f for f in data["files"]}
         assert by_name["20260202_000000-x.patch.json"]["status"] == \
             "unevaluated"
+
+    def test_verdict_reject_on_regression(self, client, tmp_path):
+        proposals = tmp_path / "proposals"
+        (proposals / "20260303_000000-y.patch.json").write_text(
+            "{}\n", encoding="utf-8")
+        (proposals / "20260303_000000-y.eval.json").write_text(
+            json.dumps({
+                "baseline": {"pass_rate": 0.7, "cost_per_success": 100},
+                "candidate": {"pass_rate": 0.6, "cost_per_success": 120},
+                "deltas": {"pass_rate": -0.1, "cost_per_success": 20},
+            }) + "\n", encoding="utf-8")
+        data = client.get("/api/profile-proposals").get_json()
+        by_name = {f["name"]: f for f in data["files"]}
+        entry = by_name["20260303_000000-y.patch.json"]
+        assert entry["verdict"] == "reject"
+        assert "regressed" in entry["verdict_reason"]
+        assert entry["status"] == "evaluated"
+
+    def test_verdict_adopt_and_loop_summary(self, client, tmp_path):
+        (tmp_path / "proposals" / f"{STAMP}-{MODEL}.patch.json").write_text(
+            "{}\n", encoding="utf-8")
+        data = client.get("/api/profile-proposals").get_json()
+        by_name = {f["name"]: f for f in data["files"]}
+        entry = by_name[f"{STAMP}-{MODEL}.patch.json"]
+        assert entry["verdict"] == "adopt"
+        assert "loop" in data
+        for e in data["loop"]:
+            assert {"model", "profile_version", "recommendation"} <= set(e)
