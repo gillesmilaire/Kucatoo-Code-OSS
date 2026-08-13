@@ -47,6 +47,40 @@ def api_workflow_executions():
                 entry["stamp"] = variables.get("stamp")
                 entry["subject_model_id"] = variables.get("subject_model_id")
             out.append(entry)
+    # Merge persisted runs from the job-runs log: the executor store is
+    # in-memory, so without this a restart wipes the executions table.
+    # Historical entries map ts/duration onto started/completed fields.
+    try:
+        from model_harness.workflow import job_runs as _job_runs
+        live_ids = {e["execution_id"] for e in out}
+        for rec in _job_runs.load_job_runs():
+            eid = rec.get("execution_id") or ""
+            if not eid or eid in live_ids:
+                continue
+            started = rec.get("ts")
+            completed = None
+            try:
+                from datetime import datetime as _dt, timedelta as _td
+                if started and rec.get("duration_s") is not None:
+                    completed = (_dt.fromisoformat(started)
+                                 + _td(seconds=rec["duration_s"])
+                                 ).isoformat(timespec="seconds")
+            except (ValueError, TypeError):
+                completed = None
+            entry = {
+                "execution_id": eid,
+                "status": rec.get("status"),
+                "workflow_id": rec.get("workflow_id"),
+                "started_at": started,
+                "completed_at": completed,
+                "historical": True,
+            }
+            if rec.get("workflow_id") == "profile-optimize":
+                entry["stamp"] = rec.get("stamp")
+                entry["subject_model_id"] = rec.get("subject_model_id")
+            out.append(entry)
+    except Exception:
+        pass  # history merge is best-effort; live rows already returned
     return jsonify({"executions": out})
 
 

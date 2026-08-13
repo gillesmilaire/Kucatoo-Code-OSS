@@ -341,3 +341,68 @@ class TestRecordEvalArms:
                        "candidate": {"total_tokens": 5}},
             data_dir=__import__('pathlib').Path('nul/impossible'))
         assert rec is None
+
+
+class TestExecutionsHistoryMerge:
+    def test_historical_records_appear_in_executions(self, env, monkeypatch):
+        # Executor memory is empty (fresh process); the log holds runs
+        # from before the "restart" — they must still list, with stamp.
+        from model_harness.web import routes_workflows
+        rec = {
+            "ts": "2026-08-12T20:30:58",
+            "execution_id": "exec_hist1",
+            "workflow_id": "profile-optimize",
+            "schedule_id": "profile-optimize-manual",
+            "triggered_by": "manual:profile-optimize-manual",
+            "status": "completed",
+            "duration_s": 287.4,
+            "model_id": "k3-256k",
+            "tokens": {"prompt": 1, "completion": 1, "total": 2},
+            "cost_usd": 0.001,
+            "stamp": "20260813_004912",
+            "subject_model_id": "qwen3.8-max",
+        }
+        path = env["data_dir"] / "job_runs.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+        monkeypatch.setenv("DATA_DIR", str(env["data_dir"]))
+        monkeypatch.setattr(
+            routes_workflows, "get_harness",
+            lambda: types.SimpleNamespace(
+                workflow_scheduler=types.SimpleNamespace(
+                    executor=types.SimpleNamespace(
+                        list_executions=lambda: [],
+                        get_execution=lambda eid: None))))
+        data = env["client"].get("/api/workflows/executions").get_json()
+        rows = {e["execution_id"]: e for e in data["executions"]}
+        assert "exec_hist1" in rows
+        row = rows["exec_hist1"]
+        assert row["historical"] is True
+        assert row["stamp"] == "20260813_004912"
+        assert row["completed_at"] is not None  # derived from duration
+
+    def test_live_executions_not_duplicated(self, env, monkeypatch):
+        from model_harness.web import routes_workflows
+        ctx = types.SimpleNamespace(
+            status=types.SimpleNamespace(value="completed"),
+            workflow_id="profile-optimize", started_at=None,
+            completed_at=None, variables={"stamp": "s1"})
+        executor = types.SimpleNamespace(
+            list_executions=lambda: ["exec_live"],
+            get_execution=lambda eid: ctx)
+        monkeypatch.setattr(
+            routes_workflows, "get_harness",
+            lambda: types.SimpleNamespace(
+                workflow_scheduler=types.SimpleNamespace(executor=executor)))
+        rec = {"ts": "2026-08-12T20:30:58", "execution_id": "exec_live",
+               "workflow_id": "profile-optimize", "status": "completed"}
+        path = env["data_dir"] / "job_runs.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+        monkeypatch.setenv("DATA_DIR", str(env["data_dir"]))
+        data = env["client"].get("/api/workflows/executions").get_json()
+        ids = [e["execution_id"] for e in data["executions"]]
+        assert ids.count("exec_live") == 1
+        row = [e for e in data["executions"]
+               if e["execution_id"] == "exec_live"][0]
+        assert row.get("stamp") == "s1"  # live row, not the log's

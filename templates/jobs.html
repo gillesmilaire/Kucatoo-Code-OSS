@@ -92,6 +92,15 @@
         </div>
 
         <div class="jobs-section">
+            <h2>Profile proposals</h2>
+            <div class="jobs-muted" id="proposalEmpty">No proposals yet — they appear after a profile-optimize run.</div>
+            <table class="jobs-table" id="proposalTable" hidden>
+                <thead><tr><th>Artifact</th><th>Size</th></tr></thead>
+                <tbody id="proposalBody"></tbody>
+            </table>
+        </div>
+
+        <div class="jobs-section">
             <h2>Run costs</h2>
             <div class="jobs-muted" id="runSubtotals"></div>
             <div class="jobs-form">
@@ -366,13 +375,41 @@
                 RUN_IN_PROGRESS = false;
                 btn.disabled = false;
             }
-            loadSchedules(); loadExecutions(); loadDiffs(); loadJobRuns();
+            loadSchedules(); loadExecutions(); loadDiffs(); loadJobRuns(); loadProposals();
         }));
         body.querySelectorAll('[data-del]').forEach(btn => btn.addEventListener('click', async () => {
             if (!confirm('Delete schedule ' + btn.dataset.del + '?')) return;
             await api('/api/schedules/' + btn.dataset.del, { method: 'DELETE' });
             loadSchedules();
         }));
+    }
+
+    async function viewArtifact(name) {
+        const res = await api('/api/profile-proposals/' + encodeURIComponent(name));
+        const viewer = document.getElementById('diffViewer');
+        viewer.hidden = false;
+        viewer.textContent = (res.data && res.data.content) || '(empty)';
+        // Patch artifacts get the Stage C adoption controls.
+        CURRENT_ARTIFACT = name;
+        document.getElementById('adoptStatus').textContent = '';
+        document.getElementById('adoptDetail').hidden = true;
+        document.getElementById('adoptBar').hidden =
+            !CURRENT_ARTIFACT.endsWith('.patch.json');
+        viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    async function loadProposals() {
+        // Filesystem-backed listing: survives restarts, unlike the
+        // in-memory executions table.
+        const { data } = await api('/api/profile-proposals');
+        const files = data.files || [];
+        document.getElementById('proposalEmpty').hidden = files.length > 0;
+        document.getElementById('proposalTable').hidden = files.length === 0;
+        document.getElementById('proposalBody').innerHTML = files.map(f =>
+            `<tr><td><span class="diff-name" data-artifact="${esc(f.name)}">${esc(f.name)}</span></td>
+             <td>${f.size} B</td></tr>`).join('');
+        document.querySelectorAll('#proposalBody [data-artifact]').forEach(el =>
+            el.addEventListener('click', () => viewArtifact(el.dataset.artifact)));
     }
 
     async function loadExecutions() {
@@ -415,19 +452,9 @@
             `<tr><td>${esc(e.execution_id)}</td><td>${esc(e.workflow_id || '')}</td><td>${esc(e.status)}</td><td>${fmtStarted(e.started_at)}</td><td>${fmtDuration(e)}</td><td>${artifactLinks(e)}</td></tr>`
         ).join('') || '<tr><td colspan="6" class="jobs-muted">none yet</td></tr>';
         document.querySelectorAll('#execBody a[data-artifact]').forEach(a =>
-            a.addEventListener('click', async (ev) => {
+            a.addEventListener('click', (ev) => {
                 ev.preventDefault();
-                const res = await api('/api/profile-proposals/' + encodeURIComponent(a.dataset.artifact));
-                const viewer = document.getElementById('diffViewer');
-                viewer.hidden = false;
-                viewer.textContent = (res.data && res.data.content) || '(empty)';
-                // Patch artifacts get the Stage C adoption controls.
-                CURRENT_ARTIFACT = a.dataset.artifact;
-                document.getElementById('adoptStatus').textContent = '';
-                document.getElementById('adoptDetail').hidden = true;
-                document.getElementById('adoptBar').hidden =
-                    !CURRENT_ARTIFACT.endsWith('.patch.json');
-                viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                viewArtifact(a.dataset.artifact);
             }));
     }
 
@@ -575,7 +602,7 @@
                 }
             }
         } catch (e) {}
-        loadWorkflows(); loadModels().then(loadSchedules); loadExecutions(); loadDiffs(); loadJobRuns();
+        loadWorkflows(); loadModels().then(loadSchedules); loadExecutions(); loadDiffs(); loadJobRuns(); loadProposals();
     })();
     </script>
 </body>

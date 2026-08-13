@@ -209,6 +209,12 @@ def build_record(
         "tokens": tokens,
         "cost_usd": _estimate_cost(tokens, model_id),
     }
+    # profile-optimize runs: keep the artifact-link fields so historical
+    # executions (merged from this log after a restart) can still point
+    # at their proposal/patch/eval files.
+    if record["workflow_id"] == "profile-optimize":
+        record["stamp"] = variables.get("stamp")
+        record["subject_model_id"] = variables.get("subject_model_id")
     ws = workspace if workspace is not None else _active_workspace_name()
     if ws:
         record["workspace"] = ws
