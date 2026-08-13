@@ -202,9 +202,11 @@ def prepare_run_vars(data_dir, initial_vars: dict | None = None) -> dict:
         out["profile_json"] = (
             "(no profile file yet — harness defaults apply; "
             "your patch proposes version 1)")
-    out["proposal_md_path"] = str(proposal_base.with_suffix(".md"))
-    out["proposal_patch_path"] = str(
-        proposal_base.with_suffix(".patch.json"))
+    # NOTE: model ids contain dots (qwen3.8-max) — never use
+    # Path.with_suffix() here; it would treat ".8-max" as an extension
+    # and mangle the name. Plain string concatenation instead.
+    out["proposal_md_path"] = str(proposal_base) + ".md"
+    out["proposal_patch_path"] = str(proposal_base) + ".patch.json"
     return out
 
 

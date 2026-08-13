@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "system_prompt_suffix": "Completion discipline: before ending with FINAL_ANSWER, enumerate every deliverable named in the goal and confirm each was actually produced and verified by a tool observation in this run; for file-creating goals the write tool must have returned success and, where tests apply, a verifier must have passed. A partial result is progress, not completion - continue with the next deliverable. Reconnaissance budget: start with list_files/file_tree, then at most 3-5 targeted reads before beginning the actual work; after each tool call, state in one line how the result advances the goal and drop any line of inquiry that does not.",
+  "mode_addenda": {
+    "explore": "Keep reconnaissance goal-directed: begin with list_files/file_tree, cap broad reading at a few targeted reads, and check findings against the original question before going deeper.",
+    "write_test": "Before FINAL_ANSWER, re-read the goal, list every required file/edit, and confirm each exists per tool output and passed a verifier (run_tests, validate_python_syntax, or run_python_script). Do not stop while any deliverable is missing.",
+    "write_no_test": "Before FINAL_ANSWER, re-read the goal, list every required file/edit, and confirm each exists per tool output. Do not stop while any deliverable is missing."
+  },
+  "notes": "v1 (run 20260813_000508): first profile for qwen3.8-max. Targets premature-completion, recon-drift, coverage-gap (all medium), evidenced solely by trace 20260806_181337_for_analysis.trace.txt (quality 4.0, efficiency 3.0, process 3.0). Prompt-only delta; temperature and agent.max_steps left at defaults (no evidence of sampling noise or step-cap thrash)."
+}

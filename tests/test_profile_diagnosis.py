@@ -449,6 +449,12 @@ class TestProfileJob:
         out = prepare_run_vars(tmp_path, None)
         assert out["subject_model_id"] == DEFAULT_SUBJECT_MODEL
 
+    def test_dotted_model_id_not_mangled(self, tmp_path):
+        # qwen3.8-max contains dots; with_suffix() would eat ".8-max".
+        out = prepare_run_vars(tmp_path, {"subject_model_id": "qwen3.8-max"})
+        assert out["proposal_md_path"].endswith("-qwen3.8-max.md")
+        assert out["proposal_patch_path"].endswith("-qwen3.8-max.patch.json")
+
     def test_prompt_file_requirements(self):
         prompt = (Path(__file__).resolve().parents[1]
                   / "docs" / "plan" / "profile-optimize-prompt.md") \
