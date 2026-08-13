@@ -32,6 +32,17 @@
         #diffViewer { background: var(--bg-secondary, #2a2a3a); border-radius: 8px;
                       padding: 0.75rem; overflow-x: auto; font-size: 0.78rem;
                       white-space: pre; max-height: 480px; overflow-y: auto; }
+        /* Two-column layout: tables left, sticky viewer right (wide screens) */
+        .jobs-cols { display: flex; gap: 1.25rem; align-items: flex-start; }
+        .jobs-main { flex: 0 1 1050px; min-width: 600px; }
+        .jobs-side { flex: 1 1 480px; min-width: 380px; position: sticky;
+                     top: 0.75rem; }
+        .jobs-side #diffViewer { max-height: calc(100vh - 9rem); }
+        @media (max-width: 1100px) {
+            .jobs-cols { flex-direction: column; }
+            .jobs-main, .jobs-side { flex: 1 1 auto; min-width: 0; width: 100%; }
+            .jobs-side { position: static; }
+        }
         .diff-name { cursor: pointer; color: #7aa2f7; }
         .jobs-chip { font-size: 0.7rem; border: 1px solid currentColor;
                      border-radius: 8px; padding: 0 0.4rem; margin-left: 0.3rem;
@@ -64,7 +75,8 @@
         </div>
     </header>
 
-    <div class="jobs-wrap">
+    <div class="jobs-wrap jobs-cols">
+        <div class="jobs-main">
         <div class="jobs-section">
             <h2>Schedules</h2>
             <div class="jobs-form">
@@ -141,7 +153,15 @@
                 <thead><tr><th>Diff</th><th>Size</th><th>When</th></tr></thead>
                 <tbody id="diffBody"></tbody>
             </table>
-            <div id="diffViewer" hidden></div>
+        </div>
+        </div><!-- /jobs-main -->
+
+        <div class="jobs-side">
+            <div class="jobs-section">
+                <h2>Viewer</h2>
+                <div class="jobs-muted" id="viewerHint">Click an artifact or diff to view it here.</div>
+                <div id="diffViewer" hidden></div>
+            </div>
         </div>
     </div>
 
@@ -385,6 +405,7 @@
         const res = await api('/api/profile-proposals/' + encodeURIComponent(name));
         const viewer = document.getElementById('diffViewer');
         viewer.hidden = false;
+        document.getElementById('viewerHint').hidden = true;
         viewer.textContent = (res.data && res.data.content) || '(empty)';
         CURRENT_ARTIFACT = name;
         viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -535,6 +556,7 @@
                     // uncopyable popup.
                     const viewer = document.getElementById('diffViewer');
                     viewer.hidden = false;
+        document.getElementById('viewerHint').hidden = true;
                     viewer.textContent = JSON.stringify(res.data || {}, null, 2);
                     viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                     loadExecutions();
@@ -542,6 +564,7 @@
                 } catch (err) {
                     const viewer = document.getElementById('diffViewer');
                     viewer.hidden = false;
+        document.getElementById('viewerHint').hidden = true;
                     viewer.textContent = 'Adoption failed: ' + err.message;
                 } finally {
                     hideJobsLoader();
@@ -571,6 +594,7 @@
             const { data } = await api('/api/wiki/history/' + el.dataset.diff);
             const viewer = document.getElementById('diffViewer');
             viewer.hidden = false;
+        document.getElementById('viewerHint').hidden = true;
             viewer.textContent = data.content || '(empty)';
             viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }));
