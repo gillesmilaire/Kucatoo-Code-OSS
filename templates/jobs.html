@@ -36,6 +36,9 @@
         .jobs-chip { font-size: 0.7rem; border: 1px solid currentColor;
                      border-radius: 8px; padding: 0 0.4rem; margin-left: 0.3rem;
                      white-space: nowrap; }
+        #execBody tr[data-stamp] { cursor: pointer; }
+        #execBody tr[data-stamp]:hover td { background: rgba(122, 162, 247, 0.08); }
+        .jobs-row-selected td { background: rgba(122, 162, 247, 0.15) !important; }
         .diff-name:hover { text-decoration: underline; }
         /* style.css pins .loader-overlay absolutely inside the console column;
            on this page it becomes a fixed corner badge. */
@@ -96,6 +99,7 @@
 
         <div class="jobs-section">
             <h2>Profile proposals</h2>
+            <div class="jobs-muted" id="proposalFilterNote" hidden></div>
             <div class="jobs-muted" id="proposalEmpty">No proposals yet — they appear after a profile-optimize run.</div>
             <table class="jobs-table" id="proposalTable" hidden>
                 <thead><tr><th>When (UTC)</th><th>Model</th><th>Artifact</th><th>Size</th></tr></thead>
@@ -405,7 +409,23 @@
         // Filesystem-backed listing: survives restarts, unlike the
         // in-memory executions table.
         const { data } = await api('/api/profile-proposals');
-        const files = data.files || [];
+        let files = data.files || [];
+        const note = document.getElementById('proposalFilterNote');
+        if (FILTER_STAMP) {
+            files = files.filter(f => f.name.indexOf(FILTER_STAMP + '-') === 0);
+            note.innerHTML = 'Filtered to run <code>' + esc(FILTER_STAMP) +
+                '</code> — <a href="#" id="clearProposalFilter">show all</a>';
+            note.hidden = false;
+            document.getElementById('clearProposalFilter')
+                .addEventListener('click', (ev) => {
+                    ev.preventDefault();
+                    FILTER_STAMP = '';
+                    loadExecutions();
+                    loadProposals();
+                });
+        } else {
+            note.hidden = true;
+        }
         document.getElementById('proposalEmpty').hidden = files.length > 0;
         document.getElementById('proposalTable').hidden = files.length === 0;
         const chipColors = { adopted: '#4ade80', evaluated: '#7aa2f7',
@@ -414,13 +434,13 @@
             // <YYYYMMDD>_<HHMMSS>-<model>.<kind...> — model may contain dots
             const m = name.match(/^(\d{8})_(\d{6})-(.+?)\.(patch\.json|eval\.json|error\.md|md)$/);
             if (!m) return { when: '', model: '', kind: name };
-            const when = new Date(
-                m[1].slice(0, 4) + '-' + m[1].slice(4, 6) + '-' + m[1].slice(6, 8) +
-                'T' + m[2].slice(0, 2) + ':' + m[2].slice(2, 4) + ':' + m[2].slice(4, 6) + 'Z');
+            // Stamps are UTC — render them as such, no timezone conversion.
+            const when = m[1].slice(0, 4) + '-' + m[1].slice(4, 6) + '-' +
+                m[1].slice(6, 8) + ' ' + m[2].slice(0, 2) + ':' +
+                m[2].slice(2, 4) + ' UTC';
             const kinds = { 'md': 'proposal', 'patch.json': 'patch',
                             'eval.json': 'eval', 'error.md': 'error' };
-            return { when: isNaN(when) ? '' : when.toLocaleString(),
-                     model: m[3], kind: kinds[m[4]] || m[4] };
+            return { when: when, model: m[3], kind: kinds[m[4]] || m[4] };
         };
         document.getElementById('proposalBody').innerHTML = files.map(f => {
             const p = parseName(f.name);
@@ -433,6 +453,9 @@
         document.querySelectorAll('#proposalBody [data-artifact]').forEach(el =>
             el.addEventListener('click', () => viewArtifact(el.dataset.artifact)));
     }
+
+    // Executions row selected for artifact filtering ('' = show all).
+    let FILTER_STAMP = '';
 
     async function loadExecutions() {
         const { data } = await api('/api/workflows/executions');
@@ -487,19 +510,30 @@
             return s >= 60 ? Math.floor(s / 60) + 'm ' + (s % 60) + 's' : s + 's';
         };
         document.getElementById('execBody').innerHTML = (data.executions || []).map(e =>
-            `<tr><td>${esc(e.execution_id)}</td><td>${esc(e.workflow_id || '')}</td><td>${esc(e.status)}</td><td>${fmtStarted(e.started_at)}</td><td>${fmtDuration(e)}</td><td>${artifactLinks(e)}</td></tr>`
+            `<tr data-stamp="${esc(e.stamp || '')}"${e.stamp && e.stamp === FILTER_STAMP ? ' class="jobs-row-selected"' : ''}><td>${esc(e.execution_id)}</td><td>${esc(e.workflow_id || '')}</td><td>${esc(e.status)}</td><td>${fmtStarted(e.started_at)}</td><td>${fmtDuration(e)}</td><td>${artifactLinks(e)}</td></tr>`
         ).join('') || '<tr><td colspan="6" class="jobs-muted">none yet</td></tr>';
         document.querySelectorAll('#execBody a[data-artifact]').forEach(a =>
             a.addEventListener('click', (ev) => {
                 ev.preventDefault();
+                ev.stopPropagation();
                 viewArtifact(a.dataset.artifact);
             }));
         document.querySelectorAll('#execBody [data-adopt]').forEach(btn =>
-            btn.addEventListener('click', async () => {
+            btn.addEventListener('click', async (ev) => {
+                ev.stopPropagation();
                 // Open the patch in the viewer and surface the adopt bar.
                 await viewArtifact(btn.dataset.adopt);
                 document.getElementById('adoptBar').scrollIntoView(
                     { behavior: 'smooth', block: 'nearest' });
+            }));
+        // Row click filters Profile proposals to that run's artifacts.
+        document.querySelectorAll('#execBody tr[data-stamp]').forEach(tr =>
+            tr.addEventListener('click', () => {
+                const stamp = tr.dataset.stamp;
+                if (!stamp) return;
+                FILTER_STAMP = (FILTER_STAMP === stamp) ? '' : stamp;
+                loadExecutions();
+                loadProposals();
             }));
     }
 

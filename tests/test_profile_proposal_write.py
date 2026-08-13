@@ -205,7 +205,7 @@ def client(tmp_path, monkeypatch):
     (proposals / f"{STAMP}-{MODEL}.md").write_text(
         "# Proposal\n", encoding="utf-8")
     (proposals / f"{STAMP}-{MODEL}.eval.json").write_text(
-        "{}\n", encoding="utf-8")
+        '{"baseline": {}, "candidate": {}}\n', encoding="utf-8")
     (proposals / "notes.txt").write_text("not served\n", encoding="utf-8")
     from model_harness.web import routes_scheduler
     monkeypatch.setattr(routes_scheduler, "_PROPOSALS_DIR", proposals)
@@ -285,3 +285,14 @@ class TestProposalStatusHints:
         data = client.get("/api/profile-proposals").get_json()
         by_name = {f["name"]: f for f in data["files"]}
         assert by_name[patch_name]["status"] == "adopted"
+
+    def test_error_only_eval_is_unevaluated(self, client, tmp_path):
+        proposals = tmp_path / "proposals"
+        (proposals / "20260202_000000-x.patch.json").write_text(
+            "{}\n", encoding="utf-8")
+        (proposals / "20260202_000000-x.eval.json").write_text(
+            '{"error": "patch file missing"}\n', encoding="utf-8")
+        data = client.get("/api/profile-proposals").get_json()
+        by_name = {f["name"]: f for f in data["files"]}
+        assert by_name["20260202_000000-x.patch.json"]["status"] == \
+            "unevaluated"

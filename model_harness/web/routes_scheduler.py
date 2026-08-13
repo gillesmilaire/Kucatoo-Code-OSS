@@ -387,10 +387,23 @@ def api_profile_proposals():
             }
             if path.name.endswith(".patch.json"):
                 stem = path.name[: -len(".patch.json")]
+                eval_name = stem + ".eval.json"
                 if path.name in adopted:
                     entry["status"] = "adopted"
-                elif stem + ".eval.json" in names:
-                    entry["status"] = "evaluated"
+                elif eval_name in names:
+                    # "evaluated" only for a real comparison — an eval
+                    # artifact recording an error (e.g. missing patch at
+                    # eval time) does not count.
+                    try:
+                        ev = json.loads(
+                            (_PROPOSALS_DIR / eval_name).read_text(
+                                encoding="utf-8"))
+                        ok_eval = isinstance(ev, dict) and \
+                            "baseline" in ev and "candidate" in ev
+                    except Exception:
+                        ok_eval = False
+                    entry["status"] = "evaluated" if ok_eval \
+                        else "unevaluated"
                 else:
                     entry["status"] = "unevaluated"
             out.append(entry)
