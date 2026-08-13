@@ -166,17 +166,22 @@ def _wait_for_run(entry: dict, proc, log_f, data_dir: Path) -> None:
     with _LOCK:
         entry["returncode"] = returncode
         entry["ended_ts"] = time.time()
-        entry["status"] = "done" if returncode == 0 else "failed"
+        _attach_report(entry, data_dir)
+        # run_evals exits 1 whenever any task fails (CI-gate semantics) —
+        # that is NOT a run failure: a report on disk means the exam
+        # completed. "failed" is reserved for crashed/missing-report runs.
+        if returncode == 0 or entry.get("report_path"):
+            entry["status"] = "done"
+        else:
+            entry["status"] = "failed"
         if returncode != 0:
-            # Exit 1 = some tasks failed (report still written); attach
-            # the log tail either way so failures are diagnosable.
+            # Attach the log tail so genuine failures are diagnosable.
             try:
                 log_path = Path(entry["log_path"])
                 tail = log_path.read_bytes()[-_LOG_TAIL_BYTES:]
                 entry["error_tail"] = tail.decode("utf-8", errors="replace")
             except OSError:
                 pass
-        _attach_report(entry, data_dir)
 
 
 def _serialize(entry: dict) -> dict:

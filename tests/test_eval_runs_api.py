@@ -292,3 +292,19 @@ class TestRunsListing:
         runs = env["client"].get("/api/eval/runs").get_json()["runs"]
         assert runs[0]["pass_rate"] == 1.0
         assert runs[0]["total_tokens"] == 42
+
+    def test_exit_one_with_report_counts_as_done(self, env, monkeypatch):
+        # run_evals exits 1 when any task fails (CI-gate semantics) —
+        # that is not a run failure when a report was produced.
+        _patch_launch(monkeypatch, env["data_dir"], returncode=1,
+                      block=False,
+                      report={"pass_rate": 0.9,
+                              "totals": {"tokens": 12345}})
+        res = _post(env["client"])
+        assert res.status_code == 200
+        runs = _wait_until_done(env["client"])
+        entry = runs[0]
+        assert entry["status"] == "done"
+        assert entry["returncode"] == 1
+        assert entry["pass_rate"] == pytest.approx(0.9)
+        assert entry["total_tokens"] == 12345
