@@ -319,6 +319,35 @@ def load_job_runs(data_dir=None) -> list[dict]:
     return runs
 
 
+def delete_job_run(execution_id: str, data_dir=None) -> bool:
+    """Remove every record with ``execution_id`` from the log (rewrite
+    without it). Returns False when nothing matched (route -> 404).
+    This only edits the cost-log table — artifacts on disk stay."""
+    if not execution_id:
+        return False
+    path = job_runs_path(data_dir)
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    kept, removed = [], 0
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            kept.append(line)  # tolerate corrupt lines (same as load)
+            continue
+        if isinstance(rec, dict) and rec.get("execution_id") == execution_id:
+            removed += 1
+        else:
+            kept.append(line)
+    if not removed:
+        return False
+    path.write_text("\n".join(kept) + ("\n" if kept else ""),
+                    encoding="utf-8")
+    return True
+
+
 def _parse_ts(rec: dict) -> Optional[datetime]:
     try:
         return datetime.fromisoformat(str(rec.get("ts") or ""))

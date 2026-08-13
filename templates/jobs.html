@@ -91,6 +91,15 @@
 
     <div class="jobs-wrap jobs-cols">
         <div class="jobs-main">
+        <div class="jobs-section" id="loopSection">
+            <h2>Model loop</h2>
+            <div class="jobs-muted" id="loopEmpty" hidden>No model loop evidence yet — baselines, profiles and proposals will show up here.</div>
+            <table class="jobs-table" id="loopTable" hidden>
+                <thead><tr><th>Model</th><th>Stage</th><th>Profile</th><th>Last baseline</th><th>Pending patch</th><th>Next action</th></tr></thead>
+                <tbody id="loopBody"></tbody>
+            </table>
+        </div>
+
         <div class="jobs-section">
             <h2>Schedules</h2>
             <div class="jobs-form">
@@ -364,7 +373,7 @@
         const body = document.getElementById('schedBody');
         body.innerHTML = SCHEDULES.map(s => {
             const isProfile = s.workflow_id === 'profile-optimize';
-            const row = `<tr>
+            const row = `<tr data-sched-row="${esc(s.id)}">
             <td>${esc(s.id)}</td>
             <td>${esc(s.workflow_id)}</td>
             <td>${modelSelect(s.id, s.model_id || '', isProfile ? 'Optimizer model — writes the profile proposals' : '')}</td>
@@ -444,13 +453,52 @@
                 RUN_IN_PROGRESS = false;
                 btn.disabled = false;
             }
-            loadSchedules(); loadExecutions(); loadDiffs(); loadJobRuns(); loadProposals();
+            loadSchedules(); loadExecutions(); loadDiffs(); loadJobRuns(); loadProposals(); loadProfileLoop();
         }));
         body.querySelectorAll('[data-del]').forEach(btn => btn.addEventListener('click', async () => {
             if (!confirm('Delete schedule ' + btn.dataset.del + '?')) return;
             await api('/api/schedules/' + btn.dataset.del, { method: 'DELETE' });
             loadSchedules();
         }));
+    }
+
+    // Shared adopt flow: Artifacts-column Adopt buttons and the Model
+    // loop cards both run this (confirm + POST + result in the viewer).
+    async function adoptPatch(name, btn) {
+        const budgetInput = document.querySelector(
+            `[data-adopt-budget="${CSS.escape(name)}"]`);
+        const parsed = budgetInput ? parseFloat(budgetInput.value) : NaN;
+        const budget = isNaN(parsed) ? 2.00 : parsed;
+        if (!confirm('Adopt profile patch ' + name +
+                     '?\nHeld-out budget cap: $' + budget.toFixed(2) +
+                     '\n\nThis runs the held-out eval gate and rewrites the live profile JSON.')) return;
+        if (btn) btn.disabled = true;
+        showJobsLoader('Adopting ' + name + ' (held-out eval)…');
+        try {
+            const res = await api('/api/profile-proposals/' +
+                encodeURIComponent(name) + '/adopt', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ heldout_budget_usd: budget }) });
+            // Full payload selectable in the viewer — never an
+            // uncopyable popup.
+            const viewer = document.getElementById('diffViewer');
+            viewer.hidden = false;
+            document.getElementById('viewerHint').hidden = true;
+            viewer.textContent = JSON.stringify(res.data || {}, null, 2);
+            viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            loadExecutions();
+            loadProposals();
+            loadProfileLoop();
+        } catch (err) {
+            const viewer = document.getElementById('diffViewer');
+            viewer.hidden = false;
+            document.getElementById('viewerHint').hidden = true;
+            viewer.textContent = 'Adoption failed: ' + err.message;
+        } finally {
+            hideJobsLoader();
+            if (btn) btn.disabled = false;
+        }
     }
 
     async function viewArtifact(name) {
@@ -597,9 +645,14 @@
             const s = Math.round((end - start) / 1000);
             return s >= 60 ? Math.floor(s / 60) + 'm ' + (s % 60) + 's' : s + 's';
         };
-        document.getElementById('execBody').innerHTML = (data.executions || []).map(e =>
-            `<tr data-stamp="${esc(e.stamp || '')}"${e.stamp && e.stamp === FILTER_STAMP ? ' class="jobs-row-selected"' : ''}><td>${esc(e.execution_id)}</td><td>${esc(e.workflow_id || '')}</td><td>${esc(e.status)}</td><td>${fmtStarted(e.started_at)}</td><td>${fmtDuration(e)}</td><td>${artifactLinks(e)}</td></tr>`
-        ).join('') || '<tr><td colspan="6" class="jobs-muted">none yet</td></tr>';
+        document.getElementById('execBody').innerHTML = (data.executions || []).map(e => {
+            // Historical rows (merged from job_runs.jsonl) can be pruned —
+            // live/running rows cannot.
+            const delBtn = e.historical
+                ? `<button class="btn btn-icon" data-del-exec="${esc(e.execution_id)}" title="Delete this execution record" style="padding:0.1rem 0.4rem;font-size:0.75rem">&#10005;</button> `
+                : '';
+            return `<tr data-stamp="${esc(e.stamp || '')}"${e.stamp && e.stamp === FILTER_STAMP ? ' class="jobs-row-selected"' : ''}><td>${delBtn}${esc(e.execution_id)}</td><td>${esc(e.workflow_id || '')}</td><td>${esc(e.status)}</td><td>${fmtStarted(e.started_at)}</td><td>${fmtDuration(e)}</td><td>${artifactLinks(e)}</td></tr>`;
+        }).join('') || '<tr><td colspan="6" class="jobs-muted">none yet</td></tr>';
         document.querySelectorAll('#execBody a[data-artifact]').forEach(a =>
             a.addEventListener('click', (ev) => {
                 ev.preventDefault();
@@ -607,42 +660,22 @@
                 viewArtifact(a.dataset.artifact);
             }));
         document.querySelectorAll('#execBody [data-adopt]').forEach(btn =>
+            btn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                adoptPatch(btn.dataset.adopt, btn);
+            }));
+        document.querySelectorAll('#execBody [data-del-exec]').forEach(btn =>
             btn.addEventListener('click', async (ev) => {
                 ev.stopPropagation();
-                const name = btn.dataset.adopt;
-                const budgetInput = document.querySelector(
-                    `[data-adopt-budget="${CSS.escape(name)}"]`);
-                const parsed = budgetInput ? parseFloat(budgetInput.value) : NaN;
-                const budget = isNaN(parsed) ? 2.00 : parsed;
-                if (!confirm('Adopt profile patch ' + name +
-                             '?\nHeld-out budget cap: $' + budget.toFixed(2) +
-                             '\n\nThis runs the held-out eval gate and rewrites the live profile JSON.')) return;
-                btn.disabled = true;
-                showJobsLoader('Adopting ' + name + ' (held-out eval)…');
-                try {
-                    const res = await api('/api/profile-proposals/' +
-                        encodeURIComponent(name) + '/adopt', {
-                        method: 'POST',
-                        headers: {'Content-Type': 'application/json'},
-                        body: JSON.stringify({ heldout_budget_usd: budget }) });
-                    // Full payload selectable in the viewer — never an
-                    // uncopyable popup.
-                    const viewer = document.getElementById('diffViewer');
-                    viewer.hidden = false;
-        document.getElementById('viewerHint').hidden = true;
-                    viewer.textContent = JSON.stringify(res.data || {}, null, 2);
-                    viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                    loadExecutions();
-                    loadProposals();
-                } catch (err) {
-                    const viewer = document.getElementById('diffViewer');
-                    viewer.hidden = false;
-        document.getElementById('viewerHint').hidden = true;
-                    viewer.textContent = 'Adoption failed: ' + err.message;
-                } finally {
-                    hideJobsLoader();
-                    btn.disabled = false;
+                if (!confirm('Delete this execution record? This only affects the tables, not artifacts on disk.')) return;
+                const { status, data: res } = await api('/api/job-runs/' +
+                    encodeURIComponent(btn.dataset.delExec), { method: 'DELETE' });
+                if (status !== 200 || !res.ok) {
+                    alert(res.error || 'Delete failed.');
+                    return;
                 }
+                loadExecutions();
+                loadJobRuns();
             }));
         // Row click filters Profile proposals to that run's artifacts.
         document.querySelectorAll('#execBody tr[data-stamp]').forEach(tr =>
@@ -653,6 +686,86 @@
                 loadExecutions();
                 loadProposals();
             }));
+    }
+
+    // ── Model loop (per-model optimization state + one next action) ──
+    const LOOP_STAGE_COLORS = { unprofiled: '#9ca3af', baseline: '#7aa2f7',
+                                proposed: '#facc15', optimized: '#4ade80' };
+    const LOOP_VERDICT_COLORS = { adopt: '#4ade80', reject: '#f87171',
+                                  pending: '#9ca3af' };
+
+    function fmtLoopTs(ts) {
+        // "2026-08-12T14:03:01Z" -> "2026-08-12 14:03 UTC"
+        if (!ts) return '—';
+        return esc(ts.slice(0, 10) + ' ' + ts.slice(11, 16) + ' UTC');
+    }
+
+    // run_baseline: prefill the Run exam form (never auto-run) and focus it.
+    function gotoRunExam(model) {
+        const sel = document.getElementById('evalModel');
+        const suite = document.getElementById('evalSuite');
+        const split = document.getElementById('evalSplit');
+        if ([...sel.options].some(o => o.value === model)) sel.value = model;
+        if ([...suite.options].some(o => o.value === 'flash_opt_suite.json')) {
+            suite.value = 'flash_opt_suite.json';
+        }
+        split.value = 'visible';
+        sel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        sel.focus();
+    }
+
+    // run_optimize / evaluate: point at the profile-optimize schedule row
+    // (never auto-run — the row's own controls do the running).
+    function gotoProfileSchedule() {
+        const s = SCHEDULES.find(x => x.workflow_id === 'profile-optimize');
+        if (!s) { alert('No profile-optimize schedule found.'); return; }
+        const row = document.querySelector(
+            `[data-sched-row="${CSS.escape(s.id)}"]`);
+        if (!row) return;
+        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        row.classList.add('jobs-row-selected');
+        setTimeout(() => row.classList.remove('jobs-row-selected'), 2500);
+    }
+
+    async function loadProfileLoop() {
+        const { data } = await api('/api/profile-loop/status');
+        if (!data.ok) return;
+        const cards = data.models || [];
+        document.getElementById('loopEmpty').hidden = cards.length > 0;
+        document.getElementById('loopTable').hidden = cards.length === 0;
+        document.getElementById('loopBody').innerHTML = cards.map(c => {
+            const stageColor = LOOP_STAGE_COLORS[c.stage] || '#9ca3af';
+            const b = (c.evidence || {}).last_baseline;
+            const baseline = b
+                ? ((b.pass_rate !== null && b.pass_rate !== undefined
+                    ? 'pass ' + (b.pass_rate * 100).toFixed(1) + '% · ' : '')
+                   + fmtLoopTs(b.ts))
+                : '—';
+            const p = c.pending_patch;
+            const pending = p
+                ? `<span class="jobs-chip" style="color:${LOOP_VERDICT_COLORS[p.verdict] || '#9ca3af'}">${esc(p.verdict)}</span> ` +
+                  `<span class="diff-name" data-artifact="${esc(p.name)}" title="${esc(p.name)}">patch</span>`
+                : '<span class="jobs-muted">—</span>';
+            const a = c.next_action || {};
+            const action = a.kind === 'wait'
+                ? `<span class="jobs-muted">${esc(a.reason || '')}</span>`
+                : `<button class="btn btn-primary" style="padding:0.15rem 0.6rem;font-size:0.78rem" ` +
+                  `data-loop-action="${esc(a.kind)}" data-loop-model="${esc(c.model)}" ` +
+                  `data-loop-patch="${esc(p ? p.name : '')}" title="${esc(a.reason || '')}">${esc(a.label || a.kind)}</button>`;
+            return `<tr><td>${esc(c.model)}</td>` +
+                `<td><span class="jobs-chip" style="color:${stageColor}">${esc(c.stage)}</span></td>` +
+                `<td>${c.profile_version ? 'v' + c.profile_version : '—'}</td>` +
+                `<td>${baseline}</td><td>${pending}</td><td>${action}</td></tr>`;
+        }).join('');
+        document.querySelectorAll('#loopBody [data-loop-action]').forEach(btn =>
+            btn.addEventListener('click', () => {
+                const kind = btn.dataset.loopAction;
+                if (kind === 'run_baseline') gotoRunExam(btn.dataset.loopModel);
+                else if (kind === 'run_optimize' || kind === 'evaluate') gotoProfileSchedule();
+                else if (kind === 'adopt') adoptPatch(btn.dataset.loopPatch, btn);
+            }));
+        document.querySelectorAll('#loopBody [data-artifact]').forEach(el =>
+            el.addEventListener('click', () => viewArtifact(el.dataset.artifact)));
     }
 
     async function loadDiffs() {
@@ -860,7 +973,7 @@
                 }
             }
         } catch (e) {}
-        loadWorkflows(); loadModels().then(loadSchedules); loadExecutions(); loadDiffs(); loadJobRuns(); loadProposals();
+        loadWorkflows(); loadModels().then(loadSchedules); loadExecutions(); loadDiffs(); loadJobRuns(); loadProposals(); loadProfileLoop();
         loadEvalSuites(); loadEvalRuns();
     })();
     </script>

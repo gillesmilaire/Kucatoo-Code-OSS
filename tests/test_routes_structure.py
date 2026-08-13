@@ -141,6 +141,8 @@ EXPECTED_RULES = {
     ("/api/schedules/<sid>", frozenset({"DELETE"})),
     ("/api/schedules/<sid>/run", frozenset({"POST"})),
     ("/api/job-runs", frozenset({"GET"})),
+    ("/api/job-runs/<execution_id>", frozenset({"DELETE"})),
+    ("/api/profile-loop/status", frozenset({"GET"})),
     ("/api/eval/suites", frozenset({"GET"})),
     ("/api/eval/run", frozenset({"POST"})),
     ("/api/eval/runs", frozenset({"GET"})),

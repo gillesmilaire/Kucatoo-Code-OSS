@@ -309,6 +309,220 @@ def api_job_runs():
     })
 
 
+# ── Model-loop status (Jobs page "Model loop" section) ─────────────
+
+# The optimization loop's exam suite; its ``version`` stamps baselines.
+_FLASH_OPT_SUITE = (
+    BASE_DIR / "model_harness" / "evals" / "suites" / "flash_opt_suite.json"
+)
+
+# Reports written before suite_version was recorded read as this version.
+_LEGACY_SUITE_VERSION = "1.0"
+
+# Card order: actionable kinds first, "wait" last (tiebreak: model id).
+_ACTION_PRIORITY = {
+    "adopt": 0, "evaluate": 1, "run_optimize": 2, "run_baseline": 3,
+    "wait": 4,
+}
+
+
+def _suite_version_current(suite_path) -> "str | None":
+    try:
+        data = json.loads(Path(suite_path).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    version = data.get("version")
+    return str(version) if version is not None else None
+
+
+def _scan_baselines(data_dir, model: str) -> "tuple[dict | None, int]":
+    """(last_baseline, run_count) from <DATA_DIR>/eval_runs/*_<model>*.json.
+
+    Filenames are ``<stamp>_<model>[_profilev<N>].json`` (see
+    evals/report.py save_eval_report); the stamp must sit right before
+    the model id so ``foo-<model>`` files never count as ``<model>``
+    runs. Reports that predate suite_version recording read as
+    ``_LEGACY_SUITE_VERSION``."""
+    if data_dir is None:
+        return None, 0
+    runs_dir = Path(data_dir) / "eval_runs"
+    if not runs_dir.is_dir():
+        return None, 0
+    name_re = re.compile(
+        r"^(\d{8})_(\d{6})_" + re.escape(model)
+        + r"(?:_profilev\d+)?\.json$")
+    runs = []
+    for path in sorted(runs_dir.iterdir(), reverse=True):
+        m = name_re.match(path.name)
+        if not (path.is_file() and m):
+            continue
+        pass_rate, suite_version = None, _LEGACY_SUITE_VERSION
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+            pass_rate = report.get("pass_rate")
+            if report.get("suite_version") is not None:
+                suite_version = str(report["suite_version"])
+        except Exception:
+            pass
+        d, t = m.group(1), m.group(2)
+        ts = (f"{d[:4]}-{d[4:6]}-{d[6:8]}T{t[:2]}:{t[2:4]}:{t[4:6]}Z")
+        runs.append({"ts": ts, "pass_rate": pass_rate,
+                     "suite_version": suite_version})
+    return (runs[0] if runs else None), len(runs)
+
+
+def _adopted_patches(data_dir) -> set:
+    """Patch basenames already adopted (best-effort, fail-open)."""
+    adopted = set()
+    if data_dir is None:
+        return adopted
+    try:
+        log = Path(data_dir) / "profile_adoptions" / "adoptions.jsonl"
+        if log.is_file():
+            for line in log.read_text(encoding="utf-8").splitlines():
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if rec.get("patch_file"):
+                    adopted.add(rec["patch_file"])
+    except Exception:
+        return set()
+    return adopted
+
+
+def _pending_patch(model: str, proposals_dir, adopted: set) -> "dict | None":
+    """Newest non-adopted patch for ``model`` with status/verdict, or
+    None. Patch basenames are ``<stamp>-<model>.patch.json``."""
+    proposals_dir = Path(proposals_dir)
+    if not proposals_dir.is_dir():
+        return None
+    names = {p.name for p in proposals_dir.iterdir() if p.is_file()}
+    patches = sorted(
+        (n for n in names
+         if n.endswith(".patch.json") and "-" in n
+         and n.split("-", 1)[1][: -len(".patch.json")] == model),
+        reverse=True)
+    for name in patches:
+        stem = name[: -len(".patch.json")]
+        verdict, reason, status = _patch_verdict(
+            name, stem + ".eval.json", names, adopted)
+        if status != "adopted":
+            return {"name": name, "status": status, "verdict": verdict,
+                    "verdict_reason": reason}
+    return None
+
+
+def _has_patch_on_record(model: str, proposals_dir) -> bool:
+    proposals_dir = Path(proposals_dir)
+    if not proposals_dir.is_dir():
+        return False
+    return any(
+        p.is_file() and p.name.endswith(".patch.json") and "-" in p.name
+        and p.name.split("-", 1)[1][: -len(".patch.json")] == model
+        for p in proposals_dir.iterdir())
+
+
+def _next_action(stage, pending, last_baseline, suite_current) -> dict:
+    """Deterministic next step for one model's card."""
+    if (last_baseline is not None and suite_current is not None
+            and last_baseline["suite_version"] != suite_current):
+        return {"kind": "run_baseline", "label": "Run baseline",
+                "reason": "suite changed since last baseline "
+                          f"(was v{last_baseline['suite_version']}, "
+                          f"now v{suite_current})"}
+    if stage == "unprofiled":
+        return {"kind": "run_baseline", "label": "Run baseline",
+                "reason": "no baseline run on record"}
+    if stage == "baseline":
+        return {"kind": "run_optimize", "label": "Run optimizer",
+                "reason": "baseline on record but no profile yet — "
+                          "run profile-optimize"}
+    if pending is not None:
+        if pending["verdict"] == "pending":
+            return {"kind": "evaluate", "label": "Evaluate patch",
+                    "reason": "pending patch has no usable evaluation — "
+                              "run profile-optimize with auto-evaluate"}
+        if pending["verdict"] == "adopt":
+            return {"kind": "adopt", "label": "Adopt patch",
+                    "reason": "evaluation gates pass — adopt the patch, "
+                              "then iterate after ~1 week of new traces"}
+        return {"kind": "wait", "label": "",
+                "reason": "patch rejected — iterate after ~1 week of "
+                          "new traces"}
+    return {"kind": "wait", "label": "",
+            "reason": "profile up to date — next iteration after ~1 "
+                      "week of new traces"}
+
+
+def _loop_status_cards(models, data_dir, proposals_dir, suite_path
+                       ) -> list[dict]:
+    """One card per registered model with any loop evidence (profile
+    file, proposal, or eval report). Deterministic — no LLM."""
+    from model_harness.core import profiles
+
+    suite_current = _suite_version_current(suite_path)
+    adopted = _adopted_patches(data_dir)
+    cards = []
+    for model in models:
+        profile_file = profiles.profiles_dir() / f"{model}.json"
+        has_profile = profile_file.is_file()
+        last_baseline, baseline_runs = _scan_baselines(data_dir, model)
+        pending = _pending_patch(model, proposals_dir, adopted)
+        if not (has_profile or baseline_runs or pending is not None
+                or _has_patch_on_record(model, proposals_dir)):
+            continue  # no loop evidence — no card
+        if not has_profile and baseline_runs == 0:
+            stage = "unprofiled"
+        elif not has_profile:
+            stage = "baseline"
+        elif pending is not None:
+            stage = "proposed"
+        else:
+            stage = "optimized"
+        cards.append({
+            "model": model,
+            "profile_version": profiles.get_version(model),
+            "stage": stage,
+            "suite_version_current": suite_current,
+            "evidence": {"last_baseline": last_baseline,
+                         "baseline_runs": baseline_runs},
+            "pending_patch": pending,
+            "next_action": _next_action(
+                stage, pending, last_baseline, suite_current),
+        })
+    cards.sort(key=lambda c: (
+        _ACTION_PRIORITY.get(c["next_action"]["kind"], 99), c["model"]))
+    return cards
+
+
+@bp.route("/api/profile-loop/status")
+def api_profile_loop_status():
+    """Per-model optimization-loop state + one next action per model,
+    for the Jobs page "Model loop" section."""
+    harness = get_harness()
+    models = sorted((getattr(harness, "registry", None) or {}).keys())
+    ws = _scheduler()
+    data_dir = Path(ws.storage_path).parent if ws is not None else None
+    cards = _loop_status_cards(models, data_dir, _PROPOSALS_DIR,
+                               _FLASH_OPT_SUITE)
+    return jsonify({"ok": True, "models": cards})
+
+
+@bp.route("/api/job-runs/<execution_id>", methods=["DELETE"])
+def api_job_runs_delete(execution_id):
+    """Remove one execution's record(s) from job_runs.jsonl (the
+    tables only — artifacts on disk are untouched). 404 when absent."""
+    from model_harness.workflow import job_runs as jr
+
+    ws = _scheduler()
+    data_dir = str(Path(ws.storage_path).parent) if ws is not None else None
+    if jr.delete_job_run(execution_id, data_dir):
+        return jsonify({"ok": True})
+    return jsonify({"ok": False,
+                    "error": f"Unknown execution: {execution_id!r}"}), 404
+
+
 # ── Wiki-update diff history ─────────────────────────────────────────
 
 _HISTORY_DIR = BASE_DIR / "docs" / "wiki" / "history"
