@@ -242,6 +242,47 @@ def record_job_run(
         return None
 
 
+def record_eval_arms(stamp: str, subject: str, comparison: dict,
+                     schedule_id: Optional[str] = None,
+                     data_dir=None) -> Optional[dict]:
+    """Append a cost record for a profile-optimize auto-evaluation.
+
+    The workflow run's own record only counts the OPTIMIZER's tokens —
+    the subject model's two eval-suite arms run in a subprocess and
+    would otherwise be invisible in the Run costs table. ``comparison``
+    is the evaluate_proposal() result; skips silently (returns None)
+    when the eval was skipped/errored or tokens are unknown. NEVER
+    raises."""
+    try:
+        baseline = comparison.get("baseline") or {}
+        candidate = comparison.get("candidate") or {}
+        total = int(baseline.get("total_tokens") or 0) + int(
+            candidate.get("total_tokens") or 0)
+        if total <= 0:
+            return None
+        tokens = {"prompt": 0, "completion": 0, "total": total}
+        record = {
+            "ts": datetime.now().isoformat(timespec="seconds"),
+            "execution_id": f"eval-{stamp}",
+            "workflow_id": "profile-optimize:eval",
+            "schedule_id": schedule_id,
+            "triggered_by": "auto-evaluate",
+            "status": "completed",
+            "duration_s": None,
+            "model_id": subject,
+            "tokens": tokens,
+            "cost_usd": _estimate_cost(tokens, subject),
+        }
+        path = job_runs_path(data_dir)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        return record
+    except Exception:
+        logger.warning("eval-arms cost record failed", exc_info=True)
+        return None
+
+
 def load_job_runs(data_dir=None) -> list[dict]:
     """All records, newest-first. Fail-open: a missing file reads as
     empty and corrupt lines are skipped."""

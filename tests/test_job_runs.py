@@ -311,3 +311,33 @@ class TestManualRunRecording:
         assert rec["tokens"]["total"] == 100
         assert rec["cost_usd"] == pytest.approx(
             60 / 1000 * 0.001 + 40 / 1000 * 0.002)
+
+
+class TestRecordEvalArms:
+    def test_appends_subject_cost_record(self, tmp_path):
+        comparison = {
+            "baseline": {"total_tokens": 1000},
+            "candidate": {"total_tokens": 2000},
+        }
+        rec = job_runs.record_eval_arms(
+            "20260813_003058", "deepseek-v4-flash", comparison,
+            schedule_id="profile-optimize-manual", data_dir=tmp_path)
+        assert rec["workflow_id"] == "profile-optimize:eval"
+        assert rec["model_id"] == "deepseek-v4-flash"
+        assert rec["tokens"]["total"] == 3000
+        assert rec["cost_usd"] is not None
+        runs = job_runs.load_job_runs(tmp_path)
+        assert len(runs) == 1
+        assert runs[0]["triggered_by"] == "auto-evaluate"
+
+    def test_skips_when_no_tokens(self, tmp_path):
+        assert job_runs.record_eval_arms(
+            "s", "m", {"skipped": "budget"}, data_dir=tmp_path) is None
+        assert job_runs.load_job_runs(tmp_path) == []
+
+    def test_never_raises_on_unwritable_dir(self):
+        rec = job_runs.record_eval_arms(
+            "s", "m", {"baseline": {"total_tokens": 5},
+                       "candidate": {"total_tokens": 5}},
+            data_dir=__import__('pathlib').Path('nul/impossible'))
+        assert rec is None

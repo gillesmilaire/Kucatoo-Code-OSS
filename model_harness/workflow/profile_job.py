@@ -352,6 +352,19 @@ def maybe_evaluate_proposal(run_vars: dict | None) -> Path | None:
         return eval_path
 
     md_path = run_vars.get("proposal_md_path")
+    # Cost bookkeeping: the workflow's job_runs record only counts the
+    # optimizer's tokens — log the subject's two eval arms separately so
+    # the Run costs table reflects the full spend. Fail-open by design.
+    try:
+        from model_harness.workflow import job_runs as _job_runs
+        data_dir = None
+        if run_vars.get("diagnosis_path"):
+            data_dir = Path(run_vars["diagnosis_path"]).parent.parent
+        _job_runs.record_eval_arms(
+            str(run_vars.get("stamp") or ""), subject, comparison,
+            schedule_id=run_vars.get("schedule_id"), data_dir=data_dir)
+    except Exception:
+        logger.warning("eval-arms cost record hook failed", exc_info=True)
     if md_path:
         try:
             proposal_eval.append_comparison_md(md_path, comparison)
