@@ -108,7 +108,7 @@
         <div class="jobs-section">
             <h2>Recent executions</h2>
             <table class="jobs-table" id="execTable">
-                <thead><tr><th>Execution</th><th>Workflow</th><th>Status</th><th>Started</th><th>Duration</th><th>Artifacts</th></tr></thead>
+                <thead><tr><th>Execution</th><th>Workflow</th><th>Status</th><th>Started</th><th>Duration</th><th title="Verdict ball legend:&#10;&#10;● green — adopt: gates pass, Adopt button shown&#10;● red — reject: do not adopt (regression)&#10;● gray — pending: not yet evaluated&#10;● blue — adopted: already live">Artifacts &#9432;</th></tr></thead>
                 <tbody id="execBody"></tbody>
             </table>
         </div>
@@ -119,7 +119,7 @@
             <div class="jobs-muted" id="proposalFilterNote" hidden></div>
             <div class="jobs-muted" id="proposalEmpty">Select a run in Recent executions above to view its artifacts.</div>
             <table class="jobs-table" id="proposalTable" hidden>
-                <thead><tr><th>When (UTC)</th><th>Model</th><th>Artifact</th><th>Size</th></tr></thead>
+                <thead><tr><th>When (UTC)</th><th>Model</th><th title="Verdict ball legend:&#10;&#10;● green — adopt: gates pass, Adopt button shown&#10;● red — reject: do not adopt (regression)&#10;● gray — pending: not yet evaluated&#10;● blue — adopted: already live">Artifact &#9432;</th><th>Size</th></tr></thead>
                 <tbody id="proposalBody"></tbody>
             </table>
         </div>
