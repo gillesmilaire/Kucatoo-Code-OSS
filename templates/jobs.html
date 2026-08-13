@@ -132,6 +132,9 @@
                        style="width:5rem" title="Skip the adoption if the held-out eval pass is estimated above this">
                 <span class="jobs-muted" id="adoptStatus"></span>
             </div>
+            <pre id="adoptDetail" hidden style="user-select:text; white-space:pre-wrap;
+                 background:var(--bg-secondary,#2a2a3a); border:1px solid var(--border-color,#555);
+                 border-radius:6px; padding:0.5rem 0.75rem; font-size:0.78rem; margin-top:0.4rem"></pre>
             <div id="diffViewer" hidden></div>
         </div>
     </div>
@@ -421,6 +424,7 @@
                 // Patch artifacts get the Stage C adoption controls.
                 CURRENT_ARTIFACT = a.dataset.artifact;
                 document.getElementById('adoptStatus').textContent = '';
+                document.getElementById('adoptDetail').hidden = true;
                 document.getElementById('adoptBar').hidden =
                     !CURRENT_ARTIFACT.endsWith('.patch.json');
                 viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -441,6 +445,7 @@
             viewer.hidden = false;
             viewer.textContent = data.content || '(empty)';
             document.getElementById('adoptBar').hidden = true;
+            document.getElementById('adoptDetail').hidden = true;
             viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }));
     }
@@ -527,6 +532,7 @@
                      '\n\nThis runs the held-out eval gate and rewrites the live profile JSON.')) return;
         const btn = document.getElementById('adoptBtn');
         const status = document.getElementById('adoptStatus');
+        const detail = document.getElementById('adoptDetail');
         btn.disabled = true;
         showJobsLoader('Adopting ' + name + ' (held-out eval)…');
         try {
@@ -534,22 +540,21 @@
                 method: 'POST', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ heldout_budget_usd: budget }) });
             const data = res.data || {};
+            // Full payload rendered selectable in-page — never only in an
+            // alert(), whose text cannot be copied.
+            detail.hidden = false;
+            detail.textContent = JSON.stringify(data, null, 2);
             if (res.status === 200 && data.ok) {
                 status.textContent = 'adopted → profile v' + data.profile_version +
-                    ' (held-out: ' + data.heldout + ')';
-                alert('Adopted. New profile version: ' + data.profile_version +
-                      '\nHeld-out gate: ' + data.heldout +
-                      '\nReview and commit config/model_profiles/ by hand.');
+                    ' (held-out: ' + data.heldout + ') — review and commit config/model_profiles/ by hand.';
             } else {
-                const detail = data.deltas ? '\nDeltas: ' + JSON.stringify(data.deltas)
-                    : (data.estimate ? '\nEstimate: ' + JSON.stringify(data.estimate)
-                    : (data.heldout ? '\nHeld-out: ' + JSON.stringify(data.heldout) : ''));
-                status.textContent = 'rejected: ' + (data.error || ('HTTP ' + res.status));
-                alert('Adoption rejected: ' + (data.error || ('HTTP ' + res.status)) + detail);
+                status.textContent = 'rejected: ' + (data.error || ('HTTP ' + res.status)) +
+                    ' — full detail below.';
             }
         } catch (err) {
             status.textContent = 'failed: ' + err.message;
-            alert('Adoption failed: ' + err.message);
+            detail.hidden = false;
+            detail.textContent = String(err && err.stack || err);
         } finally {
             hideJobsLoader();
             btn.disabled = false;
