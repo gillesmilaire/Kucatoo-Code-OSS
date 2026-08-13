@@ -964,6 +964,30 @@
                 button works regardless.
             </p>
 
+            <h3>Reading the Jobs page</h3>
+            <ul>
+                <li><strong>Recent executions</strong> lists every run (persisted
+                    across restarts). Click a row to filter Profile proposals to
+                    that run's artifacts; click again to clear. Wide screens show
+                    a sticky viewer column on the right for artifact contents.</li>
+                <li><strong>Verdict ball</strong> (hover the Artifacts header for
+                    the legend): <span style="color:#4ade80">●</span> adopt —
+                    gates pass, Adopt button shown inline with its held-out
+                    budget cap; <span style="color:#f87171">●</span> reject — the
+                    eval regressed, do not adopt;
+                    <span style="color:#9ca3af">●</span> pending — not yet
+                    evaluated; <span style="color:#7aa2f7">●</span> adopted —
+                    already live. The verdict uses the same gate math as the
+                    adoption endpoint, so it never disagrees with the gate.</li>
+                <li><strong>Loop status</strong> (top of Profile proposals): one
+                    line per profiled model with its current version and when to
+                    run the next iteration.</li>
+                <li><strong>Run costs</strong>: per-run tokens and cost for every
+                    job (optimizer and subject spend recorded separately), with
+                    rolling subtotals (24h/7d/30d/365d/all), a period filter,
+                    and a pager.</li>
+            </ul>
+
             <h3>Do profile runs actually improve the app?</h3>
             <p>
                 Yes — reliability, not speed. Profiles teach the harness to

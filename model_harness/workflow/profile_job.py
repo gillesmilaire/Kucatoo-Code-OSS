@@ -359,12 +359,23 @@ def maybe_evaluate_proposal(run_vars: dict | None) -> Path | None:
     except (TypeError, ValueError):
         budget_usd = proposal_eval.DEFAULT_BUDGET_USD
 
+    # Repetitions per arm: single-run pass_rate swings of several tasks
+    # are common, so the loop defaults to 2 (var/env overridable).
+    reps_raw = run_vars.get(
+        "eval_repetitions",
+        os.environ.get("PROFILE_OPTIMIZE_EVAL_REPETITIONS", ""))
+    try:
+        repetitions = max(1, int(reps_raw)) if str(reps_raw).strip() else 2
+    except (TypeError, ValueError):
+        repetitions = 2
+
     try:
         if not patch_path.is_file():
             raise proposal_eval.ProposalPatchError(
                 f"patch file missing: {patch_path}")
         comparison = proposal_eval.evaluate_proposal(
-            patch_path, subject, budget_usd=budget_usd)
+            patch_path, subject, budget_usd=budget_usd,
+            repetitions=repetitions)
     except Exception as e:
         logger.warning("profile-optimize proposal eval failed", exc_info=True)
         try:

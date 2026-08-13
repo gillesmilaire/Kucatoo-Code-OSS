@@ -343,3 +343,58 @@ class TestToggle:
         })
         assert out == tmp_path / "20260812_000000-test.eval.json"
         assert "| pass_rate | 0.5 | 1 | 0.5 |" in md.read_text()
+
+
+class TestRepetitions:
+    def test_aggregates_means_and_records_reps(self, tmp_path, monkeypatch):
+        import model_harness.evals.proposal_eval as pe
+        suite = _write_suite(tmp_path)
+        profiles_dir = _write_profiles(tmp_path)
+        patch = _write_patch(tmp_path, {"temperature": 0.1})
+        calls = []
+        def fake_runner(suite_path, subject, pdir):
+            calls.append(str(pdir))
+            i = len(calls)
+            base = 0.5 if str(pdir) == str(profiles_dir) else 0.7
+            return {
+                "pass_rate": base + (0.0 if i % 2 else 0.1),
+                "judge": {"mean_score": 4.0},
+                "cost_per_success": {"tokens_per_pass": 100.0},
+                "totals": {"tokens": 1000},
+                "trajectory": {"mean_efficiency": 1.0},
+            }
+        from model_harness.evals import budget as _budget
+        monkeypatch.setattr(_budget, "estimate_run", lambda *a, **k: {
+            "cost_usd": 0.01, "tokens": 1, "seconds": 1,
+            "safety_factor": 1.0, "observations": 9, "calibrated": True})
+        monkeypatch.setattr(_budget, "calibration_report",
+                            lambda *a, **k: {"mean_ratio": 1.0})
+        out = pe.evaluate_proposal(
+            patch, MODEL, profiles_dir=profiles_dir, suite_path=suite,
+            budget_usd=10.0, repetitions=2, run_suite_fn=fake_runner)
+        assert out["repetitions"] == 2
+        assert len(calls) == 4  # 2 arms x 2 reps
+        assert out["baseline"]["pass_rate"] == pytest.approx(0.55)
+        assert out["candidate"]["pass_rate"] == pytest.approx(0.75)
+        assert sorted(out["rep_pass_rates"]["baseline"]) ==             pytest.approx([0.5, 0.6])
+        assert sorted(out["rep_pass_rates"]["candidate"]) ==             pytest.approx([0.7, 0.8])
+
+    def test_budget_gate_scales_with_repetitions(self, tmp_path, monkeypatch):
+        import model_harness.evals.proposal_eval as pe
+        suite = _write_suite(tmp_path)
+        profiles_dir = _write_profiles(tmp_path)
+        patch = _write_patch(tmp_path, {"temperature": 0.1})
+        from model_harness.evals import budget as _budget
+        monkeypatch.setattr(_budget, "estimate_run", lambda *a, **k: {
+            "cost_usd": 2.0, "tokens": 1, "seconds": 1,
+            "safety_factor": 1.0, "observations": 9, "calibrated": True})
+        monkeypatch.setattr(_budget, "calibration_report",
+                            lambda *a, **k: {"mean_ratio": 1.0})
+        called = []
+        out = pe.evaluate_proposal(
+            patch, MODEL, profiles_dir=profiles_dir, suite_path=suite,
+            budget_usd=5.0, repetitions=2,
+            run_suite_fn=lambda *a: called.append(a) or {})
+        # 2.0 * 2 arms * 2 reps = 8.0 > 5.0 cap
+        assert out["skipped"] == "budget"
+        assert called == []

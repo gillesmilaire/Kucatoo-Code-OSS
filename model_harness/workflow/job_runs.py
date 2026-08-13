@@ -262,8 +262,10 @@ def record_eval_arms(stamp: str, subject: str, comparison: dict,
     try:
         baseline = comparison.get("baseline") or {}
         candidate = comparison.get("candidate") or {}
-        total = int(baseline.get("total_tokens") or 0) + int(
-            candidate.get("total_tokens") or 0)
+        reps = int(comparison.get("repetitions") or 1)
+        # arm metrics are per-pass means when repetitions > 1
+        total = reps * (int(baseline.get("total_tokens") or 0) + int(
+            candidate.get("total_tokens") or 0))
         if total <= 0:
             return None
         tokens = {"prompt": 0, "completion": 0, "total": total}

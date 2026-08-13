@@ -207,6 +207,17 @@ def _headline_metrics(report: dict) -> dict:
     }
 
 
+def _mean_metrics(reports: list[dict]) -> dict:
+    """Mean headline metrics across repeated runs of the same arm."""
+    metrics = [_headline_metrics(r) for r in reports]
+    out = {}
+    for key in metrics[0]:
+        vals = [m[key] for m in metrics
+                if isinstance(m.get(key), (int, float))]
+        out[key] = round(sum(vals) / len(vals), 6) if vals else None
+    return out
+
+
 def _deltas(baseline: dict, candidate: dict) -> dict:
     out = {}
     for key in baseline:
@@ -256,6 +267,7 @@ def evaluate_proposal(
     profiles_dir=None,
     suite_path=None,
     budget_usd: float = DEFAULT_BUDGET_USD,
+    repetitions: int = 1,
     run_suite_fn=None,
 ) -> dict:
     """Evaluate a proposal patch against the current profile.
@@ -263,6 +275,10 @@ def evaluate_proposal(
     Writes ``<patch base>.eval.json`` next to the patch and returns the
     comparison dict. ``run_suite_fn(suite_path, subject, profiles_dir)``
     is injectable for tests; the default is :func:`run_suite_subprocess`.
+
+    ``repetitions`` runs each arm N times and aggregates means —
+    single-run pass_rate swings of ±5 tasks are common, so the loop
+    uses 2-3 repetitions when it needs to resolve small deltas.
     """
     from model_harness.core import profiles
     from model_harness.evals import budget
@@ -272,6 +288,7 @@ def evaluate_proposal(
     current_dir = Path(profiles_dir) if profiles_dir else profiles.profiles_dir()
     suite_path = Path(suite_path) if suite_path else DEFAULT_SUITE_PATH
     run_suite = run_suite_fn or run_suite_subprocess
+    repetitions = max(1, int(repetitions))
     eval_path = patch_path.with_name(
         patch_path.name.replace(".patch.json", ".eval.json"))
 
@@ -289,6 +306,7 @@ def evaluate_proposal(
         "suite": str(suite_path),
         "split": SPLIT,
         "n_tasks": len(suite.tasks),
+        "repetitions": repetitions,
         "budget": {
             "cap_usd": budget_usd,
             "estimate_one_pass": estimate,
@@ -296,31 +314,39 @@ def evaluate_proposal(
         },
     }
 
-    if estimate["cost_usd"] * 2 > budget_usd:
+    if estimate["cost_usd"] * 2 * repetitions > budget_usd:
         comparison["skipped"] = "budget"
         comparison["estimate"] = estimate
         logger.info(
-            "proposal eval skipped: est. $%.2f x2 passes exceeds cap $%.2f",
-            estimate["cost_usd"], budget_usd)
+            "proposal eval skipped: est. $%.2f x%d passes exceeds cap $%.2f",
+            estimate["cost_usd"], 2 * repetitions, budget_usd)
         eval_path.write_text(
             json.dumps(comparison, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8")
         return comparison
 
+    baseline_reports, candidate_reports = [], []
     with tempfile.TemporaryDirectory(prefix="profile-candidate-") as tmp:
         candidate_dir = Path(tmp) / "profiles"
         apply_patch(current_dir, candidate_dir, subject_model_id,
                     mode, fields)
-        baseline_report = run_suite(suite_path, subject_model_id, current_dir)
-        candidate_report = run_suite(
-            suite_path, subject_model_id, candidate_dir)
+        for _ in range(repetitions):
+            baseline_reports.append(
+                run_suite(suite_path, subject_model_id, current_dir))
+        for _ in range(repetitions):
+            candidate_reports.append(
+                run_suite(suite_path, subject_model_id, candidate_dir))
 
-    baseline = _headline_metrics(baseline_report)
-    candidate = _headline_metrics(candidate_report)
+    baseline = _mean_metrics(baseline_reports)
+    candidate = _mean_metrics(candidate_reports)
     comparison.update({
         "baseline": baseline,
         "candidate": candidate,
         "deltas": _deltas(baseline, candidate),
+        "rep_pass_rates": {
+            "baseline": [r.get("pass_rate") for r in baseline_reports],
+            "candidate": [r.get("pass_rate") for r in candidate_reports],
+        },
     })
     eval_path.write_text(
         json.dumps(comparison, indent=2, ensure_ascii=False) + "\n",
