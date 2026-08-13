@@ -250,3 +250,38 @@ class TestProposalRoutes:
             .status_code == 400
         assert client.get("/api/profile-proposals/..%2F..%2F.env") \
             .status_code in (400, 404)
+
+
+class TestProposalStatusHints:
+    def test_status_evaluated_and_unevaluated(self, client, tmp_path):
+        proposals = tmp_path / "proposals"
+        (proposals / f"{STAMP}-{MODEL}.patch.json").write_text(
+            "{}\n", encoding="utf-8")
+        (proposals / "20260101_000000-other.patch.json").write_text(
+            "{}\n", encoding="utf-8")
+        data = client.get("/api/profile-proposals").get_json()
+        by_name = {f["name"]: f for f in data["files"]}
+        # sibling .eval.json exists for STAMP-MODEL (fixture), not the other
+        assert by_name[f"{STAMP}-{MODEL}.patch.json"]["status"] == "evaluated"
+        assert by_name["20260101_000000-other.patch.json"]["status"] == \
+            "unevaluated"
+        # non-patch artifacts carry no status
+        assert "status" not in by_name[f"{STAMP}-{MODEL}.md"]
+
+    def test_status_adopted_from_adoptions_log(self, client, tmp_path,
+                                               monkeypatch):
+        import types as _t
+        from model_harness.web import routes_scheduler
+        proposals = tmp_path / "proposals"
+        patch_name = f"{STAMP}-{MODEL}.patch.json"
+        (proposals / patch_name).write_text("{}\n", encoding="utf-8")
+        data_dir = tmp_path / "data"
+        log = data_dir / "profile_adoptions" / "adoptions.jsonl"
+        log.parent.mkdir(parents=True)
+        log.write_text(json.dumps({"patch_file": patch_name}) + "\n",
+                       encoding="utf-8")
+        monkeypatch.setattr(routes_scheduler, "_scheduler", lambda:
+            _t.SimpleNamespace(storage_path=str(data_dir / "schedules")))
+        data = client.get("/api/profile-proposals").get_json()
+        by_name = {f["name"]: f for f in data["files"]}
+        assert by_name[patch_name]["status"] == "adopted"

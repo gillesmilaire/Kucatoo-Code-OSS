@@ -33,6 +33,9 @@
                       padding: 0.75rem; overflow-x: auto; font-size: 0.78rem;
                       white-space: pre; max-height: 480px; overflow-y: auto; }
         .diff-name { cursor: pointer; color: #7aa2f7; }
+        .jobs-chip { font-size: 0.7rem; border: 1px solid currentColor;
+                     border-radius: 8px; padding: 0 0.4rem; margin-left: 0.3rem;
+                     white-space: nowrap; }
         .diff-name:hover { text-decoration: underline; }
         /* style.css pins .loader-overlay absolutely inside the console column;
            on this page it becomes a fixed corner badge. */
@@ -95,7 +98,7 @@
             <h2>Profile proposals</h2>
             <div class="jobs-muted" id="proposalEmpty">No proposals yet — they appear after a profile-optimize run.</div>
             <table class="jobs-table" id="proposalTable" hidden>
-                <thead><tr><th>Artifact</th><th>Size</th></tr></thead>
+                <thead><tr><th>When (UTC)</th><th>Model</th><th>Artifact</th><th>Size</th></tr></thead>
                 <tbody id="proposalBody"></tbody>
             </table>
         </div>
@@ -405,9 +408,28 @@
         const files = data.files || [];
         document.getElementById('proposalEmpty').hidden = files.length > 0;
         document.getElementById('proposalTable').hidden = files.length === 0;
-        document.getElementById('proposalBody').innerHTML = files.map(f =>
-            `<tr><td><span class="diff-name" data-artifact="${esc(f.name)}">${esc(f.name)}</span></td>
-             <td>${f.size} B</td></tr>`).join('');
+        const chipColors = { adopted: '#4ade80', evaluated: '#7aa2f7',
+                             unevaluated: '#9ca3af' };
+        const parseName = (name) => {
+            // <YYYYMMDD>_<HHMMSS>-<model>.<kind...> — model may contain dots
+            const m = name.match(/^(\d{8})_(\d{6})-(.+?)\.(patch\.json|eval\.json|error\.md|md)$/);
+            if (!m) return { when: '', model: '', kind: name };
+            const when = new Date(
+                m[1].slice(0, 4) + '-' + m[1].slice(4, 6) + '-' + m[1].slice(6, 8) +
+                'T' + m[2].slice(0, 2) + ':' + m[2].slice(2, 4) + ':' + m[2].slice(4, 6) + 'Z');
+            const kinds = { 'md': 'proposal', 'patch.json': 'patch',
+                            'eval.json': 'eval', 'error.md': 'error' };
+            return { when: isNaN(when) ? '' : when.toLocaleString(),
+                     model: m[3], kind: kinds[m[4]] || m[4] };
+        };
+        document.getElementById('proposalBody').innerHTML = files.map(f => {
+            const p = parseName(f.name);
+            const chip = f.status
+                ? ` <span class="jobs-chip" style="color:${chipColors[f.status] || '#9ca3af'}">${f.status}</span>` : '';
+            return `<tr><td>${esc(p.when)}</td><td>${esc(p.model)}</td>` +
+                `<td><span class="diff-name" data-artifact="${esc(f.name)}" title="${esc(f.name)}">${esc(p.kind)}</span>${chip}</td>` +
+                `<td>${f.size} B</td></tr>`;
+        }).join('');
         document.querySelectorAll('#proposalBody [data-artifact]').forEach(el =>
             el.addEventListener('click', () => viewArtifact(el.dataset.artifact)));
     }
@@ -415,10 +437,21 @@
     async function loadExecutions() {
         const { data } = await api('/api/workflows/executions');
         let proposalFiles = [];
+        let proposalStatus = {};
         try {
             const res = await api('/api/profile-proposals');
-            proposalFiles = (res.data.files || []).map(f => f.name);
+            (res.data.files || []).forEach(f => {
+                proposalFiles.push(f.name);
+                if (f.status) proposalStatus[f.name] = f.status;
+            });
         } catch (e) { /* proposals listing optional */ }
+        const statusChip = (name) => {
+            const st = proposalStatus[name];
+            if (!st) return '';
+            const colors = { adopted: '#4ade80', evaluated: '#7aa2f7',
+                             unevaluated: '#9ca3af' };
+            return `<span class="jobs-chip" style="color:${colors[st] || '#9ca3af'}">${st}</span>`;
+        };
         const artifactLinks = (e) => {
             if (e.workflow_id !== 'profile-optimize' || !e.stamp) return '';
             const mine = proposalFiles.filter(n => n.indexOf(e.stamp + '-') === 0);
@@ -430,7 +463,12 @@
             const link = (label, name) =>
                 `<a href="#" data-artifact="${esc(name)}">${label}</a>`;
             if (md) links.push(link('proposal', md));
-            if (patch) links.push(link('patch', patch));
+            if (patch) {
+                links.push(link('patch', patch) + statusChip(patch));
+                if (proposalStatus[patch] === 'evaluated') {
+                    links.push(`<button class="btn btn-primary" style="padding:0.1rem 0.5rem;font-size:0.75rem" data-adopt="${esc(patch)}">Adopt</button>`);
+                }
+            }
             if (err) links.push(link('error', err));
             if (ev) links.push(link('eval', ev));
             return links.join(' ');
@@ -455,6 +493,13 @@
             a.addEventListener('click', (ev) => {
                 ev.preventDefault();
                 viewArtifact(a.dataset.artifact);
+            }));
+        document.querySelectorAll('#execBody [data-adopt]').forEach(btn =>
+            btn.addEventListener('click', async () => {
+                // Open the patch in the viewer and surface the adopt bar.
+                await viewArtifact(btn.dataset.adopt);
+                document.getElementById('adoptBar').scrollIntoView(
+                    { behavior: 'smooth', block: 'nearest' });
             }));
     }
 

@@ -11,6 +11,7 @@ The engine's cron matcher is minimal, so the API is interval-based:
 from __future__ import annotations
 
 import logging
+import json
 import re
 from datetime import datetime
 from pathlib import Path
@@ -347,19 +348,52 @@ _PROPOSALS_DIR = BASE_DIR / "docs" / "plan" / "profile-proposals"
 
 @bp.route("/api/profile-proposals")
 def api_profile_proposals():
-    """List proposal artifacts (md/patch/eval/error) for the Jobs page."""
+    """List proposal artifacts (md/patch/eval/error) for the Jobs page.
+
+    Patch files carry a ``status``: ``adopted`` (recorded in
+    profile_adoptions/adoptions.jsonl), ``evaluated`` (a sibling
+    .eval.json exists), else ``unevaluated`` — the UI shows it as a
+    chip so the user can tell which patch is adoptable at a glance."""
+    adopted = set()
+    try:
+        ws = _scheduler()
+        data_dir = Path(ws.storage_path).parent if ws is not None else None
+        if data_dir is not None:
+            log = data_dir / "profile_adoptions" / "adoptions.jsonl"
+            if log.is_file():
+                for line in log.read_text(
+                        encoding="utf-8").splitlines():
+                    try:
+                        rec = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if rec.get("patch_file"):
+                        adopted.add(rec["patch_file"])
+    except Exception:  # status hints are best-effort
+        adopted = set()
+
     out = []
     if _PROPOSALS_DIR.is_dir():
+        names = {p.name for p in _PROPOSALS_DIR.iterdir() if p.is_file()}
         for path in sorted(_PROPOSALS_DIR.iterdir(), reverse=True):
             if not (path.is_file() and _proposal_name_ok(path.name)):
                 continue
             stat = path.stat()
-            out.append({
+            entry = {
                 "name": path.name,
                 "size": stat.st_size,
                 "mtime": datetime.fromtimestamp(stat.st_mtime)
                 .isoformat(timespec="seconds"),
-            })
+            }
+            if path.name.endswith(".patch.json"):
+                stem = path.name[: -len(".patch.json")]
+                if path.name in adopted:
+                    entry["status"] = "adopted"
+                elif stem + ".eval.json" in names:
+                    entry["status"] = "evaluated"
+                else:
+                    entry["status"] = "unevaluated"
+            out.append(entry)
     return jsonify({"ok": True, "files": out[:100]})
 
 
