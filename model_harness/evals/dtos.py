@@ -81,6 +81,10 @@ class GoldenExample:
         contiguous).
       - expected_tool_set: tool names that must all appear at least
         once, in any order.
+      - expected_tool_alternatives: groups of tool names; each group
+        passes when at least ONE of its tools appears (use when several
+        tools legitimately serve the same purpose, e.g. list_files /
+        file_tree / find_files).
       - required_substrings: strings that must all appear in the final
         output (case-insensitive).
       - rubric: free-text rubric for LLM-as-judge grading.
@@ -102,6 +106,7 @@ class GoldenExample:
     query: str
     expected_tool_sequence: Optional[list[str]] = None
     expected_tool_set: Optional[list[str]] = None
+    expected_tool_alternatives: Optional[list[list[str]]] = None
     required_substrings: Optional[list[str]] = None
     rubric: Optional[str] = None
     max_steps: Optional[int] = None
@@ -116,6 +121,8 @@ class GoldenExample:
             names.append("tool_sequence")
         if self.expected_tool_set:
             names.append("tool_set")
+        if self.expected_tool_alternatives:
+            names.append("tool_alternatives")
         if self.required_substrings:
             names.append("substrings")
         if self.rubric:
@@ -133,6 +140,10 @@ class GoldenExample:
             "expected_tool_sequence": (
                 list(self.expected_tool_sequence)
                 if self.expected_tool_sequence is not None else None
+            ),
+            "expected_tool_alternatives": (
+                [list(g) for g in self.expected_tool_alternatives]
+                if self.expected_tool_alternatives else None
             ),
             "expected_tool_set": (
                 list(self.expected_tool_set)
@@ -183,6 +194,19 @@ class GoldenExample:
         expected_tool_set = _str_list("expected_tool_set")
         required_substrings = _str_list("required_substrings")
 
+        alternatives_raw = d.get("expected_tool_alternatives")
+        expected_tool_alternatives = None
+        if alternatives_raw is not None:
+            if (not isinstance(alternatives_raw, list)
+                    or not alternatives_raw
+                    or any(not isinstance(g, list) or not g
+                           or any(not isinstance(t, str) or not t for t in g)
+                           for g in alternatives_raw)):
+                raise _err(
+                    f"Task '{task_id}': 'expected_tool_alternatives' must "
+                    "be a non-empty list of non-empty string lists")
+            expected_tool_alternatives = [list(g) for g in alternatives_raw]
+
         rubric = d.get("rubric")
         if rubric is not None and (not isinstance(rubric, str) or not rubric.strip()):
             raise _err(f"Task '{task_id}': 'rubric' must be a non-empty string")
@@ -210,12 +234,13 @@ class GoldenExample:
             )
 
         if not any([
-            expected_tool_sequence, expected_tool_set, required_substrings,
+            expected_tool_sequence, expected_tool_set,
+            expected_tool_alternatives, required_substrings,
             rubric, max_steps is not None, max_tokens is not None,
         ]):
             raise _err(
                 f"Task '{task_id}' declares no expectations — at least one of "
-                "expected_tool_sequence, expected_tool_set, required_substrings, "
+                "expected_tool_sequence, expected_tool_set, expected_tool_alternatives, required_substrings, "
                 "rubric, max_steps, max_tokens is required"
             )
 
@@ -224,6 +249,7 @@ class GoldenExample:
             query=query.strip(),
             expected_tool_sequence=expected_tool_sequence,
             expected_tool_set=expected_tool_set,
+            expected_tool_alternatives=expected_tool_alternatives,
             required_substrings=required_substrings,
             rubric=rubric.strip() if isinstance(rubric, str) else None,
             max_steps=max_steps,

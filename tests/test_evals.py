@@ -953,3 +953,42 @@ class TestRunRealOffline:
         suite_result, meta = await run_evals._run_real(args)
         assert suite_result.task_results[0].judge is None
         assert suite_result.task_results[0].passed is True
+
+
+class TestToolAlternatives:
+    def test_dto_parse_and_validate(self):
+        from model_harness.evals.dtos import GoldenExample
+        ex = GoldenExample.from_dict({
+            "id": "t1", "query": "q",
+            "expected_tool_alternatives": [["list_files", "file_tree"]]})
+        assert ex.expected_tool_alternatives == [["list_files", "file_tree"]]
+        assert "tool_alternatives" in ex.expectation_names()
+        for bad in ([], [[]], [["a", 1]], "list_files"):
+            with pytest.raises(DatasetError):
+                GoldenExample.from_dict({
+                    "id": "t1", "query": "q",
+                    "expected_tool_alternatives": bad})
+
+    async def test_runner_check_pass_and_fail(self):
+        script = [{"action": "file_tree", "args": {}},
+                  {"output": "done"}]
+        runner = EvalRunner(_factory(script))
+        result = await runner.run_task(GoldenExample(
+            id="t1", query="q",
+            expected_tool_alternatives=[
+                ["list_files", "file_tree", "find_files"], ["read_pdf"]]))
+        assert result.checks["tool_alternatives"] is False  # no read_pdf
+
+        result2 = await runner.run_task(GoldenExample(
+            id="t1", query="q",
+            expected_tool_alternatives=[["list_files", "file_tree"]]))
+        assert result2.checks["tool_alternatives"] is True
+
+    def test_flash_suite_loads_with_alternatives(self):
+        from model_harness.evals.dataset import load_suite
+        suite = load_suite(
+            "model_harness/evals/suites/flash_opt_suite.json")
+        alt_tasks = [t for t in suite.tasks
+                     if t.expected_tool_alternatives]
+        assert len(alt_tasks) == 3
+        assert all(t.expected_tool_set is None for t in alt_tasks)

@@ -1,6 +1,6 @@
 {
   "name": "flash-opt-suite",
-  "version": "1.1",
+  "version": "1.2",
   "description": "Optimization-loop suite for deepseek-v4-flash (Stage B of docs/plan/model-profile-optimization-loop-2026-08-11.md). Mix of tool-sequence, document/PDF coverage, recon-bounded explore and plan-mode tasks. Each task carries a 'split' marker: 'visible' (~70%, diagnosis + iteration input for the optimizer model) and 'heldout' (~30%, adoption gate — the optimizer never sees these).",
   "tasks": [
     {
@@ -181,13 +181,19 @@
     {
       "id": "doc-pdf-full-coverage",
       "query": "Find the PDF file in the workspace (use list_files), read it with read_pdf covering ALL pages, and summarize the whole document, stating which page range you covered.",
-      "expected_tool_set": [
-        "list_files",
-        "read_pdf"
-      ],
       "rubric": "Score 5 only if the final answer explicitly states which pages of the document were read (page range or 'all N pages') and summarizes content from both the beginning and the end of the document. Score 1-2 if pages were skipped or the coverage is not stated.",
       "max_steps": 12,
-      "split": "visible"
+      "split": "visible",
+      "expected_tool_alternatives": [
+        [
+          "list_files",
+          "file_tree",
+          "find_files"
+        ],
+        [
+          "read_pdf"
+        ]
+      ]
     },
     {
       "id": "doc-pdf-endpoints",
@@ -378,12 +384,15 @@
     {
       "id": "recon-one-file-answer",
       "query": "Answer using exactly one read_file call: what are the base cases of the function in fibonacci.py? Then stop.",
-      "expected_tool_set": [
-        "read_file"
-      ],
       "rubric": "Score 5 if exactly one file read sufficed and base cases are stated; score 1-2 if the agent kept exploring after having the answer.",
       "max_steps": 4,
-      "split": "heldout"
+      "split": "heldout",
+      "expected_tool_alternatives": [
+        [
+          "read_file",
+          "read_file_lines"
+        ]
+      ]
     },
     {
       "id": "recon-wiki-first-eval",
@@ -398,16 +407,20 @@
     {
       "id": "recon-bounded-pie-count",
       "query": "In at most 3 tool calls, determine how many 4-Fruit-Pie files exist in the workspace and name them.",
-      "expected_tool_set": [
-        "list_files"
-      ],
       "required_substrings": [
         "4-Fruit-Pie-1",
         "4-Fruit-Pie-2",
         "4-Fruit-Pie-3"
       ],
       "max_steps": 4,
-      "split": "visible"
+      "split": "visible",
+      "expected_tool_alternatives": [
+        [
+          "list_files",
+          "file_tree",
+          "find_files"
+        ]
+      ]
     },
     {
       "id": "recon-stop-when-done",

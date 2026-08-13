@@ -275,6 +275,7 @@ def _rule_coverage_gap(ev: dict, tr: dict) -> list[str]:
     """Skipped work: eval tasks that missed required tools (the PDF /
     multi-file coverage regression) or traces scored low on efficiency."""
     refs = list(ev["failing_checks"].get("tool_set") or [])
+    refs += list(ev["failing_checks"].get("tool_alternatives") or [])
     refs += list(ev["failing_checks"].get("tool_sequence") or [])
     refs += [_trace_ref(r) for r in tr["low_records"]
              if "efficiency" in r["low_scores"]]

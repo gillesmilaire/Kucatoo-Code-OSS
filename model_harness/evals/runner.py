@@ -133,6 +133,12 @@ class EvalRunner:
             checks["tool_sequence"] = bool(result.trajectory.sequence_match)
         if example.expected_tool_set:
             checks["tool_set"] = bool(result.trajectory.set_match)
+        if example.expected_tool_alternatives:
+            names = set(result.trajectory.tool_names or [])
+            checks["tool_alternatives"] = all(
+                any(tool in names for tool in group)
+                for group in example.expected_tool_alternatives
+            )
         if example.required_substrings:
             output_lc = result.final_output.lower()
             checks["substrings"] = all(
