@@ -1,0 +1,432 @@
+# wiki-update diff — 20260812-235002 (execution exec_4d31d6c1)
+
+## Committed since last wiki refresh (45e961d..HEAD)
+
+diff --git a/config/model_profiles/qwen3.8-max.json b/config/model_profiles/qwen3.8-max.json
+new file mode 100644
+index 0000000..6a43360
+--- /dev/null
++++ b/config/model_profiles/qwen3.8-max.json
+@@ -0,0 +1,9 @@
++{
++  "version": 1,
++  "system_prompt_suffix": "Work goal-first: before your first action, restate the goal in one sentence and list every distinct deliverable it implies, and keep that list in mind for the whole run. Time-box reconnaissance: once you have enough context to take the next concrete action, act — do not open more files just in case; after every few steps re-check the goal and abandon exploration threads that do not serve a listed deliverable. Before any FINAL_ANSWER, walk the deliverable list item by item and confirm each one is actually completed and backed by a tool observation from this run; if anything is missing or unverified, keep working instead of finishing.",
++  "mode_addenda": {
++    "write_test": "In write_test mode a task is complete only when every required artifact has been written AND verified in this run (tests executed and passing, or a syntax/run check performed). Never emit FINAL_ANSWER in the same step as a write — verify first, then finish, and name the verification evidence in your final summary."
++  },
++  "notes": "v1: addresses premature-completion, recon-drift, coverage-gap (medium severity each), all evidenced solely by trace 20260806_181337_for_analysis.trace.txt (quality 4.0 / efficiency 3.0 / process 3.0, low on all three). Zero eval reports in the 30d window, so this is a conservative first iteration; re-diagnose after more eval and trace data accumulates.",
++  "model_id": "qwen3.8-max"
++}
+diff --git a/docs/plan/profile-optimize-prompt.md b/docs/plan/profile-optimize-prompt.md
+index f5a86bc..e62bac3 100644
+--- a/docs/plan/profile-optimize-prompt.md
++++ b/docs/plan/profile-optimize-prompt.md
+@@ -37,7 +37,10 @@ these copies only.
+    (task ids, failed checks, thrash events, low judge scores) and
+    production trace scores (quality/efficiency/process, low-scoring
+    records with their subjects), plus a rule-derived `patterns` list
+-   with evidence refs and severity.
++   with evidence refs and severity. Trace scores are also broken down
++   per workspace (`traces.by_workspace`) — you may note
++   workspace-dependent weaknesses in the rationale, but patches stay
++   global per model: profiles have no per-workspace field.
+ 
+ ```json
+ {{ diagnosis_json }}
+@@ -90,11 +93,14 @@ these copies only.
+ 
+ ## Output contract (MANDATORY)
+ 
+-Do NOT write any files yourself — your file tools cannot reach the
+-proposal directory; a deterministic post-step persists your output to
+-`{{ proposal_md_path }}` and `{{ proposal_patch_path }}` for you. End
+-your reply with the COMPLETE proposal markdown wrapped EXACTLY in these
+-markers (on their own lines):
++Do NOT call write_file, execute_python, or any file tool — they are
++sandbox-denied and only waste your step budget. A deterministic post-step
++persists your output to `{{ proposal_md_path }}` and
++`{{ proposal_patch_path }}` for you. Your FINAL message must contain the
++COMPLETE proposal markdown wrapped EXACTLY in these markers (on their own
++lines). If you drafted the proposal in an earlier message, REPEAT it in
++full in your final message — only the final message is guaranteed to be
++parsed:
+ 
+ <!-- BEGIN PROPOSAL -->
+ ...the full proposal markdown from step 3, including the fenced
+diff --git a/docs/plan/profile-proposals/20260812_230308-deepseek-v4-flash.md b/docs/plan/profile-proposals/20260812_230308-deepseek-v4-flash.md
+new file mode 100644
+index 0000000..2c233da
+--- /dev/null
++++ b/docs/plan/profile-proposals/20260812_230308-deepseek-v4-flash.md
+@@ -0,0 +1,69 @@
++# Profile proposal: deepseek-v4-flash v2 → v3
++
++**Run:** 20260812_230308 · **Subject:** deepseek-v4-flash · **Diagnosis window:** 30 days since 2026-07-13T19:03:08
++**Evidence base:** 2 eval reports (`20260812_194612_deepseek-v4-flash_profilev1.json`, `20260812_195936_deepseek-v4-flash_profilev2.json`), 17 trace records, 3 high-severity patterns.
++
++## Diagnosed patterns and evidence relied on
++
++All three patterns are severity **high**.
++
++1. **premature-completion** — eval refs: `seq-read-fib-then-compute`, `doc-three-pies`, `doc-pie1-vs-pie2`, `doc-pie3-details`, `doc-two-pies-tropical`, `recon-list-then-read`, `recon-bounded-pie-count`, `recon-stop-when-done`, `recon-targeted-read`, `plan-add-tool`, `plan-pdf-feature`, `plan-eval-new-suite`, `plan-migrate-config`, `plan-reduce-tokens`, `plan-onboard-model`, `plan-rate-limit`, `plan-observability`; trace refs: `20260806_175804_for_analysis.trace.txt`, `20260806_191629_for_analysis.trace.txt`, `20260806_201508_for_response_analysis.trace.txt`, `20260806_215351_for_analysis.trace.txt`, `20260806_221950_for_response_analysis.trace.txt`, `20260807_133515_for_response_analysis.trace.txt`, `[Docs] 20260811_220125_for_analysis.trace.txt`.
++2. **recon-drift** — trace refs: `20260806_175804_for_analysis.trace.txt`, `20260806_191629_for_analysis.trace.txt`, `20260806_201508_for_response_analysis.trace.txt`, `20260806_215351_for_analysis.trace.txt`, `20260806_221950_for_response_analysis.trace.txt`, `20260807_133515_for_response_analysis.trace.txt`, the `?` series record, `20260809_093446_for_response_analysis.trace.txt`, `20260811_211742_for_analysis.trace.txt`, `[Docs] 20260811_220125_for_analysis.trace.txt`; eval refs: `doc-pdf-then-note`, `doc-three-pies`.
++3. **coverage-gap** — eval refs: `doc-pdf-full-coverage`, `doc-two-pies-tropical`, `recon-stop-when-done`, `doc-pie1-vs-pie2`, `recon-bounded-pie-count`, `recon-list-then-read`; trace refs: `20260806_175804_for_analysis.trace.txt`, `20260806_201508_for_response_analysis.trace.txt`, `20260806_215351_for_analysis.trace.txt`, `20260806_221950_for_response_analysis.trace.txt`, `20260807_133515_for_response_analysis.trace.txt`, the `?` series record, `20260811_211742_for_analysis.trace.txt`, `[Docs] 20260811_220125_for_analysis.trace.txt`.
++
++## Why a v3 delta: v2's wording did not move the recurring failures
++
++15 tasks failed under **both** profile v1 and profile v2 (each appears once per report): `doc-three-pies`, `doc-pie1-vs-pie2`, `doc-pie3-details`, `doc-two-pies-tropical`, `recon-list-then-read`, `recon-bounded-pie-count`, `recon-stop-when-done`, `recon-targeted-read`, `plan-add-tool`, `plan-pdf-feature`, `plan-eval-new-suite`, `plan-migrate-config`, `plan-reduce-tokens`, `plan-onboard-model`, `plan-rate-limit`. Profile v2 already carries generic plan-alignment and evidence-enumeration wording, so generic exhortation is demonstrably insufficient for this subject. The residual failures cluster in concrete, behavioral check types:
++
++- **substring**: 33 failures across the two reports (final answers missing required content) — premature completion and thin plans;
++- **tool_set**: `doc-pdf-full-coverage`, `doc-two-pies-tropical` (both reports), `recon-stop-when-done`, `doc-pie1-vs-pie2`, `recon-bounded-pie-count` — wrong reads: missing sources or unbounded reading;
++- **tool_sequence**: `recon-list-then-read` — the model read before listing.
++
++Supporting efficiency evidence: `low_efficiency_tasks` = `doc-pdf-then-note` (both reports), `doc-three-pies`; trace-kind mean scores efficiency 3.83 / process 4.0 / quality 5.0 (series: efficiency 4.0). v3 therefore converts v2's generic rules into three concrete behaviors — a **source checklist**, an **ordering rule**, and a **stop rule** — while preserving all v2 text (append-only delta).
++
++## Proposed patch
++
++```json
++{
++  "version": 3,
++  "system_prompt_suffix": "Work from a written plan: after reconnaissance, state the plan and keep every subsequent tool call aligned with it; if you drift, return to the plan before continuing. Before claiming a task is complete, enumerate EVERY part of the original goal, list the evidence (tool outputs, file contents) that supports each part, and only finish when all parts are covered and verified. Declaring completion without that evidence is a failure. Collect before you conclude: at the start, list the sources and steps the goal requires (pages, charts, files, computations), fetch or execute each one, and check the results against that list before answering - a missing item means more work, not a finished task. Respect required orderings (list before read, read before compute), and stop as soon as the goal is met: reads or steps beyond the needed evidence are waste, not thoroughness.",
++  "mode_addenda": {
++    "explore": "Reconnaissance mode: cover every part of the goal before answering - do not stop after the first finding. List the scope (list_files/file_tree/find_files) before reading any file; enumerate every source the goal requires (each page, each chart, each file) and fetch each one exactly once; answer only when the collected evidence covers every enumerated item, then stop - no speculative extra reads or re-reads.",
++    "plan": "Planning mode: base the plan strictly on the reconnaissance evidence you gathered; plans that ignore gathered evidence are rejected. Restate the goal's constraints in the plan, and give EVERY goal part its own named step plus the evidence that step will produce; a plan that omits a part or a constraint is incomplete.",
++    "write_test": "Verify by running: before any completion claim, execute your work (tests or a runtime check) and enumerate the evidence per goal part. Never claim completion for parts you have not verified.",
++    "write_no_test": "Verify by re-reading: before any completion claim, enumerate every goal part and list the evidence (tool outputs, file contents) for each. Never claim completion for parts you have not done."
++  },
++  "notes": "v3 (optimizer proposal 20260812_230308): sharpens v2 for the same three high-severity patterns after 15 tasks (doc-three-pies, doc-pie1-vs-pie2, doc-pie3-details, doc-two-pies-tropical, recon-list-then-read, recon-bounded-pie-count, recon-stop-when-done, recon-targeted-read, plan-add-tool, plan-pdf-feature, plan-eval-new-suite, plan-migrate-config, plan-reduce-tokens, plan-onboard-model, plan-rate-limit) failed under BOTH profile v1 (report 20260812_194612_deepseek-v4-flash_profilev1.json) and v2 (report 20260812_195936_deepseek-v4-flash_profilev2.json), showing v2's generic plan/evidence wording was insufficient. v3 adds three concrete rules: source checklist (collect before concluding), ordering (list before read, read before compute), stop discipline (fetch each source exactly once, no speculative reads). Evidence: premature-completion refs seq-read-fib-then-compute, doc-three-pies, doc-pie1-vs-pie2, doc-pie3-details, doc-two-pies-tropical, recon-list-then-read, recon-bounded-pie-count, recon-stop-when-done, recon-targeted-read, plan-add-tool, plan-pdf-feature, plan-eval-new-suite, plan-migrate-config, plan-reduce-tokens, plan-onboard-model, plan-rate-limit, plan-observability, traces 20260806_175804_for_analysis.trace.txt, 20260806_191629_for_analysis.trace.txt, 20260806_201508_for_response_analysis.trace.txt, 20260806_215351_for_analysis.trace.txt, 20260806_221950_for_response_analysis.trace.txt, 20260807_133515_for_response_analysis.trace.txt, [Docs] 20260811_220125_for_analysis.trace.txt; recon-drift refs those traces plus 20260809_093446_for_response_analysis.trace.txt, 20260811_211742_for_analysis.trace.txt, the ? series record, doc-pdf-then-note, doc-three-pies; coverage-gap refs doc-pdf-full-coverage, doc-two-pies-tropical, recon-stop-when-done, doc-pie1-vs-pie2, recon-bounded-pie-count, recon-list-then-read plus traces 20260806_175804_for_analysis.trace.txt, 20260806_201508_for_response_analysis.trace.txt, 20260806_215351_for_analysis.trace.txt, 20260806_221950_for_response_analysis.trace.txt, 20260807_133515_for_response_analysis.trace.txt, 20260811_211742_for_analysis.trace.txt, [Docs] 20260811_220125_for_analysis.trace.txt, ? series. Check-type motivation: tool_sequence failure on recon-list-then-read -> list-before-read; tool_set failures on doc-pdf-full-coverage, doc-two-pies-tropical, recon-stop-when-done, doc-pie1-vs-pie2, recon-bounded-pie-count -> fetch-each-once and stop; substring failures on the 8 plan-* tasks -> per-part plan steps; low_efficiency_tasks doc-pdf-then-note, doc-three-pies and trace-kind efficiency mean 3.83 -> no-reread/stop rule. No temperature or agent.max_steps change: thrash_tasks empty, no step-exhaustion evidence, efficiency is the weakest trace axis so a larger budget risks worsening cost_per_success."
++}
++```
++
++## Rationale per changed field
++
++**`system_prompt_suffix`** — The v2 text is kept verbatim and extended by two sentences. "Collect before you conclude…" installs an explicit source/step checklist that must be reconciled before answering; it targets premature-completion (eval refs `seq-read-fib-then-compute`, the `doc-*`/`recon-*`/`plan-*` ids listed above; trace refs `20260806_175804_for_analysis.trace.txt` through `20260807_133515_for_response_analysis.trace.txt` and `[Docs] 20260811_220125_for_analysis.trace.txt`) and coverage-gap (`doc-pdf-full-coverage`, `doc-two-pies-tropical`, `recon-bounded-pie-count`, `recon-list-then-read` and the traces listed under pattern 3). "Respect required orderings… stop as soon as the goal is met" is motivated by the `tool_sequence` failure on `recon-list-then-read` (list before read), by the sequential read-then-compute nature of `seq-read-fib-then-compute` (read before compute), and by the efficiency evidence (`low_efficiency_tasks` `doc-pdf-then-note`, `doc-three-pies`; trace-kind efficiency mean 3.83).
++
++**`mode_addenda.explore`** — The v2 sentence is kept and operationalized with three rules: list the scope before any read (directly targets the `tool_sequence` failure on `recon-list-then-read`); enumerate every required source and fetch each exactly once (targets the `tool_set` failures on `doc-pdf-full-coverage`, `doc-two-pies-tropical`, `recon-stop-when-done`, `doc-pie1-vs-pie2`, `recon-bounded-pie-count`, and the coverage-gap traces); stop without speculative reads or re-reads (targets the recon-drift traces `20260806_175804_for_analysis.trace.txt` … `20260811_211742_for_analysis.trace.txt` and the low efficiency of `doc-pdf-then-note`).
++
++**`mode_addenda.plan`** — The v2 sentence is kept and extended: the plan must restate the goal's constraints and give every goal part a named step plus the evidence that step will produce. Evidence: the eight `plan-*` tasks (`plan-add-tool`, `plan-pdf-feature`, `plan-eval-new-suite`, `plan-migrate-config`, `plan-reduce-tokens`, `plan-onboard-model`, `plan-rate-limit`, `plan-observability`) failed substring checks — `plan-observability` under one report, the other seven under both — meaning produced plans omitted required content; per-part steps with named evidence make omissions visible before the answer is written.
++
++**`mode_addenda.write_test` / `write_no_test`** — Unchanged from v2; carried verbatim so the `mode_addenda` object remains complete under whole-field replacement. The low-scoring response records (`20260806_201508_for_response_analysis.trace.txt`, `20260806_221950_for_response_analysis.trace.txt`, `20260807_133515_for_response_analysis.trace.txt`) are already covered by these addenda plus the strengthened global suffix, so no write-mode wording change is proposed.
++
++**`notes`** — Bookkeeping entry naming the evidence refs and the explicit no-change decisions, per the versioning convention used by v2.
++
++**`temperature` / `agent.max_steps`** — Deliberately unchanged: `thrash_tasks` is empty and `low_judge_tasks` is empty (no randomness evidence), and nothing in the diagnosis indicates step exhaustion. Efficiency is the weakest axis (trace kind 3.83, series 4.0, Docs-workspace record 2.0), so raising `max_steps` would risk worsening cost_per_success without addressing the cause. Workspace note: the single Docs-workspace record `[Docs] 20260811_220125_for_analysis.trace.txt` scored 4.0/2.0/3.0; profiles are global per model, so this is flagged for monitoring only.
++
++## Expected effect and verification
++
++- **pass_rate**: primary target is the 15 tasks recurring under v1+v2; their failing check types (substring / tool_set / tool_sequence) are behavioral, which checklist/ordering/stop rules plausibly move. Expect a moderate visible-split gain; zero movement on the recurring 15 would indicate the residual gap is not prompt-addressable (see follow-ups).
++- **judge mean**: process should improve from list-before-read discipline and quality from complete source collection; baseline to beat in the next trace window: trace-kind means quality 5.0 / efficiency 3.83 / process 4.0.
++- **cost_per_success**: the exactly-once/no-reread/stop rules target the redundant reads evidenced by `doc-pdf-then-note` and `doc-three-pies`; risk is that checklist enumeration adds a few steps per task, so per-task step counts should be checked for a net gain.
++
++Reviewer verification steps:
++1. Apply the patch by hand to `config/model_profiles/deepseek-v4-flash.json` (it sets `version` 3).
++2. Re-run the visible split of `flash_opt_suite`; compare `failing_checks` per type against reports `20260812_194612` (v1) and `20260812_195936` (v2); require pass_rate ≥ v2 with focus on the 15 recurring tasks.
++3. Only after visible-split improvement, run the held-out split as the adoption gate; do not feed held-out results back into tuning.
++4. In the next diagnosis window, check trace efficiency/process means and `low_records`.
++
++## Follow-ups (not profile changes)
++
++- The series record with subject `?` (low efficiency/process) is not attributable to a trace file — a diagnosis-pipeline attribution gap to fix in code.
++- If v3 does not move the 15 recurring tasks, investigate at eval-design level whether their substring/tool_set checks are satisfiable by prompt-only changes.
+diff --git a/docs/plan/profile-proposals/20260812_230308-deepseek-v4-flash.patch.json b/docs/plan/profile-proposals/20260812_230308-deepseek-v4-flash.patch.json
+new file mode 100644
+index 0000000..695975f
+--- /dev/null
++++ b/docs/plan/profile-proposals/20260812_230308-deepseek-v4-flash.patch.json
+@@ -0,0 +1,11 @@
++{
++  "version": 3,
++  "system_prompt_suffix": "Work from a written plan: after reconnaissance, state the plan and keep every subsequent tool call aligned with it; if you drift, return to the plan before continuing. Before claiming a task is complete, enumerate EVERY part of the original goal, list the evidence (tool outputs, file contents) that supports each part, and only finish when all parts are covered and verified. Declaring completion without that evidence is a failure. Collect before you conclude: at the start, list the sources and steps the goal requires (pages, charts, files, computations), fetch or execute each one, and check the results against that list before answering - a missing item means more work, not a finished task. Respect required orderings (list before read, read before compute), and stop as soon as the goal is met: reads or steps beyond the needed evidence are waste, not thoroughness.",
++  "mode_addenda": {
++    "explore": "Reconnaissance mode: cover every part of the goal before answering - do not stop after the first finding. List the scope (list_files/file_tree/find_files) before reading any file; enumerate every source the goal requires (each page, each chart, each file) and fetch each one exactly once; answer only when the collected evidence covers every enumerated item, then stop - no speculative extra reads or re-reads.",
++    "plan": "Planning mode: base the plan strictly on the reconnaissance evidence you gathered; plans that ignore gathered evidence are rejected. Restate the goal's constraints in the plan, and give EVERY goal part its own named step plus the evidence that step will produce; a plan that omits a part or a constraint is incomplete.",
++    "write_test": "Verify by running: before any completion claim, execute your work (tests or a runtime check) and enumerate the evidence per goal part. Never claim completion for parts you have not verified.",
++    "write_no_test": "Verify by re-reading: before any completion claim, enumerate every goal part and list the evidence (tool outputs, file contents) for each. Never claim completion for parts you have not done."
++  },
++  "notes": "v3 (optimizer proposal 20260812_230308): sharpens v2 for the same three high-severity patterns after 15 tasks (doc-three-pies, doc-pie1-vs-pie2, doc-pie3-details, doc-two-pies-tropical, recon-list-then-read, recon-bounded-pie-count, recon-stop-when-done, recon-targeted-read, plan-add-tool, plan-pdf-feature, plan-eval-new-suite, plan-migrate-config, plan-reduce-tokens, plan-onboard-model, plan-rate-limit) failed under BOTH profile v1 (report 20260812_194612_deepseek-v4-flash_profilev1.json) and v2 (report 20260812_195936_deepseek-v4-flash_profilev2.json), showing v2's generic plan/evidence wording was insufficient. v3 adds three concrete rules: source checklist (collect before concluding), ordering (list before read, read before compute), stop discipline (fetch each source exactly once, no speculative reads). Evidence: premature-completion refs seq-read-fib-then-compute, doc-three-pies, doc-pie1-vs-pie2, doc-pie3-details, doc-two-pies-tropical, recon-list-then-read, recon-bounded-pie-count, recon-stop-when-done, recon-targeted-read, plan-add-tool, plan-pdf-feature, plan-eval-new-suite, plan-migrate-config, plan-reduce-tokens, plan-onboard-model, plan-rate-limit, plan-observability, traces 20260806_175804_for_analysis.trace.txt, 20260806_191629_for_analysis.trace.txt, 20260806_201508_for_response_analysis.trace.txt, 20260806_215351_for_analysis.trace.txt, 20260806_221950_for_response_analysis.trace.txt, 20260807_133515_for_response_analysis.trace.txt, [Docs] 20260811_220125_for_analysis.trace.txt; recon-drift refs those traces plus 20260809_093446_for_response_analysis.trace.txt, 20260811_211742_for_analysis.trace.txt, the ? series record, doc-pdf-then-note, doc-three-pies; coverage-gap refs doc-pdf-full-coverage, doc-two-pies-tropical, recon-stop-when-done, doc-pie1-vs-pie2, recon-bounded-pie-count, recon-list-then-read plus traces 20260806_175804_for_analysis.trace.txt, 20260806_201508_for_response_analysis.trace.txt, 20260806_215351_for_analysis.trace.txt, 20260806_221950_for_response_analysis.trace.txt, 20260807_133515_for_response_analysis.trace.txt, 20260811_211742_for_analysis.trace.txt, [Docs] 20260811_220125_for_analysis.trace.txt, ? series. Check-type motivation: tool_sequence failure on recon-list-then-read -> list-before-read; tool_set failures on doc-pdf-full-coverage, doc-two-pies-tropical, recon-stop-when-done, doc-pie1-vs-pie2, recon-bounded-pie-count -> fetch-each-once and stop; substring failures on the 8 plan-* tasks -> per-part plan steps; low_efficiency_tasks doc-pdf-then-note, doc-three-pies and trace-kind efficiency mean 3.83 -> no-reread/stop rule. No temperature or agent.max_steps change: thrash_tasks empty, no step-exhaustion evidence, efficiency is the weakest trace axis so a larger budget risks worsening cost_per_success."
++}
+diff --git a/docs/plan/profile-proposals/20260813_000508-qwen3.8-max.md b/docs/plan/profile-proposals/20260813_000508-qwen3.8-max.md
+new file mode 100644
+index 0000000..42bc7f2
+--- /dev/null
++++ b/docs/plan/profile-proposals/20260813_000508-qwen3.8-max.md
+@@ -0,0 +1,47 @@
++# Profile proposal — qwen3.8-max (no profile → v1)
++
++- **Run:** 20260813_000508 · **Window:** 30 days since 2026-07-13T20:05:08
++- **Current profile:** none on disk — harness defaults apply; this patch proposes **version 1**
++- **Evidence strength:** low. 0 eval reports in window; a single production trace drives all three patterns. Deltas are therefore minimal and prompt-only.
++
++## Diagnosed patterns and evidence relied on
++
++| Pattern | Severity | Evidence refs |
++|---|---|---|
++| premature-completion | medium | `20260806_181337_for_analysis.trace.txt` |
++| recon-drift | medium | `20260806_181337_for_analysis.trace.txt` |
++| coverage-gap | medium | `20260806_181337_for_analysis.trace.txt` |
++
++The single trace scored quality 4.0, efficiency 3.0, process 3.0, with all three scores flagged low (`traces.low_records`). All three patterns are medium severity — jointly the top severity in this diagnosis — and all cite the same trace, so one small iteration addresses all three. No held-out task was consulted or referenced.
++
++## Proposed profile delta
++
++```json
++{
++  "version": 1,
++  "system_prompt_suffix": "Completion discipline: before ending with FINAL_ANSWER, enumerate every deliverable named in the goal and confirm each was actually produced and verified by a tool observation in this run; for file-creating goals the write tool must have returned success and, where tests apply, a verifier must have passed. A partial result is progress, not completion - continue with the next deliverable. Reconnaissance budget: start with list_files/file_tree, then at most 3-5 targeted reads before beginning the actual work; after each tool call, state in one line how the result advances the goal and drop any line of inquiry that does not.",
++  "mode_addenda": {
++    "explore": "Keep reconnaissance goal-directed: begin with list_files/file_tree, cap broad reading at a few targeted reads, and check findings against the original question before going deeper.",
++    "write_test": "Before FINAL_ANSWER, re-read the goal, list every required file/edit, and confirm each exists per tool output and passed a verifier (run_tests, validate_python_syntax, or run_python_script). Do not stop while any deliverable is missing.",
++    "write_no_test": "Before FINAL_ANSWER, re-read the goal, list every required file/edit, and confirm each exists per tool output. Do not stop while any deliverable is missing."
++  },
++  "notes": "v1 (run 20260813_000508): first profile for qwen3.8-max. Targets premature-completion, recon-drift, coverage-gap (all medium), evidenced solely by trace 20260806_181337_for_analysis.trace.txt (quality 4.0, efficiency 3.0, process 3.0). Prompt-only delta; temperature and agent.max_steps left at defaults (no evidence of sampling noise or step-cap thrash)."
++}
++```
++
++## Rationale
++
++**`system_prompt_suffix`** — This is the primary lever for all three patterns, which all cite `20260806_181337_for_analysis.trace.txt`. The trace's low process (3.0) and efficiency (3.0) scores are consistent with an agent that explores too broadly and then exits before the goal is fully discharged. The suffix therefore installs two behaviors: (1) a completion discipline — enumerate every goal deliverable and confirm each against actual tool observations before emitting FINAL_ANSWER — which targets premature-completion and coverage-gap; and (2) a reconnaissance budget — directory listing first, at most 3-5 targeted reads before real work, plus a one-line goal-relevance check after every tool call — which targets recon-drift. It is injected in `BaseAgent._think()` and thus applies in every mode, including the single trace's (unknown-workspace, unknown-mode) context.
++
++**`mode_addenda`** — The write-mode addenda (`write_test`, `write_no_test`) restate the completion checklist where premature-completion and coverage-gap are most costly: at termination of file-producing runs. They require the model to re-read the goal, list every required file/edit, and confirm each from tool output (plus a verifier where tests apply) before stopping, explicitly reframing partial results as progress rather than completion. The `explore` addendum targets recon-drift at its source: goal-directed reconnaissance with a hard cap on broad reading. `plan` is left unset — the diagnosis contains no planning-phase evidence.
++
++**`notes`** — Records the version intent and names the sole evidence ref (`20260806_181337_for_analysis.trace.txt`) so the v1 → v2 iteration can audit what this patch was justified by.
++
++**Fields intentionally unchanged** — `temperature`: no evidence of sampling noise in the diagnosis (failures are behavioral, not variance-driven). `agent.max_steps`: `thrash_tasks` is empty and no step-cap exhaustion appears, so a budget change would be evidence-free. `tool_hints`: reserved. Follow-ups that are **not** profile changes: (a) generate eval reports in the next window so future iterations have visible-split evidence rather than a single trace; (b) the trace's workspace is empty/`unknown` — fixing workspace tagging in the trace pipeline would make `traces.by_workspace` usable (code change, out of profile scope).
++
++## Expected effect and verification
++
++- **pass_rate:** No baseline exists (0 eval reports in window). Enforcing full-deliverable completion should raise pass_rate on multi-part tasks, where coverage-gap and premature-completion directly cause failures. Expectation: improvement once visible-split runs exist; treat any regression as a signal to revert.
++- **judge mean:** The trace's quality 4.0 and process 3.0 should rise as verification-before-completion becomes habitual; efficiency 3.0 should rise as reconnaissance is capped. Target: all three trace means ≥ 4.0 in the next window.
++- **cost_per_success:** The recon budget should cut wasted read calls, lowering steps-per-task; the added verification steps cost some tokens, so net effect is expected neutral-to-positive (lower or flat cost_per_success).
++- **How to verify:** The reviewer applies the patch by hand to `config/model_profiles/qwen3.8-max.json`, re-runs the **visible split** of `flash_opt_suite.json` (held-out split remains untouched as the adoption gate), compares pass_rate / judge mean / cost_per_success against the post-change baseline, and checks the next diagnosis window for reduced counts of premature-completion, recon-drift, and coverage-gap. If patterns persist with new evidence refs, iterate to v2.
+diff --git a/docs/plan/profile-proposals/20260813_000508-qwen3.8-max.patch.json b/docs/plan/profile-proposals/20260813_000508-qwen3.8-max.patch.json
+new file mode 100644
+index 0000000..87a68c1
+--- /dev/null
++++ b/docs/plan/profile-proposals/20260813_000508-qwen3.8-max.patch.json
+@@ -0,0 +1,10 @@
++{
++  "version": 1,
++  "system_prompt_suffix": "Completion discipline: before ending with FINAL_ANSWER, enumerate every deliverable named in the goal and confirm each was actually produced and verified by a tool observation in this run; for file-creating goals the write tool must have returned success and, where tests apply, a verifier must have passed. A partial result is progress, not completion - continue with the next deliverable. Reconnaissance budget: start with list_files/file_tree, then at most 3-5 targeted reads before beginning the actual work; after each tool call, state in one line how the result advances the goal and drop any line of inquiry that does not.",
++  "mode_addenda": {
++    "explore": "Keep reconnaissance goal-directed: begin with list_files/file_tree, cap broad reading at a few targeted reads, and check findings against the original question before going deeper.",
++    "write_test": "Before FINAL_ANSWER, re-read the goal, list every required file/edit, and confirm each exists per tool output and passed a verifier (run_tests, validate_python_syntax, or run_python_script). Do not stop while any deliverable is missing.",
++    "write_no_test": "Before FINAL_ANSWER, re-read the goal, list every required file/edit, and confirm each exists per tool output. Do not stop while any deliverable is missing."
++  },
++  "notes": "v1 (run 20260813_000508): first profile for qwen3.8-max. Targets premature-completion, recon-drift, coverage-gap (all medium), evidenced solely by trace 20260806_181337_for_analysis.trace.txt (quality 4.0, efficiency 3.0, process 3.0). Prompt-only delta; temperature and agent.max_steps left at defaults (no evidence of sampling noise or step-cap thrash)."
++}
+diff --git a/docs/plan/profile-proposals/20260813_004912-qwen3.8-max.eval.json b/docs/plan/profile-proposals/20260813_004912-qwen3.8-max.eval.json
+new file mode 100644
+index 0000000..3334916
+--- /dev/null
++++ b/docs/plan/profile-proposals/20260813_004912-qwen3.8-max.eval.json
+@@ -0,0 +1,5 @@
++{
++  "subject_model_id": "qwen3.8-max",
++  "patch": "20260813_004912-qwen3.8-max.patch.json",
++  "error": "ProposalPatchError: patch file missing: F:\\Kucatoo\\Sites\\Kucatoo-Code\\Kucatoo-Code\\dev\\docs\\plan\\profile-proposals\\20260813_004912-qwen3.8-max.patch.json"
++}
+diff --git a/docs/plan/profile-proposals/20260813_004912-qwen3.8-max.md b/docs/plan/profile-proposals/20260813_004912-qwen3.8-max.md
+new file mode 100644
+index 0000000..4cf0896
+--- /dev/null
++++ b/docs/plan/profile-proposals/20260813_004912-qwen3.8-max.md
+@@ -0,0 +1,50 @@
++# Profile proposal — qwen3.8-max (v1)
++
++**Subject model:** `qwen3.8-max`
++**Diagnosis:** `20260813_004912-qwen3.8-max.json` (window: 30 days, since 2026-07-13)
++**Current profile:** none — harness defaults apply; this patch proposes **version 1**.
++**Reviewer note:** all three diagnosed patterns trace to a single low-scoring production trace. Evidence is thin (1 record, 0 eval reports), so this proposal deliberately stays minimal: prompt-level guidance plus a modest step budget, nothing more.
++
++## Diagnosed patterns and evidence
++
++| Pattern | Severity | Evidence refs |
++|---|---|---|
++| premature-completion | medium | `20260806_181337_for_analysis.trace.txt` |
++| recon-drift | medium | `20260806_181337_for_analysis.trace.txt` |
++| coverage-gap | medium | `20260806_181337_for_analysis.trace.txt` |
++
++No eval-report failures exist in the window (`eval.report_count = 0`), so there are no visible-split task ids to cite; all three patterns rest on the single production trace above, which scored low on quality, efficiency, and process simultaneously.
++
++## Proposed profile delta
++
++```json
++{
++  "version": 1,
++  "system_prompt_suffix": "Before declaring any task complete, re-read the original goal and enumerate EVERY deliverable it names. For each one, confirm with a tool observation (not assumption) that it exists and was verified. Never stop after the first deliverable of a multi-part goal. Do not declare completion while any part of the goal remains unverified.",
++  "agent": {
++    "max_steps": 40
++  },
++  "mode_addenda": {
++    "write_test": "During reconnaissance, list the target files/symbols you intend to touch BEFORE editing, and check each one off as you go. If you find yourself repeating similar read/search calls without acting, stop and either act on what you have or state explicitly what is still missing. After writing or editing, run the relevant tests or a syntax/validation check for EVERY changed file — partial coverage is not completion."
++  },
++  "notes": "v1: addresses premature-completion, recon-drift, coverage-gap (evidence: 20260806_181337_for_analysis.trace.txt). Thin evidence base (1 trace, 0 eval reports) — small prompt/budget delta only, no temperature change."
++}
++```
++
++## Rationale per changed field
++
++**`system_prompt_suffix`** — Targets *premature-completion* and *coverage-gap* (evidence: `20260806_181337_for_analysis.trace.txt`). Both patterns describe the model stopping early: either finishing after one of several deliverables, or treating partial verification as done. A global suffix applies in every mode and workspace, and directly attacks the failure surface (completion judgment) without touching routing, permissions, or code. The wording forces an explicit deliverables-vs-evidence check before any completion claim, which is exactly the moment the pattern fires.
++
++**`agent.max_steps` = 40** — Targets *recon-drift* (evidence: `20260806_181337_for_analysis.trace.txt`). Recon-drift means the model wanders in exploration and burns its step budget before reaching the write/verify phase, which also feeds premature completion when the budget runs out mid-task. A moderate increase gives headroom to finish reconnaissance AND still execute + verify, without removing the pressure to be efficient. Kept modest (40, not 100) because the efficiency score on the same trace was also low — an unbounded budget would trade one low score for another.
++
++**`mode_addenda.write_test`** — Targets *recon-drift* and *coverage-gap* in the mode where they are most damaging (evidence: `20260806_181337_for_analysis.trace.txt`). The addendum adds two concrete behaviors: an upfront touch-list to structure reconnaissance (anti-drift), and a per-file verification requirement (anti-coverage-gap). Scoped to `write_test` only, because that is where unverified writes and drift carry the highest cost; explore/plan modes have no write verification to gap.
++
++**Not changed:** `temperature` (no evidence implicating sampling randomness in the trace), `tool_hints` (reserved field), and `mode_addenda` for explore/plan/write_no_test (no evidence for mode-specific failure there). Follow-up for humans, outside profile scope: the evidence base is one trace — consider lowering the diagnosis window threshold or backfilling trace scoring so the next iteration has a stronger signal before larger deltas are proposed.
++
++## Expected effect on eval metrics and verification
++
++- **pass_rate:** small positive movement expected on multi-deliverable visible-split tasks, from the anti-premature-completion suffix. With `report_count = 0` in this window, the more sensitive instrument is trace scoring: expect the next scored traces to show fewer low quality/process records.
++- **judge mean:** modest improvement expected, driven by the coverage check (judges penalize unverified/partial deliverables).
++- **cost_per_success:** roughly neutral-to-slightly-worse per episode (the +budget headroom allows more steps), but net-neutral-to-better per success if fewer episodes die incomplete. Watch this metric specifically — if cost rises without pass_rate/judge gains, the max_steps bump is the first field to roll back.
++
++**How the reviewer should verify:** (1) apply the patch by hand to `config/model_profiles/qwen3.8-max.json`; (2) run the visible split of `flash_opt_suite.json` against `qwen3.8-max` with the profile active and compare pass_rate and judge mean to the pre-profile baseline — do NOT touch or inspect held-out tasks; (3) after a week of production traffic, re-run the diagnosis job and check whether `premature-completion`, `recon-drift`, and `coverage-gap` still appear and whether trace mean scores rise above quality 4.0 / efficiency 3.0 / process 3.0; (4) adopt only if visible-split metrics do not regress AND the held-out gate passes.
+diff --git a/docs/plan/profile-proposals/20260813_004912-qwen3.8-max.patch.json b/docs/plan/profile-proposals/20260813_004912-qwen3.8-max.patch.json
+new file mode 100644
+index 0000000..aef9596
+--- /dev/null
++++ b/docs/plan/profile-proposals/20260813_004912-qwen3.8-max.patch.json
+@@ -0,0 +1,11 @@
++{
++  "version": 1,
++  "system_prompt_suffix": "Before declaring any task complete, re-read the original goal and enumerate EVERY deliverable it names. For each one, confirm with a tool observation (not assumption) that it exists and was verified. Never stop after the first deliverable of a multi-part goal. Do not declare completion while any part of the goal remains unverified.",
++  "agent": {
++    "max_steps": 40
++  },
++  "mode_addenda": {
++    "write_test": "During reconnaissance, list the target files/symbols you intend to touch BEFORE editing, and check each one off as you go. If you find yourself repeating similar read/search calls without acting, stop and either act on what you have or state explicitly what is still missing. After writing or editing, run the relevant tests or a syntax/validation check for EVERY changed file — partial coverage is not completion."
++  },
++  "notes": "v1: addresses premature-completion, recon-drift, coverage-gap (evidence: 20260806_181337_for_analysis.trace.txt). Thin evidence base (1 trace, 0 eval reports) — small prompt/budget delta only, no temperature change."
++}
+diff --git a/docs/plan/profile-proposals/20260813_010540-qwen3.8-max.eval.json b/docs/plan/profile-proposals/20260813_010540-qwen3.8-max.eval.json
+new file mode 100644
+index 0000000..1c0a268
+--- /dev/null
++++ b/docs/plan/profile-proposals/20260813_010540-qwen3.8-max.eval.json
+@@ -0,0 +1,41 @@
++{
++  "subject_model_id": "qwen3.8-max",
++  "patch": "20260813_010540-qwen3.8-max.patch.json",
++  "patch_mode": "merge",
++  "suite": "F:\\Kucatoo\\Sites\\Kucatoo-Code\\Kucatoo-Code\\dev\\model_harness\\evals\\suites\\flash_opt_suite.json",
++  "split": "visible",
++  "n_tasks": 39,
++  "budget": {
++    "cap_usd": 30.0,
++    "estimate_one_pass": {
++      "tokens": 988000.0,
++      "cost_usd": 5.433999999999999,
++      "seconds": 4940.0,
++      "safety_factor": 2.0,
++      "observations": 0,
++      "calibrated": false
++    },
++    "calibration_mean_ratio": null
++  },
++  "baseline": {
++    "pass_rate": 0.7436,
++    "judge_mean": null,
++    "cost_per_success": 78034.52,
++    "total_tokens": 2263001,
++    "mean_efficiency": 1.0
++  },
++  "candidate": {
++    "pass_rate": 0.7692,
++    "judge_mean": null,
++    "cost_per_success": 78595.23,
++    "total_tokens": 2357857,
++    "mean_efficiency": 1.0
++  },
++  "deltas": {
++    "pass_rate": 0.0256,
++    "judge_mean": null,
++    "cost_per_success": 560.71,
++    "total_tokens": 94856,
++    "mean_efficiency": 0.0
++  }
++}
+diff --git a/docs/plan/profile-proposals/20260813_010540-qwen3.8-max.md b/docs/plan/profile-proposals/20260813_010540-qwen3.8-max.md
+new file mode 100644
+index 0000000..65ac2c1
+--- /dev/null
++++ b/docs/plan/profile-proposals/20260813_010540-qwen3.8-max.md
+@@ -0,0 +1,63 @@
++# Profile proposal — qwen3.8-max (version 1)
++
++Run id: 20260813_010540 · Window: 30 days (since 2026-07-13T21:05:40) · Current profile: none (harness defaults; this patch proposes version 1)
++
++## 1. Diagnosed patterns and evidence relied on
++
++Evidence base (thin — stated up front): 0 eval reports in the window; 1 production trace record. All three patterns derive from the same single trace. Mean trace scores: quality 4.0, efficiency 3.0, process 3.0.
++
++| Pattern | Severity | Evidence refs |
++|---|---|---|
++| premature-completion | medium | trace `20260806_181337_for_analysis.trace.txt` (low: quality, efficiency, process) |
++| recon-drift | medium | trace `20260806_181337_for_analysis.trace.txt` (low: efficiency, process) |
++| coverage-gap | medium | trace `20260806_181337_for_analysis.trace.txt` (low: quality) |
++
++Interpretation: the trace shows the model ending runs before all goal parts are delivered (premature-completion + coverage-gap, visible in the low quality score) and spending excess steps on exploration that does not serve the goal (recon-drift, visible in low efficiency/process). All three patterns have prompt-level levers, so a profile delta is plausible. Because the evidence is one trace with no eval corroboration, the delta is kept minimal and globally scoped.
++
++## 2. Proposed profile delta
++
++```json
++{
++  "version": 1,
++  "system_prompt_suffix": "Work goal-first: before your first action, restate the goal in one sentence and list every distinct deliverable it implies, and keep that list in mind for the whole run. Time-box reconnaissance: once you have enough context to take the next concrete action, act — do not open more files just in case; after every few steps re-check the goal and abandon exploration threads that do not serve a listed deliverable. Before any FINAL_ANSWER, walk the deliverable list item by item and confirm each one is actually completed and backed by a tool observation from this run; if anything is missing or unverified, keep working instead of finishing.",
++  "mode_addenda": {
++    "write_test": "In write_test mode a task is complete only when every required artifact has been written AND verified in this run (tests executed and passing, or a syntax/run check performed). Never emit FINAL_ANSWER in the same step as a write — verify first, then finish, and name the verification evidence in your final summary."
++  },
++  "notes": "v1: addresses premature-completion, recon-drift, coverage-gap (medium severity each), all evidenced solely by trace 20260806_181337_for_analysis.trace.txt (quality 4.0 / efficiency 3.0 / process 3.0, low on all three). Zero eval reports in the 30d window, so this is a conservative first iteration; re-diagnose after more eval and trace data accumulates."
++}
++```
++
++## 3. Rationale per changed field
++
++**system_prompt_suffix** — This single field carries the lever for all three patterns. For coverage-gap and premature-completion (evidence: `20260806_181337_for_analysis.trace.txt`), the suffix forces an explicit deliverable list at the start and a mandatory item-by-item completion walk before FINAL_ANSWER, which directly attacks "finished early with parts missing". For recon-drift (same evidence ref, low efficiency/process), the suffix time-boxes exploration and requires periodic re-anchoring on the goal, which attacks wasted read/explore steps. One shared suffix is preferable to three separate tweaks because the three patterns co-occurred in a single run and are behaviorally linked (drifting recon consumes the budget that should have gone to completing deliverables).
++
++**mode_addenda.write_test** — Premature-completion is most damaging and most detectable in write_test mode, where "done" has an objective definition: artifacts exist and verification ran. The addendum makes the write-then-verify ordering explicit and forbids finishing on a write step, converting the generic suffix into an enforceable checklist for the mode where the harness can actually observe completion. Scoped to write_test only, because the single trace (kind `trace`, unknown workspace) gives no evidence about explore/plan/write_no_test behavior — extending the addendum to those modes would be inventing scope the evidence does not support.
++
++**notes** — Records the evidence refs (`20260806_181337_for_analysis.trace.txt`) and the thin-data caveat so the next optimizer iteration knows this profile was adopted on a one-trace basis and should be revisited.
++
++**Fields deliberately NOT changed** — `temperature`: no evidence of sampling-related failure (no contradictory outputs, no thrash events in the diagnosis). `agent.max_steps`: premature-completion means stopping early, not budget exhaustion; there is no truncation evidence, and raising the cap without it risks worsening recon-drift costs. If post-adoption traces show the new verification walk being cut off by the step cap, a small max_steps bump is the follow-up. `tool_hints`: reserved field, no lever needed. `mode_addenda.explore/plan/write_no_test`: no mode-specific evidence.
++
++## 4. Expected effect on eval metrics and how to verify
++
++- **pass_rate**: No baseline exists (eval.report_count = 0 in the window). Expectation: unchanged-or-better once the visible split of `flash_opt_suite.json` is run; the held-out split remains the untouched adoption gate. Main regression risk to watch: the extra verification walk consuming steps on long tasks — monitor `thrash_tasks` and `low_efficiency_tasks` in the next diagnosis.
++- **judge mean**: Expect quality and process trace scores on comparable multi-part tasks to rise from 4.0/3.0 toward >=4.5/>=4.0, as deliverable-checklisting reduces omitted parts and unverified finishes.
++- **cost_per_success**: Recon time-boxing should reduce wasted read/explore steps (efficiency 3.0 upward); the added verification pass costs roughly 1–2 steps per run. Net expectation: neutral-to-lower cost per successful run.
++- **Verification procedure for the reviewer**: (1) apply the patch by hand to `config/model_profiles/qwen3.8-max.json`; (2) run the visible split of the eval suite with and without the profile and compare pass_rate/judge means; (3) collect production traces on multi-part write tasks; (4) re-run the diagnosis job after sufficient new records and confirm the three patterns downgrade or disappear without new patterns (loop/stuck, budget-exhaustion) appearing; (5) roll back to harness defaults if efficiency degrades or thrash appears.
++
++## 5. Caveats and follow-ups
++
++- Thin evidence: one trace, zero eval reports. Treat this as a probe iteration, not a tuned profile; the re-diagnosis step above is mandatory, not optional.
++- No code changes are proposed (profile-only overlay). If recon-drift persists after adoption, the follow-up is a harness-level step-budget signal or loop-detection tuning — note it for a code change request, not a profile patch.
++- Workspace breakdown shows only `unknown` (1 record); no workspace-dependent weakness can be claimed, and profiles are global per model regardless.
++
++## Auto-evaluation (visible split, proposal candidate vs current)
++
++| metric | current | candidate | delta |
++|---|---|---|---|
++| pass_rate | 0.7436 | 0.7692 | 0.0256 |
++| judge_mean | n/a | n/a | n/a |
++| cost_per_success | 7.803e+04 | 7.86e+04 | 560.7 |
++| mean_efficiency | 1 | 1 | 0 |
++| total_tokens | 2263001 | 2357857 | 94856 |
++
++Budget estimate calibration (mean est/actual ratio): uncalibrated (cold start). Adopt via the Jobs page artifact viewer (Stage C gate); see the eval JSON next to this file.
+diff --git a/docs/plan/profile-proposals/20260813_010540-qwen3.8-max.patch.json b/docs/plan/profile-proposals/20260813_010540-qwen3.8-max.patch.json
+new file mode 100644
+index 0000000..8fab4f3
+--- /dev/null
++++ b/docs/plan/profile-proposals/20260813_010540-qwen3.8-max.patch.json
+@@ -0,0 +1,8 @@
++{
++  "version": 1,
++  "system_prompt_suffix": "Work goal-first: before your first action, restate the goal in one sentence and list every distinct deliverable it implies, and keep that list in mind for the whole run. Time-box reconnaissance: once you have enough context to take the next concrete action, act — do not open more files just in case; after every few steps re-check the goal and abandon exploration threads that do not serve a listed deliverable. Before any FINAL_ANSWER, walk the deliverable list item by item and confirm each one is actually 
+... (truncated)
+
+## Working-tree changes (uncommitted, incl. this run)
+
+?? .kucatoo_deadends.jsonl
+?? "images/Jobs-Page .png"
+?? images/Tables.png

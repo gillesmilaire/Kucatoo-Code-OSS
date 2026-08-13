@@ -18,8 +18,9 @@ model and EVAL_AGENT_TYPE (default "react") to pick the agent type.
 
 Real runs are workspace-isolated: the agent harness gets a fresh per-run
 workspace under <DATA_DIR>/eval_workspace/<stamp>_<rand>/ (seeded with the
-read-task fixtures from model_harness/evals/fixtures plus a live copy of
-docs/wiki and one docs/explore PDF), so agent file tools never write into
+read-task fixtures from model_harness/evals/fixtures, the app-build fixture
+projects under fixtures/projects/, plus a live copy of docs/wiki and one
+docs/explore PDF), so agent file tools never write into
 the repo root or the user's active workspace, and artifacts stay
 inspectable after the run.
 
@@ -183,6 +184,12 @@ def _seed_eval_workspace(ws: Path) -> None:
         for item in sorted(EVAL_FIXTURES_DIR.iterdir()):
             if item.is_file():
                 shutil.copy2(item, ws / item.name)
+    # app-build suite fixture projects (small self-contained apps/scripts
+    # with seeded bugs) — copied as projects/<name>/ so the suite tasks can
+    # reference stable workspace paths.
+    projects_src = EVAL_FIXTURES_DIR / "projects"
+    if projects_src.is_dir():
+        shutil.copytree(projects_src, ws / "projects", dirs_exist_ok=True)
     # recon-* tasks consult the project wiki — copied live (not snapshotted
     # into fixtures/) so wiki-first answers track the real docs.
     wiki_src = ROOT / "docs" / "wiki"
