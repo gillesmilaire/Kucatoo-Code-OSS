@@ -278,6 +278,10 @@ def record_eval_arms(stamp: str, subject: str, comparison: dict,
             "model_id": subject,
             "tokens": tokens,
             "cost_usd": _estimate_cost(tokens, subject),
+            # artifact-link fields so the executions table can point this
+            # row at the run's proposal/patch/eval files
+            "stamp": stamp,
+            "subject_model_id": subject,
         }
         path = job_runs_path(data_dir)
         path.parent.mkdir(parents=True, exist_ok=True)

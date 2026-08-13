@@ -105,16 +105,6 @@
                 <thead><tr><th>When (UTC)</th><th>Model</th><th>Artifact</th><th>Size</th></tr></thead>
                 <tbody id="proposalBody"></tbody>
             </table>
-            <div id="adoptBar" class="jobs-form" hidden style="margin-top:0.75rem">
-                <button class="btn btn-primary" id="adoptBtn">Adopt profile</button>
-                <label class="jobs-muted" for="adoptBudget">held-out budget cap (USD)</label>
-                <input id="adoptBudget" type="number" min="0" step="0.5" value="2.00"
-                       style="width:5rem" title="Skip the adoption if the held-out eval pass is estimated above this">
-                <span class="jobs-muted" id="adoptStatus"></span>
-            </div>
-            <pre id="adoptDetail" hidden style="user-select:text; white-space:pre-wrap;
-                 background:var(--bg-secondary,#2a2a3a); border:1px solid var(--border-color,#555);
-                 border-radius:6px; padding:0.5rem 0.75rem; font-size:0.78rem; margin-top:0.4rem"></pre>
         </div>
 
         <div class="jobs-section">
@@ -396,16 +386,8 @@
         const viewer = document.getElementById('diffViewer');
         viewer.hidden = false;
         viewer.textContent = (res.data && res.data.content) || '(empty)';
-        // Patch artifacts get the Stage C adoption controls.
         CURRENT_ARTIFACT = name;
-        document.getElementById('adoptStatus').textContent = '';
-        document.getElementById('adoptDetail').hidden = true;
-        const adoptBar = document.getElementById('adoptBar');
-        adoptBar.hidden = !CURRENT_ARTIFACT.endsWith('.patch.json');
-        // Patches: the adopt bar under the proposals table is the focus;
-        // everything else reads in the viewer.
-        (adoptBar.hidden ? viewer : adoptBar)
-            .scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
     async function loadProposals() {
@@ -422,8 +404,6 @@
                 'Select a run in Recent executions above to view its artifacts.';
             empty.hidden = false;
             table.hidden = true;
-            document.getElementById('adoptBar').hidden = true;
-            document.getElementById('adoptDetail').hidden = true;
             return;
         }
         const files = (data.files || []).filter(
@@ -500,7 +480,10 @@
             if (patch) {
                 links.push(link('patch', patch) + statusChip(patch));
                 if (proposalStatus[patch] === 'evaluated') {
-                    links.push(`<button class="btn btn-primary" style="padding:0.1rem 0.5rem;font-size:0.75rem" data-adopt="${esc(patch)}">Adopt</button>`);
+                    links.push(
+                        `<button class="btn btn-primary" style="padding:0.1rem 0.5rem;font-size:0.75rem" data-adopt="${esc(patch)}">Adopt</button>` +
+                        `<input type="number" min="0" step="0.5" value="2.00" data-adopt-budget="${esc(patch)}" ` +
+                        `title="Held-out budget cap (USD)" style="width:3.6rem;font-size:0.75rem;padding:0.1rem 0.25rem;margin-left:0.2rem">`);
                 }
             }
             if (err) links.push(link('error', err));
@@ -532,10 +515,38 @@
         document.querySelectorAll('#execBody [data-adopt]').forEach(btn =>
             btn.addEventListener('click', async (ev) => {
                 ev.stopPropagation();
-                // Open the patch in the viewer and surface the adopt bar.
-                await viewArtifact(btn.dataset.adopt);
-                document.getElementById('adoptBar').scrollIntoView(
-                    { behavior: 'smooth', block: 'nearest' });
+                const name = btn.dataset.adopt;
+                const budgetInput = document.querySelector(
+                    `[data-adopt-budget="${CSS.escape(name)}"]`);
+                const parsed = budgetInput ? parseFloat(budgetInput.value) : NaN;
+                const budget = isNaN(parsed) ? 2.00 : parsed;
+                if (!confirm('Adopt profile patch ' + name +
+                             '?\nHeld-out budget cap: $' + budget.toFixed(2) +
+                             '\n\nThis runs the held-out eval gate and rewrites the live profile JSON.')) return;
+                btn.disabled = true;
+                showJobsLoader('Adopting ' + name + ' (held-out eval)…');
+                try {
+                    const res = await api('/api/profile-proposals/' +
+                        encodeURIComponent(name) + '/adopt', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({ heldout_budget_usd: budget }) });
+                    // Full payload selectable in the viewer — never an
+                    // uncopyable popup.
+                    const viewer = document.getElementById('diffViewer');
+                    viewer.hidden = false;
+                    viewer.textContent = JSON.stringify(res.data || {}, null, 2);
+                    viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    loadExecutions();
+                    loadProposals();
+                } catch (err) {
+                    const viewer = document.getElementById('diffViewer');
+                    viewer.hidden = false;
+                    viewer.textContent = 'Adoption failed: ' + err.message;
+                } finally {
+                    hideJobsLoader();
+                    btn.disabled = false;
+                }
             }));
         // Row click filters Profile proposals to that run's artifacts.
         document.querySelectorAll('#execBody tr[data-stamp]').forEach(tr =>
@@ -561,8 +572,6 @@
             const viewer = document.getElementById('diffViewer');
             viewer.hidden = false;
             viewer.textContent = data.content || '(empty)';
-            document.getElementById('adoptBar').hidden = true;
-            document.getElementById('adoptDetail').hidden = true;
             viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }));
     }
@@ -630,52 +639,6 @@
             }) });
         if (!data.ok) alert(data.error || 'Create failed');
         loadSchedules();
-    });
-
-    document.getElementById('adoptBtn').addEventListener('click', async () => {
-        const name = CURRENT_ARTIFACT;
-        if (!name) return;
-        // Summarize the patch fields from the viewer content (best-effort).
-        let fields = '(unparseable patch)';
-        try {
-            const patch = JSON.parse(document.getElementById('diffViewer').textContent);
-            const body = patch.op ? (patch.profile || {}) : patch;
-            fields = Object.keys(body).join(', ') || '(none)';
-        } catch (e) { /* summary is best-effort */ }
-        const parsed = parseFloat(document.getElementById('adoptBudget').value);
-        const budget = isNaN(parsed) ? 2.00 : parsed;
-        if (!confirm('Adopt profile patch ' + name + '?\n\nFields: ' + fields +
-                     '\nHeld-out budget cap: $' + budget.toFixed(2) +
-                     '\n\nThis runs the held-out eval gate and rewrites the live profile JSON.')) return;
-        const btn = document.getElementById('adoptBtn');
-        const status = document.getElementById('adoptStatus');
-        const detail = document.getElementById('adoptDetail');
-        btn.disabled = true;
-        showJobsLoader('Adopting ' + name + ' (held-out eval)…');
-        try {
-            const res = await api('/api/profile-proposals/' + encodeURIComponent(name) + '/adopt', {
-                method: 'POST', headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ heldout_budget_usd: budget }) });
-            const data = res.data || {};
-            // Full payload rendered selectable in-page — never only in an
-            // alert(), whose text cannot be copied.
-            detail.hidden = false;
-            detail.textContent = JSON.stringify(data, null, 2);
-            if (res.status === 200 && data.ok) {
-                status.textContent = 'adopted → profile v' + data.profile_version +
-                    ' (held-out: ' + data.heldout + ') — review and commit config/model_profiles/ by hand.';
-            } else {
-                status.textContent = 'rejected: ' + (data.error || ('HTTP ' + res.status)) +
-                    ' — full detail below.';
-            }
-        } catch (err) {
-            status.textContent = 'failed: ' + err.message;
-            detail.hidden = false;
-            detail.textContent = String(err && err.stack || err);
-        } finally {
-            hideJobsLoader();
-            btn.disabled = false;
-        }
     });
 
     // Wait for the Clerk SDK (when enabled) so the fetch wrapper with the
