@@ -324,3 +324,41 @@ class TestProposalStatusHints:
         assert "loop" in data
         for e in data["loop"]:
             assert {"model", "profile_version", "recommendation"} <= set(e)
+
+
+class TestDismissLimbo:
+    def test_dismiss_and_reactivate(self, client, tmp_path, monkeypatch):
+        import types as _t
+        from model_harness.web import routes_scheduler
+        proposals = tmp_path / "proposals"
+        patch_name = f"{STAMP}-{MODEL}.patch.json"
+        (proposals / patch_name).write_text("{}\n", encoding="utf-8")
+        data_dir = tmp_path / "data"
+        monkeypatch.setattr(routes_scheduler, "_scheduler", lambda:
+            _t.SimpleNamespace(storage_path=str(data_dir / "schedules")))
+
+        res = client.post(f"/api/profile-proposals/{patch_name}/dismiss",
+                          json={"dismissed": True, "reason": "stale evidence"})
+        assert res.get_json()["ok"] is True
+        data = client.get("/api/profile-proposals").get_json()
+        entry = {f["name"]: f for f in data["files"]}[patch_name]
+        assert entry["status"] == "dismissed"
+        assert entry["verdict"] == "dismissed"
+        assert "stale evidence" in entry["verdict_reason"]
+
+        # re-activate: back in the pending queue
+        res = client.post(f"/api/profile-proposals/{patch_name}/dismiss",
+                          json={"dismissed": False})
+        assert res.get_json()["ok"] is True
+        data = client.get("/api/profile-proposals").get_json()
+        entry = {f["name"]: f for f in data["files"]}[patch_name]
+        # the fixture ships a valid sibling eval.json -> back to evaluated
+        assert entry["status"] == "evaluated"
+
+    def test_dismiss_404s(self, client):
+        res = client.post("/api/profile-proposals/nope.patch.json/dismiss",
+                          json={"dismissed": True})
+        assert res.status_code == 404
+        res = client.post("/api/profile-proposals/..%2Fnope/dismiss",
+                          json={"dismissed": True})
+        assert res.status_code in (400, 404)

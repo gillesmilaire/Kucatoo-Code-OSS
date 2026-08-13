@@ -391,9 +391,40 @@ def _adopted_patches(data_dir) -> set:
     return adopted
 
 
-def _pending_patch(model: str, proposals_dir, adopted: set) -> "dict | None":
-    """Newest non-adopted patch for ``model`` with status/verdict, or
-    None. Patch basenames are ``<stamp>-<model>.patch.json``."""
+def _dismissed_patches(data_dir) -> dict:
+    """Patch basenames currently in limbo -> dismissal reason.
+
+    Limbo (profile_adoptions/dismissals.jsonl) keeps a patch's artifacts
+    on disk but removes it from the pending queue: last record per name
+    wins ({"dismissed": false} re-activates). Fail-open."""
+    dismissed: dict[str, str] = {}
+    if data_dir is None:
+        return dismissed
+    try:
+        log = Path(data_dir) / "profile_adoptions" / "dismissals.jsonl"
+        if log.is_file():
+            for line in log.read_text(encoding="utf-8").splitlines():
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                name = rec.get("name")
+                if not name:
+                    continue
+                if rec.get("dismissed"):
+                    dismissed[name] = rec.get("reason") or ""
+                else:
+                    dismissed.pop(name, None)
+    except Exception:
+        return {}
+    return dismissed
+
+
+def _pending_patch(model: str, proposals_dir, adopted: set,
+                   dismissed: dict | None = None) -> "dict | None":
+    """Newest non-adopted, non-dismissed patch for ``model`` with
+    status/verdict, or None. Patch basenames: ``<stamp>-<model>.patch.json``."""
+    dismissed = dismissed or {}
     proposals_dir = Path(proposals_dir)
     if not proposals_dir.is_dir():
         return None
@@ -404,6 +435,8 @@ def _pending_patch(model: str, proposals_dir, adopted: set) -> "dict | None":
          and n.split("-", 1)[1][: -len(".patch.json")] == model),
         reverse=True)
     for name in patches:
+        if name in dismissed:
+            continue
         stem = name[: -len(".patch.json")]
         verdict, reason, status = _patch_verdict(
             name, stem + ".eval.json", names, adopted)
@@ -464,12 +497,13 @@ def _loop_status_cards(models, data_dir, proposals_dir, suite_path
 
     suite_current = _suite_version_current(suite_path)
     adopted = _adopted_patches(data_dir)
+    dismissed = _dismissed_patches(data_dir)
     cards = []
     for model in models:
         profile_file = profiles.profiles_dir() / f"{model}.json"
         has_profile = profile_file.is_file()
         last_baseline, baseline_runs = _scan_baselines(data_dir, model)
-        pending = _pending_patch(model, proposals_dir, adopted)
+        pending = _pending_patch(model, proposals_dir, adopted, dismissed)
         if not (has_profile or baseline_runs or pending is not None
                 or _has_patch_on_record(model, proposals_dir)):
             stage = "unprofiled"
@@ -572,10 +606,12 @@ def api_profile_proposals():
     ``loop`` summary per model: current profile version and a
     recommendation for the next profile-optimize run."""
     adopted = set()
+    dismissed = {}
     data_dir = None
     try:
         ws = _scheduler()
         data_dir = Path(ws.storage_path).parent if ws is not None else None
+        dismissed = _dismissed_patches(data_dir)
         if data_dir is not None:
             log = data_dir / "profile_adoptions" / "adoptions.jsonl"
             if log.is_file():
@@ -607,11 +643,17 @@ def api_profile_proposals():
             if path.name.endswith(".patch.json"):
                 stem = path.name[: -len(".patch.json")]
                 eval_name = stem + ".eval.json"
-                verdict, reason, status = _patch_verdict(
-                    path.name, eval_name, names, adopted)
-                entry["status"] = status
-                entry["verdict"] = verdict
-                entry["verdict_reason"] = reason
+                if path.name in dismissed:
+                    entry["status"] = "dismissed"
+                    entry["verdict"] = "dismissed"
+                    entry["verdict_reason"] = (
+                        dismissed[path.name] or "in limbo — not pending")
+                else:
+                    verdict, reason, status = _patch_verdict(
+                        path.name, eval_name, names, adopted)
+                    entry["status"] = status
+                    entry["verdict"] = verdict
+                    entry["verdict_reason"] = reason
             out.append(entry)
 
     return jsonify({"ok": True, "files": out[:100],
@@ -734,6 +776,38 @@ def api_profile_proposal_item(name):
     return jsonify({"ok": True, "name": name,
                     "content": path.read_text(encoding="utf-8",
                                               errors="replace")})
+
+
+@bp.route("/api/profile-proposals/<name>/dismiss", methods=["POST"])
+def api_profile_proposal_dismiss(name):
+    """Move a patch into/out of limbo (profile_adoptions/dismissals.jsonl).
+
+    Limbo keeps the artifacts on disk but takes the patch out of the
+    pending queue — for proposals that are stale, superseded, or built
+    on invalidated evidence. Body: {"dismissed": true|false,
+    "reason": str}. Append-only log; last record per name wins."""
+    if not _proposal_name_ok(name) or not name.endswith(".patch.json"):
+        return jsonify({"ok": False, "error": "Not found."}), 404
+    if not (_PROPOSALS_DIR / name).is_file():
+        return jsonify({"ok": False, "error": "Not found."}), 404
+    body = request.get_json(silent=True) or {}
+    dismissed = bool(body.get("dismissed", True))
+    reason = str(body.get("reason") or "").strip()[:500]
+    ws = _scheduler()
+    data_dir = Path(ws.storage_path).parent if ws is not None else None
+    if data_dir is None:
+        return jsonify({"ok": False, "error": "no data dir"}), 503
+    try:
+        log = data_dir / "profile_adoptions" / "dismissals.jsonl"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({
+                "ts": datetime.now().isoformat(timespec="seconds"),
+                "name": name, "dismissed": dismissed, "reason": reason,
+            }, ensure_ascii=False) + "\n")
+    except OSError as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+    return jsonify({"ok": True, "name": name, "dismissed": dismissed})
 
 
 @bp.route("/api/profile-proposals/<name>/adopt", methods=["POST"])

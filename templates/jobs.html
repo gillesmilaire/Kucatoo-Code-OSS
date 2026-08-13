@@ -149,7 +149,7 @@
         <div class="jobs-section">
             <h2>Recent executions</h2>
             <table class="jobs-table" id="execTable">
-                <thead><tr><th>Execution</th><th>Workflow</th><th>Status</th><th>Started</th><th>Duration</th><th class="legend-hover">Artifacts &#9432;<span class="legend-popup"><span style="color:#4ade80">●</span> green — adopt: gates pass, Adopt button shown<br><span style="color:#f87171">●</span> red — reject: do not adopt (regression)<br><span style="color:#9ca3af">●</span> gray — pending: not yet evaluated<br><span style="color:#7aa2f7">●</span> blue — adopted: already live</span></th></tr></thead>
+                <thead><tr><th>Execution</th><th>Workflow</th><th>Status</th><th>Started</th><th>Duration</th><th class="legend-hover">Artifacts &#9432;<span class="legend-popup"><span style="color:#4ade80">●</span> green — adopt: gates pass, Adopt button shown<br><span style="color:#f87171">●</span> red — reject: do not adopt (regression)<br><span style="color:#9ca3af">●</span> gray — pending: not yet evaluated<br><span style="color:#7aa2f7">●</span> blue — adopted: already live<br><span style="color:#6b7280">●</span> dark gray — limbo: dismissed from the pending queue</span></th></tr></thead>
                 <tbody id="execBody"></tbody>
             </table>
         </div>
@@ -160,7 +160,7 @@
             <div class="jobs-muted" id="proposalFilterNote" hidden></div>
             <div class="jobs-muted" id="proposalEmpty">Select a run in Recent executions above to view its artifacts.</div>
             <table class="jobs-table" id="proposalTable" hidden>
-                <thead><tr><th>When (UTC)</th><th>Model</th><th class="legend-hover">Artifact &#9432;<span class="legend-popup"><span style="color:#4ade80">●</span> green — adopt: gates pass, Adopt button shown<br><span style="color:#f87171">●</span> red — reject: do not adopt (regression)<br><span style="color:#9ca3af">●</span> gray — pending: not yet evaluated<br><span style="color:#7aa2f7">●</span> blue — adopted: already live</span></th><th>Size</th></tr></thead>
+                <thead><tr><th>When (UTC)</th><th>Model</th><th class="legend-hover">Artifact &#9432;<span class="legend-popup"><span style="color:#4ade80">●</span> green — adopt: gates pass, Adopt button shown<br><span style="color:#f87171">●</span> red — reject: do not adopt (regression)<br><span style="color:#9ca3af">●</span> gray — pending: not yet evaluated<br><span style="color:#7aa2f7">●</span> blue — adopted: already live<br><span style="color:#6b7280">●</span> dark gray — limbo: dismissed from the pending queue</span></th><th>Size</th></tr></thead>
                 <tbody id="proposalBody"></tbody>
             </table>
         </div>
@@ -548,7 +548,7 @@
         empty.hidden = true;
         table.hidden = false;
         const chipColors = { adopted: '#4ade80', evaluated: '#7aa2f7',
-                             unevaluated: '#9ca3af' };
+                             unevaluated: '#9ca3af', dismissed: '#6b7280' };
         const parseName = (name) => {
             // <YYYYMMDD>_<HHMMSS>-<model>.<kind...> — model may contain dots
             const m = name.match(/^(\d{8})_(\d{6})-(.+?)\.(patch\.json|eval\.json|error\.md|md)$/);
@@ -561,20 +561,41 @@
                             'eval.json': 'eval', 'error.md': 'error' };
             return { when: when, model: m[3], kind: kinds[m[4]] || m[4] };
         };
+        const limboBoxP = (f) => {
+            if (!f.name.endsWith('.patch.json')) return '';
+            const v = f.verdict;
+            if (!v || v === 'adopt' || v === 'adopted') return '';
+            const checked = v === 'dismissed' ? ' checked' : '';
+            return ` <label class="jobs-muted" style="font-size:0.72rem" title="Limbo: keep the artifacts but take this patch out of the pending queue (stale / superseded / invalidated evidence)">limbo<input type="checkbox" data-limbo="${esc(f.name)}"${checked}></label>`;
+        };
         document.getElementById('proposalBody').innerHTML = files.map(f => {
             const p = parseName(f.name);
             const chip = f.status
                 ? ` <span class="jobs-chip" style="color:${chipColors[f.status] || '#9ca3af'}">${f.status}</span>` : '';
             const ballColors = { adopt: '#4ade80', reject: '#f87171',
-                                 pending: '#9ca3af', adopted: '#7aa2f7' };
+                                 pending: '#9ca3af', adopted: '#7aa2f7',
+                                 dismissed: '#6b7280' };
             const ball = f.verdict
                 ? `<span class="verdict-ball" style="background:${ballColors[f.verdict] || '#9ca3af'}" title="${esc(f.verdict_reason || '')}"></span> ` : '';
             return `<tr><td>${esc(p.when)}</td><td>${esc(p.model)}</td>` +
-                `<td>${ball}<span class="diff-name" data-artifact="${esc(f.name)}" title="${esc(f.name)}">${esc(p.kind)}</span>${chip}</td>` +
+                `<td>${ball}<span class="diff-name" data-artifact="${esc(f.name)}" title="${esc(f.name)}">${esc(p.kind)}</span>${chip}${limboBoxP(f)}</td>` +
                 `<td>${f.size} B</td></tr>`;
         }).join('');
         document.querySelectorAll('#proposalBody [data-artifact]').forEach(el =>
             el.addEventListener('click', () => viewArtifact(el.dataset.artifact)));
+        document.querySelectorAll('#proposalBody [data-limbo]').forEach(cb =>
+            cb.addEventListener('change', async () => {
+                const name = cb.dataset.limbo;
+                let reason = '';
+                if (cb.checked) {
+                    reason = prompt('Why is this patch going to limbo? (optional)') || '';
+                }
+                await api('/api/profile-proposals/' + encodeURIComponent(name) +
+                    '/dismiss', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ dismissed: cb.checked, reason: reason }) });
+                loadExecutions(); loadProposals(); loadProfileLoop();
+            }));
     }
 
     // Executions row selected for artifact filtering ('' = show all).
@@ -595,7 +616,8 @@
             });
         } catch (e) { /* proposals listing optional */ }
         const VERDICT_COLORS = { adopt: '#4ade80', reject: '#f87171',
-                                 pending: '#9ca3af', adopted: '#7aa2f7' };
+                                 pending: '#9ca3af', adopted: '#7aa2f7',
+                                 dismissed: '#6b7280' };
         const verdictBall = (name) => {
             const v = proposalVerdict[name];
             if (!v) return '';
@@ -605,8 +627,14 @@
             const st = proposalStatus[name];
             if (!st) return '';
             const colors = { adopted: '#4ade80', evaluated: '#7aa2f7',
-                             unevaluated: '#9ca3af' };
+                             unevaluated: '#9ca3af', dismissed: '#6b7280' };
             return `<span class="jobs-chip" style="color:${colors[st] || '#9ca3af'}">${st}</span>`;
+        };
+        const limboBox = (name) => {
+            const v = (proposalVerdict[name] || {}).verdict;
+            if (!v || v === 'adopt' || v === 'adopted') return '';
+            const checked = v === 'dismissed' ? ' checked' : '';
+            return ` <label class="jobs-muted" style="font-size:0.72rem" title="Limbo: keep the artifacts but take this patch out of the pending queue (stale / superseded / invalidated evidence)">limbo<input type="checkbox" data-limbo="${esc(name)}"${checked}></label>`;
         };
         const artifactLinks = (e) => {
             if (!(e.workflow_id || '').startsWith('profile-optimize') || !e.stamp) return '';
@@ -620,7 +648,7 @@
                 `<a href="#" data-artifact="${esc(name)}">${label}</a>`;
             if (md) links.push(link('proposal', md));
             if (patch) {
-                links.push(verdictBall(patch) + link('patch', patch) + statusChip(patch));
+                links.push(verdictBall(patch) + link('patch', patch) + statusChip(patch) + limboBox(patch));
                 if ((proposalVerdict[patch] || {}).verdict === 'adopt') {
                     links.push(
                         `<button class="btn btn-primary" style="padding:0.1rem 0.5rem;font-size:0.75rem" data-adopt="${esc(patch)}">Adopt</button>` +
@@ -676,6 +704,21 @@
                 }
                 loadExecutions();
                 loadJobRuns();
+            }));
+        document.querySelectorAll('#execBody [data-limbo]').forEach(cb =>
+            cb.addEventListener('click', (ev) => ev.stopPropagation()));
+        document.querySelectorAll('#execBody [data-limbo]').forEach(cb =>
+            cb.addEventListener('change', async () => {
+                const name = cb.dataset.limbo;
+                let reason = '';
+                if (cb.checked) {
+                    reason = prompt('Why is this patch going to limbo? (optional)') || '';
+                }
+                await api('/api/profile-proposals/' + encodeURIComponent(name) +
+                    '/dismiss', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ dismissed: cb.checked, reason: reason }) });
+                loadExecutions(); loadProposals(); loadProfileLoop();
             }));
         // Row click filters Profile proposals to that run's artifacts.
         document.querySelectorAll('#execBody tr[data-stamp]').forEach(tr =>
