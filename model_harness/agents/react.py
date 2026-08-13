@@ -299,13 +299,20 @@ class ReActAgent(BaseAgent):
                 # ═══ Step-budget awareness ═══
                 # 50% scope checkpoint for runs >=10 steps; 70%/90%
                 # wrap-up warnings for runs >=15. Short runs don't
-                # benefit and the extra messages perturb tests.
+                # benefit and the extra messages perturb tests. The
+                # FINAL STEP (99) notice is ephemeral: removed from the
+                # history after this THINK call so it can't perturb
+                # compaction accounting or later prompts.
+                _ephemeral: list[dict] = []
                 for pct, text in self._step_budget_notices(
                     step_num, override_max_steps, _count_successful_writes()
                 ):
                     if pct not in _budget_warned:
                         _budget_warned.add(pct)
-                        messages.append({"role": "user", "content": text})
+                        msg = {"role": "user", "content": text}
+                        messages.append(msg)
+                        if pct == 99:
+                            _ephemeral.append(msg)
 
                 # ═══ Mid-run user instructions ═══
                 # Anything queued via POST /api/agent/instruct becomes a
@@ -314,6 +321,11 @@ class ReActAgent(BaseAgent):
 
                 # ═══ THINK ═══
                 think_result = await self._think(messages, tools)
+                for msg in _ephemeral:
+                    try:
+                        messages.remove(msg)
+                    except ValueError:
+                        pass
                 thought = think_result.get("content", "")
                 raw_tool_calls = think_result.get("tool_calls", [])
                 token_usage = think_result.get("token_usage", {})

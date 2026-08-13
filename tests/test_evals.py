@@ -219,6 +219,7 @@ class TestRunner:
         ))
         assert result.passed is True
         assert result.checks == {
+            "completed": True,
             "tool_sequence": True,
             "substrings": True,
             "max_steps": True,

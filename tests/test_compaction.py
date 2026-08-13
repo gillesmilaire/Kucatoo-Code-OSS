@@ -485,7 +485,17 @@ class TestBudgetInteraction:
         # Every prompt sent to the model plateaus once compaction kicks
         # in (instead of growing unboundedly across the run): the last
         # prompts are all the same size.
-        sizes = [estimate_messages_tokens(c) for c in fake.calls
+        # Budget notices ([CHECKPOINT] persists in history, [FINAL
+        # STEP] is a one-step injection) are intentional perturbations
+        # unrelated to compaction — strip them so the plateau assertion
+        # measures the compacted history itself.
+        def _strip_notices(call):
+            return [m for m in call
+                    if "[CHECKPOINT]" not in str(m.get("content", ""))
+                    and "[BUDGET]" not in str(m.get("content", ""))
+                    and "[FINAL STEP]" not in str(m.get("content", ""))]
+        sizes = [estimate_messages_tokens(_strip_notices(c))
+                 for c in fake.calls
                  if c and "summarizer" not in str(c[0].get("content", ""))]
         assert len(sizes) >= 4
         assert max(sizes[-3:]) - min(sizes[-3:]) <= 5

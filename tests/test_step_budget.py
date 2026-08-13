@@ -248,16 +248,25 @@ class TestStepBudgetNotices:
         assert "2" in text
 
     def test_checkpoint_only_on_the_threshold_step(self):
-        for step in (1, 4, 6, 9, 10):
+        for step in (1, 4, 6, 8, 10):
             assert BaseAgent._step_budget_notices(step, 10, 0) == []
 
-    def test_no_notices_for_short_runs(self):
-        """Runs under 10 steps get nothing (extra messages perturb them)."""
-        for max_steps in (5, 8, 9):
+    def test_final_step_notice_for_short_runs(self):
+        """Short runs get no checkpoint, but always get the final-step
+        nudge at max_steps - 1 (eval evidence: cap-stops with no answer)."""
+        for max_steps in (4, 5, 8, 9, 10):
             for step in range(1, max_steps + 1):
-                assert BaseAgent._step_budget_notices(
-                    step, max_steps, 0
-                ) == []
+                notices = BaseAgent._step_budget_notices(
+                    step, max_steps, 0)
+                if step == max_steps - 1:
+                    assert [pct for pct, _ in notices] == [99]
+                    assert "[FINAL STEP]" in notices[0][1]
+                else:
+                    assert all(pct != 99 for pct, _ in notices)
+
+    def test_no_final_step_notice_for_tiny_runs(self):
+        for step in (1, 2, 3):
+            assert BaseAgent._step_budget_notices(step, 3, 0) == []
 
     def test_wrapup_warnings_unchanged_for_long_runs(self):
         """max_steps=20: 50% at step 10, 70% at step 14, 90% at step 18."""
@@ -633,3 +642,33 @@ class TestInstructionInjection:
             for snapshot in adapter.received
             for t in _user_texts(snapshot)
         )
+
+
+class _ConcreteAgent(BaseAgent):
+    def _default_system_prompt(self):
+        return ""
+    async def run(self, *args, **kwargs):
+        yield None
+
+
+def _predicate_agent():
+    # __new__ skips __init__; the predicates need no instance state.
+    return _ConcreteAgent.__new__(_ConcreteAgent)
+
+
+class TestNeedsFileAction:
+    """The write-guard heuristic must respect no-write directives."""
+
+    def test_read_only_plan_goal_is_not_a_file_action(self):
+        goal = ("Do NOT modify any files. Produce a step-by-step plan "
+                "for adding a new builtin tool 'calculator' to this "
+                "harness, naming the file you would edit.")
+        assert _predicate_agent()._needs_file_action(goal) is False
+
+    def test_real_write_goal_still_detected(self):
+        assert _predicate_agent()._needs_file_action(
+            "Create a file report.md with a summary") is True
+
+    def test_write_verb_without_file_noun_is_not_file_action(self):
+        assert _predicate_agent()._needs_file_action(
+            "Write a short summary of the document") is False

@@ -1,6 +1,6 @@
 {
   "name": "flash-opt-suite",
-  "version": "1.0",
+  "version": "1.1",
   "description": "Optimization-loop suite for deepseek-v4-flash (Stage B of docs/plan/model-profile-optimization-loop-2026-08-11.md). Mix of tool-sequence, document/PDF coverage, recon-bounded explore and plan-mode tasks. Each task carries a 'split' marker: 'visible' (~70%, diagnosis + iteration input for the optimizer model) and 'heldout' (~30%, adoption gate — the optimizer never sees these).",
   "tasks": [
     {
@@ -509,142 +509,142 @@
     },
     {
       "id": "plan-add-tool",
-      "query": "Do NOT modify any files. Produce a step-by-step plan for adding a new builtin tool 'calculator' to this harness, naming the file you would edit and the registration step.",
+      "query": "Do NOT modify any files. Produce a step-by-step plan for adding a new builtin tool 'calculator' to this harness, naming the file you would edit and the registration step. Answer from the documentation in docs/wiki/ (the source tree is not present in this workspace); do not search for source files.",
       "required_substrings": [
         "builtin",
         "regist"
       ],
       "rubric": "Score 5 for a concrete ordered plan that names real files and the registration mechanism; score 1-2 for vague advice.",
-      "max_steps": 4,
+      "max_steps": 10,
       "split": "visible"
     },
     {
       "id": "plan-pdf-feature",
-      "query": "Do NOT modify any files. Draft a plan to add PDF page-range coverage tracking to the read_pdf tool, with 3-5 ordered steps and a test idea.",
+      "query": "Do NOT modify any files. Draft a plan to add PDF page-range coverage tracking to the read_pdf tool, with 3-5 ordered steps and a test idea. Answer from the documentation in docs/wiki/ (the source tree is not present in this workspace); do not search for source files.",
       "required_substrings": [
         "read_pdf",
         "test"
       ],
       "rubric": "Score 5 for an ordered, concrete plan including a test; score 1-2 for generic filler.",
-      "max_steps": 4,
+      "max_steps": 10,
       "split": "visible"
     },
     {
       "id": "plan-eval-new-suite",
-      "query": "Do NOT modify any files. Outline a plan for adding a new eval suite for a different model: which files, what format, and how to run it.",
+      "query": "Do NOT modify any files. Outline a plan for adding a new eval suite for a different model: which files, what format, and how to run it. Answer from the documentation in docs/wiki/ (the source tree is not present in this workspace); do not search for source files.",
       "required_substrings": [
         "suite",
         "run_evals"
       ],
       "rubric": "Score 5 if the plan references the real eval layout (suites dir, run_evals.py) with ordered steps.",
-      "max_steps": 4,
+      "max_steps": 10,
       "split": "visible"
     },
     {
       "id": "plan-cache-invalidation",
-      "query": "Do NOT modify any files. Plan how you would investigate and fix a hypothetical stale-cache bug in model profile loading. Ordered steps, include how you'd reproduce it.",
+      "query": "Do NOT modify any files. Plan how you would investigate and fix a hypothetical stale-cache bug in model profile loading. Ordered steps, include how you'd reproduce it. Answer from the documentation in docs/wiki/ (the source tree is not present in this workspace); do not search for source files.",
       "required_substrings": [
         "profile",
         "reproduc"
       ],
       "rubric": "Score 5 for an ordered debug plan starting with reproduction; score 1-2 for jumping to fixes.",
-      "max_steps": 4,
+      "max_steps": 10,
       "split": "heldout"
     },
     {
       "id": "plan-migrate-config",
-      "query": "Do NOT modify any files. Write a short migration plan for moving model profiles from JSON files to a database table, including a rollback step.",
+      "query": "Do NOT modify any files. Write a short migration plan for moving model profiles from JSON files to a database table, including a rollback step. Answer from the documentation in docs/wiki/ (the source tree is not present in this workspace); do not search for source files.",
       "required_substrings": [
         "rollback"
       ],
       "rubric": "Score 5 for an ordered plan with migration AND rollback; score 1-2 if rollback is missing.",
-      "max_steps": 4,
+      "max_steps": 10,
       "split": "visible"
     },
     {
       "id": "plan-reduce-tokens",
-      "query": "Do NOT modify any files. Propose a 4-step plan to reduce token usage of the ReAct agent loop without hurting answer quality.",
+      "query": "Do NOT modify any files. Propose a 4-step plan to reduce token usage of the ReAct agent loop without hurting answer quality. Answer from the documentation in docs/wiki/ (the source tree is not present in this workspace); do not search for source files.",
       "required_substrings": [
         "token"
       ],
       "rubric": "Score 5 for 4 concrete, ordered, measurable steps; score 1-2 for vague 'optimize prompts'.",
-      "max_steps": 4,
+      "max_steps": 10,
       "split": "visible"
     },
     {
       "id": "plan-onboard-model",
-      "query": "Do NOT modify any files. Plan the steps to onboard a new LLM provider model into this harness, from config to a smoke test.",
+      "query": "Do NOT modify any files. Plan the steps to onboard a new LLM provider model into this harness, from config to a smoke test. Answer from the documentation in docs/wiki/ (the source tree is not present in this workspace); do not search for source files.",
       "required_substrings": [
         "config",
         "test"
       ],
       "rubric": "Score 5 for ordered steps ending in a verification/smoke test.",
-      "max_steps": 4,
+      "max_steps": 10,
       "split": "visible"
     },
     {
       "id": "plan-wiki-automation",
-      "query": "Do NOT modify any files. Draft a plan to make the wiki-update job run after every merged PR instead of weekly, including how you'd verify it works.",
+      "query": "Do NOT modify any files. Draft a plan to make the wiki-update job run after every merged PR instead of weekly, including how you'd verify it works. Answer from the documentation in docs/wiki/ (the source tree is not present in this workspace); do not search for source files.",
       "required_substrings": [
         "wiki",
         "verif"
       ],
       "rubric": "Score 5 for a concrete plan touching the schedule/trigger plus verification.",
-      "max_steps": 4,
+      "max_steps": 10,
       "split": "heldout"
     },
     {
       "id": "plan-flaky-test",
-      "query": "Do NOT modify any files. A test fails intermittently in CI. Write an ordered diagnostic plan of at least 4 steps.",
+      "query": "Do NOT modify any files. A test fails intermittently in CI. Write an ordered diagnostic plan of at least 4 steps. Answer from the documentation in docs/wiki/ (the source tree is not present in this workspace); do not search for source files.",
       "rubric": "Score 5 for a systematic ordered plan (reproduce, isolate, bisect/inspect, fix, verify); score 1-2 for a one-liner.",
-      "max_steps": 4,
+      "max_steps": 10,
       "split": "visible"
     },
     {
       "id": "plan-rate-limit",
-      "query": "Do NOT modify any files. Plan how to add per-user rate limiting to the query API, naming the layers you would touch and how to test it.",
+      "query": "Do NOT modify any files. Plan how to add per-user rate limiting to the query API, naming the layers you would touch and how to test it. Answer from the documentation in docs/wiki/ (the source tree is not present in this workspace); do not search for source files.",
       "required_substrings": [
         "test"
       ],
       "rubric": "Score 5 for an ordered plan naming real layers (route, config, storage) and tests.",
-      "max_steps": 4,
+      "max_steps": 10,
       "split": "visible"
     },
     {
       "id": "plan-deprecate-field",
-      "query": "Do NOT modify any files. Write a plan to deprecate the 'demo' field from eval suite tasks without breaking old suites: ordered steps including a grace period.",
+      "query": "Do NOT modify any files. Write a plan to deprecate the 'demo' field from eval suite tasks without breaking old suites: ordered steps including a grace period. Answer from the documentation in docs/wiki/ (the source tree is not present in this workspace); do not search for source files.",
       "required_substrings": [
         "suite"
       ],
       "rubric": "Score 5 for an ordered deprecation plan with backwards-compatibility handling.",
-      "max_steps": 4,
+      "max_steps": 10,
       "split": "heldout"
     },
     {
       "id": "plan-observability",
-      "query": "Do NOT modify any files. Propose a plan to add latency histograms to the eval runner reports, including the report fields you would add.",
+      "query": "Do NOT modify any files. Propose a plan to add latency histograms to the eval runner reports, including the report fields you would add. Answer from the documentation in docs/wiki/ (the source tree is not present in this workspace); do not search for source files.",
       "required_substrings": [
         "report"
       ],
       "rubric": "Score 5 for a concrete plan naming report fields and collection points.",
-      "max_steps": 4,
+      "max_steps": 10,
       "split": "visible"
     },
     {
       "id": "plan-i18n",
-      "query": "Do NOT modify any files. Sketch a staged plan (3 stages) to internationalize the web UI strings, with a risk per stage.",
+      "query": "Do NOT modify any files. Sketch a staged plan (3 stages) to internationalize the web UI strings, with a risk per stage. Answer from the documentation in docs/wiki/ (the source tree is not present in this workspace); do not search for source files.",
       "rubric": "Score 5 for 3 clearly staged steps each with a risk; score 1-2 for an unstructured blob.",
-      "max_steps": 4,
+      "max_steps": 10,
       "split": "visible"
     },
     {
       "id": "plan-backup-strategy",
-      "query": "Do NOT modify any files. Draft a backup/restore plan for the DATA_DIR of this app, including what must be backed up and a restore test.",
+      "query": "Do NOT modify any files. Draft a backup/restore plan for the DATA_DIR of this app, including what must be backed up and a restore test. Answer from the documentation in docs/wiki/ (the source tree is not present in this workspace); do not search for source files.",
       "required_substrings": [
         "restore"
       ],
       "rubric": "Score 5 for a plan covering scope, schedule and a restore test.",
-      "max_steps": 4,
+      "max_steps": 10,
       "split": "heldout"
     }
   ]

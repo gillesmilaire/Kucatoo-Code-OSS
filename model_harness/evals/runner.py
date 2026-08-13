@@ -125,6 +125,10 @@ class EvalRunner:
 
         # ── Deterministic expectation checks ───────────────────────
         checks = result.checks
+        # Cap-stops get their own check: when the agent never finishes,
+        # "substrings failed" alone misreads as a content problem.
+        final_lc = (result.final_output or "").lower()
+        checks["completed"] = "stopped at the max steps cap" not in final_lc
         if example.expected_tool_sequence:
             checks["tool_sequence"] = bool(result.trajectory.sequence_match)
         if example.expected_tool_set:

@@ -349,8 +349,20 @@ class BaseAgent(ABC):
           mid-foundation without ever reconsidering scope.
         - 70%/90% wrap-up warnings (runs >= 15 steps): prioritize the
           core deliverables, skip polish.
+        - FINAL STEP notice (runs >= 4 steps): at max_steps - 1, force
+          finalization — eval evidence showed agents exhausting short
+          budgets on "one more confirmation" and never emitting an answer.
         """
         notices: list[tuple[int, str]] = []
+        if max_steps >= 4 and step_num == max_steps - 1:
+            notices.append((99, (
+                f"[FINAL STEP] You are at step {step_num}/{max_steps} — "
+                f"after this step the run ends whether or not you have "
+                f"answered. STOP exploring and give your final answer NOW "
+                f"with what you have already gathered; do not call more "
+                f"tools. An incomplete answer delivered beats a perfect "
+                f"one never given."
+            )))
         if max_steps >= 10:
             threshold = max(1, int(max_steps * 0.5))
             if step_num == threshold:
@@ -606,9 +618,23 @@ class BaseAgent(ABC):
         "move_file", "copy_file",
     }
 
+    # Explicit no-write directives ("Do NOT modify any files", "without
+    # creating...") override the file-goal heuristic — otherwise a
+    # read-only planning goal ("produce a plan naming the file to edit")
+    # trips the write guard and the agent is trapped in a contradiction
+    # loop until the step cap (observed across 3 models in evals).
+    _NO_WRITE_DIRECTIVE = re.compile(
+        r"\b(do not|don't|never|without)\b[^.\n]*\b"
+        r"(modify|create|write|change|edit|delete|alter)\b",
+        re.IGNORECASE,
+    )
+
     def _needs_file_action(self, goal: str) -> bool:
         """True if the goal appears to require creating/writing a file."""
-        return bool(self._FILE_GOAL_KEYWORDS.search(goal or ""))
+        goal = goal or ""
+        if self._NO_WRITE_DIRECTIVE.search(goal):
+            return False
+        return bool(self._FILE_GOAL_KEYWORDS.search(goal))
 
     def _has_successful_write(self) -> bool:
         """True if a write/create tool has succeeded in this run."""
