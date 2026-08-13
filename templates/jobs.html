@@ -33,9 +33,10 @@
                       padding: 0.75rem; overflow-x: auto; font-size: 0.78rem;
                       white-space: pre; max-height: 480px; overflow-y: auto; }
         /* Two-column layout: tables left, sticky viewer right (wide screens) */
-        .jobs-cols { display: flex; gap: 1.25rem; align-items: flex-start; }
-        .jobs-main { flex: 1 1 60%; min-width: 600px; }
-        .jobs-side { flex: 1 1 40%; min-width: 380px; position: sticky;
+        .jobs-cols { display: flex; gap: 1.25rem; align-items: flex-start;
+                     justify-content: center; }
+        .jobs-main { flex: 0 1 1050px; min-width: 600px; }
+        .jobs-side { flex: 0 1 1050px; min-width: 380px; position: sticky;
                      top: 0.75rem; }
         .jobs-side #diffViewer { max-height: calc(100vh - 9rem); }
         @media (max-width: 1100px) {
