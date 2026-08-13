@@ -453,7 +453,7 @@
             return `<span class="jobs-chip" style="color:${colors[st] || '#9ca3af'}">${st}</span>`;
         };
         const artifactLinks = (e) => {
-            if (e.workflow_id !== 'profile-optimize' || !e.stamp) return '';
+            if (!(e.workflow_id || '').startsWith('profile-optimize') || !e.stamp) return '';
             const mine = proposalFiles.filter(n => n.indexOf(e.stamp + '-') === 0);
             const links = [];
             const md = mine.find(n => n.endsWith('.md') && !n.endsWith('.error.md'));
