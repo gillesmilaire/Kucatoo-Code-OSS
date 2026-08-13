@@ -1,0 +1,30 @@
+{
+  "subject_model_id": "qwen3.8-max",
+  "patch": "20260813_174045-qwen3.8-max.patch.json",
+  "patch_mode": "merge",
+  "suite": "F:\\Kucatoo\\Sites\\Kucatoo-Code\\Kucatoo-Code\\dev\\model_harness\\evals\\suites\\flash_opt_suite.json",
+  "split": "visible",
+  "n_tasks": 39,
+  "repetitions": 1,
+  "budget": {
+    "cap_usd": 30.0,
+    "estimate_one_pass": {
+      "tokens": 3993360.7551529408,
+      "cost_usd": 21.963484153341174,
+      "seconds": 2583.0617017263735,
+      "safety_factor": 1.38,
+      "observations": 3,
+      "calibrated": true
+    },
+    "calibration_mean_ratio": 0.8649105612549991
+  },
+  "skipped": "budget",
+  "estimate": {
+    "tokens": 3993360.7551529408,
+    "cost_usd": 21.963484153341174,
+    "seconds": 2583.0617017263735,
+    "safety_factor": 1.38,
+    "observations": 3,
+    "calibrated": true
+  }
+}
