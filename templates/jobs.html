@@ -323,7 +323,8 @@
         return `<tr><td></td><td colspan="7"><div class="jobs-form" style="margin-bottom:0">
             <label>Subject model ${subjectModelSelect(s.id, vars.subject_model_id || '')}</label>
             <label title="After a proposal, run the visible-split suite twice (baseline vs candidate) and attach the comparison"><input type="checkbox" data-autoeval="${esc(s.id)}" ${vars.auto_evaluate ? 'checked' : ''}> Auto-evaluate</label>
-            <label title="Cost cap (USD) for the two auto-evaluation suite runs">Budget cap $ <input type="text" inputmode="decimal" data-budget="${esc(s.id)}" value="${esc(vars.eval_budget_usd || '')}" placeholder="1.00" style="width:4.5rem"></label>
+            <label title="Cost cap (USD) for the auto-evaluation suite runs">Budget cap $ <input type="text" inputmode="decimal" data-budget="${esc(s.id)}" value="${esc(vars.eval_budget_usd || '')}" placeholder="1.00" style="width:4.5rem"></label>
+            <label title="Eval repetitions per arm (1-3): more reps = less noise, more cost. Means across reps drive the adoption gate.">Reps <input type="text" inputmode="numeric" data-reps="${esc(s.id)}" value="${esc(vars.eval_repetitions || '')}" placeholder="2" style="width:2.5rem"></label>
         </div></td></tr>`;
     }
 
@@ -377,6 +378,12 @@
             await api('/api/schedules/' + inp.dataset.budget, {
                 method: 'PATCH', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ initial_vars: { eval_budget_usd: inp.value.trim() } }) });
+            loadSchedules();
+        }));
+        body.querySelectorAll('[data-reps]').forEach(inp => inp.addEventListener('change', async () => {
+            await api('/api/schedules/' + inp.dataset.reps, {
+                method: 'PATCH', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ initial_vars: { eval_repetitions: inp.value.trim() } }) });
             loadSchedules();
         }));
         body.querySelectorAll('[data-toggle]').forEach(cb => cb.addEventListener('change', async () => {
