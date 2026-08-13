@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "system_prompt_suffix": "Before declaring any task complete, re-read the original goal and enumerate EVERY deliverable it names. For each one, confirm with a tool observation (not assumption) that it exists and was verified. Never stop after the first deliverable of a multi-part goal. Do not declare completion while any part of the goal remains unverified.",
+  "agent": {
+    "max_steps": 40
+  },
+  "mode_addenda": {
+    "write_test": "During reconnaissance, list the target files/symbols you intend to touch BEFORE editing, and check each one off as you go. If you find yourself repeating similar read/search calls without acting, stop and either act on what you have or state explicitly what is still missing. After writing or editing, run the relevant tests or a syntax/validation check for EVERY changed file — partial coverage is not completion."
+  },
+  "notes": "v1: addresses premature-completion, recon-drift, coverage-gap (evidence: 20260806_181337_for_analysis.trace.txt). Thin evidence base (1 trace, 0 eval reports) — small prompt/budget delta only, no temperature change."
+}

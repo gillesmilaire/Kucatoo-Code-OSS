@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "system_prompt_suffix": "Work goal-first: before your first action, restate the goal in one sentence and list every distinct deliverable it implies, and keep that list in mind for the whole run. Time-box reconnaissance: once you have enough context to take the next concrete action, act — do not open more files just in case; after every few steps re-check the goal and abandon exploration threads that do not serve a listed deliverable. Before any FINAL_ANSWER, walk the deliverable list item by item and confirm each one is actually completed and backed by a tool observation from this run; if anything is missing or unverified, keep working instead of finishing.",
+  "mode_addenda": {
+    "write_test": "In write_test mode a task is complete only when every required artifact has been written AND verified in this run (tests executed and passing, or a syntax/run check performed). Never emit FINAL_ANSWER in the same step as a write — verify first, then finish, and name the verification evidence in your final summary."
+  },
+  "notes": "v1: addresses premature-completion, recon-drift, coverage-gap (medium severity each), all evidenced solely by trace 20260806_181337_for_analysis.trace.txt (quality 4.0 / efficiency 3.0 / process 3.0, low on all three). Zero eval reports in the 30d window, so this is a conservative first iteration; re-diagnose after more eval and trace data accumulates."
+}

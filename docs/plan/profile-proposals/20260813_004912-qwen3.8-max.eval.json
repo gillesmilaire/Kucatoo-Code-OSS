@@ -1,0 +1,5 @@
+{
+  "subject_model_id": "qwen3.8-max",
+  "patch": "20260813_004912-qwen3.8-max.patch.json",
+  "error": "ProposalPatchError: patch file missing: F:\\Kucatoo\\Sites\\Kucatoo-Code\\Kucatoo-Code\\dev\\docs\\plan\\profile-proposals\\20260813_004912-qwen3.8-max.patch.json"
+}
