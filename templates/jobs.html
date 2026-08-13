@@ -100,11 +100,21 @@
         <div class="jobs-section">
             <h2>Profile proposals</h2>
             <div class="jobs-muted" id="proposalFilterNote" hidden></div>
-            <div class="jobs-muted" id="proposalEmpty">No proposals yet — they appear after a profile-optimize run.</div>
+            <div class="jobs-muted" id="proposalEmpty">Select a run in Recent executions above to view its artifacts.</div>
             <table class="jobs-table" id="proposalTable" hidden>
                 <thead><tr><th>When (UTC)</th><th>Model</th><th>Artifact</th><th>Size</th></tr></thead>
                 <tbody id="proposalBody"></tbody>
             </table>
+            <div id="adoptBar" class="jobs-form" hidden style="margin-top:0.75rem">
+                <button class="btn btn-primary" id="adoptBtn">Adopt profile</button>
+                <label class="jobs-muted" for="adoptBudget">held-out budget cap (USD)</label>
+                <input id="adoptBudget" type="number" min="0" step="0.5" value="2.00"
+                       style="width:5rem" title="Skip the adoption if the held-out eval pass is estimated above this">
+                <span class="jobs-muted" id="adoptStatus"></span>
+            </div>
+            <pre id="adoptDetail" hidden style="user-select:text; white-space:pre-wrap;
+                 background:var(--bg-secondary,#2a2a3a); border:1px solid var(--border-color,#555);
+                 border-radius:6px; padding:0.5rem 0.75rem; font-size:0.78rem; margin-top:0.4rem"></pre>
         </div>
 
         <div class="jobs-section">
@@ -141,16 +151,6 @@
                 <thead><tr><th>Diff</th><th>Size</th><th>When</th></tr></thead>
                 <tbody id="diffBody"></tbody>
             </table>
-            <div id="adoptBar" class="jobs-form" hidden style="margin-top:0.75rem">
-                <button class="btn btn-primary" id="adoptBtn">Adopt profile</button>
-                <label class="jobs-muted" for="adoptBudget">held-out budget cap (USD)</label>
-                <input id="adoptBudget" type="number" min="0" step="0.5" value="2.00"
-                       style="width:5rem" title="Skip the adoption if the held-out eval pass is estimated above this">
-                <span class="jobs-muted" id="adoptStatus"></span>
-            </div>
-            <pre id="adoptDetail" hidden style="user-select:text; white-space:pre-wrap;
-                 background:var(--bg-secondary,#2a2a3a); border:1px solid var(--border-color,#555);
-                 border-radius:6px; padding:0.5rem 0.75rem; font-size:0.78rem; margin-top:0.4rem"></pre>
             <div id="diffViewer" hidden></div>
         </div>
     </div>
@@ -400,34 +400,45 @@
         CURRENT_ARTIFACT = name;
         document.getElementById('adoptStatus').textContent = '';
         document.getElementById('adoptDetail').hidden = true;
-        document.getElementById('adoptBar').hidden =
-            !CURRENT_ARTIFACT.endsWith('.patch.json');
-        viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        const adoptBar = document.getElementById('adoptBar');
+        adoptBar.hidden = !CURRENT_ARTIFACT.endsWith('.patch.json');
+        // Patches: the adopt bar under the proposals table is the focus;
+        // everything else reads in the viewer.
+        (adoptBar.hidden ? viewer : adoptBar)
+            .scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
     async function loadProposals() {
         // Filesystem-backed listing: survives restarts, unlike the
         // in-memory executions table.
         const { data } = await api('/api/profile-proposals');
-        let files = data.files || [];
         const note = document.getElementById('proposalFilterNote');
-        if (FILTER_STAMP) {
-            files = files.filter(f => f.name.indexOf(FILTER_STAMP + '-') === 0);
-            note.innerHTML = 'Filtered to run <code>' + esc(FILTER_STAMP) +
-                '</code> — <a href="#" id="clearProposalFilter">show all</a>';
-            note.hidden = false;
-            document.getElementById('clearProposalFilter')
-                .addEventListener('click', (ev) => {
-                    ev.preventDefault();
-                    FILTER_STAMP = '';
-                    loadExecutions();
-                    loadProposals();
-                });
-        } else {
+        const empty = document.getElementById('proposalEmpty');
+        const table = document.getElementById('proposalTable');
+        if (!FILTER_STAMP) {
+            // Nothing selected: stay empty until the user picks a run.
             note.hidden = true;
+            empty.textContent =
+                'Select a run in Recent executions above to view its artifacts.';
+            empty.hidden = false;
+            table.hidden = true;
+            document.getElementById('adoptBar').hidden = true;
+            document.getElementById('adoptDetail').hidden = true;
+            return;
         }
-        document.getElementById('proposalEmpty').hidden = files.length > 0;
-        document.getElementById('proposalTable').hidden = files.length === 0;
+        const files = (data.files || []).filter(
+            f => f.name.indexOf(FILTER_STAMP + '-') === 0);
+        note.innerHTML = 'Artifacts for run <code>' + esc(FILTER_STAMP) +
+            '</code> — click the run again to clear';
+        note.hidden = false;
+        if (files.length === 0) {
+            empty.textContent = 'No artifacts recorded for this run.';
+            empty.hidden = false;
+            table.hidden = true;
+            return;
+        }
+        empty.hidden = true;
+        table.hidden = false;
         const chipColors = { adopted: '#4ade80', evaluated: '#7aa2f7',
                              unevaluated: '#9ca3af' };
         const parseName = (name) => {
