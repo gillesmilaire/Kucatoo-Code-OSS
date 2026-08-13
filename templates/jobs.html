@@ -10,7 +10,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile.css') }}?v={{ css_version }}">
     <style>
         body { overflow-y: auto; }
-        .jobs-wrap { max-width: 1000px; margin: 1rem auto; padding: 0 1rem 3rem; }
+        .jobs-wrap { margin: 1rem auto; padding: 0 1rem 3rem; }
         .jobs-section { margin-bottom: 1.5rem; }
         .jobs-section h2 { font-size: 1.1rem; margin-bottom: 0.5rem; }
         .jobs-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
@@ -34,8 +34,8 @@
                       white-space: pre; max-height: 480px; overflow-y: auto; }
         /* Two-column layout: tables left, sticky viewer right (wide screens) */
         .jobs-cols { display: flex; gap: 1.25rem; align-items: flex-start; }
-        .jobs-main { flex: 0 1 1050px; min-width: 600px; }
-        .jobs-side { flex: 1 1 480px; min-width: 380px; position: sticky;
+        .jobs-main { flex: 1 1 60%; min-width: 600px; }
+        .jobs-side { flex: 1 1 40%; min-width: 380px; position: sticky;
                      top: 0.75rem; }
         .jobs-side #diffViewer { max-height: calc(100vh - 9rem); }
         @media (max-width: 1100px) {
