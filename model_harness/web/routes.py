@@ -107,8 +107,8 @@ from model_harness.web import (
     routes_vision,
     routes_workflows,
     routes_workspaces,
-    routes_audio,
     routes_drive,
+    routes_eval,
 )
 
 logger = logging.getLogger(__name__)
@@ -193,6 +193,7 @@ def register_routes(app: Flask) -> None:
     app.register_blueprint(routes_sites.bp)
     app.register_blueprint(routes_workflows.bp)
     app.register_blueprint(routes_scheduler.bp)
+    app.register_blueprint(routes_eval.bp)
     app.register_blueprint(routes_workspaces.bp)
     app.register_blueprint(routes_files.bp)
     app.register_blueprint(routes_fly.bp)

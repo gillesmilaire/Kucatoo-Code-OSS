@@ -116,6 +116,28 @@
         </div>
 
         <div class="jobs-section">
+            <h2>Run exam</h2>
+            <div class="jobs-form">
+                <select id="evalModel" title="Model to examine"></select>
+                <select id="evalSuite" title="Eval suite"></select>
+                <select id="evalSplit" title="Which split of the suite to run">
+                    <option value="visible" selected>visible</option>
+                    <option value="heldout">heldout</option>
+                    <option value="all">all</option>
+                </select>
+                <label title="Rubric grading by a judge model for tasks that declare a rubric"><input type="checkbox" id="evalJudge"> Judge</label>
+                <input id="evalBudget" type="text" inputmode="decimal" placeholder="no cap"
+                       style="width:5rem" title="Budget cap (USD) — the run is refused when the estimate exceeds this">
+                <button class="btn btn-primary" id="evalRunBtn">Run</button>
+            </div>
+            <div class="jobs-muted" id="evalStatus" style="margin-bottom:0.4rem"></div>
+            <table class="jobs-table" id="evalTable" hidden>
+                <thead><tr><th>Started</th><th>Model</th><th>Suite</th><th>Split</th><th>Status</th><th>Elapsed</th><th>Result</th></tr></thead>
+                <tbody id="evalBody"></tbody>
+            </table>
+        </div>
+
+        <div class="jobs-section">
             <h2>Recent executions</h2>
             <table class="jobs-table" id="execTable">
                 <thead><tr><th>Execution</th><th>Workflow</th><th>Status</th><th>Started</th><th>Duration</th><th class="legend-hover">Artifacts &#9432;<span class="legend-popup"><span style="color:#4ade80">●</span> green — adopt: gates pass, Adopt button shown<br><span style="color:#f87171">●</span> red — reject: do not adopt (regression)<br><span style="color:#9ca3af">●</span> gray — pending: not yet evaluated<br><span style="color:#7aa2f7">●</span> blue — adopted: already live</span></th></tr></thead>
@@ -293,6 +315,14 @@
         sel.addEventListener('change', () => {
             localStorage.setItem(NEW_MODEL_KEY, sel.value);
         });
+        // Run-exam model dropdown: a concrete model is required (no
+        // "default" option like the schedule form).
+        const evalSel = document.getElementById('evalModel');
+        if (evalSel) {
+            evalSel.innerHTML = MODELS.map(id =>
+                `<option value="${esc(id)}">${esc(id)}</option>`).join('');
+            if (saved && MODELS.includes(saved)) evalSel.value = saved;
+        }
     }
 
     function modelSelect(sid, current, title) {
@@ -643,6 +673,104 @@
         }));
     }
 
+    // ── Run exam (eval suites in a background subprocess) ──────────
+    // Poll /api/eval/runs every 10s while any run is active; stops when
+    // none are running.
+    let EVAL_POLL_ID = null;
+
+    async function loadEvalSuites() {
+        const { data } = await api('/api/eval/suites');
+        const sel = document.getElementById('evalSuite');
+        sel.innerHTML = (data.suites || []).map(s =>
+            `<option value="${esc(s.name)}">${esc(s.title)} — ${s.n_tasks} tasks ` +
+            `(${s.visible} visible / ${s.heldout} heldout)</option>`).join('');
+    }
+
+    function fmtEvalElapsed(s) {
+        if (s === null || s === undefined) return '—';
+        const r = Math.round(s);
+        return r >= 60 ? Math.floor(r / 60) + 'm ' + (r % 60) + 's' : r + 's';
+    }
+
+    function evalResultCell(r) {
+        if (r.status === 'running') return '<span class="jobs-muted">running…</span>';
+        const parts = [];
+        if (r.pass_rate !== null && r.pass_rate !== undefined) {
+            parts.push('pass ' + (r.pass_rate * 100).toFixed(1) + '%');
+        }
+        if (r.total_tokens) parts.push(r.total_tokens + ' tok');
+        if (!parts.length && r.error_tail) {
+            return `<span class="jobs-muted" title="${esc(r.error_tail)}">see log</span>`;
+        }
+        return esc(parts.join(' · ') || '—');
+    }
+
+    async function loadEvalRuns() {
+        const { data } = await api('/api/eval/runs');
+        if (!data.ok) return;
+        const runs = data.runs || [];
+        document.getElementById('evalTable').hidden = runs.length === 0;
+        document.getElementById('evalBody').innerHTML = runs.map(r => {
+            const statusColor = r.status === 'done' ? '#4ade80'
+                : (r.status === 'failed' ? '#f87171' : '#7aa2f7');
+            const d = r.started_at ? new Date(r.started_at) : null;
+            const when = d && !isNaN(d) ? d.toLocaleString() : esc(r.started_at || '—');
+            return `<tr><td>${when}</td><td>${esc(r.model)}</td>` +
+                `<td>${esc(r.suite)}</td><td>${esc(r.split)}</td>` +
+                `<td><span class="jobs-chip" style="color:${statusColor}">${esc(r.status)}</span></td>` +
+                `<td>${fmtEvalElapsed(r.elapsed_s)}</td><td>${evalResultCell(r)}</td></tr>`;
+        }).join('');
+        const active = runs.some(r => r.status === 'running');
+        if (active && !EVAL_POLL_ID) {
+            EVAL_POLL_ID = setInterval(loadEvalRuns, 10000);
+        } else if (!active && EVAL_POLL_ID) {
+            clearInterval(EVAL_POLL_ID);
+            EVAL_POLL_ID = null;
+        }
+    }
+
+    function setEvalStatus(msg) {
+        document.getElementById('evalStatus').textContent = msg || '';
+    }
+
+    document.getElementById('evalRunBtn').addEventListener('click', async () => {
+        const model = document.getElementById('evalModel').value;
+        const suite = document.getElementById('evalSuite').value;
+        if (!model || !suite) { setEvalStatus('Pick a model and a suite first.'); return; }
+        const body = {
+            model_id: model,
+            suite: suite,
+            split: document.getElementById('evalSplit').value,
+            judge: document.getElementById('evalJudge').checked,
+        };
+        const budget = document.getElementById('evalBudget').value.trim();
+        if (budget) body.budget_usd = parseFloat(budget);
+        const btn = document.getElementById('evalRunBtn');
+        btn.disabled = true;
+        setEvalStatus('');
+        showJobsLoader('Starting exam ' + suite + ' on ' + model + '…');
+        try {
+            const { status, data } = await api('/api/eval/run', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(body) });
+            if (status === 409) {
+                // Budget overrun or duplicate run — inline, not an alert.
+                setEvalStatus(data.error || 'Run refused (409).');
+            } else if (!data.ok) {
+                setEvalStatus(data.error || 'Could not start the run.');
+            } else {
+                setEvalStatus('Started run ' + (data.run || {}).run_id +
+                    ' — it runs in the background; the table below tracks it.');
+                loadEvalRuns();
+            }
+        } catch (err) {
+            setEvalStatus('Could not start the run: ' + err.message);
+        } finally {
+            hideJobsLoader();
+            btn.disabled = false;
+        }
+    });
+
     // ── Run costs (per-run token/cost log, GET /api/job-runs) ───────
     let RUN_PAGE = 1;
 
@@ -723,6 +851,7 @@
             }
         } catch (e) {}
         loadWorkflows(); loadModels().then(loadSchedules); loadExecutions(); loadDiffs(); loadJobRuns(); loadProposals();
+        loadEvalSuites(); loadEvalRuns();
     })();
     </script>
 </body>
