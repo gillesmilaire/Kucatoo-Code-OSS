@@ -110,6 +110,19 @@ class StepHandlers:
         output = result.output if hasattr(result, "output") else str(result)
         steps_count = len(result.steps) if hasattr(result, "steps") else 0
 
+        # Full transcript (capped): some workflows (profile-optimize) parse
+        # marked content from the agent's reply, and models sometimes put
+        # the deliverable in an EARLIER message and meta-commentary in the
+        # final one. Concatenate final output + per-step outputs/thoughts
+        # so downstream post-steps can find the markers anywhere.
+        parts = [output]
+        for s in getattr(result, "steps", []) or []:
+            for attr in ("output", "thought"):
+                text = getattr(s, attr, None)
+                if text:
+                    parts.append(str(text))
+        output_full = "\n".join(parts)[:200000]
+
         # Per-run cost tracking (workflow/job_runs.py): the resolved model
         # actually used, plus token usage summed over the run's own steps
         # (None when the agent reports no usage — cost stays null, never
@@ -139,6 +152,7 @@ class StepHandlers:
 
         return {
             "output": output,
+            "output_full": output_full,
             "agent_steps": steps_count,
             "model_used": model_used,
             "tokens": tokens,

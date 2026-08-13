@@ -282,6 +282,28 @@ class TestStepExecution:
         assert mock_af.created_agents[0].agent_type == "reflective"
 
     @pytest.mark.asyncio
+    async def test_agent_step_output_full_transcript(self):
+        """Step result carries output_full: final output + per-step
+        outputs/thoughts, so post-steps can find marked content the model
+        placed in an earlier message."""
+        from types import SimpleNamespace
+        mock_af = MockAgentFramework(output="final meta commentary")
+        mock_af._steps = [SimpleNamespace(
+            output="<!-- BEGIN PROPOSAL -->draft<!-- END PROPOSAL -->",
+            thought="thinking",
+            token_usage={})]
+        # MockAgentFramework.run_agent copies self._steps into the result
+        executor = WorkflowExecutor(agent_framework=mock_af)
+        step = make_step("propose", WFStepType.AGENT, goal_template="go")
+        ctx = await executor.execute(make_workflow(steps=[step]))
+        assert ctx.status == WorkflowStatus.COMPLETED
+        full = ctx.step_results["propose"]["output_full"]
+        assert "final meta commentary" in full
+        assert "<!-- BEGIN PROPOSAL -->" in full
+        assert ctx.step_results["propose"]["output"] == \
+            "final meta commentary"
+
+    @pytest.mark.asyncio
     async def test_agent_step_max_steps_passthrough(self):
         """AGENT step: WFStep.max_steps is forwarded to create_agent."""
         class KwMockAF(MockAgentFramework):

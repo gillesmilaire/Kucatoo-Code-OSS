@@ -93,11 +93,14 @@ these copies only.
 
 ## Output contract (MANDATORY)
 
-Do NOT write any files yourself — your file tools cannot reach the
-proposal directory; a deterministic post-step persists your output to
-`{{ proposal_md_path }}` and `{{ proposal_patch_path }}` for you. End
-your reply with the COMPLETE proposal markdown wrapped EXACTLY in these
-markers (on their own lines):
+Do NOT call write_file, execute_python, or any file tool — they are
+sandbox-denied and only waste your step budget. A deterministic post-step
+persists your output to `{{ proposal_md_path }}` and
+`{{ proposal_patch_path }}` for you. Your FINAL message must contain the
+COMPLETE proposal markdown wrapped EXACTLY in these markers (on their own
+lines). If you drafted the proposal in an earlier message, REPEAT it in
+full in your final message — only the final message is guaranteed to be
+parsed:
 
 <!-- BEGIN PROPOSAL -->
 ...the full proposal markdown from step 3, including the fenced

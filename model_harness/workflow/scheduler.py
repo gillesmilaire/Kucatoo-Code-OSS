@@ -429,7 +429,8 @@ class WorkflowSchedulerEngine:
                 step_out = (getattr(ctx, "step_results", {}) or {}).get(
                     "propose", {})
                 write_proposal_from_output(
-                    initial_vars, step_out.get("output"))
+                    initial_vars,
+                    step_out.get("output_full") or step_out.get("output"))
             except Exception:
                 logger.warning(
                     "profile-optimize proposal write failed", exc_info=True)
