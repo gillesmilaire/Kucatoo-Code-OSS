@@ -95,6 +95,16 @@ global per model, but document restart/deploy semantics).
 - **Gap to fill**: eval artifacts are currently saved manually; the loop needs
   the runner to persist structured run records itself
   (`<DATA_DIR>/eval_runs/<stamp>_<model>_<profile_version>.json`).
+- **Transfer suite**: `app_build_suite.json` (24 tasks, same ~70/30
+  visible/heldout split) checks whether profile gains transfer beyond this
+  repo. It runs against small self-contained fixture projects
+  (`model_harness/evals/fixtures/projects/`: a Flask app, an argparse CLI, a
+  CSV data script, a small stats lib — each with a real seeded bug), seeded
+  into the eval workspace by `run_evals.py`. Categories: fix-the-failing-test,
+  add-a-small-feature, behavior-preserving refactor, explain-and-document —
+  every write task requires verification via `run_tests`/`run_python_script`.
+  A profile that only memorizes flash-suite quirks should look no better here;
+  gains that hold up on this suite are the ones worth adopting.
 
 ## 4. Trace-evidence feed (production side)
 
