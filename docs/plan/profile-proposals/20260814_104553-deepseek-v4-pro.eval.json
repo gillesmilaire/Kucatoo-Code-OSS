@@ -1,0 +1,50 @@
+{
+  "subject_model_id": "deepseek-v4-pro",
+  "patch": "20260814_104553-deepseek-v4-pro.patch.json",
+  "patch_mode": "merge",
+  "suite": "F:\\Kucatoo\\Sites\\Kucatoo-Code\\Kucatoo-Code\\dev\\model_harness\\evals\\suites\\flash_opt_suite.json",
+  "split": "visible",
+  "n_tasks": 39,
+  "repetitions": 1,
+  "budget": {
+    "cap_usd": 64.54,
+    "estimate_one_pass": {
+      "tokens": 3666562.304445882,
+      "cost_usd": 29.332498435567054,
+      "seconds": 1808.94383802342,
+      "safety_factor": 1.34,
+      "observations": 4,
+      "calibrated": true
+    },
+    "calibration_mean_ratio": 1.0856100453691118
+  },
+  "baseline": {
+    "pass_rate": 0.9744,
+    "judge_mean": null,
+    "cost_per_success": 72713.61,
+    "total_tokens": 2763117.0,
+    "mean_efficiency": 1.0
+  },
+  "candidate": {
+    "pass_rate": 0.9487,
+    "judge_mean": null,
+    "cost_per_success": 65437.89,
+    "total_tokens": 2421202.0,
+    "mean_efficiency": 1.0
+  },
+  "deltas": {
+    "pass_rate": -0.0257,
+    "judge_mean": null,
+    "cost_per_success": -7275.72,
+    "total_tokens": -341915.0,
+    "mean_efficiency": 0.0
+  },
+  "rep_pass_rates": {
+    "baseline": [
+      0.9744
+    ],
+    "candidate": [
+      0.9487
+    ]
+  }
+}

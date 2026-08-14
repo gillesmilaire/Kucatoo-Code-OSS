@@ -472,15 +472,22 @@ def run_heldout_check(
     is injectable for tests.
 
     The result is compared against the stored held-out baseline
-    (``adoptions_dir()/heldout-baseline-<model>.json``): when none exists
-    the candidate's result is STORED as the baseline and the check passes
-    (``"baseline_recorded"``); otherwise the candidate's held-out
-    pass_rate must be >= baseline - ``PASS_RATE_TOLERANCE``. A missing
-    pass_rate on either side cannot regress, so it passes.
+    (``adoptions_dir()/heldout-baseline-<model>.json``). A model's FIRST
+    held-out gate run measures BOTH arms — the current (pre-patch)
+    profile and the candidate — stores the PRE-PATCH arm as the
+    baseline, and compares the candidate against it (``status`` is still
+    ``"baseline_recorded"``, but it is now a real comparison, not the
+    candidate grading its own homework; regression rejects as usual).
+    Later runs cost one pass: the candidate's held-out pass_rate must be
+    >= baseline - ``PASS_RATE_TOLERANCE``. A missing pass_rate on either
+    side cannot regress, so it passes.
+
+    The budget cap covers the WHOLE check: one estimated pass normally,
+    two on the first run (both arms).
 
     Returns a status dict: ``budget_skipped`` (with ``estimate``),
-    ``baseline_recorded``, ``passed``, or ``regressed`` (the last two
-    with both pass rates).
+    ``baseline_recorded`` (first run, compared, passed), ``passed``, or
+    ``regressed`` (with both pass rates).
     """
     from model_harness.core import profiles
     from model_harness.evals import budget
@@ -495,19 +502,6 @@ def run_heldout_check(
     estimate = budget.estimate_run(
         subject_model_id, f"suite:{suite.name}", len(suite.tasks),
         **_seed_from_suite(suite))
-    if estimate["cost_usd"] > budget_usd:
-        logger.info(
-            "held-out check skipped: est. $%.2f exceeds cap $%.2f",
-            estimate["cost_usd"], budget_usd)
-        return {"status": "budget_skipped", "estimate": estimate}
-
-    with tempfile.TemporaryDirectory(prefix="profile-heldout-") as tmp:
-        candidate_dir = Path(tmp) / "profiles"
-        apply_patch(current_dir, candidate_dir, subject_model_id,
-                    mode, fields)
-        report = run_suite(suite_path, subject_model_id, candidate_dir,
-                           split=HELDOUT_SPLIT)
-    candidate = _headline_metrics(report)
 
     adir = adoptions_dir(data_dir)
     baseline_path = adir / f"heldout-baseline-{subject_model_id}.json"
@@ -515,28 +509,55 @@ def run_heldout_check(
         baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         baseline = None
-    if not isinstance(baseline, dict):
-        adir.mkdir(parents=True, exist_ok=True)
-        record = dict(candidate)
+    first_run = not isinstance(baseline, dict)
+
+    passes_needed = 2 if first_run else 1
+    if estimate["cost_usd"] * passes_needed > budget_usd:
+        logger.info(
+            "held-out check skipped: est. $%.2f x%d passes exceeds cap "
+            "$%.2f", estimate["cost_usd"], passes_needed, budget_usd)
+        return {"status": "budget_skipped", "estimate": estimate,
+                "passes_needed": passes_needed}
+
+    with tempfile.TemporaryDirectory(prefix="profile-heldout-") as tmp:
+        candidate_dir = Path(tmp) / "profiles"
+        apply_patch(current_dir, candidate_dir, subject_model_id,
+                    mode, fields)
+        candidate = _headline_metrics(
+            run_suite(suite_path, subject_model_id, candidate_dir,
+                      split=HELDOUT_SPLIT))
+        if first_run:
+            # Measure the CURRENT (pre-patch) profile on the same split —
+            # the recorded bar must be a real observation of what we are
+            # about to replace, not the candidate's own result.
+            baseline = _headline_metrics(
+                run_suite(suite_path, subject_model_id, current_dir,
+                          split=HELDOUT_SPLIT))
+
+    if first_run:
+        record = dict(baseline)
         record.update({
             "model_id": subject_model_id,
             "recorded_from": patch_path.name,
+            "baseline_of": "pre-patch profile (measured at first gate "
+                           "run, not the candidate)",
             "suite": str(suite_path),
         })
+        adir.mkdir(parents=True, exist_ok=True)
         baseline_path.write_text(
             json.dumps(record, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8")
-        logger.info("held-out baseline recorded: %s", baseline_path)
-        return {"status": "baseline_recorded", "candidate": candidate}
+        logger.info("held-out baseline measured (pre-patch arm): %s",
+                    baseline_path)
 
     b, c = baseline.get("pass_rate"), candidate.get("pass_rate")
-    out = {"candidate": candidate,
+    out = {"candidate": candidate, "baseline": baseline,
            "baseline_pass_rate": b, "candidate_pass_rate": c}
     if isinstance(b, (int, float)) and isinstance(c, (int, float)) \
             and c < b - PASS_RATE_TOLERANCE:
         out["status"] = "regressed"
     else:
-        out["status"] = "passed"
+        out["status"] = "baseline_recorded" if first_run else "passed"
     return out
 
 

@@ -430,6 +430,37 @@ DEEPSEEK_V4_FLASH = ProviderConfig(
     tags=["deepseek", "flash", "fast", "cheap"],
 )
 
+GLM_53 = ProviderConfig(
+    model_id="glm-5.3",
+    provider="glm",
+    # Same z.ai international coding endpoint + key as GLM-5.2 (verified live
+    # 2026-08-14: the GLM_API_KEY serving glm-5.2 also serves glm-5.3, and the
+    # coding plan now redirects glm-5.2 calls to glm-5.3 server-side).
+    # NOTE: the model ID has NO "-code" suffix — glm-5.3-code returns
+    # 400 "modelCode: does not exist".
+    api_base="https://api.z.ai/api/coding/paas/v4",
+    api_key_env="GLM_API_KEY",
+    api_key_env_fallback="ZAI_API_KEY",
+    label="GLM 5.3",
+    description="Zhipu GLM 5.3 - frontier coding model, always reasons, 1M context",
+    temperature=0.2,
+    # API pricing not announced yet (coding-plan served); carry GLM-5.2 rates.
+    cost_per_1k_input=0.003,
+    cost_per_1k_output=0.008,
+    # 1M context / 128K max output per docs.z.ai/guides/llm/glm-5.3.
+    max_context_window=1_000_000,
+    supports_tools=True,
+    # Text-only model (docs.z.ai): input and output modalities are text.
+    supports_vision=False,
+    # GLM-5.3 always reasons (thinking "disabled" is ignored server-side,
+    # verified live) and takes top-level reasoning_effort low/high/max
+    # (default max) — same contract as Kimi K3.
+    supports_reasoning_effort=True,
+    reasoning_efforts=["low", "high", "max"],
+    priority=3,
+    tags=["glm", "zhipu", "code", "reasoning", "flagship"],
+)
+
 GLM_52_CODE = ProviderConfig(
     model_id="glm-5.2",
     provider="glm",
@@ -536,6 +567,7 @@ DEFAULT_PROVIDERS: list[ProviderConfig] = [
     KIMI_K27_HIGHSPEED,
     DEEPSEEK_V4_PRO,
     DEEPSEEK_V4_FLASH,
+    GLM_53,
     GLM_52_CODE,
     QWEN_38_MAX,
     QWEN_37_MAX,

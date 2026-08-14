@@ -32,6 +32,24 @@ from model_harness.workflow.executor import WorkflowExecutor
 
 logger = logging.getLogger(__name__)
 
+
+def _profile_loop_thread(scheduler, data_dir, policy):
+    """Background-thread entry for a SCHEDULED autopilot cycle.
+
+    The scheduler fires ``profile-loop`` from its async event loop; the
+    engine's optimize runner needs ``asyncio.run``, so the whole cycle
+    runs here in a dedicated thread (never nested in the scheduler loop).
+    The summary artifact on disk is the durable record.
+    """
+    from model_harness.workflow.loop_runner import run_autopilot_real
+    try:
+        run_autopilot_real(
+            scheduler=scheduler, data_dir=data_dir, policy=policy,
+            stagger=True)  # scheduled: apply per-model interval_weeks slots
+    except Exception:
+        logger.warning("scheduled profile-loop cycle failed", exc_info=True)
+
+
 # Safe schedule IDs: letters, digits, underscore, hyphen only. Used to
 # prevent path traversal (H7) when persisting schedules to disk.
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -364,6 +382,29 @@ class WorkflowSchedulerEngine:
                 "Schedule '%s' references unknown workflow '%s'",
                 schedule.id, schedule.workflow_id,
             )
+            return
+        # Built-in profile-loop (autopilot): short-circuit the placeholder
+        # DAG and run the engine in a background thread. Gated by the
+        # policy's autonomy — 'manual' skips unattended runs. The
+        # placeholder SLEEP step never executes.
+        if schedule.workflow_id == "profile-loop":
+            import threading
+            from model_harness.workflow.loop_policy import load_policy
+            try:
+                data_dir = str(Path(self.storage_path).parent)
+                policy = load_policy(data_dir)
+                if policy.get("autonomy") == "manual":
+                    logger.info(
+                        "profile-loop schedule '%s' skipped: autonomy=manual",
+                        schedule.id)
+                    return
+                threading.Thread(
+                    target=_profile_loop_thread,
+                    args=(self, data_dir, policy),
+                    daemon=True,
+                ).start()
+            except Exception:
+                logger.warning("profile-loop trigger failed", exc_info=True)
             return
 
         initial_vars = dict(schedule.initial_vars)

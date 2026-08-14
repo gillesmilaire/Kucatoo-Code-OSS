@@ -200,6 +200,12 @@ def api_schedules_run(sid):
     if workflow is None:
         return jsonify({"ok": False,
                         "error": f"Workflow '{schedule.workflow_id}' missing."}), 404
+    # profile-loop is driven by the autopilot engine, not a bare workflow
+    # run — point at the cockpit button instead of running the placeholder.
+    if schedule.workflow_id == "profile-loop":
+        return jsonify({"ok": False,
+                        "error": "Use the 'Run autopilot now' button on the "
+                                 "Model loop bar to drive the loop."}), 409
 
     from model_harness.web.runtime import run as harness_run
     try:
@@ -240,7 +246,10 @@ def api_schedules_run(sid):
         # returns the proposal as marked output (its file tools are
         # workspace-scoped and cannot reach docs/plan/profile-proposals),
         # this post-step persists it. Must run BEFORE the eval hook,
-        # which reads the patch file.
+        # which reads the patch file. The written artifact's basename is
+        # returned to the UI so "completed" never masks a parse failure
+        # (an .error.md artifact means NO proposal landed).
+        proposal_written = None
         if schedule.workflow_id == "profile-optimize" and status == "completed":
             try:
                 from model_harness.workflow.profile_job import (
@@ -248,9 +257,11 @@ def api_schedules_run(sid):
                 )
                 step_out = (getattr(ctx, "step_results", {}) or {}).get(
                     "propose", {})
-                write_proposal_from_output(
+                written = write_proposal_from_output(
                     initial_vars,
                     step_out.get("output_full") or step_out.get("output"))
+                proposal_written = (
+                    Path(written).name if written is not None else None)
             except Exception:
                 logger.warning(
                     "profile-optimize proposal write failed", exc_info=True)
@@ -265,7 +276,10 @@ def api_schedules_run(sid):
             except Exception:
                 logger.warning(
                     "profile-optimize proposal eval failed", exc_info=True)
-        return jsonify({"ok": status == "completed", "status": status})
+        payload = {"ok": status == "completed", "status": status}
+        if schedule.workflow_id == "profile-optimize":
+            payload["proposal"] = proposal_written
+        return jsonify(payload)
     except Exception as exc:
         logger.warning("Manual run of '%s' failed", sid, exc_info=True)
         return jsonify({"ok": False, "error": str(exc)[:300]}), 500
@@ -421,6 +435,20 @@ def _dismissed_patches(data_dir) -> dict:
     return dismissed
 
 
+def _patch_names_for_model(model: str, proposals_dir=None) -> list:
+    """``.patch.json`` basenames for ``model`` (newest first).
+    Patch basenames: ``<stamp>-<model>.patch.json``."""
+    proposals_dir = Path(proposals_dir or _PROPOSALS_DIR)
+    if not proposals_dir.is_dir():
+        return []
+    return sorted(
+        (p.name for p in proposals_dir.iterdir()
+         if p.is_file() and p.name.endswith(".patch.json")
+         and "-" in p.name
+         and p.name.split("-", 1)[1][: -len(".patch.json")] == model),
+        reverse=True)
+
+
 def _pending_patch(model: str, proposals_dir, adopted: set,
                    dismissed: dict | None = None) -> "dict | None":
     """Newest non-adopted, non-dismissed patch for ``model`` with
@@ -430,12 +458,7 @@ def _pending_patch(model: str, proposals_dir, adopted: set,
     if not proposals_dir.is_dir():
         return None
     names = {p.name for p in proposals_dir.iterdir() if p.is_file()}
-    patches = sorted(
-        (n for n in names
-         if n.endswith(".patch.json") and "-" in n
-         and n.split("-", 1)[1][: -len(".patch.json")] == model),
-        reverse=True)
-    for name in patches:
+    for name in _patch_names_for_model(model, proposals_dir):
         if name in dismissed:
             continue
         stem = name[: -len(".patch.json")]
@@ -510,10 +533,14 @@ def _loop_status_cards(models, data_dir, proposals_dir, suite_path
             stage = "unprofiled"
         elif not has_profile and baseline_runs == 0:
             stage = "unprofiled"
+        elif pending is not None:
+            # A pending patch outranks a missing profile: a never-adopted
+            # model (no live profile file) still has a proposal awaiting
+            # evaluation — classifying it "baseline" would keep suggesting
+            # "Run optimizer" no matter how many patches it has.
+            stage = "proposed"
         elif not has_profile:
             stage = "baseline"
-        elif pending is not None:
-            stage = "proposed"
         else:
             stage = "optimized"
         cards.append({
@@ -543,6 +570,248 @@ def api_profile_loop_status():
     cards = _loop_status_cards(models, data_dir, _PROPOSALS_DIR,
                                _FLASH_OPT_SUITE)
     return jsonify({"ok": True, "models": cards})
+
+
+def _loop_models_and_data_dir():
+    """Sorted model ids from the registry + the scheduler's data dir, for
+    the loop policy + autopilot routes."""
+    harness = get_harness()
+    models = sorted((getattr(harness, "registry", None) or {}).keys())
+    ws = _scheduler()
+    data_dir = (
+        str(Path(ws.storage_path).parent) if ws is not None else None
+    )
+    return models, data_dir
+
+
+@bp.route("/api/loop/policy")
+def api_loop_policy_get():
+    """The loop policy + computed spend readouts (daily/weekly/monthly
+    spent from job_runs.jsonl) so the cockpit bar can render
+    "$3.10 / $20". Policy is normalized on read so newly-registered
+    models appear with defaults."""
+    from model_harness.workflow import job_runs as jr
+    from model_harness.workflow import loop_policy
+
+    models, data_dir = _loop_models_and_data_dir()
+    policy = loop_policy.load_policy(data_dir, models=models)
+    spent = {}
+    if data_dir is not None:
+        subs = jr.subtotals(jr.load_job_runs(data_dir))
+        spent = {
+            "daily": subs["day"]["cost_usd"],
+            "weekly": subs["week"]["cost_usd"],
+            "monthly": subs["month"]["cost_usd"],
+        }
+    return jsonify({"ok": True, "policy": policy, "spent": spent})
+
+
+@bp.route("/api/loop/policy", methods=["PATCH"])
+def api_loop_policy_patch():
+    """Update the loop policy (merge-validate-save). Accepts a partial
+    patch: autonomy, budgets, max_runs_per_day, optimizer_model, eval
+    knobs, and/or per-model {enabled, priority, run_cap_usd}. Returns
+    the saved, normalized policy."""
+    from model_harness.workflow import loop_policy
+
+    models, data_dir = _loop_models_and_data_dir()
+    if data_dir is None:
+        return _no_scheduler()
+    body = request.get_json(silent=True) or {}
+    current = loop_policy.load_policy(data_dir, models=models)
+    # Shallow-merge scalars + per-model overlay so a PATCH can change one
+    # field without resending the whole policy.
+    merged = dict(current)
+    for key in (
+        "autonomy",
+        "daily_budget_usd",
+        "weekly_budget_usd",
+        "monthly_budget_usd",
+        "max_runs_per_day",
+        "min_new_traces",
+        "optimizer_model",
+        "eval_repetitions",
+        "eval_repetitions_expensive",
+        "expensive_over_usd_per_pass",
+    ):
+        if key in body:
+            merged[key] = body[key]
+    if isinstance(body.get("models"), dict):
+        per = dict(current.get("models") or {})
+        for model, cfg in body["models"].items():
+            if not isinstance(cfg, dict):
+                continue
+            base = dict(per.get(model, {}))
+            base.update(cfg)
+            per[model] = base
+        merged["models"] = per
+    saved = loop_policy.save_policy(data_dir, merged, models=models)
+    return jsonify({"ok": True, "policy": saved})
+
+
+# ── Autopilot runs ("Run autopilot now") ───────────────────────────────
+# A small in-memory registry of cycles (newest first), mirroring the eval
+# runner's _RUNS pattern. One cycle spans many subprocess runs, so it runs
+# in a background thread; status is polled via GET /api/loop/runs. Lost on
+# restart (the summary artifact on disk is the durable record).
+_LOOP_RUNS: list[dict] = []
+_LOOP_LOCK = threading.Lock()
+
+
+def _autopilot_thread(entry, scheduler, data_dir, policy):
+    from model_harness.workflow.loop_runner import run_autopilot_real
+
+    try:
+        entry["results"] = run_autopilot_real(
+            scheduler=scheduler, data_dir=data_dir, policy=policy)
+        entry["status"] = "done"
+    except Exception as exc:
+        logger.warning("autopilot cycle failed", exc_info=True)
+        entry["status"] = "failed"
+        entry["error"] = str(exc)[:300]
+    finally:
+        entry["ended_at"] = datetime.utcnow().isoformat(
+            timespec="seconds") + "Z"
+
+
+@bp.route("/api/loop/run", methods=["POST"])
+def api_loop_run():
+    """Run one autopilot cycle now (human-triggered — works in any
+    autonomy mode; the autonomy setting only gates the *scheduled* weekly
+    run). Refuses if a cycle is already in flight. Returns 202 + run_id;
+    poll GET /api/loop/runs for progress."""
+    ws = _scheduler()
+    if ws is None:
+        return _no_scheduler()
+    models, data_dir = _loop_models_and_data_dir()
+    if data_dir is None:
+        return _no_scheduler()
+    from model_harness.workflow import loop_policy
+
+    policy = loop_policy.load_policy(data_dir, models=models)
+    with _LOOP_LOCK:
+        if any(r["status"] == "running" for r in _LOOP_RUNS):
+            return jsonify({"ok": False,
+                            "error": "An autopilot cycle is already running."}), 409
+        run_id = (datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+                  + "_autopilot")
+        entry = {
+            "run_id": run_id,
+            "status": "running",
+            "started_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
+            "ended_at": None,
+            "results": [],
+            "error": None,
+        }
+        _LOOP_RUNS.insert(0, entry)
+    threading.Thread(
+        target=_autopilot_thread,
+        args=(entry, ws, data_dir, policy),
+        daemon=True,
+    ).start()
+    return jsonify({"ok": True, "run_id": run_id}), 202
+
+
+@bp.route("/api/loop/runs")
+def api_loop_runs():
+    """Newest-first autopilot cycle statuses for the cockpit badge /
+    per-card progress polling."""
+    with _LOOP_LOCK:
+        out = [dict(r) for r in list(_LOOP_RUNS)[:20]]
+    return jsonify({"ok": True, "runs": out})
+
+
+@bp.route("/api/loop/history")
+def api_loop_history():
+    """Past autopilot cycles from the ``<stamp>-autopilot.json`` summary
+    artifacts in the proposals dir (newest first, capped at 50) — the
+    durable "what did the loop do" record. Fail-open on corrupt files."""
+    out = []
+    try:
+        paths = sorted(_PROPOSALS_DIR.glob("*-autopilot.json"),
+                       reverse=True)[:50]
+    except OSError:
+        paths = []
+    for path in paths:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue  # tolerate corrupt summaries
+        if not isinstance(data, dict):
+            continue
+        results = data.get("results") or []
+        out.append({
+            "name": path.name,
+            "stamp": data.get("stamp") or path.name.split("-", 1)[0],
+            "started": data.get("started"),
+            "cost_usd": data.get("cost_usd"),
+            "models": [r.get("model") for r in results],
+            "results": results,
+        })
+    return jsonify({"ok": True, "cycles": out})
+
+
+@bp.route("/api/loop/balance")
+def api_loop_balance():
+    """Per-provider account balance/quota for cost-aware advisement.
+
+    API-read providers (deepseek/kimi/openrouter, glm best-effort) plus
+    browser-read consoles (glm coding plan / qwen / minimax) for those
+    without a usable API — reads run in a background browser with the
+    persistent profile, so entries may arrive one poll later (``pending``).
+    ``?login=<provider>`` opens a HEADED window for the one-time Google
+    sign-in. Values lag real spend and are stamped ``fetched_at``."""
+    from model_harness.core import balance as provider_balance
+    from model_harness.core import console_reader
+
+    login = str(request.args.get("login") or "").strip()
+    if login:
+        return jsonify({"ok": True,
+                        "login": console_reader.open_login(login)})
+
+    registry = (getattr(get_harness(), "registry", None) or {})
+    keys = provider_balance.providers_with_keys(registry)
+    if not keys:
+        return jsonify({"ok": True, "providers": {}})
+    refresh = request.args.get("refresh") == "1"
+
+    # On-demand refresh of ONE provider (a chip click — e.g. right after a
+    # top-up). Blocking on purpose: the click is explicit, so the caller
+    # gets the fresh value back, not a pending placeholder. Browser
+    # consoles take ~15-30s (launch + SPA settle); API providers ~1s.
+    only = str(request.args.get("provider") or "").strip()
+    if refresh and only and only in keys:
+        if only in console_reader._READERS:
+            fresh = console_reader.read_providers([only])
+            entry = fresh.get(only) or {
+                "ok": False, "source": "browser",
+                "error": "browser read returned nothing"}
+            return jsonify({"ok": True, "providers": {only: entry}})
+        single = provider_balance.fetch_provider_balances(
+            {only: keys[only]}, refresh=True)
+        return jsonify({"ok": True, "providers": single})
+
+    providers = provider_balance.fetch_provider_balances(
+        keys, refresh=refresh)
+
+    # No usable API result but a browser reader? Serve fresh cache, or
+    # kick one background read (the client re-polls while pending).
+    targets = [p for p, e in providers.items()
+               if not e.get("ok") and p in console_reader._READERS]
+    if targets:
+        cached = console_reader.cached_entries(targets)
+        console_reader.refresh_stale(targets, force=refresh)
+        for p in targets:
+            if cached.get(p):
+                providers[p] = cached[p]
+            else:
+                # No fresh browser value yet — a background read was
+                # kicked; the client re-polls while pending.
+                providers[p] = {"ok": False, "source": "browser",
+                                "pending": True,
+                                "endpoint": console_reader._READERS[p]["url"],
+                                "error": "browser read in progress"}
+    return jsonify({"ok": True, "providers": providers})
 
 
 @bp.route("/api/job-runs/<execution_id>", methods=["DELETE"])
@@ -814,6 +1083,142 @@ def api_profile_proposal_dismiss(name):
 _EVALS_IN_FLIGHT: set = set()
 _EVALS_LOCK = threading.Lock()
 
+# Confirmed steps get estimate x this margin, so an accepted run is never
+# budget-skipped by a stale default cap (the old flow asked the user to
+# type a budget while the real cost was e.g. ~$57 vs a $10 default).
+_ESTIMATE_SAFETY = 1.10
+
+
+@bp.route("/api/profile-proposals/<name>/estimate")
+def api_profile_proposal_estimate(name):
+    """Pre-flight cost estimate for a patch's human-gated steps.
+
+    Same estimator + suite seeds as ``evaluate_proposal``: the per-pass
+    estimate for the subject model on the visible split, multiplied out
+    for the two possible steps — evaluate (2 arms x ``reps`` query
+    param, default 2) and the adopt held-out gate (1 pass). The
+    ``*_budget`` fields add the safety margin; the UI confirms the cost
+    with the user and sends that budget back, so a confirmed step never
+    budget-skips."""
+    import math
+
+    if not name.endswith(".patch.json") or not _proposal_name_ok(name):
+        return jsonify({"ok": False,
+                        "error": "Not a patch artifact."}), 400
+    try:
+        reps = min(5, max(1, int(request.args.get("reps", 2))))
+    except (TypeError, ValueError):
+        reps = 2
+    model = name[: -len(".patch.json")].split("-", 1)[1]
+    from model_harness.evals import budget
+    from model_harness.evals.proposal_eval import (
+        HELDOUT_SPLIT,
+        SPLIT,
+        _seed_from_suite,
+        load_suite_split,
+    )
+
+    try:
+        suite = load_suite_split(_FLASH_OPT_SUITE, SPLIT)
+        one = budget.estimate_run(
+            model, f"suite:{suite.name}", len(suite.tasks),
+            **_seed_from_suite(suite))
+        # The adopt gate runs the HELDOUT split — a different task set
+        # with its own estimate (it ran ~10% heavier here and ate the
+        # old visible-based margin). Mirror run_heldout_check exactly so
+        # a confirmed cap never budget-skips the gate.
+        heldout_suite = load_suite_split(_FLASH_OPT_SUITE, HELDOUT_SPLIT)
+        heldout_one = budget.estimate_run(
+            model, f"suite:{heldout_suite.name}",
+            len(heldout_suite.tasks), **_seed_from_suite(heldout_suite))
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)[:200]}), 500
+
+    # A model's FIRST held-out gate run measures BOTH arms (pre-patch
+    # baseline + candidate) — 2 passes until a baseline is on record.
+    first_adoption = False
+    try:
+        ws = _scheduler()
+        if ws is not None:
+            from model_harness.evals.proposal_eval import adoptions_dir
+            data_dir = str(Path(ws.storage_path).parent)
+            first_adoption = not (
+                adoptions_dir(data_dir)
+                / f"heldout-baseline-{model}.json").is_file()
+    except Exception:
+        first_adoption = False
+    heldout_passes = 2 if first_adoption else 1
+
+    def _total(passes: int) -> dict:
+        return {
+            "passes": passes,
+            "cost_usd": round(one["cost_usd"] * passes, 2),
+            "tokens": round(one["tokens"] * passes),
+            "seconds": round(one["seconds"] * passes),
+        }
+
+    def _budget(cost: float) -> float:
+        # round UP to the cent so the margin survives rounding
+        return math.ceil(cost * _ESTIMATE_SAFETY * 100) / 100
+
+    # Confidence ladder: the same evaluation at 1..reps repetitions, so
+    # the UI can offer "1 rep now, confirm at 2 reps in a later budget
+    # window" when the full run is too expensive this window.
+    reps_options = [
+        {
+            "reps": r,
+            "passes": 2 * r,
+            "cost_usd": round(one["cost_usd"] * 2 * r, 2),
+            "tokens": round(one["tokens"] * 2 * r),
+            "budget_usd": _budget(one["cost_usd"] * 2 * r),
+        }
+        for r in range(1, reps + 1)
+    ]
+
+    # Budget headroom (same source as GET /api/loop/policy) so the
+    # chooser can flag which options fit the current windows.
+    headroom: dict = {}
+    try:
+        ws = _scheduler()
+        if ws is not None:
+            data_dir = str(Path(ws.storage_path).parent)
+            from model_harness.workflow import job_runs as jr
+            from model_harness.workflow import loop_policy
+
+            subs = jr.subtotals(jr.load_job_runs(data_dir))
+            pol = loop_policy.load_policy(data_dir)
+            for key, period in (("daily", "day"), ("weekly", "week"),
+                                ("monthly", "month")):
+                cap = float(pol.get(f"{key}_budget_usd") or 0)
+                spent = subs[period]["cost_usd"]
+                headroom[key] = {
+                    "cap": cap,
+                    "spent": round(spent, 2),
+                    "remaining": (round(cap - spent, 2) if cap > 0
+                                  else None),
+                }
+    except Exception:  # headroom is advisory — never fail the estimate
+        headroom = {}
+
+    return jsonify({
+        "ok": True,
+        "model": model,
+        "one_pass": one,
+        "heldout_one_pass": heldout_one,
+        "evaluate": _total(2 * reps),
+        "evaluate_budget": _budget(one["cost_usd"] * 2 * reps),
+        "heldout": {
+            "passes": heldout_passes,
+            "cost_usd": round(heldout_one["cost_usd"] * heldout_passes, 2),
+            "tokens": round(heldout_one["tokens"] * heldout_passes),
+            "seconds": round(heldout_one["seconds"] * heldout_passes),
+        },
+        "heldout_budget": _budget(heldout_one["cost_usd"] * heldout_passes),
+        "first_adoption": first_adoption,
+        "reps_options": reps_options,
+        "headroom": headroom,
+    })
+
 
 @bp.route("/api/profile-proposals/<name>/evaluate", methods=["POST"])
 def api_profile_proposal_evaluate(name):
@@ -870,6 +1275,45 @@ def api_profile_proposal_evaluate(name):
                     "budget_usd": budget, "repetitions": reps}), 202
 
 
+def _supersede_sibling_patches(adopted_name: str, model: str) -> list:
+    """On adoption, limbo every OTHER pending patch of the same model.
+
+    Any other patch for this model was proposed against the profile that
+    just changed, so its evaluation is stale by construction — left
+    pending, the loop card would ask to "Evaluate patch" on a superseded
+    proposal. Appends dismissal records (same format as the dismiss
+    route, last record wins); already-adopted/already-dismissed patches
+    are untouched. Fail-open — a supersede error never fails the
+    adoption. Returns the superseded basenames."""
+    try:
+        ws = _scheduler()
+        if ws is None:
+            return []
+        data_dir = Path(ws.storage_path).parent
+        adopted = _adopted_patches(data_dir)
+        dismissed = _dismissed_patches(data_dir)
+        siblings = [
+            n for n in _patch_names_for_model(model)
+            if n != adopted_name and n not in adopted
+            and n not in dismissed
+        ]
+        if not siblings:
+            return []
+        log = data_dir / "profile_adoptions" / "dismissals.jsonl"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now().isoformat(timespec="seconds")
+        with log.open("a", encoding="utf-8") as f:
+            for n in siblings:
+                f.write(json.dumps({
+                    "ts": ts, "name": n, "dismissed": True,
+                    "reason": f"superseded by adoption of {adopted_name}",
+                }, ensure_ascii=False) + "\n")
+        return siblings
+    except Exception:
+        logger.warning("sibling-patch supersede failed", exc_info=True)
+        return []
+
+
 @bp.route("/api/profile-proposals/<name>/adopt", methods=["POST"])
 def api_profile_proposal_adopt(name):
     """Human-gated adoption of a proposal patch (Stage C of the
@@ -911,4 +1355,11 @@ def api_profile_proposal_adopt(name):
         return jsonify(e.payload), 409
     except proposal_eval.ProposalPatchError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
+    # The profile just changed: every OTHER pending patch for this model
+    # was proposed against the old profile — supersede it so the loop
+    # card doesn't ask to evaluate a stale sibling.
+    superseded = _supersede_sibling_patches(name, subject)
+    if superseded:
+        result = dict(result)
+        result["superseded"] = superseded
     return jsonify(result)

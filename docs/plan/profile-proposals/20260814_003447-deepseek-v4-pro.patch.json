@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "system_prompt_suffix": "Completion audit before FINAL_ANSWER: (1) re-read the goal and enumerate every explicit deliverable and implied sub-task; (2) for each, name the concrete evidence you actually observed (tool output, file contents, command result) — 'I listed the directory' is NOT evidence of having read a file; (3) if any deliverable lacks observed evidence, keep working instead of answering. Never stop after only locating something the goal asked you to read, inspect, or produce. Claim completion only when every enumerated item is backed by an observation.",
+  "mode_addenda": {
+    "explore": "Recon discipline: first list the target scope, then READ the files that plausibly answer each part of the question — a listing alone never counts as covering it. Write down the checklist of sub-questions the goal implies, confirm each is answered by content you actually read, and stop recon as soon as the checklist is covered instead of wandering into adjacent files or directories."
+  },
+  "notes": "v1: targets premature-completion (recon-list-then-read, recon-stop-when-done, 20260806_180523_for_analysis.trace.txt), recon-drift (20260806_180523_for_analysis.trace.txt, doc-pdf-then-note), coverage-gap (recon-list-then-read, 20260806_180523_for_analysis.trace.txt). Deliberately leaves temperature, agent.max_steps, tool_hints, and other mode addenda untouched: no diagnosis evidence supports changing them."
+}

@@ -70,6 +70,32 @@
         #jobsLoader { position: fixed; right: 1rem; bottom: 1rem; }
         .jobs-loader-label { margin-left: 0.6rem; font-size: 0.8rem;
                              color: var(--text, #eee); max-width: 16rem; }
+        /* Collapsible "Advanced" sections — the cockpit (Model loop) stays
+           on top; Schedules / Run costs / Wiki diffs tuck away under here. */
+        .jobs-advanced > summary { cursor: pointer; list-style: none; }
+        .jobs-advanced > summary::-webkit-details-marker { display: none; }
+        .jobs-advanced > summary h2 { display: inline; margin-bottom: 0; }
+        .jobs-advanced > summary::before { content: "\25B8 "; color: var(--text-muted, #999); }
+        .jobs-advanced[open] > summary::before { content: "\25BE "; }
+        /* Cost chooser (evaluate-reps decision): a small modal listing the
+           confidence ladder with real costs and budget-window fit. */
+        #loopChooser { position: fixed; inset: 0; background: rgba(0,0,0,0.55);
+                       display: flex; align-items: center; justify-content: center;
+                       z-index: 50; }
+        #loopChooser .panel { background: var(--bg-secondary, #2a2a3a);
+                       border: 1px solid var(--border-color, #555);
+                       border-radius: 8px; padding: 1rem 1.25rem;
+                       max-width: 36rem; width: min(36rem, 92vw);
+                       font-size: 0.88rem; }
+        #loopChooser h3 { font-size: 1rem; margin: 0 0 0.35rem; }
+        #loopChooser .opt { display: flex; justify-content: space-between;
+                       gap: 0.75rem; align-items: center;
+                       border: 1px solid var(--border-color, #555);
+                       border-radius: 6px; padding: 0.55rem 0.75rem;
+                       margin: 0.45rem 0; text-align: left; width: 100%; }
+        #loopChooser .opt:hover { border-color: #7aa2f7; }
+        #loopChooser .opt .cost { white-space: nowrap; font-weight: 600; }
+        #loopChooser .warn { color: #facc15; }
     </style>
 </head>
 <body class="theme-{{ theme }}">
@@ -93,15 +119,44 @@
         <div class="jobs-main">
         <div class="jobs-section" id="loopSection">
             <h2>Model loop</h2>
+            <div class="jobs-form" id="loopPolicyBar" hidden>
+                <label>Autonomy
+                    <select id="loopAutonomy" title="manual = you click every step; review &amp; adopt = the loop runs baseline / optimize / evaluate on its own and stops at Adopt">
+                        <option value="manual">manual</option>
+                        <option value="review_adopt">review &amp; adopt</option>
+                    </select>
+                </label>
+                <label title="Hard daily spend gate — the loop stops launching once this is spent">Daily $
+                    <input id="loopDailyBudget" type="number" min="0" step="0.5" style="width:4.5rem">
+                    <span class="jobs-muted" id="loopDailySpent"></span>
+                </label>
+                <label title="Hard weekly spend gate">Weekly $
+                    <input id="loopWeeklyBudget" type="number" min="0" step="0.5" style="width:4.5rem">
+                    <span class="jobs-muted" id="loopWeeklySpent"></span>
+                </label>
+                <label title="Hard monthly spend gate">Monthly $
+                    <input id="loopMonthlyBudget" type="number" min="0" step="1" style="width:5rem">
+                    <span class="jobs-muted" id="loopMonthlySpent"></span>
+                </label>
+                <label title="Max autopilot runs per day across all models">Runs/day
+                    <input id="loopMaxRuns" type="number" min="0" step="1" style="width:3.5rem">
+                </label>
+                <label title="Eval repetitions per arm. 2 halves single-run noise; 1 costs half and still runs both arms (baseline vs patch) — a solid screening default until the volume justifies 2">Reps
+                    <input id="loopEvalReps" type="number" min="1" max="5" step="1" style="width:3rem">
+                </label>
+                <button class="btn btn-primary" id="loopRunNowBtn" title="Run one autopilot cycle now: each enabled model advances one step (baseline / optimize / evaluate) within the budget gates. Adoption stays a human click.">Run autopilot now</button>
+                <span class="jobs-muted" id="loopRunStatus"></span>
+            </div>
+            <div class="jobs-muted" id="loopBalanceStrip" hidden style="margin-bottom:0.4rem"></div>
             <div class="jobs-muted" id="loopEmpty" hidden>No model loop evidence yet — baselines, profiles and proposals will show up here.</div>
             <table class="jobs-table" id="loopTable" hidden>
-                <thead><tr><th>Model</th><th>Stage</th><th>Profile</th><th>Last baseline</th><th>Pending patch</th><th>Next action</th></tr></thead>
+                <thead><tr><th>Model</th><th>Stage</th><th>Profile</th><th>Last baseline</th><th>Pending patch</th><th>Next action</th><th>Auto</th></tr></thead>
                 <tbody id="loopBody"></tbody>
             </table>
         </div>
 
-        <div class="jobs-section">
-            <h2>Schedules</h2>
+        <details class="jobs-section jobs-advanced">
+            <summary><h2>Schedules <span class="jobs-muted" style="font-size:0.75rem;font-weight:normal">— advanced (manual overrides; the loop reads its settings from the policy bar)</span></h2></summary>
             <div class="jobs-form">
                 <select id="newWorkflow" title="Workflow to schedule"></select>
                 <select id="newModel" title="Model the job runs on"></select>
@@ -122,7 +177,7 @@
                 </tr></thead>
                 <tbody id="schedBody"></tbody>
             </table>
-        </div>
+        </details>
 
         <div class="jobs-section">
             <h2>Run exam</h2>
@@ -165,8 +220,17 @@
             </table>
         </div>
 
-        <div class="jobs-section">
-            <h2>Run costs</h2>
+        <details class="jobs-section jobs-advanced">
+            <summary><h2>Loop history <span class="jobs-muted" style="font-size:0.75rem;font-weight:normal">— advanced (past autopilot cycles; click a row for the full record)</span></h2></summary>
+            <div class="jobs-muted" id="loopHistoryEmpty">No autopilot cycles yet — they appear here after a "Run autopilot now" click or a scheduled weekly run.</div>
+            <table class="jobs-table" id="loopHistoryTable" hidden>
+                <thead><tr><th>Cycle</th><th>Models</th><th>Spend</th><th>Outcomes</th></tr></thead>
+                <tbody id="loopHistoryBody"></tbody>
+            </table>
+        </details>
+
+        <details class="jobs-section jobs-advanced">
+            <summary><h2>Run costs <span class="jobs-muted" style="font-size:0.75rem;font-weight:normal">— advanced (per-run spend log)</span></h2></summary>
             <div class="jobs-muted" id="runSubtotals"></div>
             <div class="jobs-form">
                 <select id="runPeriod" title="Period filter (rolling windows ending now)">
@@ -190,16 +254,16 @@
                 <thead><tr><th>Time</th><th>Workflow</th><th>Model</th><th>Status</th><th>Duration</th><th>Tokens</th><th>Cost</th></tr></thead>
                 <tbody id="runBody"></tbody>
             </table>
-        </div>
+        </details>
 
-        <div class="jobs-section">
-            <h2>Wiki-update diffs</h2>
+        <details class="jobs-section jobs-advanced">
+            <summary><h2>Wiki-update diffs <span class="jobs-muted" style="font-size:0.75rem;font-weight:normal">— advanced</span></h2></summary>
             <div class="jobs-muted" id="diffEmpty">No diffs yet — they appear after a wiki-update run that changes pages.</div>
             <table class="jobs-table" id="diffTable" hidden>
                 <thead><tr><th>Diff</th><th>Size</th><th>When</th></tr></thead>
                 <tbody id="diffBody"></tbody>
             </table>
-        </div>
+        </details>
         </div><!-- /jobs-main -->
 
         <div class="jobs-side">
@@ -272,6 +336,10 @@
 
     let SCHEDULES = [];
     let MODELS = [];
+    // model id -> provider key (for provider-balance advising) and the
+    // cached balance entries per provider (from /api/loop/balance).
+    let MODEL_PROVIDERS = {};
+    let LOOP_BALANCES = {};
     const NEW_MODEL_KEY = 'jobs.newModel';
 
     // Run-now loader (rainbow badge + elapsed timer). RUN_IN_PROGRESS also
@@ -303,6 +371,20 @@
         }
     }
 
+    // Reload every state-bearing section from the server. Called after any
+    // mutation (PATCH / run / adopt / dismiss / evaluate / delete) so the
+    // page always reflects authoritative state — fixes the cards/subject
+    // going stale until a manual reload. Per-section errors don't block the
+    // others.
+    async function refreshAll() {
+        await loadLoopPolicy().catch(() => {});
+        await Promise.all([
+            loadSchedules(), loadExecutions(), loadDiffs(), loadJobRuns(),
+            loadProposals(), loadProfileLoop(), loadEvalRuns(),
+            loadLoopHistory(),
+        ].map(p => (p && p.catch) ? p.catch(() => {}) : p));
+    }
+
     async function loadWorkflows() {
         const { data } = await api('/api/workflows/definitions');
         const sel = document.getElementById('newWorkflow');
@@ -313,6 +395,8 @@
     async function loadModels() {
         const { data } = await api('/api/models');
         MODELS = (data.models || []).map(m => m.id);
+        MODEL_PROVIDERS = {};
+        (data.models || []).forEach(m => { MODEL_PROVIDERS[m.id] = m.provider; });
         const sel = document.getElementById('newModel');
         sel.innerHTML =
             '<option value="">default model</option>' +
@@ -399,44 +483,44 @@
             await api('/api/schedules/' + sel.dataset.model, {
                 method: 'PATCH', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ model_id: sel.value }) });
-            loadSchedules();
+            await refreshAll();
         }));
         body.querySelectorAll('[data-subject]').forEach(sel => sel.addEventListener('change', async () => {
             await api('/api/schedules/' + sel.dataset.subject, {
                 method: 'PATCH', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ initial_vars: { subject_model_id: sel.value } }) });
-            loadSchedules();
+            await refreshAll();
         }));
         body.querySelectorAll('[data-autoeval]').forEach(cb => cb.addEventListener('change', async () => {
             await api('/api/schedules/' + cb.dataset.autoeval, {
                 method: 'PATCH', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ initial_vars: { auto_evaluate: cb.checked ? '1' : '' } }) });
-            loadSchedules();
+            await refreshAll();
         }));
         body.querySelectorAll('[data-budget]').forEach(inp => inp.addEventListener('change', async () => {
             await api('/api/schedules/' + inp.dataset.budget, {
                 method: 'PATCH', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ initial_vars: { eval_budget_usd: inp.value.trim() } }) });
-            loadSchedules();
+            await refreshAll();
         }));
         body.querySelectorAll('[data-reps]').forEach(inp => inp.addEventListener('change', async () => {
             await api('/api/schedules/' + inp.dataset.reps, {
                 method: 'PATCH', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ initial_vars: { eval_repetitions: inp.value.trim() } }) });
-            loadSchedules();
+            await refreshAll();
         }));
         body.querySelectorAll('[data-toggle]').forEach(cb => cb.addEventListener('change', async () => {
             await api('/api/schedules/' + cb.dataset.toggle, {
                 method: 'PATCH', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ enabled: cb.checked }) });
-            loadSchedules();
+            await refreshAll();
         }));
         body.querySelectorAll('[data-retime]').forEach(sel => sel.addEventListener('change', async () => {
             if (!sel.value) return;
             await api('/api/schedules/' + sel.dataset.retime, {
                 method: 'PATCH', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ interval_seconds: parseInt(sel.value, 10) }) });
-            loadSchedules();
+            await refreshAll();
         }));
         body.querySelectorAll('[data-run]').forEach(btn => btn.addEventListener('click', async () => {
             if (RUN_IN_PROGRESS) return;
@@ -453,25 +537,66 @@
                 RUN_IN_PROGRESS = false;
                 btn.disabled = false;
             }
-            loadSchedules(); loadExecutions(); loadDiffs(); loadJobRuns(); loadProposals(); loadProfileLoop();
+            await refreshAll();
         }));
         body.querySelectorAll('[data-del]').forEach(btn => btn.addEventListener('click', async () => {
             if (!confirm('Delete schedule ' + btn.dataset.del + '?')) return;
             await api('/api/schedules/' + btn.dataset.del, { method: 'DELETE' });
-            loadSchedules();
+            await refreshAll();
         }));
     }
 
     // Shared adopt flow: Artifacts-column Adopt buttons and the Model
     // loop cards both run this (confirm + POST + result in the viewer).
     async function adoptPatch(name, btn) {
+        // Held-out gate = 1 pass on the HELD-OUT split: auto-budget from
+        // the calibrated held-out estimate (+10% safety). A typed budget
+        // still wins — but only when it can actually clear the gate; a
+        // cap below the estimate would just budget-skip.
         const budgetInput = document.querySelector(
             `[data-adopt-budget="${CSS.escape(name)}"]`);
         const parsed = budgetInput ? parseFloat(budgetInput.value) : NaN;
-        const budget = isNaN(parsed) ? 2.00 : parsed;
-        if (!confirm('Adopt profile patch ' + name +
-                     '?\nHeld-out budget cap: $' + budget.toFixed(2) +
-                     '\n\nThis runs the held-out eval gate and rewrites the live profile JSON.')) return;
+        let budget = isNaN(parsed) ? null : parsed;
+        const est = await api('/api/profile-proposals/' +
+            encodeURIComponent(name) + '/estimate');
+        const estOk = est.data && est.data.ok;
+        const autoBudget = estOk ? est.data.heldout_budget : 2.00;
+        const hPasses = estOk ? (est.data.heldout.passes || 1) : 1;
+        const estCost = estOk ? est.data.heldout.cost_usd : null;
+        let costNote = estOk
+            ? 'Held-out gate: ' + hPasses + ' pass' +
+              (hPasses > 1 ? 'es' : '') + ' on the HELD-OUT split' +
+              (hPasses > 1 ? ' (pre-patch baseline + candidate)' : '') +
+              ', ~$' + Number(estCost).toFixed(2) + ' — cap $' +
+              Number(autoBudget).toFixed(2) + ' incl. 10% safety.\n'
+            : '';
+        if (budget === null) {
+            budget = autoBudget;
+        } else if (estOk && budget < estCost) {
+            if (!confirm('The typed cap $' + budget.toFixed(2) +
+                    ' is BELOW the held-out estimate $' +
+                    Number(estCost).toFixed(2) +
+                    ' — the gate would skip (heldout_skipped_budget).\n' +
+                    'OK = use the auto cap $' +
+                    Number(autoBudget).toFixed(2) + ' instead; ' +
+                    'Cancel = abort.')) return;
+            budget = autoBudget;
+        }
+        const adoptModel = name.replace(/^\d{8}_\d{6}-/, '')
+                               .replace(/\.patch\.json$/, '');
+        const pb = providerBalanceFor(adoptModel);
+        if (pb && pb.ok && pb.usd_estimate !== null
+                && pb.usd_estimate !== undefined) {
+            costNote += 'Provider account: ~$'
+                + Number(pb.usd_estimate).toFixed(2) + ' available (as of '
+                + String(pb.fetched_at || '').replace('T', ' ')
+                + '; provider reporting lags real spend).'
+                + (budget > pb.usd_estimate
+                   ? '\n\u26A0 The held-out cap $' + Number(budget).toFixed(2)
+                     + ' exceeds the account balance!' : '') + '\n';
+        }
+        if (!confirm('Adopt profile patch ' + name + '?\n' + costNote +
+                     '\nThis runs the held-out eval gate and rewrites the live profile JSON.')) return;
         if (btn) btn.disabled = true;
         showJobsLoader('Adopting ' + name + ' (held-out eval)…');
         try {
@@ -487,9 +612,7 @@
             document.getElementById('viewerHint').hidden = true;
             viewer.textContent = JSON.stringify(res.data || {}, null, 2);
             viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            loadExecutions();
-            loadProposals();
-            loadProfileLoop();
+            await refreshAll();
         } catch (err) {
             const viewer = document.getElementById('diffViewer');
             viewer.hidden = false;
@@ -594,7 +717,7 @@
                     '/dismiss', {
                     method: 'POST', headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({ dismissed: cb.checked, reason: reason }) });
-                loadExecutions(); loadProposals(); loadProfileLoop();
+                await refreshAll();
             }));
     }
 
@@ -652,8 +775,8 @@
                 if ((proposalVerdict[patch] || {}).verdict === 'adopt') {
                     links.push(
                         `<button class="btn btn-primary" style="padding:0.1rem 0.5rem;font-size:0.75rem" data-adopt="${esc(patch)}">Adopt</button>` +
-                        `<input type="number" min="0" step="0.5" value="2.00" data-adopt-budget="${esc(patch)}" ` +
-                        `title="Held-out budget cap (USD)" style="width:3.6rem;font-size:0.75rem;padding:0.1rem 0.25rem;margin-left:0.2rem">`);
+                        `<input type="number" min="0" step="0.5" placeholder="auto" data-adopt-budget="${esc(patch)}" ` +
+                        `title="Held-out budget cap (USD). Leave empty to auto-budget from the calibrated held-out estimate (+10% safety)" style="width:3.6rem;font-size:0.75rem;padding:0.1rem 0.25rem;margin-left:0.2rem">`);
                 }
             }
             if (err) links.push(link('error', err));
@@ -702,8 +825,7 @@
                     alert(res.error || 'Delete failed.');
                     return;
                 }
-                loadExecutions();
-                loadJobRuns();
+                await refreshAll();
             }));
         document.querySelectorAll('#execBody [data-limbo]').forEach(cb =>
             cb.addEventListener('click', (ev) => ev.stopPropagation()));
@@ -718,7 +840,7 @@
                     '/dismiss', {
                     method: 'POST', headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({ dismissed: cb.checked, reason: reason }) });
-                loadExecutions(); loadProposals(); loadProfileLoop();
+                await refreshAll();
             }));
         // Row click filters Profile proposals to that run's artifacts.
         document.querySelectorAll('#execBody tr[data-stamp]').forEach(tr =>
@@ -736,6 +858,246 @@
                                 proposed: '#facc15', optimized: '#4ade80' };
     const LOOP_VERDICT_COLORS = { adopt: '#4ade80', reject: '#f87171',
                                   pending: '#9ca3af' };
+
+    // Loop policy (autopilot settings): autonomy + budget gates + per-model
+    // scope. Loaded before the cards so the Auto column renders right.
+    let LOOP_POLICY = null;
+
+    async function loadLoopPolicy() {
+        const { data } = await api('/api/loop/policy');
+        if (!data || !data.ok) return;
+        LOOP_POLICY = data.policy || null;
+        const p = data.policy || {};
+        const spent = data.spent || {};
+        const bar = document.getElementById('loopPolicyBar');
+        if (bar) bar.hidden = false;
+        document.getElementById('loopAutonomy').value = p.autonomy || 'review_adopt';
+        document.getElementById('loopDailyBudget').value =
+            (p.daily_budget_usd === undefined) ? '' : p.daily_budget_usd;
+        document.getElementById('loopWeeklyBudget').value =
+            (p.weekly_budget_usd === undefined) ? '' : p.weekly_budget_usd;
+        document.getElementById('loopMonthlyBudget').value =
+            (p.monthly_budget_usd === undefined) ? '' : p.monthly_budget_usd;
+        document.getElementById('loopMaxRuns').value =
+            (p.max_runs_per_day === undefined) ? '' : p.max_runs_per_day;
+        document.getElementById('loopEvalReps').value =
+            (p.eval_repetitions === undefined) ? '' : p.eval_repetitions;
+        const fmtSpent = (v) => ((v === null || v === undefined || isNaN(v))
+            ? '' : ' · $' + Number(v).toFixed(2) + ' spent');
+        document.getElementById('loopDailySpent').textContent = fmtSpent(spent.daily);
+        document.getElementById('loopWeeklySpent').textContent = fmtSpent(spent.weekly);
+        document.getElementById('loopMonthlySpent').textContent = fmtSpent(spent.monthly);
+    }
+
+    // PATCH one field (or a per-model overlay), then reload policy + cards.
+    async function patchLoopPolicy(patch) {
+        await api('/api/loop/policy', {
+            method: 'PATCH', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(patch) });
+        await loadLoopPolicy();
+        await loadProfileLoop();
+    }
+
+    // "Run autopilot now": one cycle in a background thread, polled here.
+    let LOOP_RUN_POLL_ID = null;
+    let LOOP_LAST_STATUS = null;
+
+    function setLoopRunStatus(text, running) {
+        const el = document.getElementById('loopRunStatus');
+        if (el) el.textContent = text || '';
+        const btn = document.getElementById('loopRunNowBtn');
+        if (btn) btn.disabled = !!running;
+    }
+
+    async function runAutopilotNow() {
+        const res = await api('/api/loop/run', { method: 'POST' });
+        if (res.status === 409) {
+            setLoopRunStatus(res.data.error || 'A cycle is already running.', false);
+            return;
+        }
+        if (!res.data.ok) {
+            setLoopRunStatus(res.data.error || 'Could not start the cycle.', false);
+            return;
+        }
+        LOOP_LAST_STATUS = 'running';
+        setLoopRunStatus('Autopilot running… the table refreshes as each model advances.', true);
+        loadLoopRuns();  // begins polling
+    }
+
+    async function loadLoopRuns() {
+        const { data } = await api('/api/loop/runs');
+        if (!data.ok) return;
+        const runs = data.runs || [];
+        const active = runs.find(r => r.status === 'running');
+        if (active) {
+            setLoopRunStatus('Autopilot running… (cycle ' + active.run_id + ')', true);
+            LOOP_LAST_STATUS = 'running';
+            if (!LOOP_RUN_POLL_ID) LOOP_RUN_POLL_ID = setInterval(loadLoopRuns, 5000);
+            return;
+        }
+        if (LOOP_RUN_POLL_ID) { clearInterval(LOOP_RUN_POLL_ID); LOOP_RUN_POLL_ID = null; }
+        const last = runs[0];
+        if (last) {
+            const spend = (last.results || []).reduce((s, r) => s + (r.cost_usd || 0), 0);
+            const outcomes = (last.results || []).map(r => r.model + ': ' + r.outcome).join(', ');
+            setLoopRunStatus((last.status === 'failed'
+                ? 'Last cycle failed: ' + (last.error || 'error')
+                : 'Last cycle ' + last.run_id + ' — $' + spend.toFixed(2) + '. '
+                  + (outcomes || 'no models enabled')
+                  + '. Adoption is a human click.'), false);
+        } else {
+            setLoopRunStatus('', false);
+        }
+        // A cycle that just finished changed profiles/proposals/baselines.
+        if (LOOP_LAST_STATUS === 'running') refreshAll();
+        LOOP_LAST_STATUS = last ? last.status : null;
+    }
+
+    // Loop history: past autopilot cycles from the <stamp>-autopilot.json
+    // summary artifacts. Rows open the full record in the viewer.
+    const LOOP_OUTCOME_COLORS = { ready_to_adopt: '#4ade80', wait: '#9ca3af',
+                                  done: '#7aa2f7', error: '#f87171' };
+
+    async function loadLoopHistory() {
+        const { data } = await api('/api/loop/history');
+        if (!data.ok) return;
+        const cycles = data.cycles || [];
+        document.getElementById('loopHistoryEmpty').hidden = cycles.length > 0;
+        document.getElementById('loopHistoryTable').hidden = cycles.length === 0;
+        document.getElementById('loopHistoryBody').innerHTML = cycles.map(c => {
+            const chips = (c.results || []).map(r => {
+                const color = LOOP_OUTCOME_COLORS[r.outcome] ||
+                    (r.outcome.indexOf('skipped') === 0 ? '#facc15' : '#9ca3af');
+                return `<span class="jobs-chip" style="color:${color}" ` +
+                    `title="${esc((r.actions || []).map(a => a.action + (a.reason ? ': ' + a.reason : '')).join('; '))}">` +
+                    `${esc(r.model)}: ${esc(r.outcome)}</span>`;
+            }).join(' ');
+            const spend = (c.cost_usd === null || c.cost_usd === undefined)
+                ? '—' : '$' + Number(c.cost_usd).toFixed(2);
+            return `<tr data-history="${esc(c.name)}" title="Click to view the full cycle record" style="cursor:pointer">` +
+                `<td><span class="diff-name">${esc(c.stamp || c.name)}</span>` +
+                `${c.started ? `<div class="jobs-muted" style="font-size:0.72rem">${esc(String(c.started).replace('T', ' '))}</div>` : ''}</td>` +
+                `<td>${esc((c.models || []).join(', ') || '—')}</td>` +
+                `<td>${spend}</td><td>${chips || '—'}</td></tr>`;
+        }).join('');
+        document.querySelectorAll('#loopHistoryBody [data-history]').forEach(tr =>
+            tr.addEventListener('click', () => viewArtifact(tr.dataset.history)));
+    }
+
+    // Provider account balances (from /api/loop/balance; cached ~10 min
+    // server-side). Providers report usage with LAG — always rendered
+    // "as of fetched_at", never as real-time. Used by the cost chooser to
+    // advise whether a step fits the account.
+    function fmtBalance(b) {
+        if (!b || !b.ok || b.balance === null || b.balance === undefined) return null;
+        const cur = b.currency === 'USD' ? '$' : (b.currency === 'CNY' ? '¥' : '');
+        const amt = Number(b.balance).toFixed(2);
+        const usd = (b.currency && b.currency !== 'USD'
+                     && b.usd_estimate !== null && b.usd_estimate !== undefined)
+            ? ' (~$' + Number(b.usd_estimate).toFixed(2) + ')' : '';
+        return cur + amt + usd;
+    }
+
+    function providerBalanceFor(model) {
+        const prov = MODEL_PROVIDERS[model];
+        return prov ? LOOP_BALANCES[prov] : null;
+    }
+
+    let LOOP_BAL_RETRY = null;
+    let LOOP_BAL_POLLS = 0;
+
+    function renderLoopBalanceStrip() {
+        const strip = document.getElementById('loopBalanceStrip');
+        let anyPending = false;
+        const clickTitle = 'Click to re-read this provider now (use it right after a top-up).';
+        const parts = Object.entries(LOOP_BALANCES).map(([prov, b]) => {
+            const label = fmtBalance(b);
+            const via = b.source === 'browser' ? ' · browser read'
+                : (b.source === 'undocumented' ? ' · unofficial endpoint' : '');
+            if (label) {
+                return `<span class="jobs-chip diff-name" style="color:#4ade80" ` +
+                    `data-bal-refresh="${esc(prov)}" ` +
+                    `title="${esc(b.endpoint || '')}${via} · as of ${esc(b.fetched_at || '')}` +
+                    `${b.cached ? ' (cached)' : ''} — ${clickTitle}">${esc(prov)}: ${label}` +
+                    `${b.source === 'undocumented' ? ' &#9888;' : ''}</span>`;
+            }
+            if (b.pending) {
+                anyPending = true;
+                return `<span class="jobs-chip diff-name" style="color:#facc15" ` +
+                    `data-bal-refresh="${esc(prov)}" ` +
+                    `title="An automated browser is reading this console — the value appears automatically. ${clickTitle}">` +
+                    `${esc(prov)}: reading…</span>`;
+            }
+            if (b.needs_login) {
+                return `<span class="jobs-chip diff-name" style="color:#7aa2f7" ` +
+                    `data-bal-login="${esc(prov)}" ` +
+                    `title="Opens the console in a browser window — complete the Google sign-in once; the window closes itself and the profile remembers the session.">` +
+                    `${esc(prov)}: sign in</span>`;
+            }
+            return `<span class="jobs-chip diff-name" style="color:#9ca3af" ` +
+                `data-bal-refresh="${esc(prov)}" ` +
+                `title="${esc(b.error || 'no balance data')} — ${clickTitle}">${esc(prov)}: n/a</span>`;
+        });
+        strip.hidden = parts.length === 0;
+        strip.innerHTML = parts.length
+            ? 'Provider balances (approximate — lag real spend; click a chip to re-read after a top-up): '
+              + parts.join(' ')
+              + ' · <span class="diff-name" id="loopBalanceRefresh">refresh all</span>'
+            : '';
+        const ref = document.getElementById('loopBalanceRefresh');
+        if (ref) ref.addEventListener('click', async () => {
+            ref.textContent = 'refreshing…';
+            await api('/api/loop/balance?refresh=1');
+            await loadLoopBalances();
+        });
+        strip.querySelectorAll('[data-bal-login]').forEach(el =>
+            el.addEventListener('click', async () => {
+                const prov = el.dataset.balLogin;
+                el.textContent = prov + ': opening sign-in…';
+                await api('/api/loop/balance?login=' +
+                    encodeURIComponent(prov));
+                alert('A browser window opened at the ' + prov +
+                    ' console.\nComplete the Google sign-in there — the ' +
+                    'window closes itself and remembers the session.\n' +
+                    'Then click the provider chip to read it.');
+            }));
+        // On-demand per-provider re-read (top-ups): blocking call, the
+        // chip shows "reading…" until the fresh value lands.
+        strip.querySelectorAll('[data-bal-refresh]').forEach(el =>
+            el.addEventListener('click', async () => {
+                const prov = el.dataset.balRefresh;
+                el.textContent = prov + ': reading…';
+                try {
+                    const { data } = await api('/api/loop/balance?refresh=1&provider=' +
+                        encodeURIComponent(prov));
+                    if (data && data.ok && data.providers) {
+                        Object.assign(LOOP_BALANCES, data.providers);
+                    }
+                } finally {
+                    renderLoopBalanceStrip();
+                }
+            }));
+        // Keep polling while a background browser read is pending (a
+        // console read takes ~15-60s; bounded so it never spins forever).
+        if (anyPending) {
+            if (!LOOP_BAL_RETRY && LOOP_BAL_POLLS < 20) {
+                LOOP_BAL_RETRY = setTimeout(() => {
+                    LOOP_BAL_RETRY = null;
+                    LOOP_BAL_POLLS += 1;
+                    loadLoopBalances();
+                }, 8000);
+            }
+        } else {
+            LOOP_BAL_POLLS = 0;
+        }
+    }
+
+    async function loadLoopBalances() {
+        const { data } = await api('/api/loop/balance');
+        if (!data.ok) return;
+        LOOP_BALANCES = data.providers || {};
+        renderLoopBalanceStrip();
+    }
 
     function fmtLoopTs(ts) {
         // "2026-08-12T14:03:01Z" -> "2026-08-12 14:03 UTC"
@@ -774,6 +1136,17 @@
         if (!confirm('Run profile-optimize for ' + model +
                      '?\nOptimizer model: ' + optimizer +
                      '\nThe schedule row settings (auto-evaluate, budget cap, reps) apply.')) return;
+        // The optimizer run PATCHes the SHARED schedule's subject right
+        // before firing — serialize against the schedules ▶ button (and
+        // other loop-card Run-optimizer clicks) so two subjects can't
+        // race through one schedule handle.
+        if (RUN_IN_PROGRESS) {
+            alert('Another run is already in flight — wait for it to ' +
+                  'finish before starting the optimizer again (manual ' +
+                  'runs share one schedule handle).');
+            return;
+        }
+        RUN_IN_PROGRESS = true;
         btn.disabled = true;
         showJobsLoader('Running profile-optimize for ' + model +
                        ' (optimizer: ' + optimizer + ')…');
@@ -783,29 +1156,176 @@
                 body: JSON.stringify({ initial_vars: { subject_model_id: model } }) });
             const { data } = await api('/api/schedules/' + s.id + '/run',
                 { method: 'POST' });
+            if (data.proposal !== undefined) {
+                data.summary = data.proposal
+                    ? 'Proposal written: ' + data.proposal
+                      + ' — the model\'s card should now offer Evaluate / Adopt.'
+                    : 'Run completed but NO parseable proposal was written '
+                      + '(an .error.md artifact in docs/plan/profile-proposals '
+                      + 'records the raw output — the card will keep '
+                      + 'suggesting Run optimizer).';
+            }
             showViewerJson(data);
         } catch (err) {
             showViewerJson({ error: String(err) });
         } finally {
             hideJobsLoader();
             btn.disabled = false;
-            loadSchedules(); loadExecutions(); loadProposals(); loadProfileLoop();
+            RUN_IN_PROGRESS = false;
+            await refreshAll();
         }
     }
 
+    // Cost chooser for the evaluate step: shows the confidence ladder
+    // (1..N reps) with real costs, what each still buys, and which
+    // options fit the remaining budget window. Resolves the chosen
+    // {reps, budget_usd}, or null when cancelled.
+    function chooseEvalReps(est, model, policyReps) {
+        return new Promise(resolve => {
+            let overlay = null;
+            const build = () => {
+                const hr = (est.headroom || {}).weekly || {};
+                const hasHr = hr.cap > 0 && hr.remaining !== null
+                    && hr.remaining !== undefined;
+                const hrNote = hasHr
+                    ? '<div class="jobs-muted" style="margin-bottom:0.4rem">Weekly budget window: $'
+                      + Number(hr.spent).toFixed(2) + ' spent of $'
+                      + Number(hr.cap).toFixed(2) + ' — $'
+                      + Number(hr.remaining).toFixed(2) + ' left.</div>' : '';
+                const provKey = MODEL_PROVIDERS[model];
+                const pb = providerBalanceFor(model);
+                const hasPb = !!(pb && pb.ok
+                                && pb.usd_estimate !== null
+                                && pb.usd_estimate !== undefined);
+                const balLabel = hasPb ? fmtBalance(pb) : '';
+                const pbNote = hasPb
+                    ? '<div class="jobs-muted" style="margin-bottom:0.4rem">'
+                      + esc(provKey || 'provider') + ' account: <strong>'
+                      + balLabel + '</strong> as of '
+                      + esc(String(pb.fetched_at || '').replace('T', ' '))
+                      + ' (provider reporting lags a few minutes after a top-up) — '
+                      + '<span class="diff-name" data-bal-reread="1">re-read now</span></div>'
+                    : '';
+                const opts = [...(est.reps_options || [])].sort(
+                    (a, b) => b.reps - a.reps);
+                const rows = opts.map(o => {
+                    const isDefault = o.reps === policyReps;
+                    const benefit = o.reps > 1
+                        ? esc(o.reps + ' repetitions per arm halve single-run noise — the strongest signal before adopting.')
+                        : esc('Both arms still run (current profile vs patch) — the full pass-rate / cost comparison at single-pass noise. Solid screening choice; if the verdict looks borderline, re-run at 2 reps in a later budget window.');
+                    const warn = (hasHr && o.cost_usd > hr.remaining)
+                        ? ' <span class="warn">&#9888; $'
+                          + Number(o.cost_usd).toFixed(2) + ' &gt; the $'
+                          + Number(hr.remaining).toFixed(2)
+                          + ' left this week</span>' : '';
+                    const overAccount = (hasPb && o.cost_usd > pb.usd_estimate)
+                        ? ' <span class="warn">&#9888; $'
+                          + Number(o.cost_usd).toFixed(2) + ' &gt; '
+                          + balLabel + ' on the '
+                          + esc(provKey || 'provider') + ' account</span>'
+                        : '';
+                    const fitsAccount = (hasPb
+                                         && o.cost_usd <= pb.usd_estimate)
+                        ? ' <span style="color:#4ade80">&#10003; fits the account</span>'
+                        : '';
+                    return '<button class="opt" data-reps="' + o.reps + '">' +
+                        '<span><strong>' + o.reps + ' rep' + (o.reps > 1 ? 's' : '') + '</strong>' +
+                        (isDefault ? ' <span class="jobs-muted">(policy default)</span>' : '') +
+                        ' &middot; ' + o.passes + ' passes &middot; ~' +
+                        (o.tokens / 1e6).toFixed(2) + 'M tokens<br>' +
+                        '<span class="jobs-muted">' + benefit + '</span>' + warn
+                        + overAccount + fitsAccount + '</span>' +
+                        '<span class="cost">$' + Number(o.cost_usd).toFixed(2) +
+                        '<br><span class="jobs-muted" style="font-weight:normal">cap $' +
+                        Number(o.budget_usd).toFixed(2) + '</span></span>' +
+                    '</button>';
+                }).join('');
+                if (overlay) overlay.remove();
+                overlay = document.createElement('div');
+                overlay.id = 'loopChooser';
+                overlay.innerHTML = '<div class="panel">' +
+                    '<h3>Evaluate ' + esc(model) + ' — pick the confidence level</h3>' +
+                    hrNote + pbNote + rows +
+                    '<div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.6rem">' +
+                    '<button class="btn" data-cancel="1">Cancel</button></div></div>';
+                document.body.appendChild(overlay);
+                overlay.querySelectorAll('[data-reps]').forEach(b =>
+                    b.addEventListener('click', () => {
+                        const o = opts.find(
+                            x => x.reps === parseInt(b.dataset.reps, 10));
+                        done(o ? { reps: o.reps, budget_usd: o.budget_usd }
+                               : null);
+                    }));
+                overlay.querySelector('[data-cancel]').addEventListener(
+                    'click', () => done(null));
+                overlay.addEventListener('click', ev => {
+                    if (ev.target === overlay) done(null); });
+                const reread = overlay.querySelector('[data-bal-reread]');
+                if (reread) reread.addEventListener('click', async () => {
+                    if (!provKey) return;
+                    reread.textContent = 're-reading…';
+                    try {
+                        const { data } = await api(
+                            '/api/loop/balance?refresh=1&provider=' +
+                            encodeURIComponent(provKey));
+                        if (data && data.ok && data.providers
+                                && data.providers[provKey]) {
+                            LOOP_BALANCES[provKey] = data.providers[provKey];
+                        }
+                    } finally {
+                        build();  // rebuild with the fresh account figure
+                    }
+                });
+            };
+            const done = (v) => {
+                if (overlay) overlay.remove();
+                resolve(v);
+            };
+            build();
+        });
+    }
+
     async function evaluatePatch(name, model, btn) {
-        const budgetRaw = prompt(
-            'Visible-split evaluation budget cap (USD) for ' + name, '10.00');
-        if (budgetRaw === null) return;
-        const budget = parseFloat(budgetRaw) || 10.0;
+        // Cost-informed flow: the estimate endpoint returns the confidence
+        // ladder (1..N reps) with real costs + budget headroom; the user
+        // picks the level, the step runs with that budget (+ safety).
+        const policyReps = (LOOP_POLICY && LOOP_POLICY.eval_repetitions) || 2;
+        const est = await api('/api/profile-proposals/' +
+            encodeURIComponent(name) + '/estimate?reps=' + policyReps);
+        let reps = 1, budget = null;
+        if (est.data && est.data.ok) {
+            const opts = est.data.reps_options || [];
+            if (opts.length > 1) {
+                const chosen = await chooseEvalReps(est.data, model,
+                                                    policyReps);
+                if (!chosen) return;
+                reps = chosen.reps;
+                budget = chosen.budget_usd;
+            } else {
+                reps = opts.length ? opts[0].reps : 1;
+                budget = est.data.evaluate_budget;
+                if (!confirm('Evaluate patch for ' + model + ' for ~$' +
+                        Number(est.data.evaluate.cost_usd).toFixed(2) +
+                        ' (cap $' + Number(budget).toFixed(2) + ')?\n' +
+                        'Baseline (current profile) vs candidate (patched), visible split.')) return;
+            }
+        } else {
+            const budgetRaw = prompt(
+                'Could not estimate — enter the visible-split evaluation budget cap (USD) for ' + name, '60.00');
+            if (budgetRaw === null) return;
+            budget = parseFloat(budgetRaw) || 60.0;
+            reps = 1;
+        }
         btn.disabled = true;
         showJobsLoader('Evaluating patch for ' + model +
-                       ' (visible split, baseline vs candidate)…');
+                       ' (visible split, ' + reps + ' rep' +
+                       (reps > 1 ? 's' : '') + ' per arm)…');
         try {
             const res = await api('/api/profile-proposals/' +
                 encodeURIComponent(name) + '/evaluate', {
                 method: 'POST', headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ budget_usd: budget }) });
+                body: JSON.stringify({ budget_usd: budget,
+                                       repetitions: reps }) });
             if (!(res.status === 202 && res.data.ok)) {
                 showViewerJson(res.data);
                 return;
@@ -818,7 +1338,8 @@
                 const f = (data.files || []).find(x => x.name === name);
                 if (f && f.verdict && f.verdict !== 'pending') break;
             }
-            loadExecutions(); loadProposals(); loadProfileLoop();
+            await refreshAll();
+            loadLoopBalances();  // spend changed — refresh account view
         } catch (err) {
             showViewerJson({ error: String(err) });
         } finally {
@@ -852,10 +1373,17 @@
                 : `<button class="btn btn-primary" style="padding:0.15rem 0.6rem;font-size:0.78rem" ` +
                   `data-loop-action="${esc(a.kind)}" data-loop-model="${esc(c.model)}" ` +
                   `data-loop-patch="${esc(p ? p.name : '')}" title="${esc(a.reason || '')}">${esc(a.label || a.kind)}</button>`;
+            const modelCfg = (((LOOP_POLICY || {}).models || {})[c.model]) || {};
+            const intervalWeeks = parseInt(modelCfg.interval_weeks, 10) || 1;
+            const staggerHint = intervalWeeks > 1
+                ? ` <span class="jobs-muted" title="On scheduled cycles this model is considered every ${intervalWeeks} weeks (staggered)">/${intervalWeeks}w</span>` : '';
+            const autoCell = LOOP_POLICY
+                ? `<td><input type="checkbox" data-loop-auto="${esc(c.model)}"${modelCfg.enabled ? ' checked' : ''} title="Include in autopilot runs">${staggerHint}</td>`
+                : '<td><span class="jobs-muted">—</span></td>';
             return `<tr><td>${esc(c.model)}</td>` +
                 `<td><span class="jobs-chip" style="color:${stageColor}">${esc(c.stage)}</span></td>` +
                 `<td>${c.profile_version ? 'v' + c.profile_version : '—'}</td>` +
-                `<td>${baseline}</td><td>${pending}</td><td>${action}</td></tr>`;
+                `<td>${baseline}</td><td>${pending}</td><td>${action}</td>${autoCell}</tr>`;
         }).join('');
         document.querySelectorAll('#loopBody [data-loop-action]').forEach(btn =>
             btn.addEventListener('click', () => {
@@ -867,7 +1395,26 @@
             }));
         document.querySelectorAll('#loopBody [data-artifact]').forEach(el =>
             el.addEventListener('click', () => viewArtifact(el.dataset.artifact)));
+        document.querySelectorAll('#loopBody [data-loop-auto]').forEach(cb =>
+            cb.addEventListener('change', () =>
+                patchLoopPolicy({ models: { [cb.dataset.loopAuto]: { enabled: cb.checked } } })));
     }
+
+    // Autonomy bar: each control PATCHes one policy field. Wired once (the
+    // bar is static; only its values are repainted by loadLoopPolicy).
+    document.getElementById('loopAutonomy').addEventListener('change', e =>
+        patchLoopPolicy({ autonomy: e.target.value }));
+    document.getElementById('loopDailyBudget').addEventListener('change', e =>
+        patchLoopPolicy({ daily_budget_usd: parseFloat(e.target.value) }));
+    document.getElementById('loopWeeklyBudget').addEventListener('change', e =>
+        patchLoopPolicy({ weekly_budget_usd: parseFloat(e.target.value) }));
+    document.getElementById('loopMonthlyBudget').addEventListener('change', e =>
+        patchLoopPolicy({ monthly_budget_usd: parseFloat(e.target.value) }));
+    document.getElementById('loopMaxRuns').addEventListener('change', e =>
+        patchLoopPolicy({ max_runs_per_day: parseInt(e.target.value, 10) }));
+    document.getElementById('loopEvalReps').addEventListener('change', e =>
+        patchLoopPolicy({ eval_repetitions: parseInt(e.target.value, 10) || 1 }));
+    document.getElementById('loopRunNowBtn').addEventListener('click', runAutopilotNow);
 
     async function loadDiffs() {
         const { data } = await api('/api/wiki/history');
@@ -1057,7 +1604,7 @@
                 enabled: true,
             }) });
         if (!data.ok) alert(data.error || 'Create failed');
-        loadSchedules();
+        await refreshAll();
     });
 
     // Wait for the Clerk SDK (when enabled) so the fetch wrapper with the
@@ -1074,8 +1621,10 @@
                 }
             }
         } catch (e) {}
-        loadWorkflows(); loadModels().then(loadSchedules); loadExecutions(); loadDiffs(); loadJobRuns(); loadProposals(); loadProfileLoop();
-        loadEvalSuites(); loadEvalRuns();
+        loadWorkflows(); loadModels().then(loadSchedules); loadExecutions(); loadDiffs(); loadJobRuns(); loadProposals();
+        loadLoopPolicy().then(loadProfileLoop);
+        loadEvalSuites(); loadEvalRuns(); loadLoopRuns(); loadLoopHistory();
+        loadLoopBalances();
     })();
     </script>
 </body>

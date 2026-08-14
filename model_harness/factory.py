@@ -269,6 +269,8 @@ async def create_full_harness(
             register_profile_optimize_job,
         )
         register_profile_optimize_job(workflow_scheduler)
+        from model_harness.workflow.loop_job import register_profile_loop_job
+        register_profile_loop_job(workflow_scheduler)
         if start_scheduler:
             # Fire-and-forget: start_scheduler() runs a `while self._running`
             # loop that only returns on stop(), so awaiting it directly would

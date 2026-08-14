@@ -151,6 +151,21 @@ class TestProfileLoopStatus:
         assert card["profile_version"] is None
         assert card["next_action"]["kind"] == "run_baseline"
 
+    def test_pending_patch_outranks_missing_profile(self, env):
+        # Regression (deepseek-v4-pro, 2026-08-14): a model with baselines
+        # and a pending patch but NO live profile file (never adopted) must
+        # be "proposed" (evaluate the patch) — not stuck at "baseline"
+        # suggesting "Run optimizer" no matter how many patches it has.
+        _write_baseline(env["root"], MODEL, "20260801_120000",
+                        pass_rate=0.75, suite_version="1.2")
+        _write_patch(env["proposals"], "20260802_120000", MODEL)
+        card = _card(env)
+        assert card["stage"] == "proposed"
+        assert card["profile_version"] is None
+        assert card["pending_patch"]["name"] == \
+            f"20260802_120000-{MODEL}.patch.json"
+        assert card["next_action"]["kind"] == "evaluate"
+
     def test_pending_patch_needs_evaluation(self, env):
         _write_profile(env["root"], MODEL, version=2)
         _write_patch(env["proposals"], "20260801_120000", MODEL)

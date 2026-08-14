@@ -1,0 +1,50 @@
+{
+  "subject_model_id": "MiniMax-M3",
+  "patch": "20260814_180646-MiniMax-M3.patch.json",
+  "patch_mode": "merge",
+  "suite": "F:\\Kucatoo\\Sites\\Kucatoo-Code\\Kucatoo-Code\\dev\\model_harness\\evals\\suites\\flash_opt_suite.json",
+  "split": "visible",
+  "n_tasks": 39,
+  "repetitions": 1,
+  "budget": {
+    "cap_usd": 50.0,
+    "estimate_one_pass": {
+      "tokens": 3070347.88,
+      "cost_usd": 12.28139152,
+      "seconds": 1157.4718576559953,
+      "safety_factor": 1.46,
+      "observations": 1,
+      "calibrated": true
+    },
+    "calibration_mean_ratio": 0.5839338309768338
+  },
+  "baseline": {
+    "pass_rate": 0.5128,
+    "judge_mean": null,
+    "cost_per_success": 92717.15,
+    "total_tokens": 1854343.0,
+    "mean_efficiency": 1.0
+  },
+  "candidate": {
+    "pass_rate": 0.7179,
+    "judge_mean": null,
+    "cost_per_success": 76450.79,
+    "total_tokens": 2140622.0,
+    "mean_efficiency": 1.0
+  },
+  "deltas": {
+    "pass_rate": 0.2051,
+    "judge_mean": null,
+    "cost_per_success": -16266.36,
+    "total_tokens": 286279.0,
+    "mean_efficiency": 0.0
+  },
+  "rep_pass_rates": {
+    "baseline": [
+      0.5128
+    ],
+    "candidate": [
+      0.7179
+    ]
+  }
+}

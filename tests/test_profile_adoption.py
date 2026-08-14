@@ -234,7 +234,9 @@ class TestAdoptProposal:
         assert profile["mode_addenda"] == {
             "explore": "keep me", "plan": "be systematic"}
 
-        # Held-out baseline stored from the candidate's run.
+        # Held-out baseline stored from the PRE-PATCH arm (both arms
+        # return 0.8 with this runner, so the stored bar equals the
+        # candidate's here — the arm-aware tests below pin the source).
         baseline = json.loads(
             (env.data_dir / "profile_adoptions"
              / f"heldout-baseline-{MODEL}.json").read_text(encoding="utf-8"))
@@ -325,6 +327,62 @@ class TestAdoptProposal:
             adopt_proposal(
                 patch, MODEL, suite_path=env.suite, run_suite_fn=_runner(1.0))
 
+    def _arm_runner(self, baseline_rate, candidate_rate):
+        """Distinguishes gate arms by the profile version in the dir the
+        gate runs against: the candidate dir carries the PATCHED profile
+        (version > the live v1); the baseline arm runs the live dir."""
+        def fake(suite_path, subject, pdir, split="visible"):
+            data = json.loads(
+                (Path(pdir) / f"{MODEL}.json").read_text(encoding="utf-8"))
+            version = data.get("version")
+            rate = candidate_rate \
+                if isinstance(version, int) and version > 1 \
+                else baseline_rate
+            return _report(rate)
+        return fake
+
+    def test_first_adoption_measures_prepatch_baseline(self, env):
+        # The blind bar (deepseek-v4-pro, 2026-08-14): the first held-out
+        # run used to RECORD the candidate as the baseline. Now it runs
+        # both arms and stores the PRE-PATCH rate as the bar, comparing
+        # the candidate against it.
+        patch = _write_patch(env.proposals, {"version": 2})
+        _write_eval(patch, 0.5, 0.6)
+        out = adopt_proposal(
+            patch, MODEL, suite_path=env.suite,
+            run_suite_fn=self._arm_runner(0.7, 0.9))
+        assert out["ok"] is True
+        assert out["heldout"] == "baseline_recorded"  # compared AND passed
+        stored = json.loads(
+            (env.data_dir / "profile_adoptions"
+             / f"heldout-baseline-{MODEL}.json").read_text(encoding="utf-8"))
+        assert stored["pass_rate"] == 0.7  # the pre-patch arm, NOT 0.9
+        rec = _adoptions(env)[-1]
+        assert rec["heldout"]["baseline_pass_rate"] == 0.7
+        assert rec["heldout"]["candidate_pass_rate"] == 0.9
+
+    def test_first_adoption_regression_rejected(self, env):
+        # First gate run with the candidate BELOW the measured pre-patch
+        # bar -> rejected like any regression; the measured baseline is
+        # still stored (the bar survives for the next attempt), and the
+        # live profile is untouched.
+        patch = _write_patch(env.proposals, {"version": 2})
+        _write_eval(patch, 0.5, 0.6)
+        with pytest.raises(AdoptionRejected) as exc:
+            adopt_proposal(
+                patch, MODEL, suite_path=env.suite,
+                run_suite_fn=self._arm_runner(0.9, 0.7))
+        payload = exc.value.payload
+        assert payload["error"] == "held-out gate failed"
+        assert payload["heldout"]["baseline_pass_rate"] == 0.9
+        assert payload["heldout"]["candidate_pass_rate"] == 0.7
+        stored = json.loads(
+            (env.data_dir / "profile_adoptions"
+             / f"heldout-baseline-{MODEL}.json").read_text(encoding="utf-8"))
+        assert stored["pass_rate"] == 0.9
+        assert _profile(env)["version"] == 1
+        assert _adoptions(env) == []
+
 
 # ── POST /api/profile-proposals/<name>/adopt ─────────────────────
 
@@ -363,6 +421,46 @@ class TestAdoptRoute:
         assert data["heldout"] == "baseline_recorded"
         assert _profile(env)["version"] == 2
         assert len(_adoptions(env)) == 1
+
+    def test_adoption_supersedes_sibling_patches(self, client, env,
+                                                 monkeypatch):
+        # Regression (deepseek-v4-pro, 2026-08-14): adopting the newest
+        # patch used to leave older duplicate proposals pending, so the
+        # loop card kept offering "Evaluate patch" on a stale sibling.
+        # Pin the scheduler (the supersede hook derives data_dir from it,
+        # same as the dismiss route) to this test's data dir.
+        class _WS:
+            storage_path = str(env.data_dir / "schedules")
+
+        monkeypatch.setattr(routes_scheduler, "_scheduler",
+                            lambda: _WS())
+        patch = _write_patch(env.proposals, {"version": 2})
+        _write_eval(patch, 0.5, 0.6)
+        sibling_name = f"20260811_000000-{MODEL}.patch.json"
+        sibling = _write_patch(env.proposals, {"version": 1},
+                               name=sibling_name)
+        _write_eval(sibling, 0.5, 0.6)
+
+        res = self._post(client)
+        assert res.status_code == 200
+        data = res.get_json()
+        assert data["superseded"] == [sibling_name]
+
+        # the sibling is in limbo with the adoption as the reason
+        dismissals = (env.data_dir / "profile_adoptions"
+                      / "dismissals.jsonl").read_text("utf-8")
+        assert sibling_name in dismissals
+        assert f"superseded by adoption of {PATCH_NAME}" in dismissals
+
+        # and the loop card no longer offers to evaluate it
+        from model_harness.web.routes_scheduler import (
+            _loop_status_cards,
+        )
+        cards = _loop_status_cards(
+            [MODEL], env.data_dir, env.proposals, env.suite)
+        assert cards[0]["pending_patch"] is None
+        assert cards[0]["stage"] == "optimized"
+        assert cards[0]["next_action"]["kind"] == "wait"
 
     def test_no_eval_409(self, client, env):
         _write_patch(env.proposals, {"version": 2})
