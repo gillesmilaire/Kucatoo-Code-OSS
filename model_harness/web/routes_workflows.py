@@ -46,6 +46,8 @@ def api_workflow_executions():
                 variables = getattr(ctx, "variables", {}) or {}
                 entry["stamp"] = variables.get("stamp")
                 entry["subject_model_id"] = variables.get("subject_model_id")
+                # display model: the subject (what the run optimizes)
+                entry["model"] = variables.get("subject_model_id") or                     variables.get("model_id")
             out.append(entry)
     # Merge persisted runs from the job-runs log: the executor store is
     # in-memory, so without this a restart wipes the executions table.
@@ -75,9 +77,10 @@ def api_workflow_executions():
                 "completed_at": completed,
                 "historical": True,
             }
-            if rec.get("workflow_id") == "profile-optimize":
+            if rec.get("workflow_id", "").startswith("profile-optimize"):
                 entry["stamp"] = rec.get("stamp")
                 entry["subject_model_id"] = rec.get("subject_model_id")
+            entry["model"] = rec.get("subject_model_id") or rec.get("model_id")
             out.append(entry)
     except Exception:
         pass  # history merge is best-effort; live rows already returned

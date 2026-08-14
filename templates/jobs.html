@@ -149,7 +149,7 @@
         <div class="jobs-section">
             <h2>Recent executions</h2>
             <table class="jobs-table" id="execTable">
-                <thead><tr><th>Execution</th><th>Workflow</th><th>Status</th><th>Started</th><th>Duration</th><th class="legend-hover">Artifacts &#9432;<span class="legend-popup"><span style="color:#4ade80">●</span> green — adopt: gates pass, Adopt button shown<br><span style="color:#f87171">●</span> red — reject: do not adopt (regression)<br><span style="color:#9ca3af">●</span> gray — pending: not yet evaluated<br><span style="color:#7aa2f7">●</span> blue — adopted: already live<br><span style="color:#6b7280">●</span> dark gray — limbo: dismissed from the pending queue</span></th></tr></thead>
+                <thead><tr><th>Execution</th><th>Workflow</th><th>Model</th><th>Status</th><th>Started</th><th>Duration</th><th class="legend-hover">Artifacts &#9432;<span class="legend-popup"><span style="color:#4ade80">●</span> green — adopt: gates pass, Adopt button shown<br><span style="color:#f87171">●</span> red — reject: do not adopt (regression)<br><span style="color:#9ca3af">●</span> gray — pending: not yet evaluated<br><span style="color:#7aa2f7">●</span> blue — adopted: already live<br><span style="color:#6b7280">●</span> dark gray — limbo: dismissed from the pending queue</span></th></tr></thead>
                 <tbody id="execBody"></tbody>
             </table>
         </div>
@@ -679,8 +679,8 @@
             const delBtn = e.historical
                 ? `<button class="btn btn-icon" data-del-exec="${esc(e.execution_id)}" title="Delete this execution record" style="padding:0.1rem 0.4rem;font-size:0.75rem">&#10005;</button> `
                 : '';
-            return `<tr data-stamp="${esc(e.stamp || '')}"${e.stamp && e.stamp === FILTER_STAMP ? ' class="jobs-row-selected"' : ''}><td>${delBtn}${esc(e.execution_id)}</td><td>${esc(e.workflow_id || '')}</td><td>${esc(e.status)}</td><td>${fmtStarted(e.started_at)}</td><td>${fmtDuration(e)}</td><td>${artifactLinks(e)}</td></tr>`;
-        }).join('') || '<tr><td colspan="6" class="jobs-muted">none yet</td></tr>';
+            return `<tr data-stamp="${esc(e.stamp || '')}"${e.stamp && e.stamp === FILTER_STAMP ? ' class="jobs-row-selected"' : ''}><td>${delBtn}${esc(e.execution_id)}</td><td>${esc(e.workflow_id || '')}</td><td>${esc(e.model || '—')}</td><td>${esc(e.status)}</td><td>${fmtStarted(e.started_at)}</td><td>${fmtDuration(e)}</td><td>${artifactLinks(e)}</td></tr>`;
+        }).join('') || '<tr><td colspan="7" class="jobs-muted">none yet</td></tr>';
         document.querySelectorAll('#execBody a[data-artifact]').forEach(a =>
             a.addEventListener('click', (ev) => {
                 ev.preventDefault();
