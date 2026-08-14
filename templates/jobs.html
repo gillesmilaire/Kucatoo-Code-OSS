@@ -757,17 +757,74 @@
         sel.focus();
     }
 
-    // run_optimize / evaluate: point at the profile-optimize schedule row
-    // (never auto-run — the row's own controls do the running).
-    function gotoProfileSchedule() {
+    function showViewerJson(data) {
+        const viewer = document.getElementById('diffViewer');
+        viewer.hidden = false;
+        viewer.textContent = JSON.stringify(data, null, 2);
+        viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    // Loop-card actions are REAL actions: run_optimizer sets the subject
+    // and launches the job; evaluate re-evaluates the pending patch in
+    // the background. Both keep the rainbow loader up with elapsed time.
+    async function runProfileOptimize(model, btn) {
         const s = SCHEDULES.find(x => x.workflow_id === 'profile-optimize');
         if (!s) { alert('No profile-optimize schedule found.'); return; }
-        const row = document.querySelector(
-            `[data-sched-row="${CSS.escape(s.id)}"]`);
-        if (!row) return;
-        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        row.classList.add('jobs-row-selected');
-        setTimeout(() => row.classList.remove('jobs-row-selected'), 2500);
+        const optimizer = s.model_id || 'default model';
+        if (!confirm('Run profile-optimize for ' + model +
+                     '?\nOptimizer model: ' + optimizer +
+                     '\nThe schedule row settings (auto-evaluate, budget cap, reps) apply.')) return;
+        btn.disabled = true;
+        showJobsLoader('Running profile-optimize for ' + model +
+                       ' (optimizer: ' + optimizer + ')…');
+        try {
+            await api('/api/schedules/' + s.id, {
+                method: 'PATCH', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ initial_vars: { subject_model_id: model } }) });
+            const { data } = await api('/api/schedules/' + s.id + '/run',
+                { method: 'POST' });
+            showViewerJson(data);
+        } catch (err) {
+            showViewerJson({ error: String(err) });
+        } finally {
+            hideJobsLoader();
+            btn.disabled = false;
+            loadSchedules(); loadExecutions(); loadProposals(); loadProfileLoop();
+        }
+    }
+
+    async function evaluatePatch(name, model, btn) {
+        const budgetRaw = prompt(
+            'Visible-split evaluation budget cap (USD) for ' + name, '10.00');
+        if (budgetRaw === null) return;
+        const budget = parseFloat(budgetRaw) || 10.0;
+        btn.disabled = true;
+        showJobsLoader('Evaluating patch for ' + model +
+                       ' (visible split, baseline vs candidate)…');
+        try {
+            const res = await api('/api/profile-proposals/' +
+                encodeURIComponent(name) + '/evaluate', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ budget_usd: budget }) });
+            if (!(res.status === 202 && res.data.ok)) {
+                showViewerJson(res.data);
+                return;
+            }
+            // Background evaluation: poll until the patch verdict moves.
+            const deadline = Date.now() + 90 * 60 * 1000;
+            while (Date.now() < deadline) {
+                await new Promise(r => setTimeout(r, 15000));
+                const { data } = await api('/api/profile-proposals');
+                const f = (data.files || []).find(x => x.name === name);
+                if (f && f.verdict && f.verdict !== 'pending') break;
+            }
+            loadExecutions(); loadProposals(); loadProfileLoop();
+        } catch (err) {
+            showViewerJson({ error: String(err) });
+        } finally {
+            hideJobsLoader();
+            btn.disabled = false;
+        }
     }
 
     async function loadProfileLoop() {
@@ -804,7 +861,8 @@
             btn.addEventListener('click', () => {
                 const kind = btn.dataset.loopAction;
                 if (kind === 'run_baseline') gotoRunExam(btn.dataset.loopModel);
-                else if (kind === 'run_optimize' || kind === 'evaluate') gotoProfileSchedule();
+                else if (kind === 'run_optimize') runProfileOptimize(btn.dataset.loopModel, btn);
+                else if (kind === 'evaluate') evaluatePatch(btn.dataset.loopPatch, btn.dataset.loopModel, btn);
                 else if (kind === 'adopt') adoptPatch(btn.dataset.loopPatch, btn);
             }));
         document.querySelectorAll('#loopBody [data-artifact]').forEach(el =>

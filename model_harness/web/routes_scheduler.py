@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import json
 import re
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -808,6 +809,65 @@ def api_profile_proposal_dismiss(name):
     except OSError as e:
         return jsonify({"ok": False, "error": str(e)}), 500
     return jsonify({"ok": True, "name": name, "dismissed": dismissed})
+
+
+_EVALS_IN_FLIGHT: set = set()
+_EVALS_LOCK = threading.Lock()
+
+
+@bp.route("/api/profile-proposals/<name>/evaluate", methods=["POST"])
+def api_profile_proposal_evaluate(name):
+    """Evaluate an EXISTING patch (visible split, baseline vs candidate)
+    in a background thread — the Model-loop "Evaluate patch" action.
+
+    Unlike the auto-evaluate post-step (which evaluates a patch produced
+    by the same run), this re-evaluates a patch that already exists,
+    e.g. one proposed before auto-evaluate was enabled. Body:
+    {"budget_usd": float (default from proposal_eval),
+     "repetitions": int (default 1)}. 202 on start, 409 if already
+    evaluating this patch, 404 for unknown/invalid names."""
+    from model_harness.evals import proposal_eval
+
+    if not _proposal_name_ok(name) or not name.endswith(".patch.json"):
+        return jsonify({"ok": False, "error": "Not found."}), 404
+    patch_path = _PROPOSALS_DIR / name
+    if not patch_path.is_file():
+        return jsonify({"ok": False, "error": "Not found."}), 404
+    stem = name[: -len(".patch.json")]
+    subject = stem.split("-", 1)[1] if "-" in stem else stem
+
+    body = request.get_json(silent=True) or {}
+    try:
+        budget = float(body.get("budget_usd")) \
+            if str(body.get("budget_usd") or "").strip() \
+            else proposal_eval.DEFAULT_BUDGET_USD
+    except (TypeError, ValueError):
+        budget = proposal_eval.DEFAULT_BUDGET_USD
+    try:
+        reps = max(1, int(body.get("repetitions") or 1))
+    except (TypeError, ValueError):
+        reps = 1
+
+    with _EVALS_LOCK:
+        if name in _EVALS_IN_FLIGHT:
+            return jsonify({"ok": False,
+                            "error": "already evaluating this patch"}), 409
+        _EVALS_IN_FLIGHT.add(name)
+
+    def _run():
+        try:
+            proposal_eval.evaluate_proposal(
+                patch_path, subject, budget_usd=budget, repetitions=reps)
+        except Exception:
+            logger.warning("patch evaluation failed for %s", name,
+                           exc_info=True)
+        finally:
+            with _EVALS_LOCK:
+                _EVALS_IN_FLIGHT.discard(name)
+
+    threading.Thread(target=_run, daemon=True).start()
+    return jsonify({"ok": True, "name": name, "subject_model_id": subject,
+                    "budget_usd": budget, "repetitions": reps}), 202
 
 
 @bp.route("/api/profile-proposals/<name>/adopt", methods=["POST"])

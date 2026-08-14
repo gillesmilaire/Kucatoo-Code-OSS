@@ -152,6 +152,7 @@ EXPECTED_RULES = {
     ("/api/profile-proposals", frozenset({"GET"})),
     ("/api/profile-proposals/<name>", frozenset({"GET"})),
     ("/api/profile-proposals/<name>/dismiss", frozenset({"POST"})),
+    ("/api/profile-proposals/<name>/evaluate", frozenset({"POST"})),
     ("/api/profile-proposals/<name>/adopt", frozenset({"POST"})),
     ("/api/wiki/search", frozenset({"GET"})),
     ("/api/memory/candidates", frozenset({"GET"})),

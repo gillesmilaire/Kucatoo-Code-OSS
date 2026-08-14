@@ -362,3 +362,47 @@ class TestDismissLimbo:
         res = client.post("/api/profile-proposals/..%2Fnope/dismiss",
                           json={"dismissed": True})
         assert res.status_code in (400, 404)
+
+
+class TestEvaluateExistingPatch:
+    def test_evaluate_202_and_thread_runs(self, client, tmp_path,
+                                          monkeypatch):
+        import threading as _th
+        from model_harness.web import routes_scheduler
+        proposals = tmp_path / "proposals"
+        patch_name = f"{STAMP}-{MODEL}.patch.json"
+        (proposals / patch_name).write_text("{}", encoding="utf-8")
+        called = []
+
+        def fake_evaluate(patch_path, subject, budget_usd, repetitions):
+            called.append((patch_path.name, subject, budget_usd,
+                           repetitions))
+            return {}
+
+        monkeypatch.setattr(
+            "model_harness.evals.proposal_eval.evaluate_proposal",
+            fake_evaluate)
+        res = client.post(
+            f"/api/profile-proposals/{patch_name}/evaluate",
+            json={"budget_usd": 3.5, "repetitions": 2})
+        assert res.status_code == 202
+        body = res.get_json()
+        assert body["subject_model_id"] == MODEL
+        # wait for the daemon thread
+        for _ in range(100):
+            if called:
+                break
+            _th.Event().wait(0.05)
+        assert called == [(patch_name, MODEL, 3.5, 2)]
+
+        # duplicate while in flight -> 409
+        routes_scheduler._EVALS_IN_FLIGHT.add(patch_name)
+        res = client.post(
+            f"/api/profile-proposals/{patch_name}/evaluate", json={})
+        assert res.status_code == 409
+        routes_scheduler._EVALS_IN_FLIGHT.discard(patch_name)
+
+    def test_evaluate_404(self, client):
+        res = client.post("/api/profile-proposals/nope.patch.json/evaluate",
+                          json={})
+        assert res.status_code == 404
