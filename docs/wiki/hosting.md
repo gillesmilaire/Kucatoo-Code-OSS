@@ -1,7 +1,7 @@
 ---
 title: Hosting — VM tiers, lifecycle, provider links
 sources: [Dockerfile, requirements.txt, fly.toml, model_harness/web/routes_fly.py, model_harness/web/clients.py, model_harness/web/routes_settings.py, model_harness/web/routes_billing.py]
-verified_at: 2026-08-11
+verified_at: 2026-08-14
 ---
 
 # Hosting — VM tiers and client-VM lifecycle
@@ -27,11 +27,32 @@ termination. The customer-facing short version lives in `templates/help.html`
 
 ## Tier table
 
-| Tier | fly.io size | RAM | Volume | Build | Indicative cost | Fits |
+Pricing basis: fly.io pricing page, Toronto (`yyz`), 2026-08-14. All fly.io
+prices are **USD** (Canadian cards are converted by the bank — quote
+customers in USD). Machines: shared-cpu-1x = $2.17 (256 MB) / $3.56
+(512 MB) / $6.35 (1 GB) / $11.93 (2 GB) per month; extra RAM
+$5.58/GB/mo; volumes $0.15/GB/mo, 1–500 GB, extend-only.
+
+| Tier | fly.io size | RAM | Volume | Build | All-inclusive $/mo (yyz) | Fits |
 |---|---|---|---|---|---|---|
-| **Basic** | shared-cpu-1x | 512 MB | 3 GB | slim (no torch) | ~$2/mo | BYOK chat, agents, TTS via provider APIs |
-| **Plus** | shared-cpu-1x | 1 GB | 8 GB | full (local embeddings) | ~$5–6/mo | semantic memory recall offline |
-| **Pro** (later) | shared-cpu-2x | 2 GB | 10 GB | full | ~$10–12/mo | heavy multi-agent / teams usage |
+| **Micro** | shared-cpu-1x | 256 MB | 1/2/3/5 GB (default 1) | slim (no torch) | 2.32–2.92 | cheapest BYOK chat; small registry utility apps |
+| **Basic** | shared-cpu-1x | 512 MB | 1/2/3/5 GB (default 2) | slim (no torch) | 3.71–4.31 | BYOK chat, agents, TTS via provider APIs |
+| **Plus** | shared-cpu-1x | 1 GB | 1/2/3/5 GB (default 3) | full (local embeddings) | 6.50–7.10 | semantic memory recall offline |
+| **Pro** (later) | shared-cpu-1x | 2 GB | 1/2/3/5 GB (default 5) | full | 12.08–12.68 | heavy multi-agent / teams usage |
+| Escape hatches (operator-assigned only) | shared-cpu-2x / -4x | 4 / 8 GB | 1–5 GB | full | 24.02+ / 47.88+ | not in the picker |
+
+Notes:
+
+- Micro is genuinely tight: measured steady-state RSS is 250–400 MB, so
+  256 MB survives only on the slim image and light workloads. Its second
+  job is hosting the small Kucatoo-Sites registry apps (Apps-Pids,
+  Kucatoo-Git, Tele-Prompter, …) — those need a containerization sweep
+  first (Dockerfile + `start.sh` ENTRYPOINT per app).
+- The 2026-08-11 draft understated costs (Basic "~$2/mo" was the 256 MB
+  machine price; Plus "~$5–6" is really $6.35 + volume) — the table above
+  is the live `yyz` pricing.
+- shared-cpu-1x tops out at 2 GB RAM; more RAM forces more CPU (4 GB →
+  2x, 8 GB → 4x), so the economical tiers all sit on 1x.
 
 A tier is really a triple: **(Docker image, memory, volume)**. The
 slim/full split is a build-time decision — `pip install` happens only at
@@ -47,22 +68,57 @@ Rules:
 - Volumes can be extended upward without rebuild (`fly volumes extend`);
   **fly.io cannot shrink a volume** — downgrades adjust RAM/CPU only.
 - RAM/CPU changes are a machine update (`fly machines update --vm-memory`).
-- Deploy is blocked unless the client has an active Stripe subscription
-  for the matching price (`clients.has_active_subscription()`;
-  Basic price exists — `price_1U2vnzLHj4B38tEsPP2oHvnH` — Plus price is
-  gated on `STRIPE_PRICE_ID_PLUS` being set).
+- Deploy is blocked unless the client has an active subscription for the
+  matching price. Since 2026-08-14 the gate asks the **central pay hub**
+  (Kucatoo-Pay) for the entitlement instead of talking to Stripe directly
+  — see "Central pay hub" below. Basic price exists
+  (`price_1U2vnzLHj4B38tEsPP2oHvnH`); Plus/Micro gating is env-driven
+  until their prices exist (`STRIPE_PRICE_ID_PLUS` / `STRIPE_PRICE_ID_MICRO`).
 
 ## Current provisioning path (`routes_fly.py`)
 
-No fly API client — `routes_fly.py` wraps the local `flyctl` CLI
-(`~/.fly/bin/flyctl.exe`) via subprocess; the CLI carries the operator
+As of 2026-08-11 `routes_fly.py` wraps the local `flyctl` CLI
+(`~/.fly/bin/flyctl.exe`) via subprocess — the CLI carries the operator
 login. Routes: `GET /api/fly/apps`, `POST /api/fly/provision`
 (apps create → volumes create → background `flyctl deploy` from the repo
 root), `GET /api/fly/provision-status/<name>`, `POST /api/fly/destroy`
-(prefix guard + app-name confirmation). As of 2026-08-11 the volume size
-is hardcoded 10 GB, region `fra`, and every client deploys the shared
-`fly.toml`/`Dockerfile` — the tier picker (image/memory/volume per
-client) is the next step and will parameterize this path.
+(prefix guard + app-name confirmation). The volume size is hardcoded
+10 GB, region `fra`, and every client deploys the shared
+`fly.toml`/`Dockerfile`.
+
+Decision 2026-08-14: this Windows-bound wrapper (flyctl.exe,
+DETACHED_PROCESS, in-memory deploy poller that dies on restart) is
+replaced by a port of the retired Kucatoo-App-Deploy-Tool's `fly.py` —
+a pure-REST fly.io client (FLY_API_TOKEN, api.machines.dev + GraphQL for
+IPs/certs) with no flyctl dependency, adding `machines update`
+(memory), `volumes extend`, and `apps suspend` for the soft-delete window.
+The Sites tab remains the control plane.
+
+## Tier toggles (owner)
+
+The operator can turn each tier on/off without a redeploy: a `tier_config`
+table in `clients.db` (tier, enabled, price_id, memory_mb, volume_gb,
+image_tag, updated_at) seeded from code defaults, owner-only
+`GET/PATCH /api/settings/tiers`, UI in the Settings page's Operator block.
+Toggle-off is soft — running deployments on a disabled tier keep running
+and billing; the tier only disappears from new deploys, checkouts and
+upgrade targets. Toggles are audited in `deployment_events`.
+
+## Central pay hub (Kucatoo-Pay)
+
+Kucatoo-Pay (FastAPI/SQLAlchemy) is the central payment app: checkout,
+signature-verified Stripe webhooks (7 event types, idempotent event
+table), Customer Portal, per-product `/v1/entitlements` API, migration
+runner, Dockerfile + fly.toml, 69 tests. Kucatoo-Code polls its
+entitlements endpoint (pull model — the hub is the single source of truth
+for billing) with its per-product API key; its own Stripe keys/webhook are
+retired once the wiring lands. `clients.db` keeps only deployment state,
+the trial ledger, BYOK subscriber keys and the `deployment_events` audit.
+The hub's provision hook (`DEPLOY_HOOK_URL`) retargets from the retired
+deploy tool to Kucatoo-Code's provision endpoint. Open: the hub has no
+Clerk — the identity bridge (email + `metadata[clerk_user_id]` round-trip
+vs Clerk JWT in the hub) is the operator's call; never run two Stripe
+accounts.
 
 ## State: `clients.db`
 

@@ -893,7 +893,9 @@
             <p>
                 Hosted Kucatoo-Code sites run on their own micro-VM (fly.io),
                 one per client — your workspace, history and memory are fully
-                isolated. Each site is deployed on one of these tiers:
+                isolated. Each site is deployed on one of these tiers, with a
+                choice of disk size (1 / 2 / 3 / 5 GB — disk can grow later
+                but not shrink). Prices are in US dollars.
             </p>
             <table class="help-table">
                 <thead>
@@ -901,21 +903,27 @@
                 </thead>
                 <tbody>
                     <tr>
+                        <td><strong>Micro</strong></td>
+                        <td>shared-cpu-1x</td><td>256 MB</td><td>1–5 GB</td>
+                        <td>slim</td><td>$2.32–2.92/mo</td>
+                        <td>BYOK chat only — the smallest, lightest tier</td>
+                    </tr>
+                    <tr>
                         <td><strong>Basic</strong></td>
-                        <td>shared-cpu-1x</td><td>512 MB</td><td>3 GB</td>
-                        <td>slim</td><td>~$2/mo</td>
+                        <td>shared-cpu-1x</td><td>512 MB</td><td>1–5 GB</td>
+                        <td>slim</td><td>$3.71–4.31/mo</td>
                         <td>BYOK chat, agents, TTS via provider APIs</td>
                     </tr>
                     <tr>
                         <td><strong>Plus</strong></td>
-                        <td>shared-cpu-1x</td><td>1 GB</td><td>8 GB</td>
-                        <td>full</td><td>~$5–6/mo</td>
+                        <td>shared-cpu-1x</td><td>1 GB</td><td>1–5 GB</td>
+                        <td>full</td><td>$6.50–7.10/mo</td>
                         <td>Semantic memory recall running offline</td>
                     </tr>
                     <tr>
                         <td><strong>Pro</strong> (later)</td>
-                        <td>shared-cpu-2x</td><td>2 GB</td><td>10 GB</td>
-                        <td>full</td><td>~$10–12/mo</td>
+                        <td>shared-cpu-1x</td><td>2 GB</td><td>1–5 GB</td>
+                        <td>full</td><td>$12.08–12.68/mo</td>
                         <td>Heavy multi-agent / teams usage</td>
                     </tr>
                 </tbody>
@@ -923,6 +931,9 @@
 
             <h3>What tier do I need?</h3>
             <ul>
+                <li><strong>Micro</strong> is the cheapest option, sized for
+                    plain BYOK chat. It is intentionally tight — heavy use
+                    belongs on Basic.</li>
                 <li><strong>Basic</strong> is enough for almost everyone: chat,
                     agent runs and tools, with model calls going to the providers
                     whose keys you added in
@@ -940,7 +951,9 @@
                 You can move between tiers at any time: memory/disk changes are
                 applied to the running VM, and your data always stays on your
                 site's own volume. Disk can be grown but not shrunk — a
-                downgrade adjusts memory/CPU only.
+                downgrade adjusts memory/CPU only. Which tiers are offered can
+                change: your operator may enable or disable a tier at any time,
+                without affecting sites already running on it.
             </p>
         </section>
 

@@ -1,18 +1,26 @@
 # Hosting: VM Tiers, Sites-tab Deploy Options, Lifecycle, and Provider Links
 
-Date: 2026-08-11
+Date: 2026-08-11 (revised 2026-08-14)
 Status: phase 1 done (2026-08-11) — §1 docs, §5 provider links and the
 schema/migration (step 3) are implemented; §2 tier picker, §3 up/downgrade
-and §4 termination are pending
+and §4 termination are pending. Revision 2026-08-14: tier table re-based on
+live fly.io pricing (Toronto `yyz`, USD), Micro tier + 1/2/3/5 GB volume
+options added, owner tier toggles specified (§6), and the payment /
+provisioning architecture re-scoped around Kucatoo-Pay as the central hub
+(§7) with the deploy tool's `fly.py` REST client ported into Kucatoo-Code
+(§8).
 Related: `docs/plan/hosting-roadmap-2026-08-10.md`
 
-This plan covers five connected pieces:
+This plan covers eight connected pieces:
 
 1. Documenting micro-VM specs (help + wiki)
 2. Sites tab: choosing deployment parameters (tier) per client
 3. Upgrade / downgrade of a deployed client VM
 4. Terminating a customer site, with safeguards
 5. Settings page: provider plan / API-key links
+6. Owner tier on/off toggles
+7. Central pay hub (Kucatoo-Pay)
+8. Provisioning client (deploy tool retired, fly.py ported)
 
 ---
 
@@ -27,21 +35,46 @@ Measured facts (2026-08-11, this repo):
 
 - Local `venv` = **1.4 GB** (Windows wheels; full build incl. torch/sentence-transformers lands ~2.5–3 GB in a Linux container).
 - `data/` = **< 1 MB** (SQLite DBs + JSONL logs grow slowly; the client workspace is the real growth variable).
-- No local model inference — CPU is mostly idle; **memory is the binding constraint**.
+- No local model inference — CPU is mostly idle; **memory is the binding constraint**. Steady-state RSS ~250–400 MB.
 - Heavy optional deps: `sentence-transformers`+torch (~2 GB), `chromadb`+`onnxruntime`. A "slim" requirements set (remote or keyword embeddings) installs in ~600–800 MB.
+
+Pricing basis (2026-08-14, fly.io pricing page, Toronto `yyz`):
+
+- All fly.io prices are **USD** — Canadian cards are converted by the bank,
+  so CAD totals float with FX. Quote customers in USD.
+- Machines: `shared-cpu-1x` = $2.17 (256 MB) / $3.56 (512 MB) / $6.35
+  (1 GB) / $11.93 (2 GB) per month; extra RAM = $5.58/GB/mo.
+- `shared-cpu-1x` tops out at **2 GB** — beyond that fly forces CPU you
+  don't need (4 GB → 2x $23.87; 8 GB → 4x $47.73), so the economical
+  tiers all sit on 1x.
+- Volumes: $0.15/GB/mo (verify the volume line on the pricing page),
+  sizes 1–500 GB, **extend-only** (no shrink).
 
 Tier table to publish:
 
-| Tier | fly.io size | RAM | Volume | Build | Indicative cost | Fits |
+| Tier | fly.io size | RAM | Volume | Build | All-inclusive $/mo (yyz) | Fits |
 |---|---|---|---|---|---|---|
-| **Basic** | shared-cpu-1x | 512 MB | 3 GB | slim (no torch) | ~$2/mo | BYOK chat, agents, TTS via provider APIs |
-| **Plus** | shared-cpu-1x | 1 GB | 8 GB | full (local embeddings) | ~$5–6/mo | semantic memory recall offline |
-| **Pro** (later) | shared-cpu-2x | 2 GB | 10 GB | full | ~$10–12/mo | heavy multi-agent / teams usage |
+| **Micro** | shared-cpu-1x | 256 MB | 1/2/3/5 GB (default 1) | slim (no torch) | 2.32–2.92 | cheapest BYOK chat; small utility apps from the Kucatoo-Sites registry |
+| **Basic** | shared-cpu-1x | 512 MB | 1/2/3/5 GB (default 2) | slim (no torch) | 3.71–4.31 | BYOK chat, agents, TTS via provider APIs |
+| **Plus** | shared-cpu-1x | 1 GB | 1/2/3/5 GB (default 3) | full (local embeddings) | 6.50–7.10 | semantic memory recall offline |
+| **Pro** (later) | shared-cpu-1x | 2 GB | 1/2/3/5 GB (default 5) | full | 12.08–12.68 | heavy multi-agent / teams usage |
+| Escape hatches (operator-assigned only) | shared-cpu-2x / -4x | 4 / 8 GB | 1–5 GB | full | 24.02+ / 47.88+ | not in the picker; manual assignment |
+
+Notes:
+
+- **Micro is genuinely tight**: measured RSS is 250–400 MB on the current
+  build, so 256 MB works only with the slim image and light use. Position
+  it as the cheapest BYOK tier *and* the utility tier for the small
+  Kucatoo-Sites registry apps (Apps-Pids, Kucatoo-Git, Tele-Prompter,
+  Kucatoo Pay, etc. — see the roadmap's registry mapping).
+- The 2026-08-11 draft understated costs: Basic "~$2/mo" was the 256 MB
+  machine price (the real Basic is $3.56 + volume) and Plus "~$5–6" is
+  really $6.35 + volume. The table above is live `yyz` pricing.
 
 Rules to state plainly:
 
 - pip installs happen at **image build time only** — never on the VM (512 MB OOMs on builds). This matches fly.io's build-once/deploy-many model.
-- 512 MB serves steady-state fine (RSS ~250–400 MB); it OOMs only if torch is loaded → torch must stay out of the Basic image.
+- 512 MB serves steady-state fine (RSS ~250–400 MB); it OOMs only if torch is loaded → torch must stay out of the Basic image. 256 MB (Micro) survives only on slim and light workloads — the operator can toggle Micro off when it turns out too tight (§6).
 - Volumes can be extended upward without rebuild (`fly volumes extend`); RAM/CPU changes require a machine update (see §3).
 
 **Where it goes:** both — a customer-facing short version in `templates/help.html` (Hosting tiers section) and the operator-facing detailed version in the wiki (`docs/wiki/architecture.md` or a new `docs/wiki/hosting.md`). The wiki version keeps the measured numbers and the slim/full build definition; help.html gets the tier table and "what tier do I need" guidance only.
@@ -54,12 +87,13 @@ Current state: the Sites tab can provision a client VM on fly.io (one size) and 
 
 Change deploy from one-size to **tier-selected**:
 
-- Deploy dialog gets a **tier picker** (Basic / Plus; Pro hidden until defined) showing the table from §1 with live fly.io pricing.
-- Selection maps to concrete fly parameters: `vm.size` (shared-cpu-1x), `memory_mb` (512/1024), volume size (3/8 GB), and **which Docker image tag** to deploy (`kucatoo-code:slim` vs `kucatoo-code:full`) — the slim/full split is a build-time decision, so the tier picker is really picking (image, memory, volume).
+- Deploy dialog gets a **tier picker** (Micro / Basic / Plus; Pro hidden until defined) showing the table from §1 with live fly.io pricing (USD) and a **volume picker** (1/2/3/5 GB, defaults Micro 1 / Basic 2 / Plus 3 / Pro 5).
+- Selection maps to concrete fly parameters: `vm.size` (shared-cpu-1x), `memory_mb` (256/512/1024/2048), volume size, and **which Docker image tag** to deploy (`kucatoo-code:slim` vs `kucatoo-code:full`) — the slim/full split is a build-time decision, so the tier picker is really picking (image, memory, volume).
+- The picker is driven by the operator's **tier config** (§6): tiers toggled off render disabled ("not offered right now"); Pro stays hidden until defined. Escape-hatch sizes (4/8 GB) are never in the picker — operator-assigned.
 - The chosen tier is persisted in `clients.db` (`clients` table: add `tier`, `vm_size`, `memory_mb`, `volume_gb` columns) so upgrade/downgrade (§3) and billing proration know the current state.
-- Guard: deploy is blocked unless the client has an active Stripe subscription for the matching price (Basic price exists: `price_1U2vnzLHj4B38tEsPP2oHvnH`; Plus price to be created in Stripe when the tier launches). Decision 2026-08-11: **Plus is shown in the picker but deploy is gated until `STRIPE_PRICE_ID_PLUS` is set** (env-driven; no code change needed at launch). Pro stays hidden like today.
+- Guard: deploy is blocked unless the client has an active subscription for the matching price. Decision 2026-08-14: **the guard asks the central pay hub** (Kucatoo-Pay, §7) for the client's entitlement instead of querying Stripe directly — one Stripe account, one price catalog. Plus (and Micro) deploy gating stays env-driven until their prices exist (`STRIPE_PRICE_ID_PLUS` / `STRIPE_PRICE_ID_MICRO`).
 
-Open decision: two Docker images (slim/full) vs one image with a runtime flag. Two images is simpler to reason about and keeps torch out of Basic entirely — recommended. Resolved 2026-08-11: **two tagged images**; the build mechanism (one Dockerfile + build arg vs two Dockerfiles) is picked at implementation.
+Open decision: two Docker images (slim/full) vs one image with a runtime flag. Two images is simpler to reason about and keeps torch out of Basic entirely — recommended. Resolved 2026-08-11: **two tagged images**; the build mechanism (one Dockerfile + build arg vs two Dockerfiles) is picked at implementation. (Unchanged 2026-08-14 — Micro and Basic share the slim tag; they differ only in memory/volume.)
 
 ---
 
@@ -72,7 +106,7 @@ Two distinct mechanisms, both exposed in the Sites tab per client row:
 
 Flow:
 
-1. Operator picks new tier → confirmation dialog shows what changes (memory, disk, image, monthly delta) and the volume-shrink caveat.
+1. Operator picks new tier → confirmation dialog shows what changes (memory, disk, image, monthly delta) and the volume-shrink caveat. Tiers the operator has toggled off (§6) are not offered as targets; existing deployments on a disabled tier keep running.
 2. Stripe subscription is updated first (proration on); only on success do we touch fly.io. If the fly call fails, the Stripe change is reverted and the error surfaced — never leave billing and infra disagreeing silently.
 3. `clients.db` tier fields updated; the change is logged (who/when/old→new) to a `deployment_events` table so we have an audit trail.
 4. Post-change health check: poll the app's `/api/health` (or equivalent) until 200 or timeout; report in the Sites tab.
@@ -124,20 +158,119 @@ Operator quick-links (for our own dashboards, candidates for a small "Operator" 
 
 ---
 
+## 6. Tier on/off toggles (owner)
+
+The operator can turn each tier on or off without a code change or redeploy.
+
+- New `tier_config` table in `clients.db` (`tier`, `enabled`, `price_id`,
+  `memory_mb`, `volume_gb`, `image_tag`, `updated_at`), seeded from code
+  defaults and migrated with the same PRAGMA pattern as the `clients`
+  columns. Defaults: Micro/Basic/Plus enabled, Pro `enabled=0` until
+  defined; escape hatches not rows (operator-assigned only).
+- Owner-only `GET /api/settings/tiers` + `PATCH /api/settings/tiers`
+  (toggle `enabled` per tier), rendered as a small toggle list in the
+  Settings page's Operator block (next to the Operator dashboards links).
+- Everything tier-shaped reads the config: the deploy picker (§2), the
+  checkout price lookup, and the upgrade targets (§3).
+- **Toggle-off is soft**: current deployments on a disabled tier keep
+  running and billing; the toggle only removes the tier from new deploys,
+  checkouts and upgrades. Env vars remain the hard gate for Stripe price
+  ids (`STRIPE_PRICE_ID_*`).
+- Record toggles in `deployment_events` (event_type `tier_toggle`,
+  detail old→new) so the audit trail covers config changes too.
+
+---
+
+## 7. Central pay hub (Kucatoo-Pay)
+
+Decision 2026-08-14: **Kucatoo-Pay is the central payment app** for the
+Kucatoo family (review findings: complete FastAPI/SQLAlchemy hub — checkout,
+signature-verified webhooks on 7 event types with idempotent event table,
+Customer Portal, per-product entitlement API, migrations, Dockerfile +
+fly.toml, 69 tests, documented test-mode acceptance run). Its real gaps are
+configuration, not code: placeholder price ids, deploy-tool bridge pointing
+at localhost, no live Stripe/Fly wiring.
+
+Consequences for Kucatoo-Code:
+
+- Kucatoo-Code's billing code **shrinks to a thin entitlement client**: the
+  deploy/upgrade gate polls the hub's S2S `POST /v1/entitlements` (pull
+  model — the hub is the single source of truth for billing, no push
+  fan-out) using Kucatoo-Code's per-product API key. Its Stripe secret
+  keys and webhook handling go away; `clients.db` keeps only what
+  Kucatoo-Code owns: deployment state, `trial_usage` (shared-key trial
+  ledger), `subscriber_keys` (BYOK keys for Settings) and the
+  `deployment_events` audit. The hub's `customers`/`entitlements` tables
+  are the billing record.
+- The hub's provision hook (`DEPLOY_HOOK_URL` → `POST /api/clients` on
+  grant, `/api/clients/{slug}/stop` on revoke) retargets from the retired
+  deploy tool to Kucatoo-Code's provision endpoint — the hub stays
+  pay-only, Kucatoo-Code stays deploy-only.
+- Hub ops before go-live: Fly Postgres in production (the hub refuses
+  SQLite when `ENVIRONMENT=production`), real price ids per product, live
+  webhook endpoint, per-product key rotation.
+- Identity bridge (OPEN, operator to decide): the hub has no Clerk while
+  Kucatoo-Code identity IS Clerk. Recommended: keep the email-identity
+  bridge plus the existing `metadata[clerk_user_id]` checkout contract;
+  add Clerk JWT validation to the hub later if needed. Never run two
+  Stripe accounts.
+
+---
+
+## 8. Provisioning client (deploy tool retired)
+
+Decision 2026-08-14: the standalone **Kucatoo-App-Deploy-Tool** is retired.
+It is a well-tested (67 offline tests) Flask prototype whose durable asset
+is `deploytool/fly.py` — a pure-REST fly.io client (FLY_API_TOKEN,
+api.machines.dev + GraphQL for IPs/certs) with no flyctl dependency. Its
+weaknesses: no tiers (single env globals), no termination safeguards,
+Cloudflare/OVH DNS instead of our Alibaba DNS, Google OAuth wired to dummy
+secrets, no start.sh, and it never shipped.
+
+- **Port `fly.py` into Kucatoo-Code**, replacing `routes_fly.py`'s
+  Windows-bound flyctl subprocess wrapper (`~/.fly/bin/flyctl.exe`,
+  DETACHED_PROCESS, in-memory deploy poller that dies on restart). The
+  Sites tab remains the control plane, per roadmap stage 2.
+- Porting checklist: keep apps/volumes/machines/IP/cert calls; add
+  `machines update` (memory) + `volumes extend` (§3), `apps suspend` for
+  the §4 soft-delete window, Alibaba DNS records, per-client secrets via
+  `fly secrets`, and a `deployment_events` row per step.
+- The daily destroy-overdue sweep becomes a proper background job (the
+  deploy tool documented it as Windows Task Scheduler).
+
+---
+
 ## Suggested implementation order
 
 1. ~~Settings provider links (§5)~~ — done 2026-08-11: `_PROVIDER_LINKS`
    payload + card links + owner-only Operator dashboards block.
 2. ~~Tier documentation in help.html + wiki (§1)~~ — done 2026-08-11:
-   help.html section 19 + `docs/wiki/hosting.md`.
+   help.html section 19 + `docs/wiki/hosting.md`. (Tier table revised
+   2026-08-14 — Micro tier, volume options, live `yyz` USD pricing.)
 3. ~~`clients.db` schema additions (`tier`, vm fields, `deployment_events`)
    + migration~~ — done 2026-08-11: columns + `deployment_events` in
    `SCHEMA`, `_migrate()` PRAGMA-based ALTER for older DBs,
    `set_client_deployment()` / `record_deployment_event()` /
    `list_deployment_events()` helpers, covered by
    `tests/test_hosting_tiers.py`.
-4. Sites tab tier picker at deploy (§2) — requires the slim Docker image to exist, so image work slots in here.
-5. Upgrade/downgrade (§3).
-6. Termination safeguards (§4) — do not ship termination without backup verification; until then, keep destroys manual via `fly` CLI.
+4. Slim Docker image (one Dockerfile + build arg) + push
+   `kucatoo-code:slim` / `kucatoo-code:full` — §2 blocks on it.
+5. Sites tab tier picker + volume picker (§2) + tier toggles (§6:
+   `tier_config` table + owner GET/PATCH `/api/settings/tiers` + Settings
+   UI).
+6. Port `deploytool/fly.py` into Kucatoo-Code, replacing the flyctl
+   wrapper (§8); add `machines update` / `volumes extend` /
+   `apps suspend` while in there.
+7. Pay-hub wiring (§7): entitlement polling for the deploy gate, retarget
+   the provision hook, hub prod config (Fly Postgres, live prices,
+   per-product keys, live webhook).
+8. Upgrade/downgrade (§3).
+9. Termination safeguards (§4) — do not ship termination without backup
+   verification; until then, keep destroys manual via `fly` CLI.
 
-Each step keeps the test suite green: new routes → `EXPECTED_RULES` + `scripts/wiki_tables.py`; schema changes → offline tests against tmp DBs.
+Each step keeps the test suite green: new routes → `EXPECTED_RULES` + `scripts/wiki_tables.py`; schema changes → offline tests against tmp DBs. The
+Kucatoo-Sites registry's utility apps (Apps-Pids, Kucatoo-Git,
+Tele-Prompter, …) are the first Micro-tier candidates once the slim image
+and the containerization sweep (Dockerfile + start.sh ENTRYPOINT per app —
+`stop.sh` exists only for KucatooV3/Apps-Pids today, `restart.sh` nowhere)
+land in the roadmap's stage-2 batch.

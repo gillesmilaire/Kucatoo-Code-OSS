@@ -34,7 +34,7 @@ library explains.
 | [Voice & audio](voice-audio.md) | TTS providers, STS voice chat, wake-word personas, streaming speech, dictation |
 | [Web UI & API](web-ui-api.md) | Pages, console tabs, SSE event reference, usage stats/TSV export, guests (auto-generated route table) |
 | [Configuration](configuration.md) | Env vars, ports, data directories, .env loading |
-| [Hosting](hosting.md) | Client micro-VM tiers (slim/full builds), provisioning path, tier state in clients.db, upgrade/termination lifecycle |
+| [Hosting](hosting.md) | Client micro-VM tiers (Micro–Pro, slim/full, yyz USD pricing), tier toggles, central pay hub, provisioning path, upgrade/termination lifecycle |
 
 ## Conventions
 

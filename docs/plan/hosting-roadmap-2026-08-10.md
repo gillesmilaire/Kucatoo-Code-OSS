@@ -1,7 +1,12 @@
 # Hosting Roadmap — Reseller → Micro-VMs → Shared Host → Servers
 
-**Date:** 2026-08-10
-**Status:** discussion outcome, pre-implementation
+**Date:** 2026-08-10 (revised 2026-08-14)
+**Status:** stage 1–2 in progress. Revision 2026-08-14: tier set expanded
+(Micro/Basic/Plus/Pro + volume options, live `yyz` USD pricing), owner tier
+toggles added, payment centralizes on Kucatoo-Pay (embedded Stripe spine
+shrinks to an entitlement client), Kucatoo-App-Deploy-Tool retired with its
+`fly.py` REST client ported into Kucatoo-Code — see
+`docs/plan/hosting-vm-tiers-and-lifecycle-2026-08-11.md` §§1, 6–8.
 **Related:** `docs/plan/argus-roadmap-status-2026-08-10.md` (core/agent work)
 
 ## Business/deployment model (decided)
@@ -30,8 +35,17 @@ status`. Even manual provisioning needs this record from day one.
 Every client gets their own fly.io machine + volume. **Isolation is by
 construction** — own VM, own workspace/history — so no multi-tenancy code
 in Kucatoo-Code itself. The **Sites tab (4th column) becomes the control
-plane**: "deploy client" → fly Machines API → subdomain + certs → secrets
-(client's provider keys) → health check. Finish the Sites tab toward this.
+plane**: "deploy client" → tier + volume picker (Micro/Basic/Plus, see the
+tiers plan §1 table) → fly Machines client (ported `fly.py`) → subdomain +
+certs → secrets (client's provider keys) → health check. Finish the Sites
+tab toward this.
+
+Stage-2 bonus decided 2026-08-14: the small **Kucatoo-Sites registry
+utility apps** (Apps-Pids, Kucatoo-Git, Tele-Prompter, …) become the first
+Micro-tier tenants — they need a containerization sweep first (Dockerfile +
+`start.sh` ENTRYPOINT per app; only KucatooV3 and Apps-Pids have a `stop.sh`
+today and none has a `restart.sh`). See the registry mapping in the tiers
+plan §1 notes.
 
 ### Stage 3 — Shared host, per-client sandboxes
 Only when VM-per-client economics hurt. Introduces real multi-tenant code:
@@ -47,11 +61,12 @@ it reasonable. Not designed for now.
 | Piece | Role | State |
 |---|---|---|
 | Clerk | accounts + sign-in (env-gated) | **done** (full-stack, JWKS-verified) |
-| Stripe | subscriptions, checkout, portal, webhooks | not started |
-| fly.io | per-client micro-VMs (Machines API) | Dockerfile + fly.toml exist; no API client yet |
-| Sites tab | operator control plane for client VMs | skeleton (staging/backup today) |
-| Clients table | clerk ↔ stripe ↔ fly mapping + status | not started |
-| Usage caps | trial-tier ceiling on shared keys | metering exists, cap is new |
+| Stripe | subscriptions, checkout, portal, webhooks | embedded spine **done** 2026-08-10 (`routes_billing.py` + webhook); decision 2026-08-14: **centralize on Kucatoo-Pay** (its checkout/portal/webhooks/entitlements are complete — 69 tests, test-mode acceptance run 2026-08-05); Kucatoo-Code shrinks to an entitlement client |
+| fly.io | per-client micro-VMs | Dockerfile + fly.toml exist; flyctl CLI wrapper done 2026-08-10 (`routes_fly.py`); **tiered provisioning pending** — plan: port the retired deploy tool's pure-REST `fly.py` client (no flyctl, cross-platform) |
+| Sites tab | operator control plane for client VMs | skeleton (staging/backup) + fly list/provision/destroy done; tier picker + toggles + upgrade/termination pending |
+| Clients table | clerk ↔ stripe ↔ fly mapping + status | **done** (`clients.db`: subscription + tier/vm fields + `deployment_events` audit, 2026-08-10/11) |
+| Usage caps | trial-tier ceiling on shared keys | metering exists; hard cap pending |
+| Tier toggles | operator on/off per tier (new 2026-08-14) | spec only — `tier_config` table + owner Settings UI, see tiers plan §6 |
 
 ## Hardening checklist (applies at every stage)
 
@@ -65,8 +80,10 @@ it reasonable. Not designed for now.
 - [ ] Hosted instances: `CLERK_REQUIRE_SIGNIN=true`, `API_TOKEN` +
       `MANAGER_TOKEN` set (via `fly secrets` — the :5001 supervisor does
       not read .env), `KUCATOO_REMOTE=1` (already in fly.toml).
-- [ ] Stripe webhook signature verification; webhook endpoint is
-      unauthenticated-but-signed.
+- [x] Stripe webhook signature verification; webhook endpoint is
+      unauthenticated-but-signed — done 2026-08-10 in the embedded spine;
+      the requirement carries over to the Kucatoo-Pay hub (already
+      verified there too).
 - [ ] Secrets only via `fly secrets` / env — never in the image (already
       the convention; `.dockerignore` covers it).
 - [ ] Per-client secrets on their VM = the client's own provider keys;
@@ -89,26 +106,54 @@ it reasonable. Not designed for now.
    sqlite clients table at `<DATA_DIR>/clients.db`
    (`model_harness/web/clients.py`). Env: STRIPE_SECRET_KEY /
    STRIPE_WEBHOOK_SECRET / STRIPE_PRICE_ID (+ optional success/cancel URLs).
+   *(Superseded by the 2026-08-14 central-hub decision: this spine stays
+   until the Kucatoo-Pay wiring lands, then shrinks to an entitlement
+   client — tiers plan §7.)*
 4. ~~**Drive backup**~~ — done 2026-08-10: "Drive" button in the Files
    toolbar zips the selected entries and uploads to a "Kucatoo-Code
    Backups" folder in the operator's Google Drive
    (`GET /api/drive/status|connect|callback`, `POST /api/drive/backup`;
    drive.file scope, offline token at `<DATA_DIR>/drive_token.json`;
    reuses the GOOGLE_CLIENT_ID/SECRET OAuth client).
-5. **fly provisioning client** + "provision client VM" in the Sites tab
-   (stage-2 enabler).
+5. ~~fly provisioning client~~ + "provision client VM" in the Sites tab —
+   done 2026-08-10 as the flyctl wrapper (`routes_fly.py`:
+   `GET /api/fly/apps`, `POST /api/fly/provision`, provision-status,
+   destroy); tiered provisioning continues per the tiers plan order below.
 6. ~~Hardening pass (WSGI server, voice-WS exposure, tokens)~~ — done
    2026-08-11: waitress in production + voice-WS connect auth (see the
    hardening checklist); fly secrets still to be set per hosted deploy.
 7. Usage-cap enforcement for trial shared keys.
+8. Slim Docker image (one Dockerfile + build arg) + push
+   `kucatoo-code:slim` / `kucatoo-code:full` — the tier picker blocks on
+   this.
+9. Sites tab tier + volume picker and owner tier toggles (tiers plan
+   §§2, 6).
+10. Port the retired deploy tool's `fly.py` REST client into Kucatoo-Code,
+    replacing the flyctl wrapper (tiers plan §8).
+11. Pay-hub wiring: entitlement polling for the deploy gate, provision-hook
+    retarget, hub prod config — Fly Postgres, live price ids, per-product
+    keys, live webhook (tiers plan §7).
+12. Upgrade/downgrade + termination safeguards (tiers plan §§3–4).
 
-## Product tiers (first decision, 2026-08-10)
+## Product tiers (first decision 2026-08-10, revised 2026-08-14)
 
 - **Kucatoo-Coder Basic BYOK — $8 USD/month recurring** (test-mode price id
   `price_1U2vnzLHj4B38tEsPP2oHvnH`). Basic includes **DeepSeek V4 Flash on
   shared operator keys** — a Basic client needs no keys at all. All other
   providers require the client's own keys (BYOK): their models should render
   grayed/disabled in the model picker for key-less clients.
+- **Tier set (revised 2026-08-14)** — infra side, all-inclusive fly.io
+  Toronto `yyz` pricing (USD), from the tiers plan §1 table:
+  - **Micro** 1x / 256 MB / slim — $2.32–2.92/mo (vol 1–5 GB). Cheapest
+    BYOK tier + the registry utility apps. Tight: RSS 250–400 MB measured.
+  - **Basic** 1x / 512 MB / slim — $3.71–4.31/mo. Recommended default.
+  - **Plus** 1x / 1 GB / full — $6.50–7.10/mo.
+  - **Pro** (later) 1x / 2 GB / full — $12.08–12.68/mo.
+  - Escape hatches 4 GB / 8 GB (2x $24.02+ / 4x $47.88+) — operator-assigned.
+  - Product-price sanity (operator decides; Stripe fees ~3% and USD/CAD FX
+    on top): the current **$8 Basic** clears ~2× its $3.71–4.31 infra cost;
+    **Plus needs ≥ $14** and **Pro ≥ $24** to keep that ratio, **Micro ~$5**.
+  - All prices quoted in **USD** (fly.io bills USD).
 - **Flash shared-key trial allowance (decided 2026-08-10): 5 queries OR
   50,000 tokens, whichever comes first, and the trial expires 48 hours
   after it starts.** Enforcement maps to the existing usage tracking
@@ -117,17 +162,34 @@ it reasonable. Not designed for now.
   queries_used, tokens_used) and a hard block in the query path when any
   of the three limits is hit, with a clear "trial exhausted — subscribe"
   response.
-- Implementation hooks when this lands: clients table gains a `tier` field;
-  the model list endpoint annotates models with availability for the
-  caller's tier/keys; the UI disables (not hides) unavailable models with a
-  "needs your own <provider> key" hint. Usage caps apply to the shared-key
-  tier (trials especially).
+- Implementation hooks: the `clients` table already has the `tier` field
+  (schema done 2026-08-11); remaining — the model list endpoint annotates
+  models with availability for the caller's tier/keys; the UI disables (not
+  hides) unavailable models with a "needs your own <provider> key" hint.
+  Usage caps apply to the shared-key tier (trials especially).
+- **Tier toggles (new 2026-08-14):** the operator can turn any tier on/off
+  from Settings (owner) — disabled tiers disappear from new deploys,
+  checkout and upgrades; running deployments are untouched. Spec: tiers
+  plan §6.
+- **Payment architecture (revised 2026-08-14):** Kucatoo-Pay is the
+  central pay hub (single Stripe account, checkout/portal/webhooks/
+  entitlements, provision hook). Kucatoo-Code polls its `/v1/entitlements`
+  for the deploy gate and drops its own Stripe keys/webhook; the hub's
+  provision hook targets Kucatoo-Code's provision endpoint after the
+  deploy tool is retired. Identity bridge (Clerk ↔ hub email/metadata)
+  is the one open decision — tiers plan §7.
 - Revisit tiers/key economics only once there is volume to bargain with.
 
 ## Open questions to revisit
 
-- Pricing vs fly micro-VM unit cost (~$2–5/mo per client VM) — sets the
-  minimum subscription price in stage 2.
+- ~~Pricing vs fly micro-VM unit cost (~$2–5/mo per client VM) — sets the
+  minimum subscription price in stage 2.~~ — answered 2026-08-14 with live
+  `yyz` pricing: Micro $2.32–2.92, Basic $3.71–4.31, Plus $6.50–7.10, Pro
+  $12.08–12.68 (USD, volume 1–5 GB); product-price suggestions above.
+- **Hub ↔ Clerk identity bridge (OPEN, operator to decide):** Kucatoo-Pay
+  has no Clerk; options are the email bridge + `metadata[clerk_user_id]`
+  round-trip (recommended) or adding Clerk JWT validation to the hub.
+  Never run two Stripe accounts — tiers plan §7.
 - ~~Wildcard DNS limits~~ — resolved 2026-08-10: Alibaba Cloud DNS allows
   ~100k records per primary domain (all subdomains); free-edition caps are
   100k queries/day/domain and 5 subdomain levels — fine well past stage-2
@@ -139,3 +201,7 @@ it reasonable. Not designed for now.
   volume justifies paid fly VMs.
 - When trial abuse appears: per-Clerk-user trial limits + email verification
   (Clerk supports both).
+- **USD billing + FX (new 2026-08-14):** fly.io bills USD and product prices
+  are USD, so Canadian customers see floating CAD totals — fine to start,
+  but note it in checkout copy ("billed in USD") so there are no chargeback
+  surprises.
