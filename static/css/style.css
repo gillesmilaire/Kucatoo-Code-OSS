@@ -1353,6 +1353,8 @@ body.theme-light .loader-timer {
 
 /* ---- Agent mode selector (Explore / Plan / Write & Test) ---- */
 .agent-mode-group.disabled { opacity: 0.45; }
+/* Self-reflection lock (2026-08-15): clickable-but-locked modes */
+.agent-mode-group .btn-mode[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 .agent-mode-group.disabled .btn-mode { cursor: not-allowed; }
 .agent-mode-badge {
     margin-left: 0.4rem;

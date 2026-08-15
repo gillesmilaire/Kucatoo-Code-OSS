@@ -574,6 +574,15 @@
 
     function setAgentMode(m) {
         if (AGENT_MODES.indexOf(m) === -1) m = 'explore';
+        // Self-reflection reminder: the locked modes are disabled, but
+        // clicks on aria-disabled buttons still land here — say WHY
+        // instead of failing silently (2026-08-15).
+        if (state.selfReflection && m !== 'explore') {
+            toast('Self-reflection: the active project is Kucatoo-Code '
+                + 'itself, so agent runs are read-only (explore only). '
+                + 'Switch the project in the header to unlock write modes.', 'error');
+            return;
+        }
         state.agentMode = m;
         [els.agentModeExplore, els.agentModePlan, els.agentModeWrite, els.agentModeWriteNoTest].forEach((btn) => {
             if (btn) btn.classList.toggle('active', btn.dataset.agentMode === m);
@@ -594,7 +603,16 @@
         [els.agentModeExplore, els.agentModePlan, els.agentModeWrite, els.agentModeWriteNoTest].forEach((btn) => {
             if (!btn) return;
             const isExplore = btn.dataset.agentMode === 'explore';
-            btn.disabled = direct || (selfLock && !isExplore);
+            // Self-locked modes use aria-disabled (not the disabled
+            // attribute) so the click still fires and the reminder
+            // toast in setAgentMode can explain the lock; direct mode
+            // keeps the hard disable (the whole group is inactive).
+            btn.disabled = direct;
+            if (selfLock && !isExplore && !direct) {
+                btn.setAttribute('aria-disabled', 'true');
+            } else {
+                btn.removeAttribute('aria-disabled');
+            }
             btn.title = direct ? 'modes apply to Agent runs'
                 : (selfLock && !isExplore)
                     ? 'Read-only while the active project is Kucatoo-Code itself'
