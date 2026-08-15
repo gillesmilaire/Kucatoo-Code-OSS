@@ -48,6 +48,7 @@ from model_harness.memory.dtos import (
 )
 
 logger = logging.getLogger(__name__)
+NL_JOIN = chr(10)
 
 
 class BaseAgent(ABC):
@@ -1032,20 +1033,38 @@ class BaseAgent(ABC):
         return tools
 
     def _get_tool_descriptions(self) -> str:
-        """Get formatted descriptions of available tools."""
+        """Formatted descriptions of available tools.
+
+        Serves from the registry's version-cached block (the §3.4
+        finding: per-run rebuilding cost ~70ms of loop-serialized CPU);
+        the ask_user line is appended when a question handler is
+        installed, exactly as before.
+        """
         if not self.tool_system:
             return "(no tools available)"
         try:
-            tools = self._get_available_tools()
-            if not tools:
-                return "(no tools available)"
-            lines = []
-            for t in tools:
-                fn = t.get("function", {})
-                name = fn.get("name", "unknown")
-                desc = fn.get("description", "")
-                lines.append(f"  - {name}: {desc}")
-            return "\n".join(lines)
+            registry = getattr(self.tool_system, "registry", None)
+            if registry is None or not hasattr(registry, "descriptions"):
+                # Stand-in tool systems without a real registry.
+                tools = self._get_available_tools()
+                if not tools:
+                    return "(no tools available)"
+                lines = []
+                for t in tools:
+                    fn = t.get("function", {})
+                    lines.append(
+                        f"  - {fn.get('name', 'unknown')}: "
+                        f"{fn.get('description', '')}"
+                    )
+                return NL_JOIN.join(lines)
+            base = registry.descriptions()
+            if self.question_handler is not None:
+                from model_harness.tools.builtin import (
+                    get_ask_user_openai_tool,
+                )
+                fn = get_ask_user_openai_tool()["function"]
+                base += f"{NL_JOIN}  - {fn['name']}: {fn['description']}"
+            return base or "(no tools available)"
         except Exception as e:
             logger.debug("Failed to get tool descriptions: %s", e)
             return "(error loading tools)"

@@ -24,6 +24,7 @@ N runs; `avg/max run` = per-run latency.
 | Date | Machine | N=1 wall | N=4 wall | N=8 wall | N=16 wall (avg/max run) | Notes |
 |---|---|---|---|---|---|---|
 | 2026-08-15 | dev PC (Windows, venv 3.13) | 0.41s | 0.28s | 0.64s | 1.30s (0.70/1.30) | Baseline after §2.2 Phase 1 + prompt-section pipeline |
+| 2026-08-15 | dev PC (Windows, venv 3.13) | 0.39s | 0.28s | 0.51s | 1.07s (0.57/1.07) | After tool-schema caching (version-keyed registry caches): N=16 wall -18% - the predicted CPU lever |
 
 ### Findings (baseline)
 

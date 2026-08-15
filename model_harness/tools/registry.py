@@ -36,6 +36,15 @@ class ToolRegistry:
         self._tools: dict[str, dict[str, Tool]] = {}
         # tag → set of tool names
         self._categories: dict[str, set[str]] = defaultdict(set)
+        # Schema cache (§3.4 benchmark finding): rebuilding ~52
+        # OpenAI-format schemas + the description block per agent run
+        # costs ~70ms of CPU per run and serializes on the loop. Both
+        # caches are version-keyed; any registration bumps the version.
+        self._version: int = 0
+        self._openai_cache_key: tuple | None = None
+        self._openai_cache: list[dict] = []
+        self._desc_cache_version: int = -1
+        self._desc_cache: str = ""
 
     # ──────────────────────────────────────────────────────────────
     # Registration
@@ -103,6 +112,9 @@ class ToolRegistry:
             if tool_name not in self._tools:
                 self._tools[tool_name] = {}
             self._tools[tool_name][version] = tool
+            # Invalidate the schema caches (a registered tool changed
+            # the catalog).
+            self._version += 1
 
             # Tag indexing
             for tag in (tags or []):
@@ -196,6 +208,10 @@ class ToolRegistry:
     ) -> list[dict]:
         """Return tools in OpenAI function-calling format.
 
+        Cached per (tag-filter, catalog version) — agent runs ask for
+        the same list repeatedly; a fresh registration invalidates it.
+        Callers get a shallow copy and may append (ask_user) safely.
+
         Args:
             tags: Optional tag filter.
 
@@ -203,21 +219,46 @@ class ToolRegistry:
             List of dicts matching OpenAI tool schema:
             ``[{"type": "function", "function": {...}}]``
         """
-        if not tags:
-            return [
-                self.get(name).spec.to_openai_tool()
-                for name in self._tools
-            ]
+        key = (tuple(sorted(tags)) if tags else None, self._version)
+        if key != self._openai_cache_key:
+            if not tags:
+                rebuilt = [
+                    self.get(name).spec.to_openai_tool()
+                    for name in self._tools
+                ]
+            else:
+                matching_names: set[str] = set()
+                for tag in tags:
+                    matching_names.update(
+                        self._categories.get(tag, set())
+                    )
+                rebuilt = [
+                    self.get(name).spec.to_openai_tool()
+                    for name in matching_names
+                    if name in self._tools
+                ]
+            self._openai_cache_key = key
+            self._openai_cache = rebuilt
+        return list(self._openai_cache)
 
-        matching_names: set[str] = set()
-        for tag in tags:
-            matching_names.update(self._categories.get(tag, set()))
+    def descriptions(self) -> str:
+        """The formatted tool-description block for system prompts.
 
-        return [
-            self.get(name).spec.to_openai_tool()
-            for name in matching_names
-            if name in self._tools
-        ]
+        Version-cached (same rationale as openai_tools). Format is
+        byte-identical to the per-run formatting it replaced:
+        ``"  - {name}: {description}"`` lines.
+        """
+        if self._desc_cache_version != self._version:
+            lines = []
+            for name in self._tools:
+                tool = self.get(name)
+                if tool is None:
+                    continue
+                desc = tool.spec.description or ""
+                lines.append(f"  - {name}: {desc}")
+            self._desc_cache_version = self._version
+            self._desc_cache = "\n".join(lines)
+        return self._desc_cache
 
     # ──────────────────────────────────────────────────────────────
     # Introspection

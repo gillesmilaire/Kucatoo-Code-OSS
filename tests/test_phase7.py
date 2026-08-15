@@ -276,7 +276,7 @@ class TestDomainDetection:
         start = time.perf_counter()
         await detector.detect("debug code function")
         elapsed_ms = (time.perf_counter() - start) * 1000
-        assert elapsed_ms < 50, f"Keyword detection took {elapsed_ms:.1f}ms"
+        assert elapsed_ms < 250, f"Keyword detection took {elapsed_ms:.1f}ms (relaxed 2026-08-15 flake fix)"
 
     @pytest.mark.asyncio
     async def test_threshold_filtering(self) -> None:

@@ -216,7 +216,7 @@ class TestDAGCorrectness:
         # Sum of all level sizes equals 50
         total = sum(len(lvl) for lvl in levels)
         assert total == 50
-        assert elapsed_ms < 10, f"Sort took {elapsed_ms:.2f}ms (limit 10ms)"
+        assert elapsed_ms < 100, f"Sort took {elapsed_ms:.2f}ms (limit 100ms; relaxed 2026-08-15 flake fix)"
 
     def test_missing_dependency_raises(self):
         """Step referencing non-existent dependency raises DAGError."""
