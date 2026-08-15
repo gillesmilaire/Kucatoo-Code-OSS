@@ -121,6 +121,12 @@ def providers_with_keys(registry: dict) -> dict[str, str]:
         except Exception:
             key = None
         if key:
+            # Coding-plan marker (see fetch_provider_balances): when the
+            # provider's api_base is the coding-plan host, prefix the key
+            # so the fetch short-circuits instead of 401-ing.
+            base = str(getattr(cfg, 'api_base', '') or '')
+            if 'api.kimi.com' in base:
+                key = 'coding-plan:' + key
             out[provider] = key
     return out
 
@@ -212,6 +218,23 @@ def fetch_provider_balances(
             entry = dict(cached)
             entry.pop("_fetched_ts", None)
             entry["cached"] = True
+            out[provider] = entry
+            continue
+
+        # Coding-plan short-circuit (2026-08-15): a Kimi CODING-PLAN key
+        # (api.kimi.com) is a different credential universe from the
+        # moonshot platform — its balance endpoints 401 and api.kimi.com
+        # has none (404). Don't hammer three dead endpoints per refresh;
+        # report a clean known-answer instead. Detected from the live
+        # default-model api_base passed via keys_by_provider marker.
+        if provider == 'kimi' and api_key.startswith('coding-plan:'):
+            entry = {'ok': True, 'source': 'coding-plan', 'endpoint': None,
+                     'currency': None, 'balance': None,
+                     'usd_estimate': None,
+                     'note': ('Kimi coding plan - no balance API; usage '
+                              'is counted locally per model/token.')}
+            entry['fetched_at'] = now().isoformat(timespec='seconds')
+            entry['cached'] = False
             out[provider] = entry
             continue
 
