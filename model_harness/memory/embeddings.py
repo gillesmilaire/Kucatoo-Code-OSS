@@ -32,6 +32,7 @@ import asyncio
 import hashlib
 import logging
 import os
+import threading
 from abc import ABC, abstractmethod
 from importlib.util import find_spec
 from typing import Optional
@@ -71,36 +72,67 @@ class LocalEmbeddingEngine(EmbeddingEngine):
     """Uses sentence-transformers for local embedding.
 
     Loaded lazily — only triggers model download on first use.
+
+    Cold-start notes (2026-08-15 incident): the first-ever ``embed()`` in
+    a process pays the torch import (tens of seconds on some machines)
+    plus the model load. Two mitigations live here:
+
+      - The lazy load runs in the executor, NEVER on the event loop —
+        ``embed()`` used to call ``_ensure_model()`` inline, which froze
+        every async task (SSE streams included) for the whole load.
+      - The model loads offline-first (``local_files_only=True``) when it
+        is already in the HF cache; only an uncached model goes to the
+        network. The online path makes one HEAD request per model file
+        against huggingface.co, which is slow or blocked on some
+        networks (the incident run spent visible seconds there).
     """
 
     def __init__(self, model_name: str = "all-MiniLM-L6-v2"):
         self._model_name = model_name
         self._model = None
         self._dim_value = 384  # default for all-MiniLM-L6-v2
+        # Serializes concurrent first-loads (two queries racing on a cold
+        # engine would otherwise each trigger the import + load).
+        self._load_lock = threading.Lock()
 
     def _ensure_model(self):
         if self._model is not None:
             return
-        try:
-            from sentence_transformers import SentenceTransformer
+        with self._load_lock:
+            if self._model is not None:
+                return  # loaded by a concurrent holder of the lock
+            try:
+                from sentence_transformers import SentenceTransformer
 
-            self._model = SentenceTransformer(self._model_name)
-            # Get actual dimension
-            test_vec = self._model.encode("dimension check")
-            self._dim_value = len(test_vec.tolist())
-            logger.info(
-                "LocalEmbeddingEngine loaded: %s (dim=%d)",
-                self._model_name,
-                self._dim_value,
-            )
-        except ImportError:
-            raise ImportError(
-                "sentence-transformers is not installed. "
-                "Install with: pip install sentence-transformers"
-            )
-        except Exception as e:
-            logger.warning("Failed to load local embedding model: %s", e)
-            raise
+                try:
+                    # Offline-first: with the model already in the local
+                    # HF cache this skips every huggingface.co round-trip.
+                    self._model = SentenceTransformer(
+                        self._model_name, local_files_only=True
+                    )
+                except Exception as offline_exc:
+                    logger.info(
+                        "Local embedding model not fully cached "
+                        "(%s) — loading online (may download)",
+                        offline_exc,
+                    )
+                    self._model = SentenceTransformer(self._model_name)
+                # Get actual dimension
+                test_vec = self._model.encode("dimension check")
+                self._dim_value = len(test_vec.tolist())
+                logger.info(
+                    "LocalEmbeddingEngine loaded: %s (dim=%d)",
+                    self._model_name,
+                    self._dim_value,
+                )
+            except ImportError:
+                raise ImportError(
+                    "sentence-transformers is not installed. "
+                    "Install with: pip install sentence-transformers"
+                )
+            except Exception as e:
+                logger.warning("Failed to load local embedding model: %s", e)
+                raise
 
     @property
     def dim(self) -> int:
@@ -109,8 +141,12 @@ class LocalEmbeddingEngine(EmbeddingEngine):
         return self._dim_value
 
     async def embed(self, text: str) -> list[float]:
-        self._ensure_model()
         loop = asyncio.get_event_loop()
+        if self._model is None:
+            # Load in the executor — the torch import + model load can
+            # take ~90s cold and must never block the event loop (it
+            # used to: see the 2026-08-15 88s-stall incident).
+            await loop.run_in_executor(None, self._ensure_model)
         result = await loop.run_in_executor(None, self._model.encode, text)
         return result.tolist()
 
@@ -322,6 +358,41 @@ class EmbeddingProvider:
         serving keyword-grade recall.
         """
         return self.active_provider == "fallback"
+
+    def warm_up(self) -> tuple[str, float]:
+        """Eagerly load the active engine (call from a worker thread).
+
+        The local engine's first embed pays the torch import + model
+        load (potentially ~90s cold — see the 2026-08-15 incident); the
+        factory spawns a daemon thread calling this at harness init so
+        the first USER query doesn't pay it. Fail-open: any error is
+        logged and the tuple reports "failed".
+
+        Must not be called from a running event loop (it drives its own
+        loop via ``asyncio.run``).
+
+        Returns:
+            (engine_name, elapsed_seconds) — engine_name is "failed" on
+            error.
+        """
+        import time
+
+        started = time.monotonic()
+        try:
+            asyncio.run(self.embed("warm-up probe"))
+            elapsed = time.monotonic() - started
+            logger.info(
+                "Embedding warm-up complete in %.1fs (engine=%s)",
+                elapsed, self.active_provider,
+            )
+            return self.active_provider, elapsed
+        except Exception as e:
+            elapsed = time.monotonic() - started
+            logger.warning(
+                "Embedding warm-up failed after %.1fs (non-fatal): %s",
+                elapsed, e,
+            )
+            return "failed", elapsed
 
     async def embed(self, text: str) -> list[float]:
         """Embed text, trying each provider in the fallback chain.

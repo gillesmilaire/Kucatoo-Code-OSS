@@ -387,8 +387,8 @@ class LTMStore(MemoryStore):
                         # unrelated queries return no memories. The Chroma
                         # filter metadata does not carry ``admission``, so
                         # gate candidates here against the canonical store.
-                        items = [
-                            self._store[i]
+                        hits = [
+                            (self._store[i], 1.0 - dist)
                             for i, dist in zip(ids, distances)
                             if i in self._store
                             and (1.0 - dist) >= self.min_similarity
@@ -398,7 +398,12 @@ class LTMStore(MemoryStore):
                                 == ADMISSION_COMMITTED
                             )
                         ]
-                        return items[: query.top_k]
+                        # Attach the similarity so MemoryManager.recall can
+                        # rerank across tiers (transient; not persisted).
+                        top = hits[: query.top_k]
+                        for item, sim in top:
+                            item.score = sim
+                        return [item for item, _ in top]
                     except Exception as e:
                         logger.warning(
                             "LTM Chroma query failed, using in-memory "
@@ -416,7 +421,10 @@ class LTMStore(MemoryStore):
                             scored.append((sim, item))
 
                 scored.sort(key=lambda x: x[0], reverse=True)
-                return [item for _, item in scored[: query.top_k]]
+                top = scored[: query.top_k]
+                for sim, item in top:
+                    item.score = sim
+                return [item for _, item in top]
             except Exception as e:
                 logger.warning("LTM semantic search failed: %s", e)
 

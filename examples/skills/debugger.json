@@ -1,6 +1,6 @@
 {
   "args": {
-    "filepath": "Skills-Examples/buggy.py",
+    "filepath": "examples/skills/buggy.py",
     "error_message": "ZeroDivisionError: division by zero when the list is empty"
   },
   "note": "buggy.py has a real bug to find. Runs an agent \u2014 makes model calls (costs tokens)."

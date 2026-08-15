@@ -283,3 +283,55 @@ mcp_domains/
 ---
 
 > **Architecture locked**: 1 monolith + N skill/domain MCP servers. The core (H0-H5, H8) stays in-process. Skills (H6) and domains (H7) are MCP satellites.
+
+---
+
+## 10. Decision update (2026-08-15) — SkillDAG sidecar demoted to maintenance mode
+
+The external SkillDAG sidecar (skilldag/integration.py, default off since
+`.env` set `SKILLDAG_ENABLED=false`) is now formally in **maintenance
+mode**:
+
+- The A/B eval arms (`eval_results/ab_on_*` vs `ab_off_*`, 10-task
+  real-model suite) showed **no pass-rate difference** (10/10 both arms;
+  the on-arm averaged slightly more tokens).
+- The sidecar added operational costs: cold-start embedding warm-up can
+  blow the 5s search timeout on first call, mining needs a server-side
+  LLM key, and the graph server is a separate repo to run.
+- Model-visible skills now ship in-process: the `use_skill` tool +
+  committed-skill catalog prompt section (§2.3 of
+  `docs/plan/harness-architecture-opportunities-2026-08-15.md`) cover the
+  discovery role, always warm, admission-gated.
+
+**Keeping**: the fail-open integration code and its tests (the READ-path
+enrichment block remains available for anyone running a sidecar), plus
+the `WFStepType.SKILL` workflow step through the in-process skills
+subsystem.
+
+**Revisit only if** the graph grows a capability the registry cannot
+express (e.g. conflict edges — could later become a `skill_conflicts`
+catalog field), or the H6 skills satellite server (§4 of this arc) needs
+a graph backend.
+
+The H6/H7 MCP satellite servers remain the locked long-term direction;
+nothing in this demotion changes the arc — the satellite decision was
+already deferred pending this evidence.
+
+---
+
+## 11. SSE transport + first satellite live (2026-08-15, §3.3)
+
+- **HTTP+SSE transport** (`mcp/sse_transport.py`): remote MCP servers
+  connect via `{"transport": "sse", "url": "..."}` in
+  `HARNESS_MCP_SERVERS` / the YAML `mcp_servers:` list (protocol
+  2024-11-05 semantics: POST requests, SSE responses). Same interface,
+  error taxonomy, and fail-open behavior as the stdio transport; the
+  bridge picks the transport from the config. This unblocks hosted/
+  remote servers where spawning local subprocesses is awkward (Fly.io).
+- **H6 skills satellite** (`python -m model_harness.mcp.skills_server`):
+  the first satellite of this arc. Serves the committed skill catalog
+  (`skills_list`) and executes TOOL/COMPOSITE skills (`skill_execute`)
+  through the same SkillLibrary/SkillExecutor as the core (admission
+  gate included). AGENT/MEMORY skills need the full core harness and
+  return a clear v1-scope error. Verified end-to-end by the offline
+  subprocess tests in `tests/test_mcp_sse.py`.

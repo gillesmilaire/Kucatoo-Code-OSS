@@ -25,6 +25,28 @@ fake LSP server (`tests/fake_lsp_server.py`) for LSP coverage; the single
 real-`pylsp` test skips when the binary is absent. Keep it that way: never
 add a test that needs a live API key or network access.
 
+## Quality tooling (2026-08-15)
+
+Three automated checks guard structural debt (adopted from the
+deepseek-harness review — see
+`docs/plan/harness-architecture-opportunities-2026-08-15.md` §4.1):
+
+```bash
+npx jscpd                                   # copy-paste detection (.jscpd.json)
+venv/Scripts/python.exe -m vulture model_harness --min-confidence 90 --exclude venv,venv311,data
+lefthook install                            # once; wires the above as git hooks
+```
+
+- **jscpd** flags duplicated code blocks (the react/reflective loop
+  duplication that motivated §2.2 of the opportunities plan would have
+  been caught by this). Config: `.jscpd.json`; run `npx jscpd` from the
+  repo root.
+- **vulture** flags likely-dead code at high confidence (the
+  `Current-State-App.md` dead-code lists fall out automatically).
+- **lefthook** runs both as `pre-commit` (skipping with a notice when a
+  tool is missing) and the full offline test suite as `pre-push`. CI runs
+  the same checks with `continue-on-error` while thresholds bed in.
+
 ## Code style
 
 Match the surrounding code — there is no separate formatter config.

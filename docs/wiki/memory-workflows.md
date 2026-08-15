@@ -1,7 +1,7 @@
 ---
 title: Memory, Workflows, and SkillDAG
 sources: [model_harness/memory/manager.py, model_harness/memory/stm.py, model_harness/memory/mtm.py, model_harness/memory/ltm.py, model_harness/memory/embeddings.py, model_harness/memory/system.py, model_harness/memory/memory_agent.py, model_harness/memory/dtos.py, model_harness/workflow/scheduler.py, model_harness/workflow/executor.py, model_harness/workflow/dag.py, model_harness/workflow/system.py, model_harness/workflow/dtos.py, model_harness/workflow/step_handlers.py, model_harness/skilldag/client.py, model_harness/skilldag/integration.py, model_harness/skilldag/config.py, model_harness/web/routes_query.py, model_harness/web/routes_memory.py, model_harness/web/routes_workflows.py, model_harness/agents/base.py, model_harness/factory.py]
-verified_at: 2026-08-09
+verified_at: 2026-08-15
 ---
 
 # Memory, Workflows, and SkillDAG
@@ -47,7 +47,7 @@ flowchart LR
 
 ### Recall path
 
-`MemoryManager.recall()` (`manager.py:161`) searches all three tiers **in parallel** via `asyncio.gather(..., return_exceptions=True)`, merges results preferring STM > MTM > LTM, dedups by item id, and caps at `top_k`. A tier that raises is logged and skipped, not fatal (`manager.py:211`). Per tier:
+`MemoryManager.recall()` (`manager.py:161`) searches all three tiers **in parallel** via `asyncio.gather(..., return_exceptions=True)`, then merges by **cross-tier rerank** (2026-08-15): the stores' semantic paths attach a transient `MemoryItem.score` (cosine similarity), hits rank by raw score, keyword-tier hits take a mid-band default (0.55), ties break by tier preference STM > MTM > LTM (AC-4.17), and every tier contributes candidates before the `top_k` cut — so a strongly relevant LTM hit is no longer masked by weak STM/MTM matches. A tier that raises is logged and skipped, not fatal (`manager.py:211`). Per tier:
 
 - STM: case-insensitive substring match, most-recent-first (`stm.py:80`).
 - MTM: SQL pre-filter (agent/session/user/importance/time), then cosine similarity in Python over at most the 500 most recent embedded rows (`mtm.py:198`); falls back to `LIKE` search on any embedding error.
@@ -61,7 +61,7 @@ flowchart LR
 2. **remote** — any OpenAI-compatible `/embeddings` endpoint, configured via `HarnessConfig.embedding_*` / `OPENAI_API_KEY` (`embeddings.py:266`).
 3. **fallback** — deterministic hash-based pseudo-embeddings that always work (`embeddings.py:176`).
 
-When only the fallback is active, `EmbeddingProvider.degraded` is True and semantic recall is keyword-grade; `GET /api/memory/stats` surfaces `embedding_degraded` / `embedding_provider` (`routes_memory.py:41`, `manager.py:467`).
+Embedding cold-start is warmed in a background daemon thread at harness init (`factory._wire_memory` → `EmbeddingProvider.warm_up()`, 2026-08-15): the first embed in a process otherwise pays the torch import + model load (~90s worst case), which used to stall the first query after every restart. The local engine loads offline-first (`local_files_only=True`) when the model is cached, loads in the executor (never on the event loop), and every prompt section build is capped at 10s (fail-open skip) — a cold engine can no longer freeze streaming. When only the fallback is active, `EmbeddingProvider.degraded` is True and semantic recall is keyword-grade; `GET /api/memory/stats` surfaces `embedding_degraded` / `embedding_provider` (`routes_memory.py:41`, `manager.py:467`).
 
 ### Fail-open design
 
@@ -97,7 +97,7 @@ A `Schedule` (`dtos.py:364`) binds a registered workflow to one of four trigger 
 
 ## SkillDAG sidecar
 
-The SkillDAG integration talks to an **external** skill-graph server (default `http://localhost:8000`, run separately; its code is not in this repo). Everything is dormant unless `SKILLDAG_ENABLED=true` (`skilldag/config.py:48`; other knobs: `SKILLDAG_URL`, `SKILLDAG_READ_GRAPH`, `SKILLDAG_WRITE_GRAPH`, `SKILLDAG_TIMEOUT`, `SKILLDAG_ENRICH_ENABLED`, `SKILLDAG_MINE_ENABLED`).
+The SkillDAG integration talks to an **external** skill-graph server (default `http://localhost:8000`, run separately; its code is not in this repo). **Maintenance mode since 2026-08-15** (`MCP-Arc.md §10`): A/B evals showed no pass-rate delta and model-visible skills now ship in-process (`use_skill` tool + catalog section), so the sidecar is kept fail-open but no longer invested in. Everything is dormant unless `SKILLDAG_ENABLED=true` (`skilldag/config.py:48`; other knobs: `SKILLDAG_URL`, `SKILLDAG_READ_GRAPH`, `SKILLDAG_WRITE_GRAPH`, `SKILLDAG_TIMEOUT`, `SKILLDAG_ENRICH_ENABLED`, `SKILLDAG_MINE_ENABLED`).
 
 ### Client
 

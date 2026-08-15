@@ -794,7 +794,16 @@ async def _direct_stream_async(
             try:
                 ms = getattr(harness, "memory_systems", None)
                 if ms is not None:
-                    items = await ms.retrieve(query=prompt, top_k=5)
+                    # 10s recall cap: a cold embedding engine (torch
+                    # import + model load, up to ~90s on the first query
+                    # after a restart — 2026-08-15 incident) must not
+                    # stall the first token; the recall is skipped and
+                    # the query proceeds without memory (fail-open).
+                    import asyncio as _aio
+
+                    items = await _aio.wait_for(
+                        ms.retrieve(query=prompt, top_k=5), timeout=10.0
+                    )
                     lines = []
                     for item in items or []:
                         text = str(getattr(item, "content", item) or "").strip()
@@ -805,7 +814,7 @@ async def _direct_stream_async(
                             "=== Relevant memory ===\n" + "\n".join(lines)
                         )
             except Exception:
-                pass  # memory must never break the query path
+                pass  # memory (including its timeout) must never break the query path
 
         system_block = "\n\n".join(
             b for b in (skill_block, memory_block, context_block) if b
@@ -1052,6 +1061,11 @@ async def _agent_run_async(
         reasoning_effort=reasoning_effort,
         thinking=thinking,
     )
+    # H8 wiring (2026-08-15): identified callers get their preference
+    # context injected by the user-profile prompt section. Fail-open —
+    # anonymous / API_TOKEN runs simply skip the section.
+    if has_request_context():
+        agent.user_id = getattr(g, "clerk_user_id", "") or ""
 
     # Register the live agent keyed by session so the auto-approve
     # route can flip auto_confirm_tools mid-run (the agent reads it at

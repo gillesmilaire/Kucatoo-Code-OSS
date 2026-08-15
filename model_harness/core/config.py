@@ -584,8 +584,13 @@ class MCPServerConfig:
     """Configuration for one MCP satellite server (MCP-Arc.md).
 
     The harness is an MCP *client*: each entry describes an external
-    server to spawn and bridge into the tool registry (stdio transport;
-    SSE/HTTP transports are deferred).
+    server to bridge into the tool registry. Two transports are
+    supported (2026-08-15, §3.3 of the opportunities plan):
+
+      - ``stdio``  (default): spawn a local subprocess (command/args/env)
+      - ``sse``/``http``:     connect to a remote server at ``url``
+                              (HTTP+SSE, protocol 2024-11-05 — POST
+                              requests, SSE responses)
 
     Fields:
         name:        Unique server label (used in logs and as the
@@ -594,13 +599,20 @@ class MCPServerConfig:
         args:        Command-line arguments
         env:         Extra environment variables for the subprocess
                      (merged over the inherited environment)
+        url:         Server root URL for the SSE transport
+                     (e.g. http://localhost:8000); ignored for stdio
+        transport:   "stdio" (default) | "sse" | "http"
+        headers:     Extra HTTP headers for the SSE transport
         enabled:     Master switch — disabled entries are skipped
         timeout_sec: Default per-request timeout
     """
     name: str
-    command: str
+    command: str = ""
     args: list[str] = field(default_factory=list)
     env: dict = field(default_factory=dict)
+    url: str = ""
+    transport: str = "stdio"
+    headers: dict = field(default_factory=dict)
     enabled: bool = True
     timeout_sec: float = 30.0
 
@@ -610,6 +622,9 @@ class MCPServerConfig:
             "command": self.command,
             "args": list(self.args),
             "env": dict(self.env),
+            "url": self.url,
+            "transport": self.transport,
+            "headers": dict(self.headers),
             "enabled": self.enabled,
             "timeout_sec": self.timeout_sec,
         }
@@ -621,6 +636,9 @@ class MCPServerConfig:
             command=str(d.get("command", "")),
             args=[str(a) for a in (d.get("args") or [])],
             env={str(k): str(v) for k, v in (d.get("env") or {}).items()},
+            url=str(d.get("url", "")),
+            transport=str(d.get("transport", "stdio")).lower(),
+            headers={str(k): str(v) for k, v in (d.get("headers") or {}).items()},
             enabled=bool(d.get("enabled", True)),
             timeout_sec=float(d.get("timeout_sec", 30.0)),
         )
@@ -669,6 +687,16 @@ class HarnessConfig:
         review_model_id:        Explicit reviewer model (default None =
                                 cheapest configured chat model; env
                                 REVIEW_MODEL_ID)
+        skills_agent_enabled:   Register the use_skill tool and inject the
+                                committed-skill catalog into agent system
+                                prompts (default True; env
+                                SKILLS_AGENT_ENABLED)
+        domain_context_enabled: Inject domain RAG context into agent system
+                                prompts when domain detection is confident
+                                (default True; env DOMAIN_CONTEXT_ENABLED)
+        user_profile_context_enabled: Inject known-user preference context
+                                into agent system prompts (default True;
+                                env USER_PROFILE_CONTEXT_ENABLED)
     """
     harness_name: str = "Model Harness"
     debug: bool = False
@@ -715,6 +743,35 @@ class HarnessConfig:
     )
     review_model_id: Optional[str] = field(
         default_factory=lambda: os.environ.get("REVIEW_MODEL_ID") or None
+    )
+    # Model-visible skills (§2.3 of the 2026-08-15 opportunities plan):
+    # register the use_skill tool and list committed skills in agent
+    # system prompts. Default ON; admission-gated (candidates invisible).
+    skills_agent_enabled: bool = field(
+        default_factory=lambda: os.environ.get("SKILLS_AGENT_ENABLED", "")
+        .strip().lower() not in ("0", "false", "no", "off")
+    )
+    # Domain context (H7 wired via the prompt-section pipeline): inject the
+    # detected domain's knowledge-base context into agent system prompts.
+    # Default ON; omitted automatically on low-confidence detection.
+    domain_context_enabled: bool = field(
+        default_factory=lambda: os.environ.get("DOMAIN_CONTEXT_ENABLED", "")
+        .strip().lower() not in ("0", "false", "no", "off")
+    )
+    # User-profile context (H8 wired via the prompt-section pipeline):
+    # inject the identified user's preferences into agent system prompts.
+    # Default ON; requires the web layer to pass the caller's user_id.
+    user_profile_context_enabled: bool = field(
+        default_factory=lambda: os.environ.get(
+            "USER_PROFILE_CONTEXT_ENABLED", ""
+        ).strip().lower() not in ("0", "false", "no", "off")
+    )
+    # Subagent delegation (S3.2): register the `task` tool so a running
+    # agent can spawn one scoped child agent. Default ON; children are
+    # depth-capped at 1, mode-clamped to the parent, and budget-passed.
+    subagent_tool_enabled: bool = field(
+        default_factory=lambda: os.environ.get("SUBAGENT_TOOL_ENABLED", "")
+        .strip().lower() not in ("0", "false", "no", "off")
     )
 
     def __post_init__(self):
@@ -780,6 +837,22 @@ class HarnessConfig:
             review_model_id=data.get(
                 "review_model_id", os.environ.get("REVIEW_MODEL_ID") or None
             ),
+            skills_agent_enabled=data.get(
+                "skills_agent_enabled",
+                os.environ.get("SKILLS_AGENT_ENABLED", "").strip().lower()
+                not in ("0", "false", "no", "off"),
+            ),
+            domain_context_enabled=data.get(
+                "domain_context_enabled",
+                os.environ.get("DOMAIN_CONTEXT_ENABLED", "").strip().lower()
+                not in ("0", "false", "no", "off"),
+            ),
+            user_profile_context_enabled=data.get(
+                "user_profile_context_enabled",
+                os.environ.get(
+                    "USER_PROFILE_CONTEXT_ENABLED", ""
+                ).strip().lower() not in ("0", "false", "no", "off"),
+            ),
         )
 
     def to_dict(self) -> dict:
@@ -802,4 +875,8 @@ class HarnessConfig:
             "mcp_servers": [s.to_dict() for s in self.mcp_servers],
             "review_pass_enabled": self.review_pass_enabled,
             "review_model_id": self.review_model_id,
+            "skills_agent_enabled": self.skills_agent_enabled,
+            "domain_context_enabled": self.domain_context_enabled,
+            "user_profile_context_enabled": self.user_profile_context_enabled,
+            "subagent_tool_enabled": self.subagent_tool_enabled,
         }

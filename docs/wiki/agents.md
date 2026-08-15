@@ -1,12 +1,12 @@
 ---
 title: Agent Framework
-sources: [model_harness/agents/base.py, model_harness/agents/react.py, model_harness/agents/reflective.py, model_harness/agents/modes.py, model_harness/agents/compaction.py, model_harness/tools/builtin.py]
-verified_at: 2026-08-09
+sources: [model_harness/agents/base.py, model_harness/agents/react.py, model_harness/agents/reflective.py, model_harness/agents/modes.py, model_harness/agents/compaction.py, model_harness/agents/prompt_sections.py, model_harness/tools/builtin.py]
+verified_at: 2026-08-15
 ---
 
 # Agent Framework
 
-The agent layer runs autonomous, tool-calling loops on top of the model harness. `BaseAgent` (`model_harness/agents/base.py:83`) holds all shared machinery; two concrete agents implement the loop:
+The agent layer runs autonomous, tool-calling loops on top of the model harness. `BaseAgent` (`model_harness/agents/base.py:83`) holds all shared machinery; two concrete agents implement the loop. Since 2026-08-15 the loops' shared scaffolding also lives in `BaseAgent` (§2.2 Phase 1: `_seed_run_messages`, `_reject_with_observation` + the unified guard/nudge texts, `_complete_terminal_step`, `_synthesize_cap_failure`) — the file-action honesty guard that used to be copy-pasted ×4 across the loops now has one implementation.
 
 - `ReActAgent` (`model_harness/agents/react.py:92`) — THINK → ACT → OBSERVE, repeat.
 - `ReflectiveAgent` (`model_harness/agents/reflective.py:124`) — same loop plus a REFLECT phase after each tool execution.
@@ -78,7 +78,7 @@ Each run operates in exactly one `AgentMode` (`modes.py:36`); policy data lives 
 Enforcement is two-layered (`modes.py:17`):
 
 1. **Executor** — `ToolExecutor` rejects non-read-only tools when the mode policy is `allowed_read_only_only`, except writes whose path arguments all resolve inside `scoped_write_dirs`; tools without a recognized path argument (`execute_python`, `run_command`, git mutations) stay fully blocked. The agent passes `mode=self.mode` into every `execute_tool` call (`base.py:1275`).
-2. **Prompt** — `BaseAgent._system_prompt_with_mode` appends the mode's `system_prompt_addendum` to the system message (`base.py:227`). Read-only modes still *show* write tools in the schema list; attempting one fails at the executor with a readable read-only-mode error (`base.py:647`).
+2. **Prompt** — `BaseAgent._system_prompt_with_mode` appends the mode's `system_prompt_addendum` to the system message (`base.py:227`). Read-only modes still *show* write tools in the schema list; attempting one fails at the executor with a readable read-only-mode error (`base.py:647`). Run-context blocks (project rules, mission contract, dead-end recall, memory recall, SkillDAG, skills catalog, domain context, user preferences) are then appended by the **prompt-section pipeline** (`agents/prompt_sections.py`, 2026-08-15): each block is a fail-open `PromptSectionProvider` with its own token budget, assembled once per run when the system message is first built inside `_think`. Adding a context source = registering a provider (`agent.prompt_sections.add(...)`); `_think()` itself no longer grows.
 
 Write-mode **confirmation** works through `auto_confirm_tools` (off by default, `base.py:106`): when off, tools declaring `requires_confirmation` (e.g. `write_file`, `execute_python`) are blocked; if a `confirmation_handler` is installed, the user is asked and an approved call is re-executed with `confirm=True`, otherwise the observation is `User denied '<tool>'` (`base.py:1283`).
 
@@ -117,7 +117,7 @@ Three caps, all sharing the `_offer_continue` gate (`base.py:384`): on hitting a
 - **Steps** — `max_steps` (default 10). Exhaustion offers +20/+60 steps; granted extensions re-arm the budget notices (`react.py:250`).
 - **Tokens** — `max_token_budget` (0 = unlimited), checked per THINK against `state.total_tokens + usage`; Continue grants +20,000/+60,000 tokens (`react.py:317`, `base.py:1407`).
 - **Time** — `max_time_sec` (0 = unlimited), checked at the top of each iteration. At 80% and 90% of the budget (each once) a `[TIME BUDGET WARNING]` message is injected and a `cap_warning` entry `{kind, pct, elapsed, budget}` is queued in `_pending_cap_warnings` for the web layer to emit as an SSE event; crossing the cap offers +120/+300 seconds before stopping (`base.py:452`, `base.py:462`, `react.py:207`).
-- A resume after a cap-hit re-creates the agent with `prior_messages` and prepends a `[CONTINUING AFTER A CAP]` user message (`react.py:135`).
+- A resume after a cap-hit re-creates the agent with `prior_messages` and prepends a `[CONTINUING AFTER A CAP]` user message (`react.py:135`). The stored history lives in `AgentMessageStore` — since 2026-08-15 a derived view over the append-only session event log (`web/session_log.py`, `<DATA_DIR>/sessions/*.jsonl`), so a Continue also survives a server restart; same for direct-chat turns in `ChatSessionStore` (§2.4 of the opportunities plan).
 
 ## ask_user tool policy
 

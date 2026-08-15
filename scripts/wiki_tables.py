@@ -25,8 +25,23 @@ WIKI = ROOT / "docs" / "wiki"
 
 def tools_table() -> str:
     """Markdown table of every registered tool (builtins + ported)."""
+    import tempfile
+
+    from model_harness.skills import SkillLibrary
+    from model_harness.skills.agent_tool import register_skill_tool
     from model_harness.tools.system import ToolSystem
     ts = ToolSystem(workspace_root=ROOT / "workspace")
+    # The full factory additionally registers use_skill (§2.3) after the
+    # skill library exists — mirror that registration so the table stays
+    # honest about the default harness surface.
+    register_skill_tool(
+        ts,
+        SkillLibrary(
+            tool_system=ts,
+            storage_path=tempfile.mkdtemp(prefix="wiki-skills-"),
+            load_builtins=False,
+        ),
+    )
     rows = ["| Tool | Read-only | Needs confirmation | Description |",
             "|---|---|---|---|"]
     for name in sorted(ts.registry.tool_names()):

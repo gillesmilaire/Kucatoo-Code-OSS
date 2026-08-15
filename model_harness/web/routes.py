@@ -15,7 +15,7 @@ The route handlers live in per-domain blueprint modules:
 - :mod:`model_harness.web.routes_tool_examples` — runnable per-tool
   examples stored under ``<workspace>/Tools-Examples/``
 - :mod:`model_harness.web.routes_skill_examples` — runnable per-skill
-  examples stored under ``<workspace>/Skills-Examples/``
+  examples stored under ``<workspace>/example-payloads/``
 - :mod:`model_harness.web.routes_sites` — site registry run control,
   git-worktree staging (beta/prod promotion), backup runner
 - :mod:`model_harness.web.routes_fly` — fly.io client-VM list/provision/

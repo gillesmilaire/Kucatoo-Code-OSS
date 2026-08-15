@@ -37,3 +37,5 @@ audio/
 .kucatoo_backups/
 *.trace.txt
 venv311/
+.kucatoo_deadends.jsonl
+reports/

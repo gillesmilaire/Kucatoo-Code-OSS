@@ -83,6 +83,11 @@ class MemoryItem:
     user_id: str = ""
     access_count: int = 0
     admission: str = ADMISSION_COMMITTED
+    # Transient search-time relevance score (cosine similarity on the
+    # semantic paths in MTM/LTM). -1 = unscored (keyword/recency match).
+    # Set by the stores during search, consumed by MemoryManager.recall's
+    # cross-tier rerank; deliberately NOT persisted in to_dict().
+    score: float = -1.0
 
     def to_dict(self) -> dict:
         """Serialize to JSON-compatible dict."""

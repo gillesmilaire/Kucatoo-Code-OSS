@@ -115,7 +115,7 @@
         enabledTools: new Set(), // selected tool names for agent runs
         toolExamples: {},      // tool name -> {args, note} from Tools-Examples/
         toolExamplesOn: false, // Examples toggle: click a tool name to fill the runner
-        skillExamples: {},     // skill id -> {args, note} from Skills-Examples/
+        skillExamples: {},     // skill id -> {args, note} from examples/skills/
         skillExamplesOn: false, // Examples toggle: click a skill name to fill the runner
         skills: [],            // [{id, name, description, ...}]
         contextFiles: [],      // [workspace-relative paths] attached to the next query
@@ -4629,7 +4629,7 @@
     }
 
     // Fetch the skill example map from the server (seeds
-    // <workspace>/Skills-Examples on first call). Best-effort.
+    // from the app's examples/ home (no workspace copies)). Best-effort.
     async function loadSkillExamples() {
         try {
             const resp = await apiFetch('/api/skills/examples');
@@ -4645,7 +4645,7 @@
     function applySkillExample(id) {
         const example = state.skillExamples[id];
         if (!example) {
-            toast('No example for "' + id + '" — add ' + id + '.json to Skills-Examples', 'error');
+            toast('No example for "' + id + '" — add ' + id + '.json to examples/skills', 'error');
             return;
         }
         els.skillIdInput.value = id;
@@ -4657,7 +4657,7 @@
 
     async function resetSkillExamples() {
         if (!window.confirm(
-            'Reset Skills-Examples to the bundled defaults?\n' +
+            'Reset examples/skills to the bundled defaults?\n' +
             'Your edits in that directory will be lost.')) return;
         try {
             const resp = await apiFetch('/api/skills/examples/reset', { method: 'POST' });

@@ -110,13 +110,35 @@ async def connect_and_register(
 
     try:
         if client is None:
-            client = MCPClient(
-                name=name,
-                command=getattr(server, "command", ""),
-                args=list(getattr(server, "args", []) or []),
-                env=dict(getattr(server, "env", {}) or {}),
-                timeout_sec=float(getattr(server, "timeout_sec", 30.0)),
-            )
+            transport_kind = str(
+                getattr(server, "transport", "stdio") or "stdio"
+            ).lower()
+            if transport_kind in ("sse", "http", "https", "streamable-http"):
+                # Remote server (§3.3): HTTP+SSE transport, no subprocess.
+                from model_harness.mcp.sse_transport import SSETransport
+
+                client = MCPClient(
+                    name=name,
+                    timeout_sec=float(getattr(server, "timeout_sec", 30.0)),
+                    transport=SSETransport(
+                        server_name=name,
+                        url=str(getattr(server, "url", "") or ""),
+                        request_timeout=float(
+                            getattr(server, "timeout_sec", 30.0)
+                        ),
+                        headers=dict(
+                            getattr(server, "headers", {}) or {}
+                        ),
+                    ),
+                )
+            else:
+                client = MCPClient(
+                    name=name,
+                    command=getattr(server, "command", ""),
+                    args=list(getattr(server, "args", []) or []),
+                    env=dict(getattr(server, "env", {}) or {}),
+                    timeout_sec=float(getattr(server, "timeout_sec", 30.0)),
+                )
         await client.connect()
         tools = await client.list_tools()
         result.tools_registered = register_client_tools(registry, client, tools)

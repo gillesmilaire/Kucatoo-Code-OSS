@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 import sys
 
 import pytest
@@ -44,6 +45,7 @@ def ws_env(monkeypatch, tmp_path):
     data_dir = tmp_path / "data"
     monkeypatch.setenv("WORKSPACE_DIR", str(root))
     monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("EXAMPLES_DIR", str(tmp_path / "examples"))
 
     prev_root = ported_common.WORKSPACE_ROOT
     ported_common.set_workspace_root(root)
@@ -71,7 +73,7 @@ def client(app):
 
 
 def _examples_dir(ws_env):
-    return ws_env["root"].resolve() / EXAMPLES_DIR_NAME
+    return Path(os.environ["EXAMPLES_DIR"]) / EXAMPLES_DIR_NAME.split("/")[-1]
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -79,44 +81,34 @@ def _examples_dir(ws_env):
 # ──────────────────────────────────────────────────────────────────────
 
 class TestGetExamples:
-    def test_first_get_seeds_directory(self, client, ws_env):
+    def test_get_does_not_seed_workspace(self, client, ws_env):
+        """2026-08-15 policy: GET serves the bundled defaults from memory
+        and never writes the workspace — page-load auto-seeding polluted
+        every workspace the console touched."""
         resp = client.get("/api/tools/examples")
         assert resp.status_code == 200
-        data = resp.get_json()
+        payload = resp.get_json()
+        assert payload["seeded"] is False
+        assert payload["examples"], "defaults served from memory"
+        examples_dir = Path(os.environ["EXAMPLES_DIR"]) / EXAMPLES_DIR_NAME.split("/")[-1]
+        assert not examples_dir.exists(), "GET must not create the directory"
 
-        directory = _examples_dir(ws_env)
-        assert directory.is_dir()
-        assert directory.is_relative_to(ws_env["root"].resolve())
-        # Fixtures and every bundled example were written.
-        for filename in FIXTURES:
-            assert (directory / filename).is_file(), filename
-        for tool_name in DEFAULT_EXAMPLES:
-            assert (directory / f"{tool_name}.json").is_file(), tool_name
-
-        assert data["dir"] == EXAMPLES_DIR_NAME
-        assert set(data["examples"]) == set(DEFAULT_EXAMPLES)
-        for entry in data["examples"].values():
-            assert isinstance(entry["args"], dict)
-            assert isinstance(entry["note"], str)
-        assert data["warnings"] == []
-
-    def test_seed_preserves_user_edits(self, client, ws_env):
-        client.get("/api/tools/examples")  # seed
-        sample = _examples_dir(ws_env) / "sample.txt"
-        sample.write_text("user edit\n", encoding="utf-8")
-        example_file = _examples_dir(ws_env) / "read_file.json"
-        example_file.write_text(
-            json.dumps({"args": {"filepath": "custom.txt"}, "note": "mine"}),
+    def test_serving_preserves_user_edits(self, client, ws_env):
+        """After an explicit Reset seeds the directory, user edits to the
+        example files are served (and never overwritten)."""
+        client.post("/api/tools/examples/reset")
+        examples_dir = Path(os.environ["EXAMPLES_DIR"]) / EXAMPLES_DIR_NAME.split("/")[-1]
+        first = sorted(examples_dir.glob("*.json"))[0]
+        first.write_text(
+            json.dumps({"args": {"edited": True}, "note": "mine"}),
             encoding="utf-8",
         )
-
-        data = client.get("/api/tools/examples").get_json()
-        assert sample.read_text(encoding="utf-8") == "user edit\n"
-        assert data["examples"]["read_file"]["note"] == "mine"
-        assert data["examples"]["read_file"]["args"] == {"filepath": "custom.txt"}
+        resp = client.get("/api/tools/examples")
+        payload = resp.get_json()
+        assert payload["examples"][first.stem]["args"] == {"edited": True}
 
     def test_user_added_example_is_served(self, client, ws_env):
-        client.get("/api/tools/examples")  # seed
+        client.post("/api/tools/examples/reset")  # seed (explicit)
         (_examples_dir(ws_env) / "my_tool.json").write_text(
             json.dumps({"args": {"x": 1}, "note": "custom"}), encoding="utf-8"
         )
@@ -124,7 +116,7 @@ class TestGetExamples:
         assert data["examples"]["my_tool"] == {"args": {"x": 1}, "note": "custom"}
 
     def test_malformed_example_warns_and_is_skipped(self, client, ws_env):
-        client.get("/api/tools/examples")  # seed
+        client.post("/api/tools/examples/reset")  # seed (explicit)
         (_examples_dir(ws_env) / "broken.json").write_text("{not json", encoding="utf-8")
         (_examples_dir(ws_env) / "noargs.json").write_text(
             json.dumps({"note": "missing args"}), encoding="utf-8"
@@ -143,7 +135,7 @@ class TestGetExamples:
 
 class TestResetExamples:
     def test_reset_restores_defaults(self, client, ws_env):
-        client.get("/api/tools/examples")  # seed
+        client.post("/api/tools/examples/reset")  # seed (explicit)
         directory = _examples_dir(ws_env)
         # User edits: change a fixture, delete an example, add a custom file.
         (directory / "sample.txt").write_text("user edit\n", encoding="utf-8")

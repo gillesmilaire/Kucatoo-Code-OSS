@@ -37,6 +37,10 @@ from model_harness.agents.dtos import (
     MissionContract,
 )
 from model_harness.agents.modes import AgentMode, POLICIES, parse_mode
+from model_harness.agents.prompt_sections import (
+    RunContext,
+    build_default_assembler,
+)
 from model_harness.memory.dtos import (
     ADMISSION_CANDIDATE,
     ADMISSION_COMMITTED,
@@ -44,45 +48,6 @@ from model_harness.memory.dtos import (
 )
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Project rules — auto-loaded from PROJECT_RULES.md at the project root.
-# Cached per process; fail-open (never breaks the query path).
-# ---------------------------------------------------------------------------
-_project_rules_cache: Optional[str] = None
-_project_rules_loaded: bool = False
-
-_PROJECT_RULES_MAX_CHARS = 3500
-
-
-def _load_project_rules() -> str:
-    """Return the cached project-rules block, or ``""`` if unavailable."""
-    global _project_rules_cache, _project_rules_loaded
-    if _project_rules_loaded:
-        return _project_rules_cache or ""
-    _project_rules_loaded = True
-    try:
-        import os
-        from pathlib import Path
-
-        rules_path = os.environ.get("PROJECT_RULES_PATH", "")
-        if not rules_path:
-            root = Path(__file__).resolve().parents[2]
-            rules_path = str(root / "PROJECT_RULES.md")
-        p = Path(rules_path)
-        if not p.is_file():
-            return ""
-        text = p.read_text(encoding="utf-8").strip()
-        if not text:
-            return ""
-        if len(text) > _PROJECT_RULES_MAX_CHARS:
-            text = text[:_PROJECT_RULES_MAX_CHARS] + "\n... (truncated)"
-        _project_rules_cache = (
-            f"=== Project Rules ===\n{text}\n=== End Project Rules ==="
-        )
-        return _project_rules_cache
-    except Exception:
-        return ""
 
 
 class BaseAgent(ABC):
@@ -122,6 +87,9 @@ class BaseAgent(ABC):
         memory_recall_top_k: int = 5,
         memory_recall_max_tokens: int = 600,
         max_time_sec: float = 0.0,
+        user_id: str = "",
+        skills_catalog_enabled: Optional[bool] = None,
+        domain_context_enabled: Optional[bool] = None,
     ):
         self.harness = harness
         self.tool_system = tool_system
@@ -186,6 +154,23 @@ class BaseAgent(ABC):
         # Token cap for the injected recall block (not part of AgentConfig;
         # an internal bound like the compaction cut-off constants).
         self.memory_recall_max_tokens = memory_recall_max_tokens
+        # Per-run prompt-section overrides (None = inherit the harness
+        # config; False forces off — subagent children use this for a
+        # lean context, §3.2 latency mitigation).
+        self.skills_catalog_enabled = skills_catalog_enabled
+        self.domain_context_enabled = domain_context_enabled
+        # Optional identity of the user on whose behalf the agent runs
+        # (set by the web layer for identified callers; "" for headless /
+        # anonymous runs). Consumed by the user-profile prompt section.
+        self.user_id = user_id
+        # Prompt-section pipeline (§2.1 of the 2026-08-15 opportunities
+        # plan): run-context blocks (project rules, mission contract,
+        # dead-end recall, memory recall, SkillDAG, skills catalog, domain
+        # context, user preferences) are registered providers assembled
+        # around the base prompt — see _think() and
+        # agents/prompt_sections.py. Callers may extend via
+        # agent.prompt_sections.add(...).
+        self.prompt_sections = build_default_assembler()
         # Optional async callbacks installed by the caller (the web layer):
         #   confirmation_handler(tool_name, arguments) -> bool
         #       Invoked when a confirmation-gated tool is about to be
@@ -548,22 +533,6 @@ class BaseAgent(ABC):
                 ),
             })
         return count
-        """Move queued mid-run user instructions into the message history.
-
-        The web layer appends to ``self.pending_instructions`` while the
-        run is in flight (``POST /api/agent/instruct``); the loop calls
-        this at the start of each step so the model sees the instruction
-        on its next THINK call.
-        """
-        while self.pending_instructions:
-            text = self.pending_instructions.pop(0)
-            messages.append({
-                "role": "user",
-                "content": (
-                    f"[MID-RUN INSTRUCTION FROM USER] {text}\n"
-                    "Adjust your current approach accordingly."
-                ),
-            })
 
     def _build_user_content(self, text: str) -> Any:
         """User-message content: plain string, or content parts with images.
@@ -786,6 +755,259 @@ class BaseAgent(ABC):
         cleaned = re.sub(r"</?(parameter|invoke|antml:[^>]+)>", "", cleaned)
         return cleaned.strip()
 
+    # ──────────────────────────────────────────────────────────────
+    # Shared run-loop scaffolding (§2.2 Phase 1, 2026-08-15)
+    #
+    # Extracted verbatim from the ReAct/Reflective loops, which had
+    # duplicated this entire flow (the file-action honesty guard alone
+    # was copy-pasted four times across the two files — see the
+    # opportunities plan §2.2). One implementation now serves both
+    # loops; the loops keep only what genuinely differs (reflection,
+    # BLOCKED check order, repeat-cache policy).
+    # ──────────────────────────────────────────────────────────────
+
+    _FILE_ACTION_GUARD_OBSERVATION = (
+        "You claimed the task is done and a file was saved, "
+        "but you have NOT actually called write_file yet this "
+        "run. Printing the file's contents in your answer does "
+        "NOT create it. If you still need to gather content "
+        "(e.g. finish reading a document — read_pdf supports "
+        "start_page for later pages), call those tools FIRST. "
+        "You MUST then call the write_file tool with "
+        "the full content and the correct path before the task "
+        "is complete. Do not emit FINAL_ANSWER until write_file "
+        "has returned success."
+    )
+
+    _MARKUP_NUDGE_OBSERVATION = (
+        "Your last response contained a tool call encoded "
+        "as plain text/markup, which could not be executed. "
+        "Re-issue the tool call using the proper tool-calling "
+        "format (do not write the call as text)."
+    )
+
+    _REPEAT_NUDGE_TEMPLATE = (
+        "You already called '{action}' with these "
+        "exact arguments earlier in this run; the result "
+        "has not changed. Earlier result: {earlier}\n"
+        "Use that result to continue, or respond with "
+        "your final answer now."
+    )
+
+    def _seed_run_messages(
+        self, goal: str, prior_messages: Optional[list[dict]]
+    ) -> list[dict]:
+        """Build the run's initial message history.
+
+        A fresh run starts with the goal as the first user message; a
+        RESUME (Continue after a cap-hit) is seeded with the prior run's
+        persisted message history plus a continuation note, so the agent
+        keeps its context across the stop/resume boundary. Also exposes
+        ``self._messages`` for the web layer's run-end persistence.
+        """
+        if prior_messages:
+            messages: list[dict] = [dict(m) for m in prior_messages]
+            messages.append({
+                "role": "user",
+                "content": (
+                    "[CONTINUING AFTER A CAP] The run was stopped at a cap. "
+                    "Resume the task from where it left off; do not redo "
+                    "already-completed work."
+                ),
+            })
+        else:
+            messages = [
+                {"role": "user", "content": self._build_user_content(goal)},
+            ]
+        self._messages = messages
+        return messages
+
+    def _reject_with_observation(
+        self,
+        step: AgentStep,
+        observation: str,
+        messages: list[dict],
+        collected_steps: list,
+        thought: str,
+        step_start: float,
+        *,
+        reasoning_content: Any = None,
+        include_reasoning: bool = True,
+    ) -> None:
+        """Shared guard-rejection flow: record a synthetic OBSERVING step
+        and feed it back as the next user message.
+
+        Used by the file-action guard, the verification guard, and the
+        leaked-markup nudge in both agent loops. The caller yields the
+        step and ``continue``s its loop afterwards (a helper cannot
+        yield on the caller's behalf).
+        """
+        step.observation = observation
+        step.status = AgentStatus.OBSERVING
+        step.duration_ms = (time.time() - step_start) * 1000
+        self.state.add_step(step)
+        collected_steps.append(step)
+        assistant_msg: dict = {"role": "assistant", "content": thought}
+        if include_reasoning and reasoning_content:
+            assistant_msg["reasoning_content"] = reasoning_content
+        messages.append(assistant_msg)
+        messages.append({"role": "user", "content": step.observation})
+
+    def _complete_terminal_step(
+        self,
+        step: AgentStep,
+        output: Any,
+        collected_steps: list,
+        step_start: float,
+        stop_reason: Optional[str] = None,
+    ) -> None:
+        """Shared terminal-completion flow: mark the step and run state
+        COMPLETED (optionally recording ``stop_reason``). The caller
+        yields the step, finalizes run memory, and returns."""
+        step.output = output
+        step.status = AgentStatus.COMPLETED
+        step.duration_ms = (time.time() - step_start) * 1000
+        self.state.add_step(step)
+        self.state.status = AgentStatus.COMPLETED
+        if stop_reason is not None:
+            self.state.stop_reason = stop_reason
+        collected_steps.append(step)
+
+    def _synthesize_cap_failure(
+        self,
+        goal: str,
+        override_max_steps: int,
+        collected_steps: list,
+        run_start: float,
+    ) -> AgentStep:
+        """Shared cap-exhaustion flow: synthesize the final FAILED step
+        after the user declined a Continue (stop_reason was set on the
+        breaking path). Records the step on the state; the caller yields
+        it and finalizes run memory."""
+        if self.state.stop_reason is None:
+            self.state.stop_reason = "max_steps"
+        reason_label = self.state.stop_reason.replace("_", " ")
+        elapsed_s = time.time() - run_start
+        final_step = AgentStep(
+            step_number=override_max_steps + 1,
+            thought=(
+                f"Reached the {reason_label} cap without completing "
+                f"goal: {goal}"
+            ),
+            status=AgentStatus.FAILED,
+            output=(
+                f"Stopped at the {reason_label} cap. "
+                f"Completed {len(collected_steps)} steps "
+                f"({elapsed_s:.0f}s). "
+                f"Last status: "
+                f"{collected_steps[-1].status.value if collected_steps else 'none'}. "
+                f"Use Continue to resume from here."
+            ),
+        )
+        self.state.add_step(final_step)
+        self.state.status = AgentStatus.FAILED
+        collected_steps.append(final_step)
+        return final_step
+
+
+    async def _run_time_cap_gate(
+        self,
+        *,
+        goal: str,
+        messages: list[dict],
+        collected_steps: list,
+        run_start: float,
+        time_warned: set,
+    ) -> tuple[bool, float]:
+        """Shared wall-clock cap gate (S2.2 Phase 2, extracted verbatim
+        from both agent loops).
+
+        Pre-cap warnings at 80%/90% (each once, tracked in
+        ``time_warned``), then the cap itself offers a Continue prompt
+        before stopping. Returns ``(break_loop, run_start)`` — on a
+        granted extension the budget grows and ``run_start`` is rebased
+        so the new window warns too.
+        """
+        if self.max_time_sec <= 0:
+            return False, run_start
+        pct = self._time_warning_pct(run_start)
+        if pct is not None and pct not in time_warned:
+            time_warned.add(pct)
+            elapsed = time.time() - run_start
+            messages.append({
+                "role": "user",
+                "content": (
+                    f"[TIME BUDGET WARNING] {int(pct * 100)}% of the "
+                    f"{self.max_time_sec:.0f}s time budget used "
+                    f"({elapsed:.0f}s). Prioritize finishing the "
+                    f"most important remaining work."
+                ),
+            })
+            self._pending_cap_warnings.append({
+                "kind": "max_time",
+                "pct": pct,
+                "elapsed": round(elapsed, 1),
+                "budget": self.max_time_sec,
+            })
+        if not self._check_time_budget(run_start):
+            return False, run_start
+        if (collected_steps
+                and collected_steps[-1].status == AgentStatus.COMPLETED):
+            return True, run_start
+        grant = await self._offer_continue(
+            reason="max_time",
+            goal=goal,
+            progress=f"{time.time() - run_start:.0f}s elapsed "
+                     f"(cap {self.max_time_sec:.0f}s)",
+        )
+        if not grant["continue"]:
+            if self.state:
+                self.state.stop_reason = "max_time"
+            return True, run_start
+        run_start = time.time() - (
+            self.max_time_sec - grant["amount"]
+            if grant["amount"] < self.max_time_sec else 0
+        )
+        self.max_time_sec += grant["amount"]
+        time_warned.clear()
+        return False, run_start
+
+    async def _run_step_cap_gate(
+        self,
+        *,
+        goal: str,
+        messages: list[dict],
+        collected_steps: list,
+        override_max_steps: int,
+        budget_warned: set,
+    ) -> tuple[bool, int]:
+        """Shared step-cap gate (S2.2 Phase 2, extracted verbatim from
+        both agent loops).
+
+        Returns ``(break_loop, override_max_steps)`` — a granted
+        extension raises the ceiling and re-arms the wrap-up notices
+        (tracked in ``budget_warned``).
+        """
+        if (collected_steps
+                and collected_steps[-1].status == AgentStatus.COMPLETED):
+            return True, override_max_steps
+        extension = await self._offer_budget_extension(
+            goal, override_max_steps, len(collected_steps)
+        )
+        if extension <= 0:
+            return True, override_max_steps
+        override_max_steps += extension
+        budget_warned.clear()
+        messages.append({
+            "role": "user",
+            "content": (
+                f"The user granted {extension} more steps "
+                f"({override_max_steps} total). Focus on completing "
+                f"the most important remaining work."
+            ),
+        })
+        return False, override_max_steps
+
     def _get_available_tools(self) -> list[dict]:
         """Tool schemas for this run, adjusted for the agent's mode.
 
@@ -887,21 +1109,6 @@ class BaseAgent(ABC):
             open_questions=[],
         )
 
-    def _mission_contract_block(self) -> Optional[str]:
-        """Compact system-prompt block for the run's mission contract."""
-        mission = self.state.mission if self.state else None
-        if mission is None:
-            return None
-        return "\n".join([
-            "=== Mission contract ===",
-            f"Objective: {mission.objective}",
-            "Constraints: " + ("; ".join(mission.constraints) or "none"),
-            "Verification: "
-            + ("; ".join(mission.verification_criteria) or "none"),
-            "Open questions: "
-            + ("; ".join(mission.open_questions) or "none"),
-        ])
-
     def serialize_state(self) -> Optional[str]:
         """Serialize current state to JSON (AC-3.8).
 
@@ -961,73 +1168,33 @@ class BaseAgent(ABC):
             active_model, messages
         )
 
-        # Build system message if not present (mode addendum included)
+        # Build system message if not present (mode addendum included).
+        # Run-context blocks (project rules, mission contract, dead-end
+        # recall, memory recall, SkillDAG, skills catalog, domain context,
+        # user preferences) are assembled by the prompt-section pipeline —
+        # each a fail-open provider with its own token budget
+        # (agents/prompt_sections.py).
         memory_notice: Optional[str] = None
         if messages and messages[0].get("role") != "system":
-            system_content = self._system_prompt_with_mode()
-            # Project rules — auto-loaded from PROJECT_RULES.md, cached
-            # per process. Injected before episodic memory so foundational
-            # constraints precede recalled episodes. Fail-open.
-            rules_block = _load_project_rules()
-            if rules_block:
-                system_content = f"{system_content}\n\n{rules_block}"
-            # Mission contract — deterministic per-run block (objective,
-            # constraints, verification criteria, open questions) so the
-            # model always sees what "done" means for this run.
-            mission_block = self._mission_contract_block()
-            if mission_block:
-                system_content = f"{system_content}\n\n{mission_block}"
-            # Dead-end recall — per-workspace log of past failed/blocked
-            # runs; injected once per run (context gate), fail-open.
-            if (
-                self.state is not None
-                and "dead_end_recall" not in self.state.context
-            ):
-                self.state.context["dead_end_recall"] = True
-                try:
-                    from model_harness.agents.deadends import (
-                        find_relevant_deadends,
-                        format_deadend_block,
-                    )
-
-                    entries = find_relevant_deadends(self.state.goal)
-                    if entries:
-                        deadend_block = format_deadend_block(entries)
-                        system_content = (
-                            f"{system_content}\n\n{deadend_block}"
-                        )
-                        self.state.context["dead_ends_cited"] = len(entries)
-                except Exception:
-                    pass  # dead-end recall must never break the query path
-            # Episodic memory recall — runs once per run, the first time a
-            # system message is built (gated by state.context so reflection
-            # / re-planning _think calls don't re-recall). Fail-open.
-            if (
-                self.memory_recall_enabled
-                and self.state is not None
-                and "memory_recall" not in self.state.context
-            ):
-                memory_block, memory_notice, record = (
-                    await self._recall_relevant_memories()
+            ctx = RunContext(
+                goal=self.state.goal if self.state else "",
+                model_id=active_model,
+                mode=self.mode,
+                state=self.state,
+                harness=self.harness,
+                memory_recall_enabled=self.memory_recall_enabled,
+                memory_recall_top_k=self.memory_recall_top_k,
+                memory_recall_max_tokens=self.memory_recall_max_tokens,
+                user_id=self.user_id,
+                skills_catalog_enabled=self.skills_catalog_enabled,
+                domain_context_enabled=self.domain_context_enabled,
+            )
+            system_content, _section_outcomes = (
+                await self.prompt_sections.assemble(
+                    self._system_prompt_with_mode(), ctx
                 )
-                self.state.context["memory_recall"] = record
-                if memory_block:
-                    system_content = f"{system_content}\n\n{memory_block}"
-            try:
-                # SkillDAG enrichment (optional sidecar, fail-open) —
-                # runs once per run, when the system message is built.
-                import asyncio
-
-                from model_harness.skilldag import enrich_with_skilldag
-
-                block = await asyncio.to_thread(
-                    enrich_with_skilldag,
-                    self.state.goal if self.state else "",
-                )
-                if block:
-                    system_content = f"{system_content}\n\n{block}"
-            except Exception:
-                pass  # SkillDAG must never break the query path
+            )
+            memory_notice = ctx.notices.get("memory")
             messages = [
                 {"role": "system", "content": system_content}
             ] + messages
@@ -1310,68 +1477,6 @@ class BaseAgent(ABC):
         """
         return getattr(self.harness, "memory_systems", None)
 
-    async def _recall_relevant_memories(
-        self,
-    ) -> tuple[Optional[str], Optional[str], dict]:
-        """Recall memories relevant to the run goal.
-
-        Returns (context_block, notice, state_record):
-          - context_block: the bounded "Relevant memory" prompt block, or
-            None when there is nothing to inject.
-          - notice: "recalled N memories" for the step log, or None.
-          - state_record: dict stored under state.context["memory_recall"].
-
-        Fail-open: any memory error is logged and yields empty results.
-        """
-        record: dict = {"count": 0, "query": ""}
-        memory = self._get_memory_system()
-        query = self.state.goal if self.state else ""
-        record["query"] = query
-        if memory is None:
-            record["available"] = False
-            return None, None, record
-        record["available"] = True
-        try:
-            # Prefer the MemorySystems facade API (retrieve); fall back to
-            # the bare MemoryManager API (recall).
-            if hasattr(memory, "retrieve"):
-                items = await memory.retrieve(
-                    query=query, top_k=self.memory_recall_top_k
-                )
-            else:
-                items = await memory.recall(
-                    query, top_k=self.memory_recall_top_k
-                )
-        except Exception as e:
-            logger.warning("Memory recall failed (non-fatal): %s", e)
-            record["error"] = f"{type(e).__name__}: {e}"
-            return None, None, record
-
-        # Bound the block: top-k items (already applied by the store) and a
-        # token cap so long memories can't flood the system prompt.
-        lines: list[str] = []
-        tokens = 0
-        for item in items or []:
-            text = str(getattr(item, "content", item) or "").strip()
-            if not text:
-                continue
-            line = f"- {text[:300]}"
-            line_tokens = estimate_tokens(line)
-            if lines and tokens + line_tokens > self.memory_recall_max_tokens:
-                break
-            lines.append(line)
-            tokens += line_tokens
-        if not lines:
-            return None, None, record
-
-        block = (
-            "=== Relevant memory (from previous runs) ===\n" + "\n".join(lines)
-        )
-        notice = f"recalled {len(lines)} memories"
-        record["count"] = len(lines)
-        record["notice"] = notice
-        return block, notice, record
-
     def _build_episode_content(self, success: bool) -> tuple[str, float, dict]:
         """Build the deterministic episode payload for a finished run.
 
@@ -1573,9 +1678,20 @@ class BaseAgent(ABC):
             # (they perform no mode enforcement anyway).
             if self._execute_tool_accepts("mode"):
                 call_kwargs["mode"] = self.mode
-            result = await self.tool_system.execute_tool(
-                tool_name, **call_kwargs
-            )
+            # Subagent seam (S3.2): expose this agent as the parent
+            # context while its tool call is in flight, so the `task`
+            # tool can enforce depth/mode/budget guards against the
+            # actual caller. ContextVar - copied into the executor's
+            # thread pool, isolated across concurrent runs.
+            from model_harness.agents.subagent import current_parent_agent
+
+            parent_token = current_parent_agent.set(self)
+            try:
+                result = await self.tool_system.execute_tool(
+                    tool_name, **call_kwargs
+                )
+            finally:
+                current_parent_agent.reset(parent_token)
             # Confirmation-gated tool blocked and a confirmation handler is
             # installed (interactive contexts): ask the user, then either
             # re-execute confirmed or report the denial as the observation.

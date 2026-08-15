@@ -16,8 +16,12 @@ ever touch files inside ``Tools-Examples/``.
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 from pathlib import Path
+
+# App root (same anchor as web/app.py).
+BASE_DIR = Path(__file__).resolve().parents[2]
 
 from flask import Blueprint, jsonify
 
@@ -29,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 bp = Blueprint("tool_examples", __name__)
 
-EXAMPLES_DIR_NAME = "Tools-Examples"
+EXAMPLES_DIR_NAME = "examples/tools"
 
 # ── Fixtures the examples reference ──────────────────────────────────
 FIXTURES = {
@@ -254,18 +258,30 @@ DEFAULT_EXAMPLES = {
 
 
 def _examples_dir() -> Path:
-    """``<active workspace root>/Tools-Examples`` (already sandbox-scoped)."""
-    return ported_common.get_workspace_root().resolve() / EXAMPLES_DIR_NAME
+    """``<app root>/examples/tools`` — see the skills module's note."""
+    base = os.environ.get("EXAMPLES_DIR")
+    root = Path(base) if base else BASE_DIR / "examples"
+    return root / "tools"
 
 
 @bp.route("/api/tools/examples")
 def api_tool_examples():
-    """Return all examples, seeding the directory on first use."""
+    """Return the examples — WITHOUT auto-seeding the workspace.
+
+    Same policy as the skills examples (2026-08-15): serve from the
+    workspace directory when it exists, from the bundled defaults
+    otherwise; only the explicit Reset endpoint writes the directory.
+    """
     try:
         directory = _examples_dir()
-        if not directory.is_dir():
-            seed_examples(directory, FIXTURES, DEFAULT_EXAMPLES)
-        return jsonify(examples_payload(directory, EXAMPLES_DIR_NAME))
+        if directory.is_dir():
+            return jsonify(examples_payload(directory, EXAMPLES_DIR_NAME))
+        return jsonify({
+            "dir": EXAMPLES_DIR_NAME,
+            "examples": dict(DEFAULT_EXAMPLES),
+            "warnings": [],
+            "seeded": False,
+        })
     except Exception as exc:
         return _error_response(exc, status=500)
 

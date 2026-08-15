@@ -7,4 +7,4 @@ def greet(name: str) -> str:
 
 
 if __name__ == "__main__":
-    print(greet("Skills-Examples"))
+    print(greet("examples/skills"))

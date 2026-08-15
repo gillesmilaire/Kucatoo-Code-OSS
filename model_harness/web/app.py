@@ -139,6 +139,13 @@ def create_app() -> Flask:
     from model_harness.web import guests as _guests
     _guests.set_db_path(paths["data_dir"])
 
+    # Session event log (§2.4, 2026-08-15): wire the shared session
+    # stores to <DATA_DIR>/sessions so direct-chat history and the
+    # agent resume-after-cap history survive restarts. Gated by
+    # SESSION_LOG_ENABLED (default ON); fail-open throughout.
+    from model_harness.web.sessions import init_session_stores
+    app.config["SESSION_EVENT_LOG"] = init_session_stores(paths["data_dir"])
+
     logger.info(
         "Storage paths: data=%s prompts=%s responses=%s logs=%s",
         paths["data_dir"], paths["prompts_dir"],

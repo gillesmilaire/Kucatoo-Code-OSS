@@ -3,7 +3,7 @@ Shared seed/load helpers for the ``*-Examples`` route modules
 (:mod:`model_harness.web.routes_tool_examples` and
 :mod:`model_harness.web.routes_skill_examples`).
 
-An examples directory (``Tools-Examples/`` / ``Skills-Examples/`` under the
+An examples directory (``Tools-Examples/`` / ``example-payloads/`` under the
 active workspace root) holds plain JSON files — one per tool/skill — plus
 any fixture files the bundled examples reference. Seeding only ever creates
 MISSING files; user edits survive until the reset endpoint regenerates the

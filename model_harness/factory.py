@@ -293,6 +293,25 @@ async def create_full_harness(
     )
     harness.use(lib)
 
+    # Model-visible skills (§2.3): register the use_skill tool so the
+    # agent can invoke committed skills mid-run. Gated by
+    # HarnessConfig.skills_agent_enabled (default True); fail-open.
+    from model_harness.skills.agent_tool import register_skill_tool
+    register_skill_tool(
+        ts, lib,
+        enabled=getattr(harness.config, "skills_agent_enabled", True),
+    )
+
+    # Subagent delegation (§3.2): the `task` tool lets a running agent
+    # spawn one scoped child agent (depth 1, mode-clamped, budget-
+    # passed). Gated by HarnessConfig.subagent_tool_enabled (default
+    # True); fail-open.
+    from model_harness.agents.subagent import register_subagent_tool
+    register_subagent_tool(
+        ts, af,
+        enabled=getattr(harness.config, "subagent_tool_enabled", True),
+    )
+
     # --- 7. Domain kit ---------------------------------------------------
     from model_harness.domains import DomainKit
     # Reuse the embedder created by _wire_memory if present, else None.
@@ -384,6 +403,27 @@ async def _wire_memory(
     # directly. ``SLOT_NAMES`` documents "memory_systems" as the slot.
     harness.memory_systems = facade
     await facade.initialize()
+
+    # Background embedding warm-up: the local engine's first embed pays
+    # the torch import + model load (up to ~90s cold), which used to
+    # stall the first query after every restart (2026-08-15 incident).
+    # Warm it in a daemon thread at wiring time so the cost lands at
+    # startup, not on the first user query. Fail-open; degraded
+    # (fallback-only) providers skip it — nothing to warm.
+    if not embedder.degraded:
+        import threading
+
+        def _warm():
+            try:
+                embedder.warm_up()
+            except Exception as exc:  # never fatal
+                logger.warning(
+                    "Embedding warm-up thread failed (non-fatal): %s", exc
+                )
+
+        threading.Thread(
+            target=_warm, name="embedding-warmup", daemon=True
+        ).start()
     return manager
 
 

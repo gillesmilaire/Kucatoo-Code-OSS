@@ -1,7 +1,7 @@
 ---
 title: Configuration
 sources: [.env.example, run_webapp.py, model_harness/web/app.py, model_harness/web/voice_ws_server.py, model_harness/web/auth.py, model_harness/web/routes_server.py, server_manager.py, model_harness/core/config.py]
-verified_at: 2026-08-09
+verified_at: 2026-08-15
 ---
 
 # Configuration
@@ -76,6 +76,10 @@ See [Provider Mesh](provider-mesh.md) for which models use which key.
 | Variable | Default | Purpose |
 |---|---|---|
 | `SKILLDAG_ENABLED` | `false` | Connect the query pipeline to an external SkillDAG server |
+| `SKILLS_AGENT_ENABLED` | `true` | Register the `use_skill` tool and list committed skills in agent system prompts |
+| `DOMAIN_CONTEXT_ENABLED` | `true` | Inject domain RAG context into agent system prompts on confident detection |
+| `USER_PROFILE_CONTEXT_ENABLED` | `true` | Inject known-user preference context into agent system prompts |
+| `SESSION_LOG_ENABLED` | `true` | Persist session stores (direct-chat turns, agent resume history) to `<DATA_DIR>/sessions/*.jsonl` so they survive restarts |
 | `SKILLDAG_URL` | `http://localhost:8000` | SkillDAG server address |
 | `SKILLDAG_READ_GRAPH` | `default` | Graph for skill enrichment (read path) |
 | `SKILLDAG_WRITE_GRAPH` | `default` | Graph for skill mining (write path, fire-and-forget) |

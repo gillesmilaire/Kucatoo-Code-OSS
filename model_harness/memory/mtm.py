@@ -277,7 +277,12 @@ class MTMStore(MemoryStore):
                             scored.append((sim, item))
 
                 scored.sort(key=lambda x: x[0], reverse=True)
-                return [item for _, item in scored[: query.top_k]]
+                # Attach the similarity so MemoryManager.recall can rerank
+                # across tiers (transient field; not persisted).
+                top = scored[: query.top_k]
+                for sim, item in top:
+                    item.score = sim
+                return [item for _, item in top]
 
             except Exception as e:
                 logger.warning(

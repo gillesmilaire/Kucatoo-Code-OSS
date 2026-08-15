@@ -28,6 +28,14 @@ jobs:
       - name: Run test suite (offline)
         run: python -m pytest tests/ -q
 
+      - name: Copy-paste detection (jscpd)
+        run: npx --yes jscpd@latest --silent
+        continue-on-error: true  # informational while thresholds bed in
+
+      - name: Dead-code detection (vulture)
+        run: pip install vulture && vulture model_harness --min-confidence 90 --exclude venv,venv311,data
+        continue-on-error: true  # informational while thresholds bed in
+
       - name: Run agent eval demo suite (offline)
         run: python run_evals.py --demo --no-judge
         continue-on-error: true  # demo suite contains intentional failures (thrash/budget cases)

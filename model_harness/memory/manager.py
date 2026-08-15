@@ -42,6 +42,61 @@ _TIER_STORE_MAP: dict[MemoryTier, str] = {
     MemoryTier.LTM: "ltm",
 }
 
+# Tier preference for rerank tie-breaks (AC-4.17: STM > MTM > LTM).
+_TIER_RANK = {"stm": 0, "mtm": 1, "ltm": 2}
+
+# Score assigned to unscored hits (keyword/recency matches, score=-1):
+# a mid-high band — above the 0.30 min-similarity cutoff weak semantic
+# hits typically land near, below genuinely strong semantic matches. This
+# keeps the recency preference for mediocre matches while letting a
+# strongly relevant LTM hit outrank an unmeasured STM substring hit.
+DEFAULT_KEYWORD_SCORE = 0.55
+
+
+def _rerank_tier_results(
+    tier_hits: dict[str, list[MemoryItem]], top_k: int
+) -> list[MemoryItem]:
+    """Merge per-tier search hits into one relevance-ranked list.
+
+    Cross-tier rerank (§3.1 of the 2026-08-15 opportunities plan):
+
+    - Scored hits (cosine similarity attached by the stores' semantic
+      paths) rank by raw score. MTM and LTM share one embedder in the
+      factory wiring, so their cosine scores are directly comparable;
+      unscored hits (keyword/recency, e.g. STM substring search) take
+      ``DEFAULT_KEYWORD_SCORE``.
+    - Ties break by tier preference (STM > MTM > LTM, preserving
+      AC-4.17's intent), then by original within-tier order.
+    - Duplicate ids are dropped (first occurrence wins, i.e. the
+      higher-preference tier keeps the item, as before).
+    - Every tier contributes candidates before the cut (the old merge
+      filled in tier order and broke at ``top_k``, so lower tiers could
+      be masked entirely).
+
+    Effect: a 0.95-similarity LTM hit now outranks a 0.31-similarity MTM
+    hit (and an unmeasured STM keyword hit) instead of being buried,
+    while equal scores still respect the tier order.
+    """
+    seen_ids: set[str] = set()
+    ranked: list[tuple[float, int, int, MemoryItem]] = []
+
+    for tier_name in ("stm", "mtm", "ltm"):
+        hits = tier_hits.get(tier_name) or []
+        if not hits:
+            continue
+        tier_rank = _TIER_RANK.get(tier_name, len(_TIER_RANK))
+        for seq, item in enumerate(hits):
+            if item.id in seen_ids:
+                continue
+            seen_ids.add(item.id)
+            score = (
+                item.score if item.score >= 0 else DEFAULT_KEYWORD_SCORE
+            )
+            ranked.append((score, tier_rank, seq, item))
+
+    ranked.sort(key=lambda t: (-t[0], t[1], t[2]))
+    return [item for _, _, _, item in ranked[:top_k]]
+
 
 class MemoryManager:
     """Central orchestrator for all three memory tiers.
@@ -186,8 +241,13 @@ class MemoryManager:
     ) -> list[MemoryItem]:
         """Search across all memory tiers, merging and deduplicating results.
 
-        Tiers are searched in parallel, results merged preferring STM > MTM > LTM
-        (AC-4.17).
+        Tiers are searched in parallel, then merged by cross-tier rerank
+        (§3.1 of the 2026-08-15 opportunities plan): hits rank by their
+        attached similarity score (keyword hits take a mid-band default),
+        tier preference (STM > MTM > LTM, AC-4.17) breaks ties, and every
+        tier contributes candidates before the ``top_k`` cut — so a
+        strongly relevant LTM hit is no longer masked by weak STM/MTM
+        matches, while equal-score results still respect the tier order.
 
         Candidate (uncommitted) memories are excluded unless
         ``include_candidates=True`` — that flag is for admin views only,
@@ -225,26 +285,16 @@ class MemoryManager:
 
         tier_results = await asyncio.gather(*tasks, return_exceptions=True)
 
-        # Merge with dedup: prefer STM > MTM > LTM
-        seen_ids: set[str] = set()
-        merged: list[MemoryItem] = []
-
+        tier_hits: dict[str, list[MemoryItem]] = {}
         for tier_name, result in zip(tier_names, tier_results):
             if isinstance(result, Exception):
                 logger.warning(
                     "Memory recall from %s failed: %s", tier_name, result
                 )
                 continue
-            for item in result:
-                if item.id not in seen_ids:
-                    seen_ids.add(item.id)
-                    merged.append(item)
-                if len(merged) >= top_k:
-                    break
-            if len(merged) >= top_k:
-                break
+            tier_hits[tier_name] = list(result or [])
 
-        return merged[:top_k]
+        return _rerank_tier_results(tier_hits, top_k)
 
     # ------------------------------------------------------------------ #
     # Context building: summarize_context()

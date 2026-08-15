@@ -272,28 +272,10 @@ class ReflectiveAgent(BaseAgent):
         self.model_id = kwargs.get("model_id", self.model_id)
         override_max_steps = kwargs.get("max_steps", self.max_steps)
 
-        # Build conversation history. A fresh run starts with the goal as
-        # the first user message; a RESUME (Continue after a cap-hit) is
-        # seeded with the prior run's persisted message history instead.
+        # Build conversation history (fresh goal vs. resume-after-cap
+        # seeding) - shared scaffolding (base.py S2.2).
         prior_messages = kwargs.get("prior_messages")
-        if prior_messages:
-            messages: list[dict] = [dict(m) for m in prior_messages]
-            messages.append({
-                "role": "user",
-                "content": (
-                    "[CONTINUING AFTER A CAP] The run was stopped at a cap. "
-                    "Resume the task from where it left off; do not redo "
-                    "already-completed work."
-                ),
-            })
-        else:
-            messages: list[dict] = [
-                {"role": "user", "content": self._build_user_content(goal)},
-            ]
-        # Expose the live message history so the web layer can persist it
-        # at run end (resume-after-stop: the Continue button re-creates an
-        # agent seeded with this list instead of starting over).
-        self._messages = messages
+        messages: list[dict] = self._seed_run_messages(goal, prior_messages)
 
         collected_steps: list[AgentStep] = []
         retry_count = 0
@@ -343,70 +325,25 @@ class ReflectiveAgent(BaseAgent):
         run_start = time.time()
         _time_warned: set[float] = set()
         while True:
-            # ═══ Wall-clock time cap (max_time_sec) ═══
-            if self.max_time_sec > 0:
-                pct = self._time_warning_pct(run_start)
-                if pct is not None and pct not in _time_warned:
-                    _time_warned.add(pct)
-                    elapsed = time.time() - run_start
-                    messages.append({
-                        "role": "user",
-                        "content": (
-                            f"[TIME BUDGET WARNING] {int(pct * 100)}% of the "
-                            f"{self.max_time_sec:.0f}s time budget used "
-                            f"({elapsed:.0f}s). Prioritize finishing the "
-                            f"most important remaining work."
-                        ),
-                    })
-                    self._pending_cap_warnings.append({
-                        "kind": "max_time",
-                        "pct": pct,
-                        "elapsed": round(elapsed, 1),
-                        "budget": self.max_time_sec,
-                    })
-                if self._check_time_budget(run_start):
-                    if (collected_steps
-                            and collected_steps[-1].status == AgentStatus.COMPLETED):
-                        break
-                    grant = await self._offer_continue(
-                        reason="max_time",
-                        goal=goal,
-                        progress=f"{time.time() - run_start:.0f}s elapsed "
-                                 f"(cap {self.max_time_sec:.0f}s)",
-                    )
-                    if not grant["continue"]:
-                        if self.state:
-                            self.state.stop_reason = "max_time"
-                        break
-                    run_start = time.time() - (
-                        self.max_time_sec - grant["amount"]
-                        if grant["amount"] < self.max_time_sec else 0
-                    )
-                    self.max_time_sec += grant["amount"]
-                    _time_warned.clear()
+            _cap_break, run_start = await self._run_time_cap_gate(
+                goal=goal, messages=messages,
+                collected_steps=collected_steps, run_start=run_start,
+                time_warned=_time_warned,
+            )
+            if _cap_break:
+                break
 
             if step_num >= override_max_steps:
-                # Budget exhausted. Completion and token-budget exits
-                # `return` from inside the body and never reach here.
-                if (collected_steps
-                        and collected_steps[-1].status == AgentStatus.COMPLETED):
-                    break
-                extension = await self._offer_budget_extension(
-                    goal, override_max_steps, len(collected_steps)
+                _cap_break, override_max_steps = (
+                    await self._run_step_cap_gate(
+                        goal=goal, messages=messages,
+                        collected_steps=collected_steps,
+                        override_max_steps=override_max_steps,
+                        budget_warned=_budget_warned,
+                    )
                 )
-                if extension <= 0:
+                if _cap_break:
                     break
-                override_max_steps += extension
-                # Re-arm wrap-up notices against the new budget.
-                _budget_warned.clear()
-                messages.append({
-                    "role": "user",
-                    "content": (
-                        f"The user granted {extension} more steps "
-                        f"({override_max_steps} total). Focus on completing "
-                        f"the most important remaining work."
-                    ),
-                })
             step_num += 1
             step_start = time.time()
             step = AgentStep(step_number=step_num, status=AgentStatus.THINKING)
@@ -510,24 +447,12 @@ class ReflectiveAgent(BaseAgent):
                     # Guard: refuse premature "done" when the goal requires
                     # a file that hasn't been written yet.
                     if self._needs_file_action(goal) and not self._has_successful_write():
-                        step.observation = (
-                            "You claimed the task is done and a file was saved, "
-                            "but you have NOT actually called write_file yet this "
-                            "run. If you still need to gather content (e.g. "
-                            "finish reading a document), call those tools FIRST. "
-                            "You MUST then call the write_file tool with the full "
-                            "content before the task is complete."
+                        self._reject_with_observation(
+                            step, self._FILE_ACTION_GUARD_OBSERVATION,
+                            messages, collected_steps, thought, step_start,
+                            reasoning_content=reasoning_content,
                         )
-                        step.status = AgentStatus.OBSERVING
-                        step.duration_ms = (time.time() - step_start) * 1000
-                        self.state.add_step(step)
-                        collected_steps.append(step)
                         yield step
-                        assistant_msg = {"role": "assistant", "content": thought}
-                        if reasoning_content:
-                            assistant_msg["reasoning_content"] = reasoning_content
-                        messages.append(assistant_msg)
-                        messages.append({"role": "user", "content": step.observation})
                         continue
 
                     # Verification guard (WRITE_TEST only): a run that
@@ -535,26 +460,18 @@ class ReflectiveAgent(BaseAgent):
                     # claim with verifier-class evidence (or go BLOCKED).
                     verification_nudge = self._verification_nudge()
                     if verification_nudge is not None:
-                        step.observation = verification_nudge
-                        step.status = AgentStatus.OBSERVING
-                        step.duration_ms = (time.time() - step_start) * 1000
-                        self.state.add_step(step)
-                        collected_steps.append(step)
+                        self._reject_with_observation(
+                            step, verification_nudge,
+                            messages, collected_steps, thought, step_start,
+                            reasoning_content=reasoning_content,
+                        )
                         yield step
-                        assistant_msg = {"role": "assistant", "content": thought}
-                        if reasoning_content:
-                            assistant_msg["reasoning_content"] = reasoning_content
-                        messages.append(assistant_msg)
-                        messages.append({"role": "user", "content": step.observation})
                         continue
 
-                    step.output = final
-                    step.status = AgentStatus.COMPLETED
-                    step.duration_ms = (time.time() - step_start) * 1000
-                    self.state.add_step(step)
-                    self.state.status = AgentStatus.COMPLETED
-                    self.state.stop_reason = "completed"
-                    collected_steps.append(step)
+                    self._complete_terminal_step(
+                        step, final, collected_steps, step_start,
+                        stop_reason="completed",
+                    )
                     yield step
                     await self._finalize_run_memory()
                     return
@@ -571,13 +488,10 @@ class ReflectiveAgent(BaseAgent):
                     # guard and the genuine-final-answer path.
                     blocked = self._extract_blocked(thought)
                     if blocked is not None:
-                        step.output = blocked
-                        step.status = AgentStatus.COMPLETED
-                        step.duration_ms = (time.time() - step_start) * 1000
-                        self.state.add_step(step)
-                        self.state.status = AgentStatus.COMPLETED
-                        self.state.stop_reason = "blocked"
-                        collected_steps.append(step)
+                        self._complete_terminal_step(
+                            step, blocked, collected_steps, step_start,
+                            stop_reason="blocked",
+                        )
                         yield step
                         await self._finalize_run_memory()
                         return
@@ -591,40 +505,21 @@ class ReflectiveAgent(BaseAgent):
                         and markup_nudges < _MAX_MARKUP_NUDGES
                     ):
                         markup_nudges += 1
-                        step.observation = (
-                            "Your last response contained a tool call encoded "
-                            "as plain text/markup, which could not be executed. "
-                            "Re-issue the tool call using the proper tool-calling "
-                            "format (do not write the call as text)."
+                        self._reject_with_observation(
+                            step, self._MARKUP_NUDGE_OBSERVATION,
+                            messages, collected_steps, thought, step_start,
+                            reasoning_content=None, include_reasoning=False,
                         )
-                        step.status = AgentStatus.OBSERVING
-                        step.duration_ms = (time.time() - step_start) * 1000
-                        self.state.add_step(step)
-                        collected_steps.append(step)
                         yield step
-                        messages.append({"role": "assistant", "content": thought})
-                        messages.append({"role": "user", "content": step.observation})
                         continue
 
                     if self._needs_file_action(goal) and not self._has_successful_write():
-                        step.observation = (
-                            "You claimed the task is done and a file was saved, "
-                            "but you have NOT actually called write_file yet this "
-                            "run. If you still need to gather content (e.g. "
-                            "finish reading a document), call those tools FIRST. "
-                            "You MUST then call the write_file tool with the full "
-                            "content before the task is complete."
+                        self._reject_with_observation(
+                            step, self._FILE_ACTION_GUARD_OBSERVATION,
+                            messages, collected_steps, thought, step_start,
+                            reasoning_content=reasoning_content,
                         )
-                        step.status = AgentStatus.OBSERVING
-                        step.duration_ms = (time.time() - step_start) * 1000
-                        self.state.add_step(step)
-                        collected_steps.append(step)
                         yield step
-                        assistant_msg = {"role": "assistant", "content": thought}
-                        if reasoning_content:
-                            assistant_msg["reasoning_content"] = reasoning_content
-                        messages.append(assistant_msg)
-                        messages.append({"role": "user", "content": step.observation})
                         continue
 
                     # Verification guard (WRITE_TEST only): a run that
@@ -632,27 +527,20 @@ class ReflectiveAgent(BaseAgent):
                     # claim with verifier-class evidence (or go BLOCKED).
                     verification_nudge = self._verification_nudge()
                     if verification_nudge is not None:
-                        step.observation = verification_nudge
-                        step.status = AgentStatus.OBSERVING
-                        step.duration_ms = (time.time() - step_start) * 1000
-                        self.state.add_step(step)
-                        collected_steps.append(step)
+                        self._reject_with_observation(
+                            step, verification_nudge,
+                            messages, collected_steps, thought, step_start,
+                            reasoning_content=reasoning_content,
+                        )
                         yield step
-                        assistant_msg = {"role": "assistant", "content": thought}
-                        if reasoning_content:
-                            assistant_msg["reasoning_content"] = reasoning_content
-                        messages.append(assistant_msg)
-                        messages.append({"role": "user", "content": step.observation})
                         continue
 
                     # Genuine final answer — strip any residual leaked markup
                     # so the run output isn't raw DSML/XML.
-                    step.output = self._strip_leaked_markup(thought)
-                    step.status = AgentStatus.COMPLETED
-                    step.duration_ms = (time.time() - step_start) * 1000
-                    self.state.add_step(step)
-                    self.state.status = AgentStatus.COMPLETED
-                    collected_steps.append(step)
+                    self._complete_terminal_step(
+                        step, self._strip_leaked_markup(thought),
+                        collected_steps, step_start,
+                    )
                     yield step
                     await self._finalize_run_memory()
                     return
@@ -671,13 +559,8 @@ class ReflectiveAgent(BaseAgent):
                     step.action_input or {}, sort_keys=True, default=str
                 )
                 if call_key in executed_calls:
-                    step.observation = (
-                        f"You already called '{step.action}' with these "
-                        f"exact arguments earlier in this run; the result "
-                        f"has not changed. Earlier result: "
-                        f"{executed_calls[call_key]}\n"
-                        f"Use that result to continue, or respond with "
-                        f"your final answer now."
+                    step.observation = self._REPEAT_NUDGE_TEMPLATE.format(
+                        action=step.action, earlier=executed_calls[call_key]
                     )
                     step.status = AgentStatus.OBSERVING
                     step.duration_ms = (time.time() - step_start) * 1000
@@ -846,30 +729,36 @@ class ReflectiveAgent(BaseAgent):
                 # legitimate terminal state, not a failure. stop_reason
                 # "blocked" reaches the trace and the UI's done event.
                 if next_action == "blocked":
-                    step.status = AgentStatus.COMPLETED
-                    step.output = (
+                    self._complete_terminal_step(
+                        step,
                         revised or reasoning
-                        or f"Blocked after {step_num} steps"
+                        or f"Blocked after {step_num} steps",
+                        collected_steps, step_start,
+                        stop_reason="blocked",
                     )
-                    step.duration_ms = (time.time() - step_start) * 1000
-                    self.state.add_step(step)
-                    self.state.status = AgentStatus.COMPLETED
-                    self.state.stop_reason = "blocked"
-                    collected_steps.append(step)
                     yield step
                     await self._finalize_run_memory()
                     return
 
                 # Handle complete
                 if next_action == "complete":
-                    step.status = AgentStatus.COMPLETED
-                    step.output = (
-                        step.output or f"Goal achieved in {step_num} steps"
+                    # Output fidelity (2026-08-15 live finding): when the
+                    # reflection says complete but the step carries no
+                    # output, the model's answer lives in the clean
+                    # (pre-reflection) thought — e.g. "SUBAGENT SAID: ..."
+                    # — relay THAT, not the bare "Goal achieved" default.
+                    self._complete_terminal_step(
+                        step,
+                        step.output
+                        or (clean_thought or "").strip()
+                        # A tool-calling step often has empty model
+                        # content; when the reflection completes straight
+                        # from the tool result, the observation IS the
+                        # substance (e.g. the subagent's answer).
+                        or (step.observation or "").strip()
+                        or f"Goal achieved in {step_num} steps",
+                        collected_steps, step_start,
                     )
-                    step.duration_ms = (time.time() - step_start) * 1000
-                    self.state.add_step(step)
-                    self.state.status = AgentStatus.COMPLETED
-                    collected_steps.append(step)
                     yield step
                     await self._finalize_run_memory()
                     return
@@ -926,26 +815,9 @@ class ReflectiveAgent(BaseAgent):
         # Reached when the user declined a Continue prompt. stop_reason was
         # set on the breaking path; synthesize the final FAILED step here.
         if not collected_steps or collected_steps[-1].status != AgentStatus.COMPLETED:
-            if self.state.stop_reason is None:
-                self.state.stop_reason = "max_steps"
-            reason_label = self.state.stop_reason.replace("_", " ")
-            elapsed_s = time.time() - run_start
-            final_step = AgentStep(
-                step_number=override_max_steps + 1,
-                thought=(
-                    f"Reached the {reason_label} cap without completing "
-                    f"goal: {goal}"
-                ),
-                status=AgentStatus.FAILED,
-                output=(
-                    f"Stopped at the {reason_label} cap. "
-                    f"Completed {len(collected_steps)} steps ({elapsed_s:.0f}s). "
-                    f"Use Continue to resume from here."
-                ),
+            final_step = self._synthesize_cap_failure(
+                goal, override_max_steps, collected_steps, run_start
             )
-            self.state.add_step(final_step)
-            self.state.status = AgentStatus.FAILED
-            collected_steps.append(final_step)
             yield final_step
 
         await self._finalize_run_memory()
