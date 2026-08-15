@@ -320,19 +320,21 @@ def _completed_state(stop_reason: str = "completed") -> AgentState:
 def captured(monkeypatch, tmp_path):
     """Capture trace/stats records; keep the run fully offline."""
     store = {"traces": [], "stats": [], "history": []}
+    # S4.3 split: _agent_run_async resolves these in agent_runs.
+    from model_harness.web import agent_runs as agent_runs_mod
     monkeypatch.setattr(
-        routes_query, "_record_trace",
+        agent_runs_mod, "_record_trace",
         lambda entry: store["traces"].append(entry),
     )
     monkeypatch.setattr(
-        routes_query, "record_workspace_stats",
+        agent_runs_mod, "record_workspace_stats",
         lambda entry: store["stats"].append(entry),
     )
     monkeypatch.setattr(
-        routes_query, "_record_history",
+        agent_runs_mod, "_record_history",
         lambda entry: store["history"].append(entry),
     )
-    monkeypatch.setattr(routes_query, "schedule_mining", lambda *a, **k: None)
+    monkeypatch.setattr(agent_runs_mod, "schedule_mining", lambda *a, **k: None)
     return store
 
 

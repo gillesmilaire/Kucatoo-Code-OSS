@@ -671,7 +671,9 @@ class TestDirectStreamHistory:
     @pytest.fixture
     def store(self, monkeypatch):
         """Isolate each test with a fresh session store."""
-        from model_harness.web import routes_query
+        # S4.3 split: _direct_stream_async lives in direct_chat now,
+        # so the store patch targets that module's binding.
+        from model_harness.web import direct_chat as routes_query
         from model_harness.web.sessions import ChatSessionStore
 
         store = ChatSessionStore()
@@ -801,7 +803,9 @@ class TestDirectStreamMemoryProposals:
 
     @pytest.fixture
     def store(self, monkeypatch):
-        from model_harness.web import routes_query
+        # S4.3 split: _direct_stream_async lives in direct_chat now,
+        # so the store patch targets that module's binding.
+        from model_harness.web import direct_chat as routes_query
         from model_harness.web.sessions import ChatSessionStore
 
         store = ChatSessionStore()

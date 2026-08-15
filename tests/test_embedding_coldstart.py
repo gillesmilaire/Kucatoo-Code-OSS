@@ -205,6 +205,9 @@ class TestFactoryWarmUpWiring:
         # The real EmbeddingProvider would probe/possibly import heavy
         # deps; the wiring test only cares that warm_up is invoked.
         monkeypatch.setattr(memory_pkg, "EmbeddingProvider", FakeProvider)
+        # The factory skips warm-up under pytest; this test asserts the
+        # warm-up wiring itself, so opt back in.
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
 
         harness = create_minimal_harness(
             config=HarnessConfig(data_dir=str(tmp_path))

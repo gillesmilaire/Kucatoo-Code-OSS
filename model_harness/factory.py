@@ -410,7 +410,7 @@ async def _wire_memory(
     # Warm it in a daemon thread at wiring time so the cost lands at
     # startup, not on the first user query. Fail-open; degraded
     # (fallback-only) providers skip it — nothing to warm.
-    if not embedder.degraded:
+    if not embedder.degraded and not os.environ.get("PYTEST_CURRENT_TEST"):
         import threading
 
         def _warm():
