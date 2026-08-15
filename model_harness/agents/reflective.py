@@ -146,7 +146,8 @@ def _dedup_lines(text: str, max_repeats: int = 2) -> str:
 
 
 class ReflectiveAgent(BaseAgent):
-    """ReAct agent with self-reflection after each step.
+    """ReAct agent with self-reflection after each step - a loop-engine
+    strategy (the driver lives in model_harness.agents.loop).
 
     Usage:
         agent = ReflectiveAgent(
@@ -159,10 +160,59 @@ class ReflectiveAgent(BaseAgent):
             print(f"Step {step.step_number}: {step.status.value}")
     """
 
+    # -- loop-engine strategy surface (S2.2 Phase 2) --
+    loop_agent_type = "reflective"
+    # BLOCKED is checked inside the no-tool branch (react checks it
+    # before FINAL_ANSWER) - intentional difference.
+    check_blocked_before_final = False
+    # Reflective yields each step ONCE, after reflection (yielding
+    # ACTING+REFLECTING broke AC-3.11 retry verification - see the
+    # note in the pre-engine loop). Intentional difference.
+    yield_acting = False
+    yield_observing = False
+    # Failed calls are NOT repeat-cached: the AC-3.11 retry mechanism
+    # legitimately re-executes the same tool with the same args after a
+    # failure. Intentional difference.
+    record_failed_calls = False
+    # Legacy reflective error format (no type-name prefix).
+    error_include_type_name = False
+
+    def loop_intro(self, goal: str) -> str:
+        return "Goal: " + goal + "\\nStarting reflective execution..."
+
+    def think_postprocess(self, thought: str) -> str:
+        # Strip model-generated [Reflection: ...] blocks and collapse
+        # repetition loops. Reflections are the harness's job (via
+        # _reflect); the model echoing the pattern from history
+        # produces 15+ identical blocks.
+        thought = _strip_model_reflections(thought)
+        return _dedup_lines(thought)
+
     def _default_system_prompt(self) -> str:
         return REFLECTIVE_SYSTEM_PROMPT.format(
             tool_descriptions=self._get_tool_descriptions()
         )
+
+    async def run(self, goal: str, **kwargs: Any) -> AsyncIterator[AgentStep]:
+        """Execute the reflective ReAct loop for a given goal.
+
+        Yields each AgentStep as it completes, including reflection
+        annotations in the thought field.
+
+        Args:
+            goal: The task/goal for the agent to accomplish.
+            **kwargs: Optional overrides:
+                - model_id: Override model for this run
+                - max_steps: Override max steps
+                - prior_messages: Resume-after-cap seeding
+
+        Yields:
+            AgentStep objects with reflection metadata.
+        """
+        from model_harness.agents.loop import AgentLoopEngine
+
+        async for step in AgentLoopEngine(self).run(goal, **kwargs):
+            yield step
 
     async def _reflect(
         self,
@@ -252,572 +302,168 @@ class ReflectiveAgent(BaseAgent):
                 "revised_approach": "",
             }
 
-    async def run(self, goal: str, **kwargs: Any) -> AsyncIterator[AgentStep]:
-        """Execute the reflective ReAct loop for a given goal.
+    # -- REFLECT phase (ported verbatim from the pre-engine loop) --
 
-        Yields each AgentStep as it completes, including reflection
-        annotations in the thought field.
+    async def post_observe(
+        self, step, run, thought, reasoning_content, step_start, *,
+        engine=None,
+    ):
+        """The reflection after each executed action.
 
-        Args:
-            goal: The task/goal for the agent to accomplish.
-            **kwargs: Optional overrides:
-                - model_id: Override model for this run
-                - max_steps: Override max steps
-
-        Yields:
-            AgentStep objects with reflection metadata.
+        Returns for the engine driver:
+          "terminal"          - run ends (driver yields + finalizes)
+          "yielded_continue"  - step complete (driver yields + loops)
+        Handles: failure-retry (AC-3.11), change_plan, blocked,
+        complete, and the normal clean-thought history append.
         """
-        # Initialize state
-        self._init_state(goal, agent_type="reflective")
-        self.model_id = kwargs.get("model_id", self.model_id)
-        override_max_steps = kwargs.get("max_steps", self.max_steps)
+        step.status = AgentStatus.REFLECTING
 
-        # Build conversation history (fresh goal vs. resume-after-cap
-        # seeding) - shared scaffolding (base.py S2.2).
-        prior_messages = kwargs.get("prior_messages")
-        messages: list[dict] = self._seed_run_messages(goal, prior_messages)
-
-        collected_steps: list[AgentStep] = []
-        retry_count = 0
-
-        # Step-budget awareness: inject a 50% scope checkpoint (runs
-        # >=10 steps) and 70%/90% wrap-up nudges (runs >=15) so the
-        # agent can reassess scope and prioritise remaining work
-        # instead of blindly continuing until the hard cut-off.
-        _budget_warned: set[int] = set()
-
-        def _count_successful_writes() -> int:
-            return sum(
-                1 for s in collected_steps
-                if getattr(s, "action", None) in self._WRITE_TOOL_ACTIONS
-                and not getattr(s, "error", None)
-            )
-
-        # Repeat-call nudge: canonical key -> truncated observation.
-        # An exact duplicate call is not re-executed; the agent gets a
-        # synthetic observation with the earlier result instead.
-        executed_calls: dict[str, str] = {}
-
-        # Leaked-markup nudges: how many times we've asked the model to
-        # re-issue a tool call that arrived as malformed text. Capped so
-        # a persistently-malformed model still terminates.
-        markup_nudges = 0
-        _MAX_MARKUP_NUDGES = 2
-
-        # Get available tools (mode-adjusted: PLAN adds `ask_user`)
-        tools = self._get_available_tools()
-
-        # Yield initial step
-        step_0 = AgentStep(
-            step_number=0,
-            thought=f"Goal: {goal}\nStarting reflective execution...",
-            status=AgentStatus.THINKING,
+        reflection = await self._reflect(
+            goal=run.goal,
+            step_num=run.step_num,
+            action=step.action,
+            observation=step.observation or "",
         )
-        self.state.add_step(step_0)
-        collected_steps.append(step_0)
-        yield step_0
 
-        # ── Main reflective loop ───────────────────────────────────────
-        # while-loop (not for/range) so the budget can grow mid-run:
-        # when the steps run out, the user may grant an extension
-        # (see _offer_continue) and the loop keeps going.
-        step_num = 0
-        run_start = time.time()
-        _time_warned: set[float] = set()
-        while True:
-            _cap_break, run_start = await self._run_time_cap_gate(
-                goal=goal, messages=messages,
-                collected_steps=collected_steps, run_start=run_start,
-                time_warned=_time_warned,
-            )
-            if _cap_break:
-                break
+        assessment = reflection.get("assessment", "unknown")
+        reasoning = reflection.get("reasoning", "")
+        next_action = reflection.get("next_action", "continue")
+        revised = reflection.get("revised_approach", "")
 
-            if step_num >= override_max_steps:
-                _cap_break, override_max_steps = (
-                    await self._run_step_cap_gate(
-                        goal=goal, messages=messages,
-                        collected_steps=collected_steps,
-                        override_max_steps=override_max_steps,
-                        budget_warned=_budget_warned,
-                    )
-                )
-                if _cap_break:
-                    break
-            step_num += 1
-            step_start = time.time()
-            step = AgentStep(step_number=step_num, status=AgentStatus.THINKING)
+        # Save the clean thought (without reflection) for conversation
+        # history. Feeding reflections back into the history causes the
+        # model to echo the pattern, producing 15+ identical
+        # [Reflection: ...] blocks per step.
+        clean_thought = step.thought
 
-            try:
-                # ═══ Step-budget awareness ═══
-                # 50% scope checkpoint for runs >=10 steps; 70%/90%
-                # wrap-up warnings for runs >=15. The FINAL STEP (99)
-                # notice is ephemeral: removed after this THINK call.
-                _ephemeral: list[dict] = []
-                for pct, text in self._step_budget_notices(
-                    step_num, override_max_steps, _count_successful_writes()
-                ):
-                    if pct not in _budget_warned:
-                        _budget_warned.add(pct)
-                        msg = {"role": "user", "content": text}
-                        messages.append(msg)
-                        if pct == 99:
-                            _ephemeral.append(msg)
+        # Append reflection to thought (for display / yield only)
+        step.thought += (
+            "\\n\\n[Reflection: {assessment}]\\n"
+            "[Reasoning: {reasoning}]"
+        ).format(assessment=assessment, reasoning=reasoning)
 
-                # ═══ Mid-run user instructions ═══
-                # Anything queued via POST /api/agent/instruct becomes a
-                # user message the model sees on this THINK call.
-                self._drain_pending_instructions(messages)
-
-                # ═══ THINK ═══
-                think_result = await self._think(messages, tools)
-                for msg in _ephemeral:
-                    try:
-                        messages.remove(msg)
-                    except ValueError:
-                        pass
-                thought = think_result.get("content", "")
-                raw_tool_calls = think_result.get("tool_calls", [])
-                token_usage = think_result.get("token_usage", {})
-                # Replay reasoning content on assistant history messages so
-                # thinking models stay coherent across tool-loop turns.
-                reasoning_content = think_result.get("reasoning_content")
-
-                # Strip model-generated [Reflection: ...] blocks and
-                # collapse repetition loops.  Reflections are the
-                # harness's job (via _reflect); the model echoing the
-                # pattern from history produces 15+ identical blocks.
-                thought = _strip_model_reflections(thought)
-                thought = _dedup_lines(thought)
-
-                step.thought = thought
-                step.token_usage = token_usage
-                # Phase D: surface a context-compaction notice on the step
-                # (step log / SSE) when _think compacted the history.
-                if think_result.get("compaction_notice"):
-                    step.notices.append(think_result["compaction_notice"])
-                # Episodic memory: surfaced once per run when recall
-                # injected memories into the system context.
-                if think_result.get("memory_notice"):
-                    step.notices.append(think_result["memory_notice"])
-
-                # Budget check (AC-3.17). Offer Continue before stopping
-                # (same affordance as the step/time caps).
-                if self._check_budget(token_usage):
-                    used = self.state.total_tokens + token_usage.get('total_tokens', 0)
-                    grant = await self._offer_continue(
-                        reason="max_tokens",
-                        goal=goal,
-                        progress=f"{used} / {self.max_token_budget} tokens",
-                    )
-                    if grant["continue"]:
-                        self.max_token_budget += grant["amount"]
-                        messages.append({
-                            "role": "user",
-                            "content": (
-                                f"The user granted {grant['amount']:,} more "
-                                f"tokens ({self.max_token_budget:,} total). "
-                                f"Focus on completing the goal."
-                            ),
-                        })
-                    else:
-                        step.status = AgentStatus.FAILED
-                        step.error = (
-                            f"Token budget exceeded: {used} > "
-                            f"{self.max_token_budget}"
-                        )
-                        self.state.budget_exceeded = True
-                        self.state.status = AgentStatus.FAILED
-                        self.state.stop_reason = "max_tokens"
-                        step.duration_ms = (time.time() - step_start) * 1000
-                        self.state.add_step(step)
-                        collected_steps.append(step)
-                        yield step
-                        await self._finalize_run_memory()
-                        return
-
-                # AC-3.13: Handle invalid JSON tool calls
-                parsed_tool_calls = self._parse_tool_calls(raw_tool_calls)
-
-                # ═══ FINAL_ANSWER detection ═══
-                if re.search(r"(?m)^\s*FINAL_ANSWER:", thought):
-                    final = re.split(r"(?m)^\s*FINAL_ANSWER:", thought)[-1].strip()
-                    final = final.strip("`'\"")
-
-                    # Guard: refuse premature "done" when the goal requires
-                    # a file that hasn't been written yet.
-                    if self._needs_file_action(goal) and not self._has_successful_write():
-                        self._reject_with_observation(
-                            step, self._FILE_ACTION_GUARD_OBSERVATION,
-                            messages, collected_steps, thought, step_start,
-                            reasoning_content=reasoning_content,
-                        )
-                        yield step
-                        continue
-
-                    # Verification guard (WRITE_TEST only): a run that
-                    # actually wrote something must back the completion
-                    # claim with verifier-class evidence (or go BLOCKED).
-                    verification_nudge = self._verification_nudge()
-                    if verification_nudge is not None:
-                        self._reject_with_observation(
-                            step, verification_nudge,
-                            messages, collected_steps, thought, step_start,
-                            reasoning_content=reasoning_content,
-                        )
-                        yield step
-                        continue
-
-                    self._complete_terminal_step(
-                        step, final, collected_steps, step_start,
-                        stop_reason="completed",
-                    )
-                    yield step
-                    await self._finalize_run_memory()
-                    return
-
-                # ═══ No tool calls → final answer ═══
-                # Termination fix (ported from react.py): a response with
-                # no tool call is the final answer.  The old nudge loop
-                # ("You didn't use any tools") burned the whole step
-                # budget.  The file-action guard still applies.
-                if not parsed_tool_calls:
-                    # BLOCKED terminal state (line-start "BLOCKED:"), same
-                    # semantics as react.py: declining an unverifiable
-                    # completion is legitimate, checked before the file
-                    # guard and the genuine-final-answer path.
-                    blocked = self._extract_blocked(thought)
-                    if blocked is not None:
-                        self._complete_terminal_step(
-                            step, blocked, collected_steps, step_start,
-                            stop_reason="blocked",
-                        )
-                        yield step
-                        await self._finalize_run_memory()
-                        return
-
-                    # Leaked-markup recovery: the model emitted a tool call
-                    # as text (e.g. DeepSeek DSML) instead of a native
-                    # tool_call. Nudge it to re-issue a proper call rather
-                    # than terminating on garbage. Capped to avoid a loop.
-                    if (
-                        self._looks_like_leaked_markup(thought)
-                        and markup_nudges < _MAX_MARKUP_NUDGES
-                    ):
-                        markup_nudges += 1
-                        self._reject_with_observation(
-                            step, self._MARKUP_NUDGE_OBSERVATION,
-                            messages, collected_steps, thought, step_start,
-                            reasoning_content=None, include_reasoning=False,
-                        )
-                        yield step
-                        continue
-
-                    if self._needs_file_action(goal) and not self._has_successful_write():
-                        self._reject_with_observation(
-                            step, self._FILE_ACTION_GUARD_OBSERVATION,
-                            messages, collected_steps, thought, step_start,
-                            reasoning_content=reasoning_content,
-                        )
-                        yield step
-                        continue
-
-                    # Verification guard (WRITE_TEST only): a run that
-                    # actually wrote something must back the completion
-                    # claim with verifier-class evidence (or go BLOCKED).
-                    verification_nudge = self._verification_nudge()
-                    if verification_nudge is not None:
-                        self._reject_with_observation(
-                            step, verification_nudge,
-                            messages, collected_steps, thought, step_start,
-                            reasoning_content=reasoning_content,
-                        )
-                        yield step
-                        continue
-
-                    # Genuine final answer — strip any residual leaked markup
-                    # so the run output isn't raw DSML/XML.
-                    self._complete_terminal_step(
-                        step, self._strip_leaked_markup(thought),
-                        collected_steps, step_start,
-                    )
-                    yield step
-                    await self._finalize_run_memory()
-                    return
-
-                # ═══ ACT + OBSERVE (one action at a time for reflection) ═══
-                tc = parsed_tool_calls[0]
-                step.action = tc["name"]
-                step.action_input = tc["arguments"]
-                step.status = AgentStatus.ACTING
-
-                # Repeat-call nudge: an EXACT duplicate (same tool, same
-                # arguments) is not re-executed — hand back the earlier
-                # result so the agent can move on instead of burning
-                # budget re-reading the same file.
-                call_key = step.action + "\x00" + json.dumps(
-                    step.action_input or {}, sort_keys=True, default=str
-                )
-                if call_key in executed_calls:
-                    step.observation = self._REPEAT_NUDGE_TEMPLATE.format(
-                        action=step.action, earlier=executed_calls[call_key]
-                    )
-                    step.status = AgentStatus.OBSERVING
-                    step.duration_ms = (time.time() - step_start) * 1000
-                    self.state.add_step(step)
-                    collected_steps.append(step)
-                    yield step
-                    assistant_msg = {
-                        "role": "assistant",
-                        "content": thought,
-                        "tool_calls": self._format_tool_calls_for_history(step),
-                    }
-                    if reasoning_content:
-                        assistant_msg["reasoning_content"] = reasoning_content
-                    messages.append(assistant_msg)
-                    messages.append({
-                        "role": "tool",
-                        "tool_call_id": f"call_{step_num}",
-                        "content": step.observation,
-                    })
-                    continue
-
-                # NOTE: we intentionally do not yield here. The step is
-                # yielded once below, after reflection, with its final state.
-                # Yielding twice (ACTING then REFLECTING) caused callers that
-                # collect every yielded step to see the same step_number
-                # twice, which broke AC-3.11 retry verification (the test
-                # compares consecutive tool-bearing steps and expected them
-                # to be distinct iterations).
-
-                # Pre-tool steering checkpoint: a steer queued during the
-                # think would otherwise wait a full tool execution + next
-                # step before the model sees it. Drain here, right before
-                # the tool runs; if anything landed, give the model one
-                # quick reconsideration turn so it can redirect the
-                # about-to-run tool call.
-                if self._drain_pending_instructions(messages):
-                    reconsider = await self._think(messages, tools)
-                    reconsidered_calls = self._parse_tool_calls(
-                        reconsider.get("tool_calls", [])
-                    )
-                    if reconsidered_calls:
-                        new_call = reconsidered_calls[0]
-                        step.action = new_call.get("action", step.action)
-                        step.action_input = new_call.get("input", step.action_input)
-
-                # Execute tool
-                step.status = AgentStatus.OBSERVING
-                success, output, error = await self._execute_tool_call(
-                    step.action, step.action_input
-                )
-
-                if success:
-                    try:
-                        step.observation = json.dumps(
-                            output, ensure_ascii=False, default=str
-                        )
-                    except (TypeError, ValueError):
-                        step.observation = str(output)
-                else:
-                    step.observation = f"Error: {error}"
-                    step.error = error
-
-                # Record successful calls so an exact repeat gets the
-                # nudge.  Failed calls are NOT recorded — the reflection
-                # / retry mechanism (AC-3.11) legitimately re-executes
-                # the same tool with the same args after a failure.
-                if success:
-                    executed_calls[call_key] = (step.observation or "")[:500]
-                    # A successful file mutation stales cached read
-                    # results for the affected path — drop them so a
-                    # re-read returns the new content, not the old.
-                    if step.action in self._MUTATING_TOOL_ACTIONS:
-                        self._invalidate_read_cache(
-                            executed_calls, step.action_input
-                        )
-
-                # ═══ REFLECT ═══
-                step.status = AgentStatus.REFLECTING
-
-                reflection = await self._reflect(
-                    goal=goal,
-                    step_num=step_num,
-                    action=step.action,
-                    observation=step.observation or "",
-                )
-
-                assessment = reflection.get("assessment", "unknown")
-                reasoning = reflection.get("reasoning", "")
-                next_action = reflection.get("next_action", "continue")
-                revised = reflection.get("revised_approach", "")
-
-                # Save the clean thought (without reflection) for conversation
-                # history.  Feeding reflections back into the history
-                # causes the model to echo the pattern, producing 15+
-                # identical [Reflection: ...] blocks per step.
-                clean_thought = step.thought
-
-                # Append reflection to thought (for display / yield only)
-                step.thought += (
-                    f"\n\n[Reflection: {assessment}]\n"
-                    f"[Reasoning: {reasoning}]"
-                )
-
-                # Handle failure with retry (AC-3.11)
-                if assessment == "failure":
-                    retry_count += 1
-                    if retry_count >= self.max_retries:
-                        step.status = AgentStatus.FAILED
-                        step.output = (
-                            f"Failed after {retry_count} retries. "
-                            f"Last error: {step.observation}"
-                        )
-                        step.thought += f"\n[Retry {retry_count}/{self.max_retries}]"
-                        step.duration_ms = (time.time() - step_start) * 1000
-                        self.state.add_step(step)
-                        self.state.status = AgentStatus.FAILED
-                        collected_steps.append(step)
-                        yield step
-                        await self._finalize_run_memory()
-                        return
-
-                    step.thought += f"\n[Retry {retry_count}/{self.max_retries}]"
-
-                    # Reset loop detector on retry
-                    self._loop_detector.reset()
-                    
-                    # Feed revised approach to model so the next _think()
-                    # generates different arguments (AC-3.11 fix)
-                    if revised:
-                        messages.append({
-                            "role": "user",
-                            "content": f"Previous attempt failed. Revised approach: {revised}"
-                        })
-
-                # Handle change_plan
-                if next_action == "change_plan":
-                    step.thought += f"\n[Change of plan: {revised}]"
-                    assistant_msg = {
-                        "role": "assistant",
-                        "content": f"{clean_thought}\n[Change of plan: {revised}]",
-                        "tool_calls": self._format_tool_calls_for_history(step),
-                    }
-                    if reasoning_content:
-                        assistant_msg["reasoning_content"] = reasoning_content
-                    messages.append(assistant_msg)
-                    messages.append({
-                        "role": "tool",
-                        "tool_call_id": f"call_{step_num}",
-                        "content": step.observation or "",
-                    })
-                    messages.append({
-                        "role": "user",
-                        "content": (
-                            f"Change of plan: {revised}\n"
-                            f"Continue working on: {goal}"
-                        ),
-                    })
-                    step.duration_ms = (time.time() - step_start) * 1000
-                    self.state.add_step(step)
-                    collected_steps.append(step)
-                    yield step
-                    continue
-
-                # Handle blocked: the agent declines to claim completion
-                # (verification impossible, objective underspecified) — a
-                # legitimate terminal state, not a failure. stop_reason
-                # "blocked" reaches the trace and the UI's done event.
-                if next_action == "blocked":
-                    self._complete_terminal_step(
-                        step,
-                        revised or reasoning
-                        or f"Blocked after {step_num} steps",
-                        collected_steps, step_start,
-                        stop_reason="blocked",
-                    )
-                    yield step
-                    await self._finalize_run_memory()
-                    return
-
-                # Handle complete
-                if next_action == "complete":
-                    # Output fidelity (2026-08-15 live finding): when the
-                    # reflection says complete but the step carries no
-                    # output, the model's answer lives in the clean
-                    # (pre-reflection) thought — e.g. "SUBAGENT SAID: ..."
-                    # — relay THAT, not the bare "Goal achieved" default.
-                    self._complete_terminal_step(
-                        step,
-                        step.output
-                        or (clean_thought or "").strip()
-                        # A tool-calling step often has empty model
-                        # content; when the reflection completes straight
-                        # from the tool result, the observation IS the
-                        # substance (e.g. the subagent's answer).
-                        or (step.observation or "").strip()
-                        or f"Goal achieved in {step_num} steps",
-                        collected_steps, step_start,
-                    )
-                    yield step
-                    await self._finalize_run_memory()
-                    return
-
-                # Normal continue: add to conversation history
-                # Use clean_thought (without reflection) to prevent the
-                # model from echoing [Reflection: ...] blocks.
-                assistant_msg = {
-                    "role": "assistant",
-                    "content": clean_thought,
-                    "tool_calls": self._format_tool_calls_for_history(step),
-                }
-                if reasoning_content:
-                    assistant_msg["reasoning_content"] = reasoning_content
-                messages.append(assistant_msg)
-                messages.append({
-                    "role": "tool",
-                    "tool_call_id": f"call_{step_num}",
-                    "content": step.observation or "",
-                })
-
-                step.duration_ms = (time.time() - step_start) * 1000
-                self.state.add_step(step)
-                collected_steps.append(step)
-                yield step
-
-                # Reset retry count on success
-                if assessment == "success":
-                    retry_count = 0
-
-            except Exception as e:
+        # Handle failure with retry (AC-3.11)
+        if assessment == "failure":
+            run.retry_count += 1
+            if run.retry_count >= self.max_retries:
                 step.status = AgentStatus.FAILED
-                step.error = f"{type(e).__name__}: {e}"
-                step.observation = f"Error: {e}"
+                step.output = (
+                    f"Failed after {run.retry_count} retries. "
+                    f"Last error: {step.observation}"
+                )
+                step.thought += (
+                    "\\n[Retry {r}/{m}]"
+                ).format(r=run.retry_count, m=self.max_retries)
                 step.duration_ms = (time.time() - step_start) * 1000
                 self.state.add_step(step)
                 self.state.status = AgentStatus.FAILED
-                collected_steps.append(step)
-                yield step
+                run.collected_steps.append(step)
+                return "terminal"
 
-                if step_num < override_max_steps:
-                    messages.append({
-                        "role": "user",
-                        "content": (
-                            f"The previous step failed: {step.observation}\n"
-                            f"Please try a different approach."
-                        ),
-                    })
-                    continue
-                # At the cap: fall through — the top-of-loop check
-                # offers the user a budget extension before failing.
-
-        # ── Max steps / time cap exhausted ─────────────────────────────
-        # Reached when the user declined a Continue prompt. stop_reason was
-        # set on the breaking path; synthesize the final FAILED step here.
-        if not collected_steps or collected_steps[-1].status != AgentStatus.COMPLETED:
-            final_step = self._synthesize_cap_failure(
-                goal, override_max_steps, collected_steps, run_start
+            step.thought += ("\\n[Retry {r}/{m}]").format(
+                r=run.retry_count, m=self.max_retries
             )
-            yield final_step
 
-        await self._finalize_run_memory()
+            # Reset loop detector on retry
+            self._loop_detector.reset()
+
+            # Feed revised approach to model so the next _think()
+            # generates different arguments (AC-3.11 fix)
+            if revised:
+                run.messages.append({
+                    "role": "user",
+                    "content": (
+                        f"Previous attempt failed. "
+                        f"Revised approach: {revised}"
+                    ),
+                })
+
+        # Handle change_plan
+        if next_action == "change_plan":
+            step.thought += "\\n[Change of plan: {r}]".format(r=revised)
+            assistant_msg = {
+                "role": "assistant",
+                "content": clean_thought + "\\n[Change of plan: " + revised + "]",
+                "tool_calls": self._format_tool_calls_for_history(step),
+            }
+            if reasoning_content:
+                assistant_msg["reasoning_content"] = reasoning_content
+            run.messages.append(assistant_msg)
+            run.messages.append({
+                "role": "tool",
+                "tool_call_id": f"call_{run.step_num}",
+                "content": step.observation or "",
+            })
+            run.messages.append({
+                "role": "user",
+                "content": (
+                    f"Change of plan: {revised}\\n"
+                    f"Continue working on: {run.goal}"
+                ),
+            })
+            step.duration_ms = (time.time() - step_start) * 1000
+            self.state.add_step(step)
+            run.collected_steps.append(step)
+            return "yielded_continue"
+
+        # Handle blocked: the agent declines to claim completion
+        # (verification impossible, objective underspecified) - a
+        # legitimate terminal state, not a failure. stop_reason
+        # "blocked" reaches the trace and the UI's done event.
+        if next_action == "blocked":
+            self._complete_terminal_step(
+                step,
+                revised or reasoning
+                or f"Blocked after {run.step_num} steps",
+                run.collected_steps, step_start,
+                stop_reason="blocked",
+            )
+            return "terminal"
+
+        # Handle complete
+        if next_action == "complete":
+            # Output fidelity (2026-08-15 live finding): when the
+            # reflection says complete but the step carries no output,
+            # the model's answer lives in the clean (pre-reflection)
+            # thought - e.g. "SUBAGENT SAID: ..." - relay THAT, not the
+            # bare "Goal achieved" default.
+            self._complete_terminal_step(
+                step,
+                step.output
+                or (clean_thought or "").strip()
+                # A tool-calling step often has empty model content;
+                # when the reflection completes straight from the tool
+                # result, the observation IS the substance (e.g. the
+                # subagent's answer).
+                or (step.observation or "").strip()
+                or f"Goal achieved in {run.step_num} steps",
+                run.collected_steps, step_start,
+            )
+            return "terminal"
+
+        # Normal continue: add to conversation history. Use
+        # clean_thought (without reflection) to prevent the model from
+        # echoing [Reflection: ...] blocks.
+        assistant_msg = {
+            "role": "assistant",
+            "content": clean_thought,
+            "tool_calls": self._format_tool_calls_for_history(step),
+        }
+        if reasoning_content:
+            assistant_msg["reasoning_content"] = reasoning_content
+        run.messages.append(assistant_msg)
+        run.messages.append({
+            "role": "tool",
+            "tool_call_id": f"call_{run.step_num}",
+            "content": step.observation or "",
+        })
+
+        step.duration_ms = (time.time() - step_start) * 1000
+        self.state.add_step(step)
+        run.collected_steps.append(step)
+
+        # Reset retry count on success
+        if assessment == "success":
+            run.retry_count = 0
+
+        return "yielded_continue"
