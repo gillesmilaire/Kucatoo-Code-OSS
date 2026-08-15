@@ -346,3 +346,51 @@ class TestInitWiring:
         finally:
             monkeypatch.delenv("SESSION_LOG_ENABLED", raising=False)
             init_session_stores(tmp_path, enabled=False)
+
+
+class TestSessionForking:
+    def test_fork_copies_all_events(self, tmp_path):
+        log = SessionEventLog(tmp_path / "sessions")
+        for i in range(3):
+            log.append("s1", EVENT_CHAT_TURN,
+                       {"user_text": f"q{i}", "assistant_text": f"a{i}"})
+        fork_id = log.fork("s1")
+        assert fork_id and fork_id.startswith("s1-fork-")
+        events = log.read(fork_id)
+        assert len(events) == 3
+        assert events[0]["data"]["user_text"] == "q0"
+        assert all(e.get("forked_from") == "s1" for e in events)
+        assert len(log.read("s1")) == 3  # source untouched
+
+    def test_fork_boundary_prefix(self, tmp_path):
+        log = SessionEventLog(tmp_path / "sessions")
+        for i in range(4):
+            log.append("s1", EVENT_CHAT_TURN,
+                       {"user_text": f"q{i}", "assistant_text": ""})
+        fork_id = log.fork("s1", boundary=2)
+        assert [e["data"]["user_text"] for e in log.read(fork_id)] == [
+            "q0", "q1"
+        ]
+
+    def test_fork_unknown_source_empty(self, tmp_path):
+        assert SessionEventLog(tmp_path / "sessions").fork("never") == ""
+
+    def test_fork_replays_into_fresh_store(self, tmp_path):
+        log = SessionEventLog(tmp_path / "sessions")
+        ChatSessionStore(event_log=log).append_turns(
+            "orig", "hello", "bonjour"
+        )
+        fork_id = log.fork("orig")
+        turns = ChatSessionStore(event_log=log).get_turns(fork_id)
+        assert turns[-1]["content"] == "bonjour"
+
+    def test_fork_agent_history_for_retry(self, tmp_path):
+        log = SessionEventLog(tmp_path / "sessions")
+        AgentMessageStore(event_log=log).save(
+            "run1", [{"role": "user", "content": "do the thing"}]
+        )
+        log.append("run1", EVENT_CHAT_TURN,
+                   {"user_text": "extra", "assistant_text": ""})
+        fork_id = log.fork("run1", boundary=1)  # history only, pre-extra
+        loaded = AgentMessageStore(event_log=log).load(fork_id)
+        assert loaded == [{"role": "user", "content": "do the thing"}]

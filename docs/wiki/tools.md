@@ -246,6 +246,7 @@ registry (builtins + ported) — do not hand-edit it.
 | `run_script` | no | yes | Run a script file from the workspace. .sh runs via sh, .bat/.cmd via cmd.exe, .py via the current Python; o... |
 | `run_tests` | no | yes | Run pytest on a workspace path (or the whole workspace). Use pattern to select tests by name (-k). Writes n... |
 | `snapshot_file` | no | yes | Snapshot a file into the workspace's .versions/ directory with a timestamp suffix before making risky chang... |
+| `task` | no | no | Delegate a scoped subgoal to a fresh child agent and get its final answer. Use for self-contained chunks of... |
 | `use_skill` | no | no | Run a registered skill by id. Skills are reusable, versioned capabilities (code review, summarization, anal... |
 | `validate_code_quality` | yes | no | Lightweight quality gate for a Python code string: compile check, mixed tabs/spaces indentation, lines over... |
 | `validate_python_syntax` | yes | no | Validate Python syntax without executing the code. Accepts either a workspace file (filepath) or an inline ... |

@@ -42,6 +42,10 @@ def tools_table() -> str:
             load_builtins=False,
         ),
     )
+    # Same for the subagent task tool (registered by the full factory
+    # after the agent framework exists).
+    from model_harness.agents.subagent import register_subagent_tool
+    register_subagent_tool(ts, agent_framework=object())
     rows = ["| Tool | Read-only | Needs confirmation | Description |",
             "|---|---|---|---|"]
     for name in sorted(ts.registry.tool_names()):

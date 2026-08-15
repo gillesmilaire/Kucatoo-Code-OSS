@@ -237,6 +237,55 @@ class SessionEventLog:
             )
             return events
 
+    def fork(
+        self,
+        source_session_id: str,
+        *,
+        boundary: Optional[int] = None,
+        new_session_id: Optional[str] = None,
+    ) -> str:
+        """Fork a session: copy its events into a NEW session id
+        (§2.4; pattern: dsh ``ctx.sessions.fork(source, boundary)``).
+
+        ``boundary`` = number of leading events to copy (None = all) —
+        "retry from step N" forks at that event count. Returns the new
+        session id ("" on any failure — fail-open). The source log is
+        never modified.
+        """
+        import time as _time
+
+        try:
+            events = self.read(source_session_id)
+            if not events:
+                return ""
+            if boundary is not None:
+                events = events[: max(0, int(boundary))]
+            fork_id = new_session_id or (
+                f"{source_session_id}-fork-{int(_time.time())}"
+            )
+            stem = sanitize_session_id(fork_id)
+            path = self._active_path(stem)
+            with self._lock:
+                self._rotate_if_needed(path)
+                with open(path, "a", encoding="utf-8") as f:
+                    for event in events:
+                        event = dict(event)
+                        event.setdefault("ts", "")
+                        event["forked_from"] = sanitize_session_id(
+                            source_session_id
+                        )
+                        f.write(
+                            json.dumps(event, ensure_ascii=False,
+                                       default=str) + "\n"
+                        )
+            return fork_id
+        except Exception as e:
+            logger.warning(
+                "Session fork from '%s' failed (non-fatal): %s",
+                source_session_id, e,
+            )
+            return ""
+
     def last_active(self, session_id: str) -> float:
         """Most recent mtime across the session's files (epoch seconds;
         0.0 when unknown). Never raises."""
