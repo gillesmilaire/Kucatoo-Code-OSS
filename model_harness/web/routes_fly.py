@@ -46,6 +46,7 @@ import os
 import re
 import subprocess
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -55,6 +56,7 @@ from model_harness.web import clients as clients_store
 from model_harness.web import fly_client
 from model_harness.web import hosting_tiers
 from model_harness.web import pay_hub
+from model_harness.web import routes_drive
 from model_harness.web.routes_billing import (
     stripe_configured,
     update_subscription_price,
@@ -293,6 +295,8 @@ def _annotate_apps(apps: list[dict]) -> list[dict]:
             app["volume_gb"] = row.get("volume_gb")
             app["subdomain"] = row.get("subdomain")
             app["customer"] = row.get("email") or row.get("stripe_customer_id")
+            app["client_status"] = row.get("status")
+            app["deletion_scheduled_at"] = row.get("deletion_scheduled_at")
     return apps
 
 
@@ -302,6 +306,12 @@ def api_fly_apps():
     denied = _operator_only()
     if denied:
         return denied
+    # Lazy termination sweep: destroy apps whose soft-delete window has
+    # elapsed (fail-open — a sweep error never blocks the listing).
+    try:
+        _sweep_terminations()
+    except Exception as exc:  # noqa: BLE001 — the sweep is best-effort
+        logger.warning("termination sweep failed: %s", exc)
     client = _fly_client()
     if client is not None:
         try:
@@ -712,6 +722,258 @@ def api_fly_change_tier():
                     "health": {"ok": healthy, "detail": health_detail}})
 
 
+# ── Termination safeguards (plan §4) ──────────────────────────────────
+
+def _termination_grace_days() -> int:
+    try:
+        return max(1, int(os.environ.get("TERMINATION_GRACE_DAYS", "7")))
+    except ValueError:
+        return 7
+
+
+def _client_row_for_app(app_name: str) -> dict | None:
+    for row in clients_store.list_clients():
+        if row.get("fly_app") == app_name:
+            return row
+    return None
+
+
+def _ssh_tar_pull(app_name: str, dest: Path) -> tuple[bool, str]:
+    """Stream ``tar czf - -C /data .`` from the client VM into ``dest``
+    via flyctl ssh (plan §4 backup mechanism — operator-side pull; the VM
+    must be running)."""
+    try:
+        with dest.open("wb") as out:
+            proc = subprocess.run(
+                [_flyctl_path(), "ssh", "console", "-a", app_name,
+                 "-C", "tar czf - -C /data ."],
+                stdout=out, stderr=subprocess.PIPE,
+                timeout=_DESTROY_TIMEOUT)
+        if proc.returncode != 0:
+            err = (proc.stderr or b"").decode(errors="replace")[:200]
+            return False, err or f"flyctl ssh exit {proc.returncode}"
+        return True, ""
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+
+
+def _backup_client_volume(app_name: str) -> tuple[bool, str]:
+    """Backup-first (plan §4 step 2): pull the client volume's /data via
+    fly-ssh and upload to the operator's Drive folder.
+
+    Returns ``(verified, detail)``. Verified means the archive landed in
+    Drive with a file id; anything less refuses the destroy unless the
+    operator overrides with a written reason.
+    """
+    if not _cli_available():
+        return False, "flyctl not available (the backup pull needs the CLI)"
+    dest = _fly_logs_dir() / f"{app_name}.termination-backup.tar.gz"
+    ok, err = _ssh_tar_pull(app_name, dest)
+    if not ok:
+        return False, f"volume pull failed: {err}"
+    try:
+        size = dest.stat().st_size
+        payload = dest.read_bytes()
+    except OSError as exc:
+        return False, f"backup read failed: {exc}"
+    if size == 0:
+        return False, "volume pull produced an empty archive"
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    file_id = routes_drive.upload_bytes_to_drive(
+        f"{app_name}-termination-{stamp}.tar.gz", payload,
+        content_type="application/gzip")
+    if not file_id:
+        return False, ("Drive upload not verified (token missing or upload"
+                       " failed) — no verified backup, no destroy")
+    return True, f"backup verified (Drive file {file_id})"
+
+
+@bp.route("/api/fly/terminate", methods=["POST"])
+def api_fly_terminate():
+    """Terminate a client site with safeguards, in plan §4 order:
+    pre-checks → backup (verified, overrideable with a reason) →
+    soft-delete (suspend now, destroy after the grace window) → audit."""
+    denied = _operator_only()
+    if denied:
+        return denied
+    body = request.get_json(silent=True) or {}
+    app = (body.get("name") or "").strip()
+    confirm = (body.get("confirm") or "").strip()
+    reason = (body.get("reason") or "").strip()
+    override = bool(body.get("override"))
+    if not app or not app.startswith(_prefix()):
+        return jsonify({"ok": False, "error":
+                        f"Only client apps starting with '{_prefix()}' may be"
+                        " terminated."}), 400
+    if app == OWN_APP:
+        return jsonify({"ok": False, "error":
+                        f"'{OWN_APP}' is the operator's own app — refusing."}), 400
+    if confirm != app:
+        return jsonify({"ok": False, "error":
+                        "confirm must repeat the exact app name."}), 400
+    row = _client_row_for_app(app)
+    if row is None:
+        return jsonify({"ok": False, "error":
+                        f"no client row for '{app}' — immediate destroy of"
+                        " row-less resources is /api/fly/destroy, not"
+                        " terminate."}), 400
+
+    # Pre-checks (step 1): an active subscription needs an explicit
+    # override with a written reason.
+    status = row.get("status") or ""
+    if status in ("active", "trialing") and not override:
+        return jsonify({"ok": False, "requires_override": True, "error":
+                        "client has an active subscription — termination"
+                        " requires an override with a written reason."}), 409
+    if override and not reason:
+        return jsonify({"ok": False, "error":
+                        "override requires a written reason."}), 400
+
+    # Backup first, always (step 2). No verified backup → no destroy
+    # unless the operator overrides with the written reason.
+    backup_ok, backup_detail = _backup_client_volume(app)
+    if not backup_ok and not override:
+        return jsonify({"ok": False, "error":
+                        f"no verified backup → refusing to terminate:"
+                        f" {backup_detail} (override requires a reason)."}), 500
+
+    operator = getattr(g, "clerk_user_id", None) or "operator"
+    # Audit the near-termination + backup outcome (step 5).
+    clients_store.record_deployment_event(
+        "terminate_requested", fly_app=app, operator=operator,
+        reason=reason or f"subscription status: {status}",
+        detail=json.dumps({"backup_ok": backup_ok,
+                           "backup_detail": backup_detail,
+                           "override": override}))
+
+    # Soft-delete (step 4): suspend now, destroy after the grace window.
+    client = _fly_client()
+    suspended = False
+    if client is not None:
+        try:
+            client.suspend_app(app)
+            suspended = True
+        except fly_client.FlyAPIError as exc:
+            clients_store.record_deployment_event(
+                "terminate_suspend_failed", fly_app=app, operator=operator,
+                detail=str(exc))
+    else:
+        clients_store.record_deployment_event(
+            "terminate_suspend_failed", fly_app=app, operator=operator,
+            detail=("suspend needs FLY_API_TOKEN (flyctl fallback) — the"
+                    " machine keeps running until the sweep"))
+
+    due = (datetime.now(timezone.utc) +
+           timedelta(days=_termination_grace_days())).strftime(
+               "%Y-%m-%dT%H:%M:%SZ")
+    identifier = row.get("stripe_customer_id") or row.get("email") or ""
+    clients_store.schedule_deletion(identifier, due)
+    clients_store.record_deployment_event(
+        "pending_deletion", fly_app=app, operator=operator,
+        reason=reason or f"subscription status: {status}",
+        detail=json.dumps({"deletion_scheduled_at": due,
+                           "suspended": suspended,
+                           "backup_detail": backup_detail}))
+    return jsonify({
+        "ok": True, "name": app, "status": "pending_deletion",
+        "deletion_scheduled_at": due, "suspended": suspended,
+        "backup": {"ok": backup_ok, "detail": backup_detail},
+        "note": ("destroy runs after the grace window; undo with"
+                 " POST /api/fly/terminate-undo"),
+    })
+
+
+@bp.route("/api/fly/terminate-undo", methods=["POST"])
+def api_fly_terminate_undo():
+    """Undo a pending termination (within the grace window)."""
+    denied = _operator_only()
+    if denied:
+        return denied
+    body = request.get_json(silent=True) or {}
+    app = (body.get("name") or "").strip()
+    row = _client_row_for_app(app)
+    if row is None:
+        return jsonify({"ok": False, "error":
+                        f"no client row for '{app}'."}), 400
+    identifier = row.get("stripe_customer_id") or row.get("email") or ""
+    if not clients_store.cancel_deletion(identifier):
+        return jsonify({"ok": False, "error":
+                        f"failed to undo the pending deletion for '{app}'."}), 500
+    client = _fly_client()
+    resumed = False
+    if client is not None:
+        try:
+            client.resume_app(app)
+            resumed = True
+        except fly_client.FlyAPIError as exc:
+            resumed = False
+            clients_store.record_deployment_event(
+                "terminate_undo_resume_failed", fly_app=app,
+                operator=getattr(g, "clerk_user_id", None) or "operator",
+                detail=str(exc))
+    clients_store.record_deployment_event(
+        "terminate_undone", fly_app=app,
+        operator=getattr(g, "clerk_user_id", None) or "operator",
+        detail=json.dumps({"resumed": resumed}))
+    return jsonify({"ok": True, "name": app, "status": "active",
+                    "resumed": resumed})
+
+
+def _sweep_terminations() -> list[str]:
+    """Destroy clients whose soft-delete window has elapsed.
+
+    Runs lazily from ``/api/fly/apps`` and on demand via
+    ``POST /api/fly/sweep``. Post-destroy (step 6): the subdomain's
+    Alibaba DNS record is recorded for manual removal (no Alibaba API
+    client in v1), the client is marked ``terminated``, and the row is
+    kept as the billing/audit record. Returns the finalized app names.
+    """
+    finalized = []
+    for row in clients_store.list_deletions_due():
+        app = row.get("fly_app")
+        identifier = row.get("stripe_customer_id") or row.get("email") or ""
+        if not app:
+            clients_store.set_client_status(identifier,
+                                            clients_store.TERMINATED)
+            finalized.append(identifier or "?")
+            continue
+        client = _fly_client()
+        if client is not None:
+            error, note = _destroy_rest(client, app)
+            detail = note if error is None else error.get_json().get("error")
+        else:
+            rc, out = _run_flyctl(["apps", "destroy", app, "--yes"],
+                                  timeout=_DESTROY_TIMEOUT)
+            error = (jsonify({"ok": False, "error": out}), 500) if rc != 0 else None
+            detail = out
+        if error is not None:
+            clients_store.record_deployment_event(
+                "terminate_destroy_failed", fly_app=app, operator="sweep",
+                detail=str(detail))
+            continue
+        clients_store.record_deployment_event(
+            "dns_cleanup_pending", fly_app=app, operator="sweep",
+            detail=json.dumps({
+                "subdomain": row.get("subdomain"),
+                "note": "remove the Alibaba DNS record manually (v1 — no"
+                        " Alibaba API client yet)"}))
+        clients_store.set_client_status(identifier, clients_store.TERMINATED)
+        clients_store.record_deployment_event(
+            "terminated", fly_app=app, operator="sweep",
+            reason="soft-delete window elapsed", detail=str(detail))
+        finalized.append(app)
+    return finalized
+
+
+@bp.route("/api/fly/sweep", methods=["POST"])
+def api_fly_sweep():
+    """Run the termination sweep on demand (also runs lazily on /apps)."""
+    denied = _operator_only()
+    if denied:
+        return denied
+    return jsonify({"ok": True, "finalized": _sweep_terminations()})
+
+
 # ── Destroy ───────────────────────────────────────────────────────────
 def _destroy_rest(client: fly_client.FlyClient, app: str) -> tuple[dict | None, str]:
     """Machines → volumes → app via the Machines API. Returns (error, note)."""
@@ -744,6 +1006,16 @@ def api_fly_destroy():
     if app == OWN_APP:
         return jsonify({"ok": False, "error":
                         f"'{OWN_APP}' is the operator's own app — refusing to destroy it."}), 400
+    # Immediate destroy is ONLY for accidental/test resources with no
+    # client row (plan §4): client sites go through /api/fly/terminate
+    # (backup + soft-delete + audit) instead.
+    row = _client_row_for_app(app)
+    if row is not None:
+        return jsonify({"ok": False, "error":
+                        f"'{app}' belongs to client"
+                        f" {row.get('email') or row.get('stripe_customer_id')}"
+                        " — use terminate (backup + soft-delete), not"
+                        " immediate destroy."}), 400
     if (body.get("confirm") or "") != app:
         return jsonify({"ok": False, "error":
                         "confirm must repeat the exact app name."}), 400

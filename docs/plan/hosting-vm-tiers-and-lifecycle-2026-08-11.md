@@ -1,14 +1,16 @@
 # Hosting: VM Tiers, Sites-tab Deploy Options, Lifecycle, and Provider Links
 
 Date: 2026-08-11 (revised 2026-08-14, implemented 2026-08-15)
-Status: phase 1 done (2026-08-11) — §1 docs, §5 provider links and the
-schema/migration (step 3) are implemented; §2 tier picker and §6 toggles
-implemented 2026-08-15 (steps 4–5); §3 up/downgrade and §4 termination are
-pending. Revision 2026-08-14: tier table re-based on live fly.io pricing
-(Toronto `yyz`, USD), Micro tier + 1/2/3/5 GB volume options added, owner
-tier toggles specified (§6), and the payment / provisioning architecture
-re-scoped around Kucatoo-Pay as the central hub (§7) with the deploy
-tool's `fly.py` REST client ported into Kucatoo-Code (§8).
+Status: all implementation steps done 2026-08-15 (steps 1–9): §1 docs +
+§5 provider links + schema (phase 1, 2026-08-11); tier picker + toggles
+(steps 4–5); fly.py REST port (step 6); pay-hub wiring (step 7);
+upgrade/downgrade (step 8); termination safeguards (step 9). Remaining
+operator-side only: hub prod config, image push to a registry, live
+deployments. Revision 2026-08-14: tier table re-based on live fly.io
+pricing (Toronto `yyz`, USD), Micro tier + 1/2/3/5 GB volume options
+added, owner tier toggles specified (§6), and the payment / provisioning
+architecture re-scoped around Kucatoo-Pay as the central hub (§7) with
+the deploy tool's `fly.py` REST client ported into Kucatoo-Code (§8).
 Related: `docs/plan/hosting-roadmap-2026-08-10.md`
 
 This plan covers eight connected pieces:
@@ -327,8 +329,22 @@ secrets, no start.sh, and it never shipped.
    `tier_change_failed` is audited. Sites tab: per-row "Tier" dialog
    (disabled/gated tiers, extend-only volume choices, health result).
    9 offline tests (73 green across the affected suites).
-9. Termination safeguards (§4) — do not ship termination without backup
-   verification; until then, keep destroys manual via `fly` CLI.
+9. ~~Termination safeguards (§4)~~ — done 2026-08-15:
+   `POST /api/fly/terminate` implements the ordered flow: pre-checks
+   (active subscription → 409 requires override + written reason) →
+   backup-first (operator-side fly-ssh tar pull of `/data` uploaded to
+   Drive via the existing pipeline; no verified backup → refuse unless
+   overridden with a reason) → soft-delete (suspend now,
+   `deletion_scheduled_at` = now + `TERMINATION_GRACE_DAYS` default 7,
+   audit `terminate_requested` / `pending_deletion`) →
+   `POST /api/fly/terminate-undo` (restore + resume) →
+   `POST /api/fly/sweep` (+ lazy sweep on `/api/fly/apps`) destroys due
+   apps, records `dns_cleanup_pending` (Alibaba record removal is manual
+   v1 — no Alibaba API client), marks `status='terminated'` (row kept),
+   audits `terminated`. Immediate destroy now refuses apps with a client
+   row (terminate is the only path). Sites tab: termination dialog with
+   typed-name confirm, override re-prompt, pending-deletion badge.
+   8 offline tests (79 green across the affected suites).
 
 Each step keeps the test suite green: new routes → `EXPECTED_RULES` + `scripts/wiki_tables.py`; schema changes → offline tests against tmp DBs. The
 Kucatoo-Sites registry's utility apps (Apps-Pids, Kucatoo-Git,

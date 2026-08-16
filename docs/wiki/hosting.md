@@ -199,30 +199,36 @@ Implemented 2026-08-15 (`POST /api/fly/change-tier`, operator-only):
   `tier_change` logs old→new; finishing with a best-effort health poll
   (any HTTP response = up) reported in the Sites tab.
 
-## Termination safeguards (design)
+## Termination safeguards
 
-Termination destroys customer data; the safeguards, in order:
+Implemented 2026-08-15. Termination destroys customer data; the
+safeguards, in order (`POST /api/fly/terminate`):
 
 1. **Pre-checks** — only when the subscription is cancelled/expired, or an
    explicit operator override with a written reason (active-subscription
-   termination also requires typing the subdomain).
-2. **Backup first, always** — pull the client volume's `/data` to the
-   operator's machine via fly-ssh (`flyctl ssh console -a <app> -C
-   "tar czf - -C /data ."`, decision 2026-08-11: operator-side pull, no
-   export endpoint in the client app; the VM must be running), then upload
-   the archive to the client's Drive folder via the existing Drive
-   pipeline. No verified backup → no destroy.
-3. **Two-step confirm** — dialog 1 states exactly what is destroyed and
-   that it is irreversible; dialog 2 requires typing the app name.
-4. **Soft-delete window** — suspend for 7 days before destroy
-   (`deletion_scheduled_at` + daily sweep), giving an undo path for
-   mistakes and billing disputes.
-5. **Audit** — every termination/near-termination to `deployment_events`.
-6. **Post-destroy cleanup** — remove the subdomain's DNS record (Alibaba
-   DNS), mark `clients.status='terminated'`, keep the row.
+   termination returns 409 with `requires_override`).
+2. **Backup first, always** — the client volume's `/data` is pulled
+   operator-side via fly-ssh (`tar czf - -C /data .` streamed to a temp
+   file — nothing is added to the client app; the VM must be running),
+   then uploaded to the operator's Drive folder. No verified upload → no
+   terminate (override requires the written reason).
+3. **Two-step confirm** — dialog states exactly what is destroyed and
+   that it is irreversible; the app name must be typed.
+4. **Soft-delete window** — `suspend_app` now, destroy scheduled at
+   `deletion_scheduled_at` (+ `TERMINATION_GRACE_DAYS`, default 7);
+   `POST /api/fly/terminate-undo` restores + resumes. The sweep
+   (`POST /api/fly/sweep`, also lazily on `/api/fly/apps`) destroys apps
+   past the window.
+5. **Audit** — `terminate_requested`, `pending_deletion`,
+   `terminate_undone`, `terminated` (and failures) to `deployment_events`
+   with operator identity, reason, backup detail, timestamps.
+6. **Post-destroy cleanup** — the subdomain's Alibaba DNS record removal
+   is recorded as `dns_cleanup_pending` (manual v1 — no Alibaba API
+   client), `clients.status='terminated'`, row kept.
 
-Immediate destroy stays available for accidental/test resources with no
-client row attached (the current destroy button).
+Immediate destroy (`/api/fly/destroy`) stays available for
+accidental/test resources and now REFUSES apps with a client row —
+terminate is the only path for client sites.
 
 ## Settings provider links
 

@@ -376,3 +376,20 @@ def test_update_client_deployment_matches_by_email():
     assert clients_store.get_client(CUSTOMER)["tier"] == "plus"
     assert clients_store.update_client_deployment("ghost@nowhere",
                                                   tier="basic") is False
+
+
+def test_deletion_schedule_cancel_and_due_listing():
+    _seed_client()
+    past = "2026-01-01T00:00:00Z"
+    assert clients_store.schedule_deletion(CUSTOMER, past) is True
+    row = clients_store.get_client(CUSTOMER)
+    assert row["status"] == "pending_deletion"
+    assert row["deletion_scheduled_at"] == past
+    assert any(r["stripe_customer_id"] == CUSTOMER
+               for r in clients_store.list_deletions_due())
+    assert clients_store.cancel_deletion(CUSTOMER) is True
+    assert clients_store.get_client(CUSTOMER)["status"] == "active"
+    assert clients_store.get_client(CUSTOMER)["deletion_scheduled_at"] is None
+    assert clients_store.list_deletions_due() == []
+    assert clients_store.set_client_status(CUSTOMER, "terminated") is True
+    assert clients_store.get_client(CUSTOMER)["status"] == "terminated"

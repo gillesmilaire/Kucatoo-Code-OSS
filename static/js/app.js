@@ -4277,6 +4277,10 @@
                     escapeHtml(a.status || '') +
                     tierBits +
                     (a.customer ? ' · ' + escapeHtml(a.customer) : '') +
+                    (a.client_status === 'pending_deletion'
+                        ? ' · ⏳ pending deletion'
+                          + (a.deletion_scheduled_at ? ' ' + escapeHtml(String(a.deletion_scheduled_at)) : '')
+                        : '') +
                     (a.latest_deploy ? ' · deployed ' + escapeHtml(a.latest_deploy) : '') +
                     (a.created_at ? ' · created ' + escapeHtml(a.created_at) : '') +
                 '</span>';
@@ -4284,7 +4288,7 @@
             b.className = 'btn';
             b.textContent = 'Destroy';
             b.title = 'Destroy ' + a.name + ' (irreversible)';
-            b.addEventListener('click', () => destroyFlyApp(a.name));
+            b.addEventListener('click', () => destroyFlyApp(a));
             row.appendChild(b);
             if (a.tier) {
                 const tb = document.createElement('button');
@@ -4629,7 +4633,62 @@
         }
     }
 
-    async function destroyFlyApp(name) {
+    async function destroyFlyApp(a) {
+        const name = typeof a === 'string' ? a : a.name;
+        const isClient = typeof a === 'object' && !!(a.tier || a.customer);
+        if (isClient) {
+            // Termination safeguards (§4): backup + soft-delete + audit.
+            if (!window.confirm('Terminate ' + name + '?\n\nThis backs up the ' +
+                'site data to Drive, suspends the VM, and destroys it after ' +
+                'the 7-day window. Irreversible.')) return;
+            const confirmName = window.prompt('Type the app name to confirm termination:', '');
+            if (confirmName === null) return;
+            let reason = window.prompt(
+                'Reason (required when the subscription is still active — leave blank otherwise):', '');
+            if (reason === null) return;
+            reason = reason.trim();
+            showSitesLoader();
+            setFlyStatus(name + ': terminating…', 'info');
+            const send = (override) => apiFetch('/api/fly/terminate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: name, confirm: confirmName,
+                                       reason: reason, override: override }),
+            });
+            try {
+                let resp = await send(false);
+                let data = await resp.json();
+                if (!resp.ok && data.requires_override) {
+                    reason = window.prompt('Active subscription — override requires a written reason:', '');
+                    if (reason === null || !reason.trim()) {
+                        toast('Termination cancelled', 'error');
+                        return;
+                    }
+                    reason = reason.trim();
+                    resp = await send(true);
+                    data = await resp.json();
+                }
+                if (!resp.ok || !data.ok) {
+                    setFlyStatus('Termination failed', 'error', data.error || '');
+                    toast(data.error || 'Termination failed', 'error');
+                    return;
+                }
+                const extra = ((data.backup && data.backup.ok) ? 'backup ✓ · ' : '') +
+                    (data.suspended ? 'suspended · ' : '') +
+                    'destroy ' + escapeHtml(data.deletion_scheduled_at || '');
+                setFlyStatus(name + ': pending deletion', 'ok', extra);
+                toast(name + ': pending deletion — destroy at ' +
+                      data.deletion_scheduled_at, 'ok');
+            } catch (err) {
+                setFlyStatus('Termination failed', 'error', err.message);
+                toast('Termination request failed: ' + err.message, 'error');
+            } finally {
+                hideSitesLoader();
+                loadFlyApps();
+            }
+            return;
+        }
+        // Immediate destroy — only for resources without a client row.
         if (!window.confirm('Destroy fly.io app ' + name + '? This is irreversible.')) return;
         const confirmName = window.prompt('Type the app name to confirm destroy:', '');
         if (confirmName === null) return;

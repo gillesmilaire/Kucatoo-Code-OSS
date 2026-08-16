@@ -86,6 +86,7 @@ _CLIENTS_EXTRA_COLUMNS = (
     ("vm_size", "TEXT"),
     ("memory_mb", "INTEGER"),
     ("volume_gb", "INTEGER"),
+    ("deletion_scheduled_at", "TEXT"),
 )
 
 # Hosted trial limits (shared-key DeepSeek Flash trial for signed-in Clerk
@@ -639,6 +640,91 @@ def set_tier_enabled(tier: str, enabled: bool) -> bool:
         return cur.rowcount > 0
     except sqlite3.Error as exc:
         logger.warning("clients store tier toggle failed: %s", exc)
+        return False
+
+
+# ── Termination lifecycle (hosting plan §4) ────────────────────────────
+# Soft-delete: a terminated client goes status='pending_deletion' with a
+# scheduled destroy time; the sweep destroys the app once the window has
+# elapsed. The row is NEVER deleted — it stays the billing/audit record
+# with status='terminated' after the final destroy.
+
+PENDING_DELETION = "pending_deletion"
+TERMINATED = "terminated"
+
+
+def schedule_deletion(identifier: str, at_iso: str | None = None) -> bool:
+    """Mark a client pending deletion with a scheduled destroy time
+    (default now). Matched by customer id, clerk id or email."""
+    identifier = (identifier or "").strip()
+    if not identifier:
+        return False
+    at_iso = at_iso or _utcnow()
+    try:
+        with _connect() as db:
+            cur = db.execute(
+                "UPDATE clients SET status = ?, deletion_scheduled_at = ?,"
+                " updated_at = ? WHERE stripe_customer_id = ?"
+                " OR clerk_user_id = ? OR email = ?",
+                (PENDING_DELETION, at_iso, _utcnow(),
+                 identifier, identifier, identifier))
+        return cur.rowcount > 0
+    except sqlite3.Error as exc:
+        logger.warning("clients store schedule deletion failed: %s", exc)
+        return False
+
+
+def cancel_deletion(identifier: str) -> bool:
+    """Undo a pending deletion: restore ``active`` + clear the schedule."""
+    identifier = (identifier or "").strip()
+    if not identifier:
+        return False
+    try:
+        with _connect() as db:
+            cur = db.execute(
+                "UPDATE clients SET status = 'active',"
+                " deletion_scheduled_at = NULL, updated_at = ?"
+                " WHERE stripe_customer_id = ? OR clerk_user_id = ?"
+                " OR email = ?",
+                (_utcnow(), identifier, identifier, identifier))
+        return cur.rowcount > 0
+    except sqlite3.Error as exc:
+        logger.warning("clients store cancel deletion failed: %s", exc)
+        return False
+
+
+def list_deletions_due(now_iso: str | None = None) -> list[dict]:
+    """Pending deletions whose destroy time has passed, oldest first."""
+    now_iso = now_iso or _utcnow()
+    try:
+        with _connect() as db:
+            rows = db.execute(
+                "SELECT * FROM clients WHERE status = ?"
+                " AND deletion_scheduled_at IS NOT NULL"
+                " AND deletion_scheduled_at <= ?"
+                " ORDER BY deletion_scheduled_at ASC",
+                (PENDING_DELETION, now_iso)).fetchall()
+        return [dict(row) for row in rows]
+    except sqlite3.Error as exc:
+        logger.warning("clients store due deletions failed: %s", exc)
+        return []
+
+
+def set_client_status(identifier: str, status: str) -> bool:
+    """Update ``status`` for a client matched by customer/clerk/email."""
+    identifier = (identifier or "").strip()
+    if not identifier or not status:
+        return False
+    try:
+        with _connect() as db:
+            cur = db.execute(
+                "UPDATE clients SET status = ?, updated_at = ?"
+                " WHERE stripe_customer_id = ? OR clerk_user_id = ?"
+                " OR email = ?",
+                (status, _utcnow(), identifier, identifier, identifier))
+        return cur.rowcount > 0
+    except sqlite3.Error as exc:
+        logger.warning("clients store status set failed: %s", exc)
         return False
 
 

@@ -200,7 +200,7 @@ def _find_or_create_folder(access_token: str) -> str:
 
 
 def _upload_zip(access_token: str, folder_id: str, name: str,
-                data: bytes) -> str:
+                data: bytes, content_type: str = "application/zip") -> str:
     """Multipart-upload ``data`` as ``name`` under ``folder_id``; returns
     the new file id."""
     boundary = "kucatoo_drive_backup_boundary"
@@ -210,7 +210,7 @@ def _upload_zip(access_token: str, folder_id: str, name: str,
         'Content-Type: application/json; charset="UTF-8"\r\n\r\n'
         f"{metadata}\r\n"
         f"--{boundary}\r\n"
-        "Content-Type: application/zip\r\n\r\n"
+        f"Content-Type: {content_type}\r\n\r\n"
     ).encode("utf-8") + data + f"\r\n--{boundary}--\r\n".encode("utf-8")
     resp = requests.post(
         DRIVE_UPLOAD_URL,
@@ -224,6 +224,27 @@ def _upload_zip(access_token: str, folder_id: str, name: str,
     )
     resp.raise_for_status()
     return resp.json()["id"]
+
+
+def upload_bytes_to_drive(name: str, data: bytes,
+                          content_type: str = "application/zip") -> str | None:
+    """Upload raw bytes as ``name`` to the operator's backup folder.
+
+    Returns the Drive file id, or None when Drive isn't connected /
+    configured or the upload fails (fail-open — the caller decides).
+    Used by the termination backup (plan §4): a None here means "not
+    verified", which refuses the destroy unless the operator overrides.
+    """
+    access = _fresh_access_token()
+    if not access:
+        return None
+    try:
+        folder_id = _find_or_create_folder(access)
+        return _upload_zip(access, folder_id, name, data,
+                           content_type=content_type)
+    except requests.RequestException as exc:
+        logger.warning("Drive upload failed: %s", exc)
+        return None
 
 
 # ── Routes ─────────────────────────────────────────────────────────────
