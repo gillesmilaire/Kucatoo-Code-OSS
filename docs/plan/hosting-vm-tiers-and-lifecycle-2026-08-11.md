@@ -216,6 +216,14 @@ Consequences for Kucatoo-Code:
   that reason. This is the one real fixed cost in the hosting stack —
   amortized across client subscriptions (see the roadmap's operator-cost
   note).
+- Cost lever implemented 2026-08-15: **`STARTER_MODE`** — pre-revenue,
+  the hub can run the full production posture on a volume-backed SQLite
+  file (~$4/mo total) instead of Postgres, with boot-time migrations,
+  WAL, a loud boot warning, and a one-command exit
+  (`python -m app.starter_cutover` copies customers/entitlements/
+  webhook_events — the idempotency table — and bumps the SERIAL
+  sequences). The expense is deferred, not eliminated: the mode owns its
+  backups (volume snapshots) until the cutover.
 - Identity bridge (OPEN, operator to decide): the hub has no Clerk while
   Kucatoo-Code identity IS Clerk. Recommended: keep the email-identity
   bridge plus the existing `metadata[clerk_user_id]` checkout contract;

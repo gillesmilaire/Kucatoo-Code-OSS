@@ -216,7 +216,11 @@ it reasonable. Not designed for now.
   operation; the Alibaba Cloud box/Postgres option was considered and
   declined. Fixed operator overhead ≈ hub VM ($3.56) + Fly Postgres
   (~$38) ≈ **$42/mo** — covered by ~10 Micro/Basic subs or ~3 Plus subs at
-  the suggested prices, before any margin.
+  the suggested prices, before any margin. Pre-revenue lever implemented
+  2026-08-15: the hub's **`STARTER_MODE`** runs the same production rules
+  on a volume-backed SQLite file (~$4/mo total) with a one-command
+  cutover to Postgres (`python -m app.starter_cutover`) when clients
+  arrive.
 - ~~Wildcard DNS limits~~ — resolved 2026-08-10: Alibaba Cloud DNS allows
   ~100k records per primary domain (all subdomains); free-edition caps are
   100k queries/day/domain and 5 subdomain levels — fine well past stage-2
