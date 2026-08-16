@@ -1862,9 +1862,15 @@ class BaseAgent(ABC):
 
         prompt_tokens = token_usage.get("prompt_tokens", 0)
         completion_tokens = token_usage.get("completion_tokens", 0)
+        cached = token_usage.get("cached_tokens", 0) or token_usage.get(
+            "prompt_cache_hit_tokens", 0
+        ) or 0
+        cached = min(cached, prompt_tokens)
+        ratio = getattr(cfg, "cache_price_ratio", 1.0)
+        effective_prompt = (prompt_tokens - cached) + cached * ratio
 
         cost = (
-            (prompt_tokens / 1000.0) * cfg.cost_per_1k_input
+            (effective_prompt / 1000.0) * cfg.cost_per_1k_input
             + (completion_tokens / 1000.0) * cfg.cost_per_1k_output
         )
         return round(cost, 6)

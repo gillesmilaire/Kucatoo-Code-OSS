@@ -51,6 +51,7 @@ class CostTracker:
         cached_tokens: int = 0,
         prompt_cache_hit_tokens: int = 0,
         prompt_cache_miss_tokens: int = 0,
+        cache_price_ratio: float = 1.0,
     ) -> float:
         """Record a usage event and return the calculated cost.
 
@@ -70,7 +71,16 @@ class CostTracker:
         Returns:
             The calculated cost in USD.
         """
-        input_cost = (prompt_tokens / 1000) * cost_per_1k_input
+        # Cache-aware input cost (2026-08-15 calibration work): cached
+        # prompt tokens bill at cache_price_ratio x the input price
+        # (DeepSeek documents 0.1; default 1.0 = legacy behavior for
+        # providers without a documented cache price).
+        cached = max(0, min(cached_tokens or prompt_cache_hit_tokens or 0,
+                            prompt_tokens))
+        uncached = max(0, prompt_tokens - cached)
+        input_cost = (
+            (uncached + cached * cache_price_ratio) / 1000
+        ) * cost_per_1k_input
         output_cost = (completion_tokens / 1000) * cost_per_1k_output
         total_cost = round(input_cost + output_cost, 6)
 

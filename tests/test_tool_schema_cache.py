@@ -137,3 +137,47 @@ class TestBaseAgentDescriptions:
     def test_no_tool_system_fallbacks(self):
         agent = ReActAgent(harness=StubHarness(), model_id="m")
         assert agent._get_tool_descriptions() == "(no tools available)"
+
+
+class TestCacheAwareCost:
+    def test_cached_tokens_bill_at_ratio(self):
+        from model_harness.mesh.cost_tracker import CostTracker
+
+        t = CostTracker()
+        t.record_usage(
+            model_id="deepseek-v4-flash",
+            prompt_tokens=1000, completion_tokens=1000,
+            cost_per_1k_input=0.002, cost_per_1k_output=0.006,
+            cached_tokens=800, cache_price_ratio=0.1,
+        )
+        expected = round((200 + 800 * 0.1) / 1000 * 0.002 + 0.006, 6)
+        assert abs(t._records[-1].cost - expected) < 1e-9
+
+    def test_legacy_ratio_one_unchanged(self):
+        from model_harness.mesh.cost_tracker import CostTracker
+
+        t = CostTracker()
+        t.record_usage(
+            model_id="x", prompt_tokens=1000, completion_tokens=0,
+            cost_per_1k_input=0.002,
+        )
+        assert abs(t._records[-1].cost - 0.002) < 1e-9
+
+    def test_base_estimate_cost_cache_aware(self):
+        from model_harness.agents.base import BaseAgent
+        from tests.test_phase3 import MockHarness, ProviderConfig
+
+        h = MockHarness("ds")
+        h.register_model("ds", ProviderConfig(
+            model_id="ds", provider="deepseek",
+            cache_price_ratio=0.1,
+            cost_per_1k_input=0.002, cost_per_1k_output=0.006,
+        ))
+        from model_harness.agents.react import ReActAgent
+
+        agent = ReActAgent(harness=h, model_id="ds")
+        cost = agent._estimate_cost(
+            {"prompt_tokens": 1000, "completion_tokens": 1000,
+             "cached_tokens": 800}, "ds"
+        )
+        assert abs(cost - round((200 + 80) / 1000 * 0.002 + 0.006, 6)) < 1e-9

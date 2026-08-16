@@ -133,6 +133,9 @@ class ProviderConfig:
     system_prompt: str = ""
     cost_per_1k_input: float = 0.001
     cost_per_1k_output: float = 0.002
+    # Cached-prompt price as a ratio of the input price (DeepSeek
+    # documents 0.1; 1.0 = no documented cache discount).
+    cache_price_ratio: float = 1.0
     max_context_window: int = 128_000
     supports_tools: bool = True
     supports_vision: bool = False
@@ -390,6 +393,7 @@ DEEPSEEK_V4_PRO = ProviderConfig(
     label="DeepSeek V4 Pro",
     description="DeepSeek V4 Pro - professional-grade reasoning & multimodal",
     temperature=0.2,
+    cache_price_ratio=0.1,
     cost_per_1k_input=0.004,
     cost_per_1k_output=0.012,
     max_context_window=128_000,
@@ -414,6 +418,7 @@ DEEPSEEK_V4_FLASH = ProviderConfig(
     label="DeepSeek V4 Flash",
     description="DeepSeek V4 Flash - fast, cost-effective variant",
     temperature=0.2,
+    cache_price_ratio=0.1,
     cost_per_1k_input=0.002,
     cost_per_1k_output=0.006,
     max_context_window=128_000,
