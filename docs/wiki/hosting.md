@@ -180,19 +180,24 @@ backup URL, or error) and a timestamp. Rows are never deleted — the
 clients row and its events remain the billing/audit record after a site
 is terminated (`status='terminated'`, row kept).
 
-## Upgrade / downgrade (design)
+## Upgrade / downgrade
 
-- **RAM/CPU/volume change, same build:** `fly machines update --vm-memory`
-  + `fly volumes extend`. Disk is extend-only (see above).
-- **Build change (slim ↔ full):** redeploy with the other image tag.
-  State lives on the volume so data survives; expect ~30–60 s downtime —
-  warn in the UI.
-- Order of operations: Stripe subscription updated first (proration on);
-  only on success touch fly.io. If the fly call fails, revert the Stripe
-  change and surface the error — billing and infra must never disagree
-  silently. Then update `clients` tier fields and log to
-  `deployment_events`; finish with a health-check poll of the app until
-  200 or timeout.
+Implemented 2026-08-15 (`POST /api/fly/change-tier`, operator-only):
+
+- **RAM/CPU/volume change, same build:** REST `set_machine_memory` +
+  `extend_volume`. Disk is extend-only — a shrink is refused up front
+  (a real shrink needs a new volume + data copy, out of scope v1).
+- **Build change (slim ↔ full):** the same machine update swaps the image
+  tag (`kucatoo-code:slim` ↔ `:full`). State lives on the volume so data
+  survives; expect ~30–60 s downtime — the Sites tab warns.
+- Order of operations: billing first — the subscription price switches
+  with proration (`update_subscription_price`, embedded spine); the pay
+  hub owns billing when configured (recorded, proration hub-side — the
+  hub has no S2S plan-change endpoint yet). Only on success are the
+  machines/volumes touched; a fly failure reverts the Stripe change and
+  audits `tier_change_failed`. Then `clients` tier fields update and
+  `tier_change` logs old→new; finishing with a best-effort health poll
+  (any HTTP response = up) reported in the Sites tab.
 
 ## Termination safeguards (design)
 

@@ -4286,6 +4286,14 @@
             b.title = 'Destroy ' + a.name + ' (irreversible)';
             b.addEventListener('click', () => destroyFlyApp(a.name));
             row.appendChild(b);
+            if (a.tier) {
+                const tb = document.createElement('button');
+                tb.className = 'btn';
+                tb.textContent = 'Tier';
+                tb.title = 'Change tier (memory / disk / image) for ' + a.name;
+                tb.addEventListener('click', () => changeFlyTier(a));
+                row.appendChild(tb);
+            }
             fragment.appendChild(row);
         });
         els.flyAppsList.innerHTML = '';
@@ -4489,6 +4497,132 @@
         } catch (err) {
             setFlyStatus('Provision failed', 'error', err.message);
             toast('Provision request failed: ' + err.message, 'error');
+        } finally {
+            hideSitesLoader();
+            loadFlyApps();
+        }
+    }
+
+    // ---- Tier change dialog (§3 upgrade/downgrade) -------------------
+    function showFlyTierDialog(tiers, current) {
+        return new Promise((resolve) => {
+            const overlay = document.createElement('div');
+            overlay.style.cssText =
+                'position:fixed;inset:0;z-index:1000;display:grid;place-items:center;' +
+                'background:rgba(4,8,18,0.72);backdrop-filter:blur(4px);';
+            const panel = document.createElement('div');
+            panel.style.cssText =
+                'background:#101828;border:1px solid rgba(255,255,255,0.14);border-radius:14px;' +
+                'padding:1.25rem;width:min(26rem,92vw);color:#eaf0fb;' +
+                'font-family:inherit;max-height:86vh;overflow:auto;';
+            let html = '<h3 style="margin:0 0 0.2rem;">Change tier — ' +
+                escapeHtml(current.name) + '</h3>' +
+                '<p style="margin:0 0 0.9rem;color:#94a0b8;font-size:0.85rem;">Current: ' +
+                escapeHtml(current.tier || '?') +
+                (current.memory_mb ? ' · ' + escapeHtml(String(current.memory_mb)) + ' MB' : '') +
+                (current.volume_gb ? ' · ' + escapeHtml(String(current.volume_gb)) + ' GB' : '') +
+                '. Disk can grow, never shrink.</p>';
+            html += '<div style="display:grid;gap:0.5rem;margin-bottom:0.9rem;">';
+            tiers.forEach((t) => {
+                const disabled = !t.enabled || t.price_gated;
+                html += '<label style="display:flex;gap:0.5rem;align-items:flex-start;' +
+                    (disabled ? 'opacity:0.5;' : 'cursor:pointer;') + '">' +
+                    '<input type="radio" name="flyTierChange" value="' + escapeHtml(t.tier) + '"' +
+                    (disabled ? ' disabled' : '') +
+                    (t.tier === current.tier ? ' checked' : '') +
+                    ' style="margin-top:0.2rem;">' +
+                    '<span><strong>' + escapeHtml(t.label) + '</strong>' +
+                    ' — ' + escapeHtml(String(t.memory_mb)) + ' MB · ' + escapeHtml(t.image_tag) +
+                    (t.price_gated ? ' · <em>price not configured</em>' : '') +
+                    '</span></label>';
+            });
+            html += '</div>';
+            html += '<label style="display:block;margin-bottom:0.9rem;color:#94a0b8;font-size:0.85rem;">' +
+                'Disk size <select id="flyTierVolume" style="margin-left:0.4rem;background:#0b1226;' +
+                'color:#eaf0fb;border:1px solid rgba(255,255,255,0.2);border-radius:6px;' +
+                'padding:0.2rem 0.4rem;"></select></label>';
+            html += '<div style="display:flex;gap:0.6rem;justify-content:flex-end;">' +
+                '<button class="btn" id="flyTierCancel" type="button">Cancel</button>' +
+                '<button class="btn btn-primary" id="flyTierApply" type="button">Change tier</button></div>';
+            panel.innerHTML = html;
+            overlay.appendChild(panel);
+            document.body.appendChild(overlay);
+
+            const radios = Array.from(panel.querySelectorAll('input[name="flyTierChange"]'));
+            const volumeSel = panel.querySelector('#flyTierVolume');
+            const chosenTier = () => {
+                const picked = radios.find((r) => r.checked);
+                return tiers.find((t) => t.tier === (picked ? picked.value : null)) || null;
+            };
+            function fillVolumes(t) {
+                volumeSel.innerHTML = '';
+                const min = current.volume_gb || 1;
+                const offered = (t.volumes_gb || [t.volume_gb || 2]).filter((v) => v >= min);
+                const choices = offered.length ? offered : [min];
+                choices.forEach((v) => {
+                    const opt = document.createElement('option');
+                    opt.value = String(v);
+                    opt.textContent = v + ' GB';
+                    if (v === (current.volume_gb || t.volume_gb || 2)) opt.selected = true;
+                    volumeSel.appendChild(opt);
+                });
+            }
+            radios.forEach((r) => r.addEventListener('change', () => {
+                const t = tiers.find((x) => x.tier === r.value);
+                if (t) fillVolumes(t);
+            }));
+            let cur = chosenTier();
+            if (!cur) {
+                cur = tiers.find((t) => t.enabled && !t.price_gated) || tiers[0];
+                const rr = radios.find((r) => r.value === cur.tier);
+                if (rr) rr.checked = true;
+            }
+            fillVolumes(cur);
+            function close(result) {
+                overlay.remove();
+                resolve(result);
+            }
+            panel.querySelector('#flyTierCancel').addEventListener('click', () => close(null));
+            panel.querySelector('#flyTierApply').addEventListener('click', () => {
+                const t = chosenTier();
+                if (!t) return;
+                close({ tier: t.tier, volume_gb: volumeSel.value });
+            });
+            overlay.addEventListener('click', (e) => { if (e.target === overlay) close(null); });
+        });
+    }
+
+    async function changeFlyTier(a) {
+        const tiers = await loadFlyTiers();
+        const choice = await showFlyTierDialog(tiers || [], a);
+        if (!choice) return;
+        showSitesLoader();
+        setFlyStatus(a.name + ': changing tier…', 'info');
+        try {
+            const resp = await apiFetch('/api/fly/change-tier', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: a.name, tier: choice.tier,
+                                       volume_gb: choice.volume_gb }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) {
+                setFlyStatus('Tier change failed', 'error', data.error || '');
+                toast(data.error || 'Tier change failed', 'error');
+                return;
+            }
+            const health = data.health
+                ? (data.health.ok ? 'healthy (' + data.health.detail + ')'
+                                  : 'health check: ' + data.health.detail)
+                : '';
+            setFlyStatus(a.name + ': tier → ' + data.new.tier, 'ok',
+                         (data.notes || []).join('\n') +
+                         (data.billing_note ? '\n' + data.billing_note : '') +
+                         (health ? '\n' + health : ''));
+            toast(a.name + ': now ' + data.new.tier + (health ? ' · ' + health : ''), 'ok');
+        } catch (err) {
+            setFlyStatus('Tier change failed', 'error', err.message);
+            toast('Tier change request failed: ' + err.message, 'error');
         } finally {
             hideSitesLoader();
             loadFlyApps();

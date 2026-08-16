@@ -48,13 +48,17 @@ import subprocess
 import time
 from pathlib import Path
 
+import requests
 from flask import Blueprint, g, jsonify, request
 
 from model_harness.web import clients as clients_store
 from model_harness.web import fly_client
 from model_harness.web import hosting_tiers
 from model_harness.web import pay_hub
-from model_harness.web.routes_billing import stripe_configured
+from model_harness.web.routes_billing import (
+    stripe_configured,
+    update_subscription_price,
+)
 from model_harness.web.routes_common import BASE_DIR
 
 logger = logging.getLogger(__name__)
@@ -535,6 +539,177 @@ def api_fly_provision_status(name: str):
     if memory_note:
         payload["memory_note"] = memory_note
     return jsonify(payload)
+
+
+# ── Change tier (upgrade / downgrade, plan §3) ─────────────────────────
+
+def _health_check(app_name: str) -> tuple[bool, str]:
+    """Best-effort post-change health poll of the client app.
+
+    The app has no unauthenticated health route, so ANY HTTP response
+    (200/401/…) proves the server is up; only transport failures count as
+    down. Plan §3 step 4: report the outcome in the Sites tab.
+    """
+    try:
+        resp = requests.get(f"https://{app_name}.fly.dev/api/status",
+                            timeout=8)
+        return True, f"http {resp.status_code}"
+    except requests.RequestException as exc:
+        return False, str(exc)
+
+
+@bp.route("/api/fly/change-tier", methods=["POST"])
+def api_fly_change_tier():
+    """Change a deployed client's tier: billing first, then fly, then
+    persist + audit + health check (§3 flow)."""
+    denied = _operator_only()
+    if denied:
+        return denied
+    body = request.get_json(silent=True) or {}
+    app_name = (body.get("name") or "").strip()
+    if not app_name:
+        return jsonify({"ok": False,
+                        "error": "name is required (the fly app name)."}), 400
+
+    row = None
+    for client_row in clients_store.list_clients():
+        if client_row.get("fly_app") == app_name:
+            row = client_row
+            break
+    if row is None:
+        return jsonify({"ok": False, "error":
+                        f"no client row for app '{app_name}' — tier changes need"
+                        " the clients.db record (audit + billing)."}), 400
+
+    tier_name = (body.get("tier") or "").strip().lower()
+    params, tier_error = hosting_tiers.resolve_tier(
+        tier_name, body.get("volume_gb"), clients_store.list_tier_config())
+    if tier_error:
+        return jsonify({"ok": False, "error": tier_error}), 400
+
+    old = {
+        "tier": row.get("tier") or "unknown",
+        "memory_mb": row.get("memory_mb"),
+        "volume_gb": row.get("volume_gb"),
+    }
+    # Fly volumes are extend-only: a disk reduction is refused up front
+    # (a real shrink would need a new volume + data copy — out of scope v1).
+    if old["volume_gb"] and params["volume_gb"] < old["volume_gb"]:
+        return jsonify({"ok": False, "error":
+                        f"volume shrink is not supported (extend-only):"
+                        f" current {old['volume_gb']} GB → requested"
+                        f" {params['volume_gb']} GB."}), 400
+    if (old["tier"] == params["tier"]
+            and old["memory_mb"] == params["memory_mb"]
+            and old["volume_gb"] == params["volume_gb"]):
+        return jsonify({"ok": False, "error":
+                        f"app '{app_name}' is already on tier '{params['tier']}'"
+                        " with this volume."}), 400
+
+    old_image = None
+    if hosting_tiers.default_by_tier(old["tier"]):
+        old_image = hosting_tiers.default_by_tier(old["tier"])["image_tag"]
+
+    # ── Billing first (step 2): switch the subscription with proration;
+    # only on success touch fly.io. The pay hub owns billing when
+    # configured (no S2S plan-change endpoint yet — recorded here,
+    # proration handled hub-side / Customer Portal).
+    billing_note = ""
+    billing_revert = None
+    if not pay_hub.configured() and stripe_configured():
+        subscription_id = row.get("stripe_subscription_id")
+        if subscription_id and params["price_id"]:
+            ok, err = update_subscription_price(
+                subscription_id, params["price_id"])
+            if not ok:
+                return jsonify({"ok": False, "error":
+                                f"Stripe subscription update failed: {err}"}), 502
+            billing_note = "subscription updated (proration on)"
+            if row.get("price_id"):
+                billing_revert = (subscription_id, row["price_id"])
+        else:
+            billing_note = "no subscription id / price on record — billing skipped"
+    elif pay_hub.configured():
+        billing_note = ("billing owned by the pay hub — proration is handled"
+                        " hub-side (recorded)")
+    else:
+        billing_note = "billing not configured — skipped"
+
+    # ── fly.io changes (REST path; the flyctl fallback cannot do machine
+    # updates, so it is refused rather than half-applied).
+    client = _fly_client()
+    notes: list[str] = []
+    if client is None:
+        clients_store.record_deployment_event(
+            "tier_change_failed", fly_app=app_name,
+            operator=getattr(g, "clerk_user_id", None) or "operator",
+            reason=f"tier {old['tier']} → {params['tier']}",
+            detail=json.dumps({"old": old, "new": params,
+                               "error": "FLY_API_TOKEN not set (REST path)"}))
+        return jsonify({"ok": False, "error":
+                        "tier changes require FLY_API_TOKEN (REST path)."}), 500
+
+    try:
+        machines = _as_list(client.list_machines(app_name), "machines")
+        if not machines:
+            raise fly_client.FlyAPIError(f"no machines found for '{app_name}'")
+        for machine in machines:
+            mid = machine.get("id")
+            if not mid:
+                continue
+            config_update = {
+                "guest": {"cpu_kind": "shared", "cpus": 1,
+                          "memory_mb": params["memory_mb"]},
+            }
+            # Build change (slim ↔ full): swap the image tag on the machine.
+            if params["image_tag"] != old_image:
+                config_update["image"] = params["image_tag"]
+                notes.append(f"image → {params['image_tag']}")
+            client.update_machine(app_name, mid, config_update)
+        notes.append(f"memory → {params['memory_mb']} MB")
+        if old["volume_gb"] and params["volume_gb"] > old["volume_gb"]:
+            vols = _as_list(client.list_volumes(app_name), "volumes")
+            vol = next((v for v in vols if v.get("id")), None)
+            if vol:
+                client.extend_volume(app_name, vol["id"], params["volume_gb"])
+                notes.append(f"volume extended → {params['volume_gb']} GB")
+            else:
+                notes.append("no volume found — extend skipped")
+    except fly_client.FlyAPIError as exc:
+        # Never leave billing and infra disagreeing silently: revert the
+        # Stripe change when the fly call failed.
+        revert_note = ""
+        if billing_revert:
+            sub_id, old_price = billing_revert
+            rev_ok, rev_err = update_subscription_price(sub_id, old_price)
+            revert_note = ("reverted to the previous price" if rev_ok
+                           else f"revert failed: {rev_err}")
+        clients_store.record_deployment_event(
+            "tier_change_failed", fly_app=app_name,
+            operator=getattr(g, "clerk_user_id", None) or "operator",
+            reason=f"tier {old['tier']} → {params['tier']}",
+            detail=json.dumps({"old": old, "new": params,
+                               "error": str(exc), "revert": revert_note}))
+        return jsonify({"ok": False, "error": f"fly change failed: {exc}",
+                        "revert": revert_note}), 500
+
+    # ── Persist + audit (step 3).
+    clients_store.update_client_deployment(
+        row.get("stripe_customer_id") or row.get("email") or "",
+        tier=params["tier"], vm_size=params["vm_size"],
+        memory_mb=params["memory_mb"], volume_gb=params["volume_gb"])
+    clients_store.record_deployment_event(
+        "tier_change", fly_app=app_name,
+        operator=getattr(g, "clerk_user_id", None) or "operator",
+        reason=f"tier {old['tier']} → {params['tier']}",
+        detail=json.dumps({"old": old, "new": params,
+                           "billing_note": billing_note, "notes": notes}))
+
+    # ── Health check (step 4).
+    healthy, health_detail = _health_check(app_name)
+    return jsonify({"ok": True, "name": app_name, "old": old, "new": params,
+                    "billing_note": billing_note, "notes": notes,
+                    "health": {"ok": healthy, "detail": health_detail}})
 
 
 # ── Destroy ───────────────────────────────────────────────────────────

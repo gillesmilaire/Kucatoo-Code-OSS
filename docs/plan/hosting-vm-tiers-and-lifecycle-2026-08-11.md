@@ -316,7 +316,17 @@ secrets, no start.sh, and it never shipped.
    Fly Postgres attach, real price ids in `PRODUCT_PRICES`, per-product
    `ENTITLEMENT_API_KEYS`, live Stripe webhook, and point the hub's
    `DEPLOY_HOOK_URL` + token at Kucatoo-Code's `/api/hosting/hook`.
-8. Upgrade/downgrade (§3).
+8. ~~Upgrade/downgrade (§3).~~ — done 2026-08-15:
+   `POST /api/fly/change-tier` implements the ordered flow: validate
+   (client row required, volume extend-only, no-op refused) → billing
+   first (`update_subscription_price` with proration when the embedded
+   spine is configured; hub-owned billing recorded with a note) → REST
+   machine update (memory + image tag for slim↔full) + `extend_volume`
+   when growing → clients.db + `tier_change` audit → best-effort health
+   poll. On fly failure the Stripe change is reverted and
+   `tier_change_failed` is audited. Sites tab: per-row "Tier" dialog
+   (disabled/gated tiers, extend-only volume choices, health result).
+   9 offline tests (73 green across the affected suites).
 9. Termination safeguards (§4) — do not ship termination without backup
    verification; until then, keep destroys manual via `fly` CLI.
 

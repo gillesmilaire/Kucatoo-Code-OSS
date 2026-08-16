@@ -154,7 +154,11 @@ it reasonable. Not designed for now.
     audited); hub-side prod config remains an operator checklist (Fly
     Postgres, live prices, per-product keys, live webhook, retarget
     `DEPLOY_HOOK_URL` at `/api/hosting/hook`).
-12. Upgrade/downgrade + termination safeguards (tiers plan §§3–4).
+12. ~~Upgrade/downgrade~~ (tiers plan §3) — done 2026-08-15
+    (`/api/fly/change-tier`: billing-first with proration + revert on fly
+    failure, machine memory/image updates, extend-only volumes, audit +
+    health check, Sites-tab Tier dialog). **Termination safeguards (§4)
+    still pending** — do not ship termination without backup verification.
 
 ## Product tiers (first decision 2026-08-10, revised 2026-08-14)
 

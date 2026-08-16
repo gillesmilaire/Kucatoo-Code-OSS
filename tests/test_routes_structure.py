@@ -60,6 +60,7 @@ EXPECTED_RULES = {
     ("/api/files/write", frozenset({"POST"})),
     ("/api/files/zip", frozenset({"POST"})),
     ("/api/fly/apps", frozenset({"GET"})),
+    ("/api/fly/change-tier", frozenset({"POST"})),
     ("/api/fly/destroy", frozenset({"POST"})),
     ("/api/fly/provision", frozenset({"POST"})),
     ("/api/fly/provision-status/<name>", frozenset({"GET"})),

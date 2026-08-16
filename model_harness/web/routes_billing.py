@@ -73,6 +73,39 @@ def stripe_configured() -> bool:
     return bool(stripe_secret_key() and stripe_price_id())
 
 
+def update_subscription_price(subscription_id: str, price_id: str) -> tuple[bool, str | None]:
+    """Switch a subscription to a new price with proration on.
+
+    Returns ``(ok, error_message)``. Stripe changes prices by replacing
+    the subscription item's price, so the item id is fetched first. Used
+    by the tier-change flow (plan §3): billing moves BEFORE the fly.io
+    change, and the caller reverts with the old price when the infra
+    change fails — billing and infra must never disagree silently.
+    """
+    if not subscription_id or not price_id:
+        return False, "subscription_id and price_id are required"
+    if not stripe_configured():
+        return False, "billing not configured"
+    try:
+        sub = _stripe_get(f"/subscriptions/{subscription_id}")
+    except requests.RequestException as exc:
+        return False, f"fetch subscription failed: {exc}"
+    items = ((sub or {}).get("items") or {}).get("data") or []
+    item_id = items[0].get("id") if items else None
+    if not item_id:
+        return False, "subscription has no items"
+    data = {
+        "items[0][id]": item_id,
+        "items[0][price]": price_id,
+        "proration_behavior": "always_invoice",
+    }
+    try:
+        _stripe_post(f"/subscriptions/{subscription_id}", data)
+    except requests.RequestException as exc:
+        return False, str(exc)
+    return True, None
+
+
 def _default_url(fallback_path: str = "/") -> str:
     """Success/cancel URL default: ``<scheme>://<request host><path>``."""
     return f"{request.scheme}://{request.host}{fallback_path}"
