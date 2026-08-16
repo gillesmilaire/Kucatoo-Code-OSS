@@ -209,6 +209,13 @@ Consequences for Kucatoo-Code:
 - Hub ops before go-live: Fly Postgres in production (the hub refuses
   SQLite when `ENVIRONMENT=production`), real price ids per product, live
   webhook endpoint, per-product key rotation.
+- Hosting decision 2026-08-15: **the hub runs on fly.io with managed Fly
+  Postgres** (basic tier, ~$38/mo USD) — managed DB = no backup/patching
+  ops for a one-man operation. The Alibaba Cloud option (existing box +
+  existing Postgres, $0 marginal cost) was considered and declined for
+  that reason. This is the one real fixed cost in the hosting stack —
+  amortized across client subscriptions (see the roadmap's operator-cost
+  note).
 - Identity bridge (OPEN, operator to decide): the hub has no Clerk while
   Kucatoo-Code identity IS Clerk. Recommended: keep the email-identity
   bridge plus the existing `metadata[clerk_user_id]` checkout contract;

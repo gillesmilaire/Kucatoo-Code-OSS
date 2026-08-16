@@ -211,6 +211,12 @@ it reasonable. Not designed for now.
   has no Clerk; options are the email bridge + `metadata[clerk_user_id]`
   round-trip (recommended) or adding Clerk JWT validation to the hub.
   Never run two Stripe accounts — tiers plan §7.
+- ~~Where the hub lives~~ — decided 2026-08-15: **fly.io + managed Fly
+  Postgres** (basic tier, ~$38/mo USD). Managed DB wins for a one-man
+  operation; the Alibaba Cloud box/Postgres option was considered and
+  declined. Fixed operator overhead ≈ hub VM ($3.56) + Fly Postgres
+  (~$38) ≈ **$42/mo** — covered by ~10 Micro/Basic subs or ~3 Plus subs at
+  the suggested prices, before any margin.
 - ~~Wildcard DNS limits~~ — resolved 2026-08-10: Alibaba Cloud DNS allows
   ~100k records per primary domain (all subdomains); free-edition caps are
   100k queries/day/domain and 5 subdomain levels — fine well past stage-2
