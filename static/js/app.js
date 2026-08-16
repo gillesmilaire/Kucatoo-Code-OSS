@@ -4266,10 +4266,17 @@
         apps.forEach((a) => {
             const row = document.createElement('div');
             row.className = 'site-row';
+            const tierBits = a.tier
+                ? ' · <strong>' + escapeHtml(a.tier) + '</strong>' +
+                  (a.memory_mb ? ' ' + escapeHtml(String(a.memory_mb)) + ' MB' : '') +
+                  (a.volume_gb ? ' / ' + escapeHtml(String(a.volume_gb)) + ' GB' : '')
+                : '';
             row.innerHTML =
                 '<span class="site-name">' + escapeHtml(a.name) + '</span>' +
                 '<span class="site-meta">' +
                     escapeHtml(a.status || '') +
+                    tierBits +
+                    (a.customer ? ' · ' + escapeHtml(a.customer) : '') +
                     (a.latest_deploy ? ' · deployed ' + escapeHtml(a.latest_deploy) : '') +
                     (a.created_at ? ' · created ' + escapeHtml(a.created_at) : '') +
                 '</span>';
@@ -4287,7 +4294,7 @@
 
     async function pollFlyDeploy(name) {
         // Poll the background deploy until done/failed; the badge carries the
-        // outcome and the log tail (on failure) in its tooltip.
+        // outcome (plus the memory-resize note) and the log tail on failure.
         for (;;) {
             await new Promise((resolve) => setTimeout(resolve, 3000));
             try {
@@ -4299,9 +4306,12 @@
                     setFlyStatus(name + ': deploying…', 'info');
                     continue;
                 }
-                if (data.deploy === 'done') setFlyStatus(name + ': deployed', 'ok');
-                else setFlyStatus(name + ': deploy failed', 'error',
+                if (data.deploy === 'done') {
+                    setFlyStatus(name + ': deployed', 'ok', data.memory_note || undefined);
+                } else {
+                    setFlyStatus(name + ': deploy failed', 'error',
                                   (data.log_tail || []).join('\n'));
+                }
                 return;
             } catch (err) {
                 setFlyStatus(name + ': status check failed', 'error', err.message);
@@ -4310,17 +4320,156 @@
         }
     }
 
+    // ---- Tier + volume deploy dialog (§2 of the hosting plan) ---------
+    let flyTiersCache = null;
+    async function loadFlyTiers() {
+        if (flyTiersCache) return flyTiersCache;
+        try {
+            const resp = await apiFetch('/api/settings/tiers');
+            const data = await resp.json();
+            flyTiersCache = (resp.ok && data.ok && data.tiers) ? data.tiers : null;
+        } catch (err) {
+            flyTiersCache = null;
+        }
+        if (!flyTiersCache) {
+            // Fallback catalog so the dialog still renders when the owner
+            // endpoint is unavailable — resolve_tier enforces every gate
+            // server-side regardless.
+            flyTiersCache = [
+                {tier: 'micro', label: 'Micro', memory_mb: 256, image_tag: 'kucatoo-code:slim',
+                 volumes_gb: [1, 2, 3, 5], volume_gb: 1, price_gated: true, enabled: true},
+                {tier: 'basic', label: 'Basic', memory_mb: 512, image_tag: 'kucatoo-code:slim',
+                 volumes_gb: [1, 2, 3, 5], volume_gb: 2, price_gated: true, enabled: true},
+                {tier: 'plus', label: 'Plus', memory_mb: 1024, image_tag: 'kucatoo-code:full',
+                 volumes_gb: [1, 2, 3, 5], volume_gb: 3, price_gated: true, enabled: true},
+                {tier: 'pro', label: 'Pro', memory_mb: 2048, image_tag: 'kucatoo-code:full',
+                 volumes_gb: [1, 2, 3, 5], volume_gb: 5, price_gated: true, enabled: false},
+            ];
+        }
+        return flyTiersCache;
+    }
+
+    function showFlyDeployDialog(tiers) {
+        return new Promise((resolve) => {
+            const overlay = document.createElement('div');
+            overlay.style.cssText =
+                'position:fixed;inset:0;z-index:1000;display:grid;place-items:center;' +
+                'background:rgba(4,8,18,0.72);backdrop-filter:blur(4px);';
+            const panel = document.createElement('div');
+            panel.style.cssText =
+                'background:#101828;border:1px solid rgba(255,255,255,0.14);border-radius:14px;' +
+                'padding:1.25rem;width:min(26rem,92vw);color:#eaf0fb;' +
+                'font-family:inherit;max-height:86vh;overflow:auto;';
+            let html = '<h3 style="margin:0 0 0.2rem;">Deploy a client site</h3>' +
+                '<p style="margin:0 0 0.9rem;color:#94a0b8;font-size:0.85rem;">' +
+                'Tier = image + memory. Disk can grow later, never shrink.</p>';
+            html += '<div style="display:grid;gap:0.5rem;margin-bottom:0.9rem;">';
+            tiers.forEach((t) => {
+                const off = !t.enabled;
+                const gated = !off && t.price_gated;
+                const disabled = off || gated;
+                html += '<label style="display:flex;gap:0.5rem;align-items:flex-start;' +
+                    (disabled ? 'opacity:0.5;' : 'cursor:pointer;') + '">' +
+                    '<input type="radio" name="flyTier" value="' + escapeHtml(t.tier) + '"' +
+                    (disabled ? ' disabled' : '') +
+                    (t.tier === 'basic' ? ' checked' : '') +
+                    ' style="margin-top:0.2rem;">' +
+                    '<span><strong>' + escapeHtml(t.label) + '</strong>' +
+                    ' — ' + escapeHtml(String(t.memory_mb)) + ' MB · ' + escapeHtml(t.image_tag) +
+                    (off ? ' · <em>toggled off</em>'
+                         : (gated ? ' · <em>price not configured</em>' : '')) +
+                    '</span></label>';
+            });
+            html += '</div>';
+            html += '<label style="display:block;margin-bottom:0.7rem;color:#94a0b8;font-size:0.85rem;">' +
+                'Disk size <select id="flyVolume" style="margin-left:0.4rem;background:#0b1226;' +
+                'color:#eaf0fb;border:1px solid rgba(255,255,255,0.2);border-radius:6px;' +
+                'padding:0.2rem 0.4rem;"></select></label>';
+            html += '<label style="display:block;margin-bottom:0.9rem;color:#94a0b8;font-size:0.85rem;">' +
+                'App slug <input id="flySlug" value="kucatoo-client-" style="margin-left:0.4rem;' +
+                'width:12rem;background:#0b1226;color:#eaf0fb;border:1px solid rgba(255,255,255,0.2);' +
+                'border-radius:6px;padding:0.2rem 0.4rem;"></label>';
+            html += '<label style="display:block;margin-bottom:0.9rem;color:#94a0b8;font-size:0.85rem;">' +
+                'Client (email/customer id) <input id="flyCustomer" placeholder="optional when billing is off" ' +
+                'style="margin-left:0.4rem;width:13rem;background:#0b1226;color:#eaf0fb;border:1px solid ' +
+                'rgba(255,255,255,0.2);border-radius:6px;padding:0.2rem 0.4rem;"></label>';
+            html += '<div style="display:flex;gap:0.6rem;justify-content:flex-end;">' +
+                '<button class="btn" id="flyCancel" type="button">Cancel</button>' +
+                '<button class="btn btn-primary" id="flyDeploy" type="button">Deploy</button></div>';
+            panel.innerHTML = html;
+            overlay.appendChild(panel);
+            document.body.appendChild(overlay);
+
+            const radios = Array.from(panel.querySelectorAll('input[name="flyTier"]'));
+            const volumeSel = panel.querySelector('#flyVolume');
+            const chosenTier = () => {
+                const picked = radios.find((r) => r.checked);
+                return tiers.find((t) => t.tier === (picked ? picked.value : null)) || null;
+            };
+            function fillVolumes(t) {
+                volumeSel.innerHTML = '';
+                (t.volumes_gb || [t.volume_gb || 2]).forEach((v) => {
+                    const opt = document.createElement('option');
+                    opt.value = String(v);
+                    opt.textContent = v + ' GB';
+                    if (v === (t.volume_gb || 2)) opt.selected = true;
+                    volumeSel.appendChild(opt);
+                });
+            }
+            radios.forEach((r) => r.addEventListener('change', () => {
+                const t = tiers.find((x) => x.tier === r.value);
+                if (t) fillVolumes(t);
+            }));
+            // Default: Basic when enabled; otherwise the first deployable tier.
+            let current = chosenTier();
+            if (!current) {
+                current = tiers.find((t) => t.enabled && !t.price_gated);
+                if (current) {
+                    const radio = radios.find((r) => r.value === current.tier);
+                    if (radio) radio.checked = true;
+                } else {
+                    current = tiers[0];
+                }
+            }
+            fillVolumes(current);
+
+            function close(result) {
+                overlay.remove();
+                resolve(result);
+            }
+            panel.querySelector('#flyCancel').addEventListener('click', () => close(null));
+            panel.querySelector('#flyDeploy').addEventListener('click', () => {
+                const t = chosenTier();
+                if (!t) return;
+                close({
+                    tier: t.tier,
+                    volume_gb: volumeSel.value,
+                    name: panel.querySelector('#flySlug').value,
+                    customer: panel.querySelector('#flyCustomer').value,
+                });
+            });
+            overlay.addEventListener('click', (e) => { if (e.target === overlay) close(null); });
+        });
+    }
+
     async function provisionFlyApp() {
-        const slug = window.prompt(
-            'Client app slug (lowercase letters, digits, dashes):', 'kucatoo-client-');
-        if (!slug) return;
+        const tiers = await loadFlyTiers();
+        const choice = await showFlyDeployDialog(tiers || []);
+        if (!choice) return;
+        const slug = (choice.name || '').trim();
+        if (!slug) { toast('App slug is required', 'error'); return; }
         showSitesLoader();
-        setFlyStatus(slug.trim() + ': creating app + volume…', 'info');
+        setFlyStatus(slug + ': creating app + volume…', 'info');
         try {
             const resp = await apiFetch('/api/fly/provision', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: slug.trim() }),
+                body: JSON.stringify({
+                    name: slug,
+                    tier: choice.tier,
+                    volume_gb: choice.volume_gb,
+                    customer: (choice.customer || '').trim() || undefined,
+                }),
             });
             const data = await resp.json();
             if (!resp.ok || !data.ok) {
@@ -4328,10 +4477,15 @@
                 toast(data.error || 'Provision failed', 'error');
                 return;
             }
-            toast(data.name + ': created, deploying…', 'ok');
-            setFlyStatus(data.name + ': deploying…', 'info');
+            if (data.deploy === 'done') {
+                // REST path provisions synchronously.
+                setFlyStatus(data.name + ': deployed (' + data.tier + ')', 'ok');
+            } else {
+                toast(data.name + ': created, deploying (' + data.tier + ')…', 'ok');
+                setFlyStatus(data.name + ': deploying (' + data.tier + ')…', 'info');
+                await pollFlyDeploy(data.name);
+            }
             loadFlyApps();
-            await pollFlyDeploy(data.name);
         } catch (err) {
             setFlyStatus('Provision failed', 'error', err.message);
             toast('Provision request failed: ' + err.message, 'error');

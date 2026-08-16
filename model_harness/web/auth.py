@@ -246,6 +246,11 @@ def init_auth(app: Flask) -> None:
         if request.path == "/api/billing/webhook":
             return None
 
+        # The Kucatoo-Pay provision hook is server-to-server: it carries the
+        # shared HOSTING_HOOK_TOKEN bearer instead of a user credential.
+        if request.path == "/api/hosting/hook":
+            return None
+
         # The Drive OAuth connect/callback are browser navigations (Google
         # redirects), which can't carry a Bearer token. The callback's
         # protection is the OAuth state param; connect is harmless to start

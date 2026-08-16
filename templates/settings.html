@@ -88,6 +88,16 @@
                 <a href="https://dashboard.clerk.com" target="_blank" rel="noopener">Clerk &#8599;</a>
             </p>
         </div>
+        <div class="operator-links">
+            <h2>Hosting tiers</h2>
+            <p>
+                Turn tiers on or off — a disabled tier disappears from new
+                deploys, checkouts and upgrades; sites already running on it
+                are untouched. Prices are configured in the server
+                environment (<code>STRIPE_PRICE_ID_*</code>).
+            </p>
+            <div id="tierToggles" style="display:grid;gap:0.4rem;margin-top:0.5rem;"></div>
+        </div>
         {% endif %}
     </div>
 
@@ -193,6 +203,46 @@
         renderCards();
     }
 
+    /* ---- Hosting tier toggles (owner only — block renders via is_owner) */
+    async function loadTiers() {
+        const box = document.getElementById('tierToggles');
+        if (!box) return;
+        const { status, data } = await api('/api/settings/tiers');
+        if (status !== 200 || !data.ok) {
+            box.innerHTML = '<span style="font-size:0.82rem;">Tier list unavailable.</span>';
+            return;
+        }
+        box.innerHTML = '';
+        (data.tiers || []).forEach(t => {
+            const label = document.createElement('label');
+            label.style.cssText =
+                'display:flex;align-items:center;gap:0.5rem;font-size:0.85rem;cursor:pointer;';
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = !!t.enabled;
+            cb.addEventListener('change', () => toggleTier(t.tier, cb));
+            label.appendChild(cb);
+            const text = document.createElement('span');
+            text.textContent = `${t.label} — ${t.memory_mb} MB, ${t.image_tag}` +
+                (t.price_gated ? ' · price not configured (deploy gated)' : '');
+            label.appendChild(text);
+            box.appendChild(label);
+        });
+    }
+
+    async function toggleTier(tier, cb) {
+        const { data } = await api('/api/settings/tiers', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tier: tier, enabled: cb.checked }) });
+        if (!data.ok) {
+            cb.checked = !cb.checked;  // revert the UI on failure
+            alert(data.error || 'Toggle failed');
+            return;
+        }
+        loadTiers();  // re-render from the server's truth
+    }
+
     // Wait for the Clerk SDK (when enabled) so the fetch wrapper with the
     // session token is installed before any /api/* call; signed out with
     // auth required, show the gate and stop (a post-sign-in reload boots
@@ -208,6 +258,7 @@
             }
         } catch (e) {}
         loadKeys();
+        loadTiers();
     })();
     </script>
 </body>

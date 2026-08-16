@@ -20,14 +20,18 @@ import json
 import os
 import sqlite3
 import sys
+from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from model_harness.web import clients as clients_store
+from model_harness.web import hosting_tiers
 
 CUSTOMER = "cus_test_hosting_123"
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # The clients table exactly as it existed before the hosting-tiers work.
 _LEGACY_CLIENTS_SCHEMA = """
@@ -199,3 +203,176 @@ def test_deployment_events_filter_by_app_and_order():
 def test_deployment_event_requires_type():
     assert clients_store.record_deployment_event("") is False
     assert clients_store.record_deployment_event(None) is False
+
+
+# ── Slim/full image split (Dockerfile + requirements) ─────────────────
+# The tier picker deploys kucatoo-code:slim (Micro/Basic) vs
+# kucatoo-code:full (Plus/Pro); these tests pin the split so a
+# requirements "freeze" can never silently pull the heavy stack back
+# into the slim image.
+
+def _requirement_pins(text: str) -> set:
+    pins = set()
+    for line in text.splitlines():
+        pinned = line.split("#", 1)[0].strip()
+        if not pinned or pinned.startswith("-"):
+            continue
+        name = pinned.split("==")[0].split(">=")[0].split("<=")[0].strip()
+        if name:
+            pins.add(name.lower())
+    return pins
+
+
+def test_heavy_stack_lives_only_in_requirements_full():
+    base = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8")
+    full = (REPO_ROOT / "requirements-full.txt").read_text(encoding="utf-8")
+    heavy = {"chromadb", "onnxruntime", "sentence-transformers",
+             "huggingface_hub", "tokenizers", "hf-xet"}
+    base_pins = _requirement_pins(base)
+    full_pins = _requirement_pins(full)
+    for name in heavy:
+        assert name not in base_pins, (
+            f"{name} must not be in requirements.txt (slim installs it)")
+        assert name in full_pins, (
+            f"{name} missing from requirements-full.txt")
+    # torch never appears as a pip requirement — the Dockerfile installs
+    # the CPU wheel itself, and only for the full flavor.
+    assert "torch" not in base_pins
+    assert "torch" not in full_pins
+
+
+def test_dockerfile_has_build_arg_split():
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "ARG BUILD=full" in dockerfile  # default keeps operator behavior
+    assert 'if [ "$BUILD" = "full" ]' in dockerfile
+    assert "requirements.txt" in dockerfile
+    assert "requirements-full.txt" in dockerfile
+    assert "https://download.pytorch.org/whl/cpu" in dockerfile
+    assert "kucatoo-code:slim" in dockerfile
+    assert "kucatoo-code:full" in dockerfile
+
+
+# ── tier_config (owner toggles, plan §6) ───────────────────────────────
+
+def test_tier_config_seeded_with_defaults():
+    _seed_client()  # any connect seeds the catalog rows
+    rows = {r["tier"]: r for r in clients_store.list_tier_config()}
+    assert set(rows) == {"micro", "basic", "plus", "pro"}
+    assert rows["micro"]["enabled"] == 1
+    assert rows["pro"]["enabled"] == 0  # hidden until defined
+    assert rows["micro"]["memory_mb"] == 256
+    assert rows["basic"]["memory_mb"] == 512
+    assert rows["basic"]["image_tag"] == "kucatoo-code:slim"
+    assert rows["plus"]["image_tag"] == "kucatoo-code:full"
+
+
+def test_seeding_is_idempotent():
+    _seed_client()
+    _seed_client()  # a second connect must not duplicate or fail
+    assert len(clients_store.list_tier_config()) == 4
+
+
+def test_tier_toggle_round_trip():
+    assert clients_store.set_tier_enabled("basic", False) is True
+    assert clients_store.get_tier_config("basic")["enabled"] == 0
+    assert clients_store.set_tier_enabled("basic", True) is True
+    assert clients_store.get_tier_config("basic")["enabled"] == 1
+    assert clients_store.set_tier_enabled("nope", True) is False
+    assert clients_store.set_tier_enabled("", True) is False
+
+
+def test_find_client_matches_email_or_ids():
+    _seed_client()  # email alice@example.com, clerk user_alice, CUSTOMER
+    assert clients_store.find_client("alice@example.com") is not None
+    assert clients_store.find_client(CUSTOMER) is not None
+    assert clients_store.find_client("user_alice") is not None
+    assert clients_store.find_client("nobody@nowhere") is None
+    assert clients_store.find_client("") is None
+
+
+# ── hosting_tiers catalog (picker payload + resolve) ───────────────────
+
+def test_picker_payload_flags_and_price_gate(monkeypatch):
+    monkeypatch.delenv("STRIPE_PRICE_ID", raising=False)
+    monkeypatch.delenv("STRIPE_PRICE_ID_MICRO", raising=False)
+    monkeypatch.delenv("STRIPE_PRICE_ID_PLUS", raising=False)
+    payload = {t["tier"]: t for t in hosting_tiers.picker_payload()}
+    assert payload["basic"]["enabled"] is True
+    assert payload["pro"]["enabled"] is False
+    assert payload["micro"]["price_gated"] is True  # env unset
+    assert payload["basic"]["volumes_gb"] == [1, 2, 3, 5]
+    monkeypatch.setenv("STRIPE_PRICE_ID_PLUS", "price_plus")
+    payload2 = {t["tier"]: t for t in hosting_tiers.picker_payload()}
+    assert payload2["plus"]["price_gated"] is False
+    assert payload2["plus"]["price_id"] == "price_plus"
+
+
+def test_resolve_tier_validation(monkeypatch):
+    monkeypatch.setenv("STRIPE_PRICE_ID", "price_basic")
+    monkeypatch.setenv("STRIPE_PRICE_ID_MICRO", "price_micro")
+    monkeypatch.setenv("STRIPE_PRICE_ID_PLUS", "price_plus")
+    params, err = hosting_tiers.resolve_tier("basic", 2)
+    assert err is None
+    assert params["memory_mb"] == 512
+    assert params["vm_size"] == "shared-cpu-1x"
+    assert params["image_tag"] == "kucatoo-code:slim"
+    assert params["volume_gb"] == 2
+    assert params["price_id"] == "price_basic"
+    # Pro is disabled by default; unknown tier; bad volume; missing env.
+    assert hosting_tiers.resolve_tier("pro", 3)[1]
+    assert hosting_tiers.resolve_tier("mega", 1)[1]
+    assert hosting_tiers.resolve_tier("basic", 6)[1]
+    assert hosting_tiers.resolve_tier("basic", None)[1]
+    monkeypatch.delenv("STRIPE_PRICE_ID_PLUS")
+    assert hosting_tiers.resolve_tier("plus", 3)[1]  # price gated
+
+
+def test_resolve_tier_respects_db_toggles(monkeypatch):
+    monkeypatch.setenv("STRIPE_PRICE_ID", "price_basic")
+    monkeypatch.setenv("STRIPE_PRICE_ID_PLUS", "price_plus")
+    _seed_client()
+    assert clients_store.set_tier_enabled("plus", False) is True
+    rows = clients_store.list_tier_config()
+    assert hosting_tiers.resolve_tier("plus", 1, rows)[1]  # toggled off
+    assert hosting_tiers.resolve_tier("basic", 1, rows)[0] is not None
+
+
+def test_resolve_tier_without_price_requirement(monkeypatch):
+    # The pay-hub hook path: the hub verified the entitlement, so the
+    # env price gate is skipped — everything else still enforced.
+    monkeypatch.delenv("STRIPE_PRICE_ID_PLUS", raising=False)
+    params, err = hosting_tiers.resolve_tier("plus", 3, require_price=False)
+    assert err is None
+    assert params["tier"] == "plus"
+    assert params["price_id"] == ""
+    assert params["image_tag"] == "kucatoo-code:full"
+    assert hosting_tiers.resolve_tier("mega", 1, require_price=False)[1]
+    assert hosting_tiers.resolve_tier("basic", 9, require_price=False)[1]
+
+
+def test_ensure_client_creates_and_reuses():
+    row = clients_store.ensure_client("new@example.com", status="active")
+    assert row is not None
+    assert row["status"] == "active"
+    assert row["stripe_customer_id"] is None
+    # A second ensure reuses the row instead of duplicating it.
+    row2 = clients_store.ensure_client("new@example.com", status="trialing")
+    assert row2["id"] == row["id"]
+    assert clients_store.ensure_client("") is None
+
+
+def test_update_client_deployment_matches_by_email():
+    clients_store.ensure_client("hook@example.com", status="active")
+    assert clients_store.update_client_deployment(
+        "hook@example.com", tier="basic", memory_mb=512,
+        volume_gb=2, fly_app="kucatoo-hook") is True
+    row = clients_store.find_client("hook@example.com")
+    assert row["tier"] == "basic"
+    assert row["fly_app"] == "kucatoo-hook"
+    # Also by customer id (the Stripe-webhook path).
+    _seed_client()
+    assert clients_store.update_client_deployment(
+        CUSTOMER, tier="plus", memory_mb=1024) is True
+    assert clients_store.get_client(CUSTOMER)["tier"] == "plus"
+    assert clients_store.update_client_deployment("ghost@nowhere",
+                                                  tier="basic") is False

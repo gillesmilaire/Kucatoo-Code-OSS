@@ -1,7 +1,7 @@
 ---
 title: Hosting — VM tiers, lifecycle, provider links
-sources: [Dockerfile, requirements.txt, fly.toml, model_harness/web/routes_fly.py, model_harness/web/clients.py, model_harness/web/routes_settings.py, model_harness/web/routes_billing.py]
-verified_at: 2026-08-14
+sources: [Dockerfile, requirements.txt, requirements-full.txt, docker-build.sh, fly.toml, model_harness/web/routes_fly.py, model_harness/web/fly_client.py, model_harness/web/hosting_tiers.py, model_harness/web/pay_hub.py, model_harness/web/routes_hosting.py, model_harness/web/clients.py, model_harness/web/routes_settings.py, model_harness/web/routes_billing.py]
+verified_at: 2026-08-15
 ---
 
 # Hosting — VM tiers and client-VM lifecycle
@@ -13,17 +13,20 @@ termination. The customer-facing short version lives in `templates/help.html`
 (section 19, "Hosting tiers"). Design context:
 `docs/plan/hosting-vm-tiers-and-lifecycle-2026-08-11.md`.
 
-## Measured sizing facts (2026-08-11)
+## Measured sizing facts (2026-08-11, image sizes measured 2026-08-15)
 
 - Local `venv` = **1.4 GB** (Windows wheels); a full Linux container build
   incl. torch/sentence-transformers lands ~2.5–3 GB.
+- Built images (2026-08-15, trimmed `.dockerignore`): **slim = 883 MB**,
+  **full = 2.67 GB** (both validated with local `docker build`;
+  torch 2.13.0+cpu present in full only) — see the build section below.
 - `data/` = **< 1 MB** (SQLite DBs + JSONL logs grow slowly; the client
   workspace is the real growth variable).
 - No local model inference — CPU is mostly idle; **memory is the binding
   constraint**. Steady-state RSS is ~250–400 MB.
 - Heavy optional deps: `sentence-transformers` + torch (~2 GB),
-  `chromadb` + `onnxruntime`. A "slim" requirements set (remote or keyword
-  embeddings) installs in ~600–800 MB.
+  `chromadb` + `onnxruntime`. The slim image (remote or keyword
+  embeddings) installs in ~600–800 MB of packages.
 
 ## Tier table
 
@@ -59,9 +62,25 @@ slim/full split is a build-time decision — `pip install` happens only at
 image build time, never on the VM (a 512 MB machine OOMs on builds; this
 matches fly.io's build-once/deploy-many model). 512 MB serves steady state
 fine; it OOMs only if torch is loaded, so torch must stay out of the slim
-image. `sentence-transformers` is already isolated under the "Optional
-extras" block in `requirements.txt` and degrades to remote/keyword
-embeddings when absent — that is the slim/full seam.
+image.
+
+Implemented 2026-08-15: one `Dockerfile` with `ARG BUILD` (`full` is the
+default so the operator's own deploys keep today's behavior):
+
+- **slim** = `requirements.txt` alone (~600–800 MB, no torch). The heavy
+  local-embedding stack lives in `requirements-full.txt`
+  (sentence-transformers, chromadb, onnxruntime, hf chain); every import
+  of those is lazy and fails soft (remote/keyword embeddings, in-memory
+  LTM index).
+- **full** = CPU torch (installed first from the CPU wheel index so pip
+  never pulls CUDA) + `requirements-full.txt` (~2.5–3 GB).
+- Build both: `docker-build.sh` / `docker-build.bat` →
+  `kucatoo-code:slim` and `kucatoo-code:full`. The split is pinned by
+  offline tests in `tests/test_hosting_tiers.py`.
+- `.dockerignore` is part of the mechanism: `venv311/`, `.kucatoo_backups/`
+  and the artifact dirs (`audio/`, `images/`, `guests/`, …) must stay
+  excluded — the first slim build weighed 2.91 GB with them in the
+  context; the trimmed build is 883 MB.
 
 Rules:
 
@@ -77,48 +96,73 @@ Rules:
 
 ## Current provisioning path (`routes_fly.py`)
 
-As of 2026-08-11 `routes_fly.py` wraps the local `flyctl` CLI
-(`~/.fly/bin/flyctl.exe`) via subprocess — the CLI carries the operator
-login. Routes: `GET /api/fly/apps`, `POST /api/fly/provision`
-(apps create → volumes create → background `flyctl deploy` from the repo
-root), `GET /api/fly/provision-status/<name>`, `POST /api/fly/destroy`
-(prefix guard + app-name confirmation). The volume size is hardcoded
-10 GB, region `fra`, and every client deploys the shared
-`fly.toml`/`Dockerfile`.
+Two provision paths, chosen by env (all endpoints operator-only):
 
-Decision 2026-08-14: this Windows-bound wrapper (flyctl.exe,
-DETACHED_PROCESS, in-memory deploy poller that dies on restart) is
-replaced by a port of the retired Kucatoo-App-Deploy-Tool's `fly.py` —
-a pure-REST fly.io client (FLY_API_TOKEN, api.machines.dev + GraphQL for
-IPs/certs) with no flyctl dependency, adding `machines update`
-(memory), `volumes extend`, and `apps suspend` for the soft-delete window.
-The Sites tab remains the control plane.
+- **REST client** (`FLY_API_TOKEN` set) — the ported `fly_client.py`
+  (hosting plan §8, from the retired Kucatoo-App-Deploy-Tool): Machines
+  API + GraphQL for IPs/certs, no flyctl, cross-platform. Provision is
+  synchronous: app → volume (tier-sized) → machine (tier image + memory,
+  autostop/autostart, `min_machines_running=0`) → wait started → shared
+  IPv4 + cert best-effort. Destroy = machines → volumes → app. The client
+  also carries the §3/§4 primitives: `set_machine_memory`,
+  `extend_volume` (extend-only), `suspend_app` / `resume_app`.
+- **flyctl fallback** (no token) — the legacy subprocess wrapper
+  (`~/.fly/bin/flyctl.exe`), kept for local development; background deploy
+  + post-deploy best-effort `machines update --vm-memory`.
+
+Tier-aware since 2026-08-15: provision takes `tier` + `volume_gb`
+(+ optional `customer` + `subdomain`), validated by
+`hosting_tiers.resolve_tier` against the catalog, the `tier_config`
+toggles and the price env. The chosen shape is persisted on the clients
+row and audited (`provision`/`destroy` events). With billing configured,
+deploy requires a client row with an active/trialing subscription for the
+tier's price (fail-open otherwise). `GET /api/fly/apps` annotates each
+app with its clients.db tier/memory/volume/customer.
 
 ## Tier toggles (owner)
 
-The operator can turn each tier on/off without a redeploy: a `tier_config`
-table in `clients.db` (tier, enabled, price_id, memory_mb, volume_gb,
-image_tag, updated_at) seeded from code defaults, owner-only
-`GET/PATCH /api/settings/tiers`, UI in the Settings page's Operator block.
-Toggle-off is soft — running deployments on a disabled tier keep running
-and billing; the tier only disappears from new deploys, checkouts and
-upgrade targets. Toggles are audited in `deployment_events`.
+Implemented 2026-08-15: a `tier_config` table in `clients.db` (tier,
+enabled, price_id, memory_mb, volume_gb, image_tag, updated_at) is seeded
+from the `hosting_tiers.py` catalog on every connect, owner-only
+`GET/PATCH /api/settings/tiers` flips the switch, and the Settings page's
+Operator block renders the toggle list. Toggle-off is soft — running
+deployments on a disabled tier keep running and billing; the tier only
+disappears from new deploys, checkouts and upgrade targets. Toggles are
+audited in `deployment_events` (`tier_toggle`). The deploy picker,
+`resolve_tier` validation and the checkout price lookup all read the same
+table; the Stripe price ids remain env-driven (`STRIPE_PRICE_ID_*`).
 
 ## Central pay hub (Kucatoo-Pay)
 
 Kucatoo-Pay (FastAPI/SQLAlchemy) is the central payment app: checkout,
 signature-verified Stripe webhooks (7 event types, idempotent event
 table), Customer Portal, per-product `/v1/entitlements` API, migration
-runner, Dockerfile + fly.toml, 69 tests. Kucatoo-Code polls its
-entitlements endpoint (pull model — the hub is the single source of truth
-for billing) with its per-product API key; its own Stripe keys/webhook are
-retired once the wiring lands. `clients.db` keeps only deployment state,
-the trial ledger, BYOK subscriber keys and the `deployment_events` audit.
-The hub's provision hook (`DEPLOY_HOOK_URL`) retargets from the retired
-deploy tool to Kucatoo-Code's provision endpoint. Open: the hub has no
-Clerk — the identity bridge (email + `metadata[clerk_user_id]` round-trip
-vs Clerk JWT in the hub) is the operator's call; never run two Stripe
-accounts.
+runner, Dockerfile + fly.toml, 69 tests.
+
+Kucatoo-Code side (wired 2026-08-15):
+
+- **Entitlement poll** (`pay_hub.py`): with `PAY_HUB_URL` +
+  `PAY_HUB_API_KEY` set, the deploy gate asks
+  `POST /v1/entitlements` (`{customer_email, product=coder}`, bearer
+  per-product key) and treats the hub as authoritative; a hub outage
+  fails open to the embedded `clients.db` subscription check (with a
+  note). Responses cache for 60 s.
+- **Provision hook receiver** (`routes_hosting.py`): the hub's
+  `DEPLOY_HOOK_URL` targets `POST /api/hosting/hook` (guard-exempt,
+  shared `HOSTING_HOOK_TOKEN` bearer). `grant` provisions the client VM
+  through the same tier path as the Sites tab — the hub verified the
+  entitlement, so the env price gate is skipped and the tier is picked
+  from the client's stored price (else Basic); `revoke` suspends the app
+  (REST `suspend_app`; the flyctl fallback records the event for the
+  operator). All hook actions are audited (`operator="pay-hub"`).
+- `clients.db` keeps only deployment state, the trial ledger, BYOK
+  subscriber keys and the `deployment_events` audit; the hub's
+  `customers`/`entitlements` tables are the billing record. Hub-side ops
+  (operator): Fly Postgres in prod, real price ids, per-product
+  `ENTITLEMENT_API_KEYS`, live webhook endpoint.
+- Open: the hub has no Clerk — the identity bridge (email +
+  `metadata[clerk_user_id]` round-trip vs Clerk JWT in the hub) is the
+  operator's call; never run two Stripe accounts.
 
 ## State: `clients.db`
 

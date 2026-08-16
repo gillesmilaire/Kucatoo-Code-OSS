@@ -90,6 +90,7 @@ from model_harness.web import (
     routes_files,
     routes_fly,
     routes_history,
+    routes_hosting,
     routes_memory,
     routes_pages,
     routes_query,
@@ -201,6 +202,7 @@ def register_routes(app: Flask) -> None:
     app.register_blueprint(routes_drive.bp)
     app.register_blueprint(routes_trace.bp)
     app.register_blueprint(routes_billing.bp)
+    app.register_blueprint(routes_hosting.bp)
     app.register_blueprint(routes_feedback.bp)
     # The history blueprint is per-app: its save/serve routes close over
     # this app's storage dirs.

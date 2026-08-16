@@ -1,0 +1,16 @@
+# Kucatoo-Code — "full" build extras (tier images: Plus/Pro, and the
+# operator's own instance). Installed ONLY when the Dockerfile is built
+# with --build-arg BUILD=full, after the CPU-only torch install.
+#
+# Local embedding / vector-index stack for offline semantic memory:
+#   sentence-transformers   memory/embeddings.py LocalEmbeddingEngine
+#   chromadb + onnxruntime  memory/ltm.py ChromaDB index
+# plus the transformers-chain pins that only these pull in. The slim build
+# (requirements.txt alone) degrades to remote/keyword embeddings and the
+# in-memory LTM index.
+chromadb==1.5.9
+hf-xet==1.5.1
+huggingface_hub>=1.21
+onnxruntime==1.27.0
+sentence-transformers>=5.0
+tokenizers>=0.22

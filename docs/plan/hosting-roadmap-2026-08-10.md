@@ -1,12 +1,18 @@
 # Hosting Roadmap — Reseller → Micro-VMs → Shared Host → Servers
 
-**Date:** 2026-08-10 (revised 2026-08-14)
+**Date:** 2026-08-10 (revised 2026-08-14, re-checked 2026-08-15)
 **Status:** stage 1–2 in progress. Revision 2026-08-14: tier set expanded
 (Micro/Basic/Plus/Pro + volume options, live `yyz` USD pricing), owner tier
 toggles added, payment centralizes on Kucatoo-Pay (embedded Stripe spine
 shrinks to an entitlement client), Kucatoo-App-Deploy-Tool retired with its
 `fly.py` REST client ported into Kucatoo-Code — see
 `docs/plan/hosting-vm-tiers-and-lifecycle-2026-08-11.md` §§1, 6–8.
+Re-check 2026-08-15 (after the query-path refactor): trial-cap enforcement
+is DONE (corrected below); the gate now lives in `query_gates.py`; the
+legacy in-Flask `/ws/voice` route was removed while the dedicated :5002
+proxy keeps its connect-time auth; `routes_billing.py` / `routes_fly.py`
+are untouched and still registered. Kucatoo-Pay and the deploy tool had
+zero file changes in the same period.
 **Related:** `docs/plan/argus-roadmap-status-2026-08-10.md` (core/agent work)
 
 ## Business/deployment model (decided)
@@ -62,10 +68,10 @@ it reasonable. Not designed for now.
 |---|---|---|
 | Clerk | accounts + sign-in (env-gated) | **done** (full-stack, JWKS-verified) |
 | Stripe | subscriptions, checkout, portal, webhooks | embedded spine **done** 2026-08-10 (`routes_billing.py` + webhook); decision 2026-08-14: **centralize on Kucatoo-Pay** (its checkout/portal/webhooks/entitlements are complete — 69 tests, test-mode acceptance run 2026-08-05); Kucatoo-Code shrinks to an entitlement client |
-| fly.io | per-client micro-VMs | Dockerfile + fly.toml exist; flyctl CLI wrapper done 2026-08-10 (`routes_fly.py`); **tiered provisioning pending** — plan: port the retired deploy tool's pure-REST `fly.py` client (no flyctl, cross-platform) |
+| fly.io | per-client micro-VMs | Dockerfile + fly.toml exist; flyctl CLI wrapper done 2026-08-10 (`routes_fly.py`); **tiered provisioning + REST client done 2026-08-15** (`fly_client.py` ported from the retired deploy tool; Machines API when `FLY_API_TOKEN` set, flyctl fallback for local dev) |
 | Sites tab | operator control plane for client VMs | skeleton (staging/backup) + fly list/provision/destroy done; tier picker + toggles + upgrade/termination pending |
 | Clients table | clerk ↔ stripe ↔ fly mapping + status | **done** (`clients.db`: subscription + tier/vm fields + `deployment_events` audit, 2026-08-10/11) |
-| Usage caps | trial-tier ceiling on shared keys | metering exists; hard cap pending |
+| Usage caps | trial-tier ceiling on shared keys | **done** 2026-08-10 (`6574284`): trial ledger in `clients.db` (5 queries / 50k tokens / 48h), model allowlist to `deepseek-v4-flash`, BYOK bypass via stored subscriber keys, 429 hard block with usage status, token accounting in both direct-chat and agent paths; gate moved to `model_harness/web/query_gates.py` in the 2026-08-15 query refactor |
 | Tier toggles | operator on/off per tier (new 2026-08-14) | spec only — `tier_config` table + owner Settings UI, see tiers plan §6 |
 
 ## Hardening checklist (applies at every stage)
@@ -76,7 +82,9 @@ it reasonable. Not designed for now.
 - [x] Voice WS proxy (:5002) must not be exposed unauthenticated — done
       2026-08-11: connect-time auth on the proxy (`?token=` = API_TOKEN or
       a Clerk session JWT, closed with 4401 otherwise), enforced whenever
-      any auth is configured; fully local dev stays open.
+      any auth is configured; fully local dev stays open. (2026-08-15: the
+      legacy in-Flask `/ws/voice` route was removed; the dedicated
+      `model_harness/web/voice_ws_server.py` :5002 proxy carries this auth.)
 - [ ] Hosted instances: `CLERK_REQUIRE_SIGNIN=true`, `API_TOKEN` +
       `MANAGER_TOKEN` set (via `fly secrets` — the :5001 supervisor does
       not read .env), `KUCATOO_REMOTE=1` (already in fly.toml).
@@ -122,17 +130,30 @@ it reasonable. Not designed for now.
 6. ~~Hardening pass (WSGI server, voice-WS exposure, tokens)~~ — done
    2026-08-11: waitress in production + voice-WS connect auth (see the
    hardening checklist); fly secrets still to be set per hosted deploy.
-7. Usage-cap enforcement for trial shared keys.
-8. Slim Docker image (one Dockerfile + build arg) + push
-   `kucatoo-code:slim` / `kucatoo-code:full` — the tier picker blocks on
-   this.
-9. Sites tab tier + volume picker and owner tier toggles (tiers plan
-   §§2, 6).
-10. Port the retired deploy tool's `fly.py` REST client into Kucatoo-Code,
-    replacing the flyctl wrapper (tiers plan §8).
-11. Pay-hub wiring: entitlement polling for the deploy gate, provision-hook
-    retarget, hub prod config — Fly Postgres, live price ids, per-product
-    keys, live webhook (tiers plan §7).
+7. ~~Usage-cap enforcement for trial shared keys~~ — done 2026-08-10
+   (`6574284`): trial ledger + limits in `clients.py`, enforcement in the
+   query path (model allowlist to flash, BYOK bypass, 429 on exhausted
+   quota, token accounting). The 2026-08-15 query refactor moved the gate
+   into `model_harness/web/query_gates.py` — the tier model-availability
+   annotation hook (below) slots in beside it.
+8. ~~Slim Docker image (one Dockerfile + build arg) + push
+   `kucatoo-code:slim` / `kucatoo-code:full`~~ — mechanism done 2026-08-15
+   (`ARG BUILD`, `requirements-full.txt` split, build scripts, split tests
+   green); image push pending registry credentials.
+9. ~~Sites tab tier + volume picker and owner tier toggles~~ — done
+   2026-08-15 (tiers plan §§2, 6): tier catalog + `tier_config` toggles,
+   owner `/api/settings/tiers`, tier-aware `/api/fly/provision` with the
+   subscription gate, deploy dialog + Settings toggle UI.
+10. ~~Port the retired deploy tool's `fly.py` REST client into
+    Kucatoo-Code~~ — done 2026-08-15 (`fly_client.py` + tier-lifecycle
+    methods; `routes_fly.py` REST path when `FLY_API_TOKEN` set, flyctl
+    fallback otherwise; offline client + route tests).
+11. ~~Pay-hub wiring: entitlement polling for the deploy gate, provision-hook
+    retarget, hub prod config~~ — Kucatoo-Code side done 2026-08-15
+    (`pay_hub.py` poll + `/api/hosting/hook` grant/revoke receiver, both
+    audited); hub-side prod config remains an operator checklist (Fly
+    Postgres, live prices, per-product keys, live webhook, retarget
+    `DEPLOY_HOOK_URL` at `/api/hosting/hook`).
 12. Upgrade/downgrade + termination safeguards (tiers plan §§3–4).
 
 ## Product tiers (first decision 2026-08-10, revised 2026-08-14)

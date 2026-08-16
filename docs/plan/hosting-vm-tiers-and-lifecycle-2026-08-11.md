@@ -1,14 +1,14 @@
 # Hosting: VM Tiers, Sites-tab Deploy Options, Lifecycle, and Provider Links
 
-Date: 2026-08-11 (revised 2026-08-14)
+Date: 2026-08-11 (revised 2026-08-14, implemented 2026-08-15)
 Status: phase 1 done (2026-08-11) — §1 docs, §5 provider links and the
-schema/migration (step 3) are implemented; §2 tier picker, §3 up/downgrade
-and §4 termination are pending. Revision 2026-08-14: tier table re-based on
-live fly.io pricing (Toronto `yyz`, USD), Micro tier + 1/2/3/5 GB volume
-options added, owner tier toggles specified (§6), and the payment /
-provisioning architecture re-scoped around Kucatoo-Pay as the central hub
-(§7) with the deploy tool's `fly.py` REST client ported into Kucatoo-Code
-(§8).
+schema/migration (step 3) are implemented; §2 tier picker and §6 toggles
+implemented 2026-08-15 (steps 4–5); §3 up/downgrade and §4 termination are
+pending. Revision 2026-08-14: tier table re-based on live fly.io pricing
+(Toronto `yyz`, USD), Micro tier + 1/2/3/5 GB volume options added, owner
+tier toggles specified (§6), and the payment / provisioning architecture
+re-scoped around Kucatoo-Pay as the central hub (§7) with the deploy
+tool's `fly.py` REST client ported into Kucatoo-Code (§8).
 Related: `docs/plan/hosting-roadmap-2026-08-10.md`
 
 This plan covers eight connected pieces:
@@ -253,17 +253,54 @@ secrets, no start.sh, and it never shipped.
    `set_client_deployment()` / `record_deployment_event()` /
    `list_deployment_events()` helpers, covered by
    `tests/test_hosting_tiers.py`.
-4. Slim Docker image (one Dockerfile + build arg) + push
-   `kucatoo-code:slim` / `kucatoo-code:full` — §2 blocks on it.
-5. Sites tab tier picker + volume picker (§2) + tier toggles (§6:
-   `tier_config` table + owner GET/PATCH `/api/settings/tiers` + Settings
-   UI).
-6. Port `deploytool/fly.py` into Kucatoo-Code, replacing the flyctl
+4. ~~Slim Docker image (one Dockerfile + build arg) + push
+   `kucatoo-code:slim` / `kucatoo-code:full`~~ — mechanism done 2026-08-15:
+   `Dockerfile` takes `ARG BUILD` (default `full` keeps the operator's own
+   deploy unchanged); the heavy local-embedding stack moved to
+   `requirements-full.txt` (sentence-transformers, chromadb, onnxruntime,
+   hf chain); `docker-build.sh` / `docker-build.bat` build + tag both;
+   `.dockerignore` trimmed (venv311/artifact dirs) — built **slim =
+   883 MB** locally, full build validated in Docker; `tests/test_hosting_tiers.py`
+   pins the split (12 tests green). Image **push pending** — registry
+   credentials needed
+   (`docker push kucatoo-code:slim && docker push kucatoo-code:full`).
+5. ~~Sites tab tier picker + volume picker (§2) + tier toggles (§6)~~ —
+   done 2026-08-15: `hosting_tiers.py` catalog (tier → image/memory/volume
+   + price env); `tier_config` seeded in clients.db with owner
+   GET/PATCH `/api/settings/tiers` (toggles audited to `deployment_events`);
+   `/api/fly/provision` validates tier+volume, sizes the volume from the
+   tier, deploys `--image <tag>`, gates on an active subscription when
+   billing is configured (fail-open otherwise), persists the shape on the
+   client row + audit, and best-effort applies `--vm-memory` after the
+   deploy; deploy dialog (tier radios + volume select + slug + client) and
+   tier badges in the Sites tab; Settings operator block gets the toggle
+   list; operator-only gate on all fly endpoints; tests extended (41 green
+   across hosting/routes-structure/billing).
+6. ~~Port `deploytool/fly.py` into Kucatoo-Code, replacing the flyctl
    wrapper (§8); add `machines update` / `volumes extend` /
-   `apps suspend` while in there.
-7. Pay-hub wiring (§7): entitlement polling for the deploy gate, retarget
+   `apps suspend` while in there.~~ — done 2026-08-15:
+   `model_harness/web/fly_client.py` (ported REST client + GraphQL IPs/
+   certs + `set_machine_memory` / `extend_volume` / `suspend_app` /
+   `resume_app` / `list_apps`); `routes_fly.py` provisions synchronously
+   through the Machines API when `FLY_API_TOKEN` is set (tier memory
+   applied at machine creation, shared IPv4 + cert best-effort, destroy =
+   machines → volumes → app) and keeps the flyctl path as the token-less
+   local-dev fallback; `FLY_*` envs documented in `.env.example`;
+   `tests/test_fly_client.py` (11 offline tests) + REST-path route tests
+   (56 green across the fly/hosting/structure suites).
+7. ~~Pay-hub wiring (§7): entitlement polling for the deploy gate, retarget
    the provision hook, hub prod config (Fly Postgres, live prices,
-   per-product keys, live webhook).
+   per-product keys, live webhook).~~ — Kucatoo-Code side done 2026-08-15:
+   `pay_hub.py` (POST `/v1/entitlements` poll with the per-product bearer
+   key, 60 s cache, fail-open to the local clients.db check);
+   `/api/hosting/hook` receiver (`routes_hosting.py`, guard-exempt,
+   `HOSTING_HOOK_TOKEN` bearer): grant → provision through the same tier
+   path with the price gate skipped (the hub is the gate), revoke →
+   `suspend_app`; both audited (`operator="pay-hub"`); deploy gate prefers
+   the hub when configured. Hub-side ops remain (operator actions):
+   Fly Postgres attach, real price ids in `PRODUCT_PRICES`, per-product
+   `ENTITLEMENT_API_KEYS`, live Stripe webhook, and point the hub's
+   `DEPLOY_HOOK_URL` + token at Kucatoo-Code's `/api/hosting/hook`.
 8. Upgrade/downgrade (§3).
 9. Termination safeguards (§4) — do not ship termination without backup
    verification; until then, keep destroys manual via `fly` CLI.
@@ -274,3 +311,10 @@ Tele-Prompter, …) are the first Micro-tier candidates once the slim image
 and the containerization sweep (Dockerfile + start.sh ENTRYPOINT per app —
 `stop.sh` exists only for KucatooV3/Apps-Pids today, `restart.sh` nowhere)
 land in the roadmap's stage-2 batch.
+
+2026-08-15 code fact (after the query-path refactor): the trial/subscription
+gates live in `model_harness/web/query_gates.py`; `routes_billing.py`,
+`routes_fly.py` and `routes_settings.py` are unchanged and still registered
+in `routes.py` — the §2 deploy gate and the §6 toggle endpoints slot into
+those existing modules, and the tier model-availability annotation belongs
+beside the `query_gates.py` trial gate.

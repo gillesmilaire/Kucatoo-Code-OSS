@@ -1,25 +1,41 @@
 """
 Fly.io client-VM routes — one micro-VM per paying client, managed from the
-Sites tab. Thin wrapper around the local flyctl CLI (no API token needed:
-the CLI carries the operator's login).
+Sites tab.
+
+Two provision paths, chosen by env:
+
+- **REST client** (``FLY_API_TOKEN`` set): the ported ``fly_client.py``
+  (hosting plan §8) — apps/volumes/machines/IP/certs via the Machines API
+  and GraphQL, no flyctl, cross-platform. Provision is synchronous
+  (machine created and waited into ``started`` inside the request); the
+  tier's memory is applied at machine creation, not post-deploy.
+- **flyctl fallback** (no token): the legacy subprocess wrapper using the
+  operator's local CLI login. Windows-bound; kept for local development.
 
 Endpoints:
   GET  /api/fly/apps                     — list apps (name/status/latest deploy)
-  POST /api/fly/provision                — create app + volume, deploy in background
-  GET  /api/fly/provision-status/<name>  — poll a background deploy
-  POST /api/fly/destroy                  — destroy an accidental client app
+  POST /api/fly/provision                — create app + volume + machine, tier-selected
+  GET  /api/fly/provision-status/<name>  — poll a background (flyctl) deploy
+  POST /api/fly/destroy                  — destroy a client app (machines → volumes → app)
 
 Safety model:
+- All endpoints are operator-only (owner or API-token role): the Sites
+  tab is the control plane for client VMs.
 - Client app names MUST start with ``FLY_APP_PREFIX`` (default ``kucatoo-``)
   for create/destroy; listing shows everything.
 - The operator's own app (``kucatoo-code``) can never be destroyed here.
 - Destroy requires the body to repeat the exact app name in ``confirm``.
+- Tier-aware: provision validates ``tier`` + ``volume_gb`` against the
+  hosting_tiers catalog/config (§2), gates on an active subscription for
+  the tier's price when billing is configured (fail-open otherwise),
+  persists the shape on the clients row and audits to
+  ``deployment_events``.
 
-CLI findings (flyctl v0.4.79): ``apps list --json`` works and exposes
-``Name``, ``Status`` and ``CurrentRelease.CreatedAt`` (used as the latest
-deploy timestamp); the app creation date is not exposed by the CLI, so
-``created_at`` is always null. Text-table parsing of ``apps list`` is kept
-as a fallback.
+CLI findings (flyctl v0.4.79, fallback path): ``apps list --json`` works
+and exposes ``Name``, ``Status`` and ``CurrentRelease.CreatedAt`` (used as
+the latest deploy timestamp); the app creation date is not exposed by the
+CLI, so ``created_at`` is always null. Text-table parsing of ``apps list``
+is kept as a fallback.
 """
 
 from __future__ import annotations
@@ -32,8 +48,13 @@ import subprocess
 import time
 from pathlib import Path
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
 
+from model_harness.web import clients as clients_store
+from model_harness.web import fly_client
+from model_harness.web import hosting_tiers
+from model_harness.web import pay_hub
+from model_harness.web.routes_billing import stripe_configured
 from model_harness.web.routes_common import BASE_DIR
 
 logger = logging.getLogger(__name__)
@@ -45,8 +66,9 @@ OWN_APP = os.environ.get("FLY_OWN_APP", "kucatoo-code")
 _DEFAULT_REGION = "fra"
 _LIST_TIMEOUT = 30
 _DESTROY_TIMEOUT = 120
+_MACHINE_WAIT_TIMEOUT = 120
 
-#: name → {"process": Popen, "log_file": Path, "status": str}
+#: name → {"process": Popen, "log_file": Path, "status": str} (flyctl path)
 _DEPLOYS: dict[str, dict] = {}
 
 
@@ -61,6 +83,20 @@ def _cli_available() -> bool:
 
 def _prefix() -> str:
     return os.environ.get("FLY_APP_PREFIX", "kucatoo-")
+
+
+def _region() -> str:
+    return os.environ.get("FLY_APP_REGION", _DEFAULT_REGION)
+
+
+def _fly_client() -> fly_client.FlyClient | None:
+    """The REST client when FLY_API_TOKEN is set, else None (flyctl path)."""
+    token = (os.environ.get("FLY_API_TOKEN") or "").strip()
+    if not token:
+        return None
+    return fly_client.FlyClient(
+        token, org=os.environ.get("FLY_APP_ORG", "personal"),
+        timeout=_LIST_TIMEOUT)
 
 
 def _run_flyctl(args: list[str], timeout: int = _LIST_TIMEOUT) -> tuple[int, str]:
@@ -93,6 +129,110 @@ def _normalize_name(raw: str) -> str:
     slug = _NAME_RE.sub("-", (raw or "").strip().lower())
     slug = re.sub(r"-{2,}", "-", slug).strip("-")
     return slug
+
+
+def _operator_only():
+    """403 response unless the caller is the operator (owner/token role)."""
+    if getattr(g, "user_role", None) not in ("owner", "token"):
+        return jsonify({"ok": False, "error": "operator role required."}), 403
+    return None
+
+
+def _as_list(payload, key: str) -> list:
+    """Normalize a REST list response: bare list or ``{"<key>": [...]}``."""
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict):
+        items = payload.get(key)
+        return items if isinstance(items, list) else []
+    return []
+
+
+# ── Shared tier validation + subscription gate (§2) ───────────────────
+
+def _resolve_tier_and_gate(body: dict):
+    """Validate tier/volume and enforce the subscription gate.
+
+    Returns ``(error, params, customer, gate_notes)`` — ``error`` is a
+    ``(response, status)`` tuple, or None when the deploy may proceed.
+    """
+    tier_name = (body.get("tier") or "basic").strip().lower()
+    config_rows = clients_store.list_tier_config()
+    params, tier_error = hosting_tiers.resolve_tier(
+        tier_name, body.get("volume_gb"), config_rows)
+    if tier_error:
+        return (jsonify({"ok": False, "error": tier_error}), 400), \
+            None, None, None
+
+    gate_notes = []
+    customer = (body.get("customer") or "").strip() or None
+    # The pay hub is authoritative when configured (plan §7): entitled →
+    # proceed; not entitled → refuse; hub unreachable → fall through to
+    # the local clients.db check (fail-open, with a note).
+    if pay_hub.configured():
+        if not customer:
+            return (jsonify({"ok": False, "error":
+                             "billing is enabled — provide the client"
+                             " (email/customer id) with an active subscription."}),
+                    402), None, None, None
+        hub_ok, hub_payload = pay_hub.entitled(customer)
+        if hub_payload is not None:
+            if not hub_ok:
+                return (jsonify({"ok": False, "error":
+                                 f"pay hub: no active subscription for '{customer}'"
+                                 f" (status: {hub_payload.get('status') or 'unknown'})."}),
+                        402), None, None, None
+            gate_notes.append(
+                f"pay hub: entitled ({hub_payload.get('status')})")
+            return None, params, customer, gate_notes
+        gate_notes.append(
+            "pay hub unreachable — fell back to local subscription check")
+    if stripe_configured():
+        if not customer:
+            return (jsonify({"ok": False, "error":
+                             "billing is enabled — provide the client"
+                             " (email/customer id) with an active subscription."}),
+                    402), None, None, None
+        row = clients_store.find_client(customer)
+        if row is None:
+            return (jsonify({"ok": False, "error":
+                             f"no client record for '{customer}'."}), 402), \
+                None, None, None
+        if (row.get("status") or "") not in ("active", "trialing"):
+            return (jsonify({"ok": False, "error":
+                             f"client '{customer}' has no active subscription"
+                             f" (status: {row.get('status') or 'unknown'})."}),
+                    402), None, None, None
+        if (params["price_id"] and row.get("price_id")
+                and row["price_id"] != params["price_id"]):
+            return (jsonify({"ok": False, "error":
+                             f"client '{customer}' is subscribed to a different"
+                             " price than the selected tier."}), 402), \
+                None, None, None
+        gate_notes.append(f"subscription gate passed for {customer}")
+    else:
+        gate_notes.append("billing not configured — subscription gate skipped")
+    return None, params, customer, gate_notes
+
+
+def _persist_provision(name: str, params: dict, customer: str | None,
+                       gate_notes: list[str],
+                       operator: str | None = None) -> None:
+    """Persist the chosen shape on the client row + audit the deploy."""
+    clients_store.record_deployment_event(
+        "provision",
+        fly_app=name,
+        operator=operator or getattr(g, "clerk_user_id", None) or "operator",
+        reason=f"tier {params['tier']} deploy",
+        detail=json.dumps({**params, "gate_notes": gate_notes}))
+    if customer:
+        # Hook-created rows may lack a Stripe customer id, so match by
+        # customer id, clerk id or email.
+        clients_store.update_client_deployment(
+            customer,
+            tier=params["tier"], vm_size=params["vm_size"],
+            memory_mb=params["memory_mb"],
+            volume_gb=params["volume_gb"], fly_app=name)
 
 
 def _parse_apps_json(text: str) -> list[dict] | None:
@@ -135,9 +275,38 @@ def _parse_apps_text(text: str) -> list[dict]:
     return apps
 
 
+def _annotate_apps(apps: list[dict]) -> list[dict]:
+    """Add each client app's clients.db deployment row (tier, memory, …)."""
+    by_app = {}
+    for row in clients_store.list_clients():
+        if row.get("fly_app"):
+            by_app[row["fly_app"]] = row
+    for app in apps:
+        row = by_app.get(app.get("name") or "")
+        if row:
+            app["tier"] = row.get("tier")
+            app["memory_mb"] = row.get("memory_mb")
+            app["volume_gb"] = row.get("volume_gb")
+            app["subdomain"] = row.get("subdomain")
+            app["customer"] = row.get("email") or row.get("stripe_customer_id")
+    return apps
+
+
 # ── List ──────────────────────────────────────────────────────────────
 @bp.route("/api/fly/apps")
 def api_fly_apps():
+    denied = _operator_only()
+    if denied:
+        return denied
+    client = _fly_client()
+    if client is not None:
+        try:
+            apps = client.list_apps()
+        except fly_client.FlyAPIError as exc:
+            return jsonify({"ok": False, "error": str(exc), "apps": [],
+                            "cli": "rest"}), 500
+        return jsonify({"ok": True, "apps": _annotate_apps(apps),
+                        "cli": "rest"})
     if not _cli_available():
         return jsonify({"ok": True, "apps": [], "cli": "missing"})
     rc, out = _run_flyctl(["apps", "list", "--json"], timeout=_LIST_TIMEOUT)
@@ -149,12 +318,13 @@ def api_fly_apps():
             return jsonify({"ok": False, "error": out, "apps": [],
                             "cli": "available"}), 500
         apps = _parse_apps_text(out)
-    return jsonify({"ok": True, "apps": apps, "cli": "available"})
+    return jsonify({"ok": True, "apps": _annotate_apps(apps),
+                    "cli": "available"})
 
 
 # ── Provision ─────────────────────────────────────────────────────────
-def _popen_deploy(name: str, log_file: Path) -> subprocess.Popen:
-    """Kick off ``flyctl deploy --app <name>`` from the repo root."""
+def _popen_deploy(name: str, image_tag: str, log_file: Path) -> subprocess.Popen:
+    """Kick off ``flyctl deploy --app <name> --image <tag>`` (no build)."""
     log = log_file.open("a", encoding="utf-8")
     kwargs: dict = {"stdout": log, "stderr": subprocess.STDOUT,
                     "cwd": str(BASE_DIR)}
@@ -164,29 +334,114 @@ def _popen_deploy(name: str, log_file: Path) -> subprocess.Popen:
     else:
         kwargs["start_new_session"] = True
     return subprocess.Popen(
-        [_flyctl_path(), "deploy", "--app", name], **kwargs)
+        [_flyctl_path(), "deploy", "--app", name, "--image", image_tag],
+        **kwargs)
 
 
-@bp.route("/api/fly/provision", methods=["POST"])
-def api_fly_provision():
-    body = request.get_json(silent=True) or {}
-    name = _normalize_name(body.get("name") or "")
-    if not name:
-        return jsonify({"ok": False, "error":
-                        "name is required (lowercase letters, digits, dashes)."}), 400
-    prefix = _prefix()
-    if not name.startswith(prefix):
-        return jsonify({"ok": False, "error":
-                        f"Client app names must start with '{prefix}'."}), 400
+def _provision_rest(client: fly_client.FlyClient, name: str,
+                    params: dict, body: dict) -> tuple[dict | None, list[str]]:
+    """Create app + volume + machine via the Machines API (synchronous).
+
+    Returns ``(error_response, notes)`` — error_response is None on success.
+    """
+    notes: list[str] = []
+    region = _region()
+
+    try:
+        client.create_app(name)
+        notes.append("create app: ok")
+    except fly_client.FlyAPIError as exc:
+        if exc.status in (400, 409) and "already" in (exc.body or "").lower():
+            notes.append("create app: already exists (skipped)")
+        else:
+            return jsonify({"ok": False, "name": name,
+                            "error": f"create app failed: {exc}"}), notes
+
+    volume_id = None
+    try:
+        vol = client.create_volume(name, region, params["volume_gb"])
+        volume_id = (vol or {}).get("id")
+        notes.append("create volume: ok")
+    except fly_client.FlyAPIError as exc:
+        if exc.status in (400, 409) and "already" in (exc.body or "").lower():
+            vols = _as_list(client.list_volumes(name), "volumes")
+            match = next((v for v in vols
+                          if v.get("name") == "data" and v.get("id")), None)
+            volume_id = match.get("id") if match else None
+            notes.append("create volume: already exists (skipped)")
+        else:
+            return jsonify({"ok": False, "name": name,
+                            "error": f"create volume failed: {exc}"}), notes
+    if not volume_id:
+        return jsonify({"ok": False, "name": name,
+                        "error": "create volume returned no volume id"}), notes
+
+    config = fly_client.FlyClient.build_machine_config(
+        image=params["image_tag"], volume_id=volume_id,
+        memory_mb=params["memory_mb"], env={})
+    try:
+        machine = client.create_machine(name, config, region=region)
+        machine_id = (machine or {}).get("id")
+        if not machine_id:
+            return jsonify({"ok": False, "name": name,
+                            "error": "create machine returned no id"}), notes
+        client.wait_for_state(name, machine_id, state="started",
+                              timeout=_MACHINE_WAIT_TIMEOUT)
+        notes.append(f"create machine: ok ({params['memory_mb']} MB, started)")
+    except fly_client.FlyAPIError as exc:
+        return jsonify({"ok": False, "name": name,
+                        "error": f"create machine failed: {exc}"}), notes
+
+    # Shared IPv4 + cert are best-effort extras (never fail a deploy).
+    try:
+        client.allocate_shared_ipv4(name)
+        notes.append("shared IPv4: allocated")
+    except fly_client.FlyAPIError:
+        notes.append("shared IPv4: skipped (best effort)")
+    subdomain = (body.get("subdomain") or "").strip() or None
+    domain = (os.environ.get("FLY_APP_DOMAIN") or "").strip()
+    if subdomain and domain:
+        try:
+            client.add_certificate(name, f"{subdomain}.{domain}")
+            notes.append(f"cert: requested for {subdomain}.{domain}")
+        except fly_client.FlyAPIError:
+            notes.append("cert: skipped (best effort)")
+    return None, notes
+
+
+def run_provision(name: str, params: dict, body: dict,
+                  customer: str | None, gate_notes: list[str],
+                  operator: str | None = None) -> tuple:
+    """Execute a validated provision and return the Flask response tuple.
+
+    REST path when ``FLY_API_TOKEN`` is set (synchronous), flyctl fallback
+    otherwise. Shared by the provision route and the pay-hub hook
+    (``routes_hosting.py``).
+    """
+    client = _fly_client()
+    if client is not None:
+        error, notes = _provision_rest(client, name, params, body)
+        if error:
+            return error
+        _persist_provision(name, params, customer, gate_notes,
+                           operator=operator)
+        # REST provisions complete synchronously: record a done entry so
+        # the status endpoint (and any polling client) sees a settled state.
+        _DEPLOYS[name] = {"status": "done", "tier": params["tier"],
+                          "memory_applied": True, "started_at": time.time()}
+        return jsonify({"ok": True, "name": name, "deploy": "done",
+                        "tier": params["tier"], "params": params,
+                        "notes": notes})
+
+    # ── flyctl fallback (no FLY_API_TOKEN) ────────────────────────────
     if not _cli_available():
         return jsonify({"ok": False, "error": "flyctl not found on this machine."}), 500
 
     steps = [
         ("create app", ["apps", "create", name]),
-        ("create volume", ["volumes", "create", "data", "--size", "10",
-                           "-a", name, "-r",
-                           os.environ.get("FLY_APP_REGION", _DEFAULT_REGION),
-                           "--yes"]),
+        ("create volume", ["volumes", "create", "data",
+                           "--size", str(params["volume_gb"]),
+                           "-a", name, "-r", _region(), "--yes"]),
     ]
     notes = []
     for label, args in steps:
@@ -201,42 +456,110 @@ def api_fly_provision():
 
     log_file = _fly_logs_dir() / f"{name}.deploy.log"
     try:
-        proc = _popen_deploy(name, log_file)
+        proc = _popen_deploy(name, params["image_tag"], log_file)
     except OSError as exc:
         return jsonify({"ok": False, "name": name,
                         "error": f"Step 'deploy' failed to start: {exc}",
                         "notes": notes}), 500
     _DEPLOYS[name] = {"process": proc, "log_file": log_file,
-                      "status": "running", "started_at": time.time()}
+                      "status": "running", "started_at": time.time(),
+                      "tier": params["tier"], "memory_mb": params["memory_mb"],
+                      "memory_applied": False}
+    _persist_provision(name, params, customer, gate_notes,
+                       operator=operator)
     return jsonify({"ok": True, "name": name, "deploy": "started",
-                    "notes": notes})
+                    "tier": params["tier"], "params": params, "notes": notes})
+
+
+@bp.route("/api/fly/provision", methods=["POST"])
+def api_fly_provision():
+    denied = _operator_only()
+    if denied:
+        return denied
+    body = request.get_json(silent=True) or {}
+    name = _normalize_name(body.get("name") or "")
+    if not name:
+        return jsonify({"ok": False, "error":
+                        "name is required (lowercase letters, digits, dashes)."}), 400
+    prefix = _prefix()
+    if not name.startswith(prefix):
+        return jsonify({"ok": False, "error":
+                        f"Client app names must start with '{prefix}'."}), 400
+
+    error, params, customer, gate_notes = _resolve_tier_and_gate(body)
+    if error:
+        return error
+    return run_provision(name, params, body, customer, gate_notes,
+                         operator=getattr(g, "clerk_user_id", None) or "operator")
 
 
 @bp.route("/api/fly/provision-status/<name>")
 def api_fly_provision_status(name: str):
+    denied = _operator_only()
+    if denied:
+        return denied
     name = _normalize_name(name)
     entry = _DEPLOYS.get(name)
     if entry is None:
         return jsonify({"ok": False, "name": name,
                         "error": "No deploy tracked for this app."}), 404
-    proc = entry["process"]
-    if entry["status"] == "running":
+    proc = entry.get("process")
+    if entry["status"] == "running" and proc is not None:
         rc = proc.poll()  # reaps the child when finished
         if rc is not None:
             entry["status"] = "done" if rc == 0 else "failed"
+    memory_note = entry.get("memory_note")
+    if (entry["status"] == "done" and not entry.get("memory_applied")
+            and entry.get("memory_mb")):
+        # Best-effort RAM resize (flyctl fallback path only; the REST path
+        # sets memory at machine creation).
+        entry["memory_applied"] = True
+        rc, out = _run_flyctl(
+            ["machines", "update", "--app", name,
+             "--vm-memory", str(entry["memory_mb"]), "--yes"],
+            timeout=_DESTROY_TIMEOUT)
+        entry["memory_note"] = (
+            f"memory set to {entry['memory_mb']} MB"
+            if rc == 0 else f"memory update skipped: {out[:160]}")
+        memory_note = entry["memory_note"]
     log_tail: list[str] = []
-    try:
-        log_tail = entry["log_file"].read_text(
-            encoding="utf-8", errors="replace").splitlines()[-20:]
-    except OSError:
-        pass
-    return jsonify({"ok": True, "name": name, "deploy": entry["status"],
-                    "log_tail": log_tail})
+    log_file = entry.get("log_file")
+    if log_file is not None:
+        try:
+            log_tail = log_file.read_text(
+                encoding="utf-8", errors="replace").splitlines()[-20:]
+        except OSError:
+            pass
+    payload = {"ok": True, "name": name, "deploy": entry["status"],
+               "log_tail": log_tail}
+    if memory_note:
+        payload["memory_note"] = memory_note
+    return jsonify(payload)
 
 
 # ── Destroy ───────────────────────────────────────────────────────────
+def _destroy_rest(client: fly_client.FlyClient, app: str) -> tuple[dict | None, str]:
+    """Machines → volumes → app via the Machines API. Returns (error, note)."""
+    try:
+        for machine in _as_list(client.list_machines(app), "machines"):
+            mid = machine.get("id")
+            if mid:
+                client.delete_machine(app, mid, force=True)
+        for vol in _as_list(client.list_volumes(app), "volumes"):
+            vid = vol.get("id")
+            if vid:
+                client.delete_volume(app, vid)
+        client.delete_app(app)
+    except fly_client.FlyAPIError as exc:
+        return (jsonify({"ok": False, "error": f"destroy failed: {exc}"}), 500), ""
+    return None, "destroyed machines, volumes and app"
+
+
 @bp.route("/api/fly/destroy", methods=["POST"])
 def api_fly_destroy():
+    denied = _operator_only()
+    if denied:
+        return denied
     body = request.get_json(silent=True) or {}
     app = (body.get("app") or "").strip()
     prefix = _prefix()
@@ -249,6 +572,18 @@ def api_fly_destroy():
     if (body.get("confirm") or "") != app:
         return jsonify({"ok": False, "error":
                         "confirm must repeat the exact app name."}), 400
+
+    client = _fly_client()
+    if client is not None:
+        error, note = _destroy_rest(client, app)
+        if error:
+            return error
+        clients_store.record_deployment_event(
+            "destroy", fly_app=app,
+            operator=getattr(g, "clerk_user_id", None) or "operator",
+            reason="operator destroy", detail=note)
+        return jsonify({"ok": True, "output": note})
+
     if not _cli_available():
         return jsonify({"ok": False, "error": "flyctl not found on this machine."}), 500
     rc, out = _run_flyctl(["apps", "destroy", app, "--yes"],
@@ -256,4 +591,8 @@ def api_fly_destroy():
     _DEPLOYS.pop(app, None)
     if rc != 0:
         return jsonify({"ok": False, "error": out, "output": out}), 500
+    clients_store.record_deployment_event(
+        "destroy", fly_app=app,
+        operator=getattr(g, "clerk_user_id", None) or "operator",
+        reason="operator destroy")
     return jsonify({"ok": True, "output": out})

@@ -10,12 +10,15 @@ endpoint returns masked hints only.
 
 from __future__ import annotations
 
+import json
 import logging
 
 from flask import Blueprint, g, jsonify, request
 
 from model_harness.core.config import DEFAULT_PROVIDERS, PROVIDER_BASE_URLS
 from model_harness.web import clients as clients_store
+from model_harness.web import hosting_tiers
+from model_harness.web.auth import ROLE_OWNER
 
 logger = logging.getLogger(__name__)
 
@@ -156,4 +159,59 @@ def api_settings_keys_delete(provider: str):
     return jsonify({
         "ok": True,
         "keys": clients_store.list_subscriber_keys(clerk_user_id),
+    })
+
+
+# ── Hosting tier toggles (owner-only, hosting plan §6) ─────────────────
+# The tier catalog + validation live in hosting_tiers.py; the enabled
+# switch persists in clients.db `tier_config`. Toggle-off is SOFT: running
+# deployments on a disabled tier keep running and billing — the tier only
+# disappears from new deploys, checkouts and upgrade targets. Every toggle
+# is audited to deployment_events.
+
+@bp.route("/api/settings/tiers")
+def api_settings_tiers_list():
+    """Tier descriptors for the deploy picker and the Settings toggles."""
+    if getattr(g, "user_role", None) != ROLE_OWNER:
+        return jsonify({"ok": False, "error": "owner role required."}), 403
+    return jsonify({
+        "ok": True,
+        "tiers": hosting_tiers.picker_payload(
+            clients_store.list_tier_config()),
+    })
+
+
+@bp.route("/api/settings/tiers", methods=["PATCH"])
+def api_settings_tiers_patch():
+    """Toggle a tier on/off: body ``{"tier": "...", "enabled": bool}``."""
+    if getattr(g, "user_role", None) != ROLE_OWNER:
+        return jsonify({"ok": False, "error": "owner role required."}), 403
+    body = request.get_json(silent=True) or {}
+    tier = str(body.get("tier") or "").strip().lower()
+    if tier not in hosting_tiers.TIER_NAMES:
+        return jsonify({
+            "ok": False,
+            "error": f"unknown tier '{tier or '(missing)'}': "
+                     f"choose from {list(hosting_tiers.TIER_NAMES)}",
+        }), 400
+    enabled = bool(body.get("enabled"))
+    before = clients_store.get_tier_config(tier)
+    if not clients_store.set_tier_enabled(tier, enabled):
+        return jsonify({"ok": False, "error": f"failed to update tier '{tier}'"}), 500
+    clients_store.record_deployment_event(
+        "tier_toggle",
+        operator=getattr(g, "clerk_user_id", None) or "owner",
+        reason="operator tier toggle",
+        detail=json.dumps({
+            "tier": tier,
+            "enabled": {
+                "old": bool(before["enabled"]) if before else None,
+                "new": enabled,
+            },
+        }),
+    )
+    return jsonify({
+        "ok": True,
+        "tiers": hosting_tiers.picker_payload(
+            clients_store.list_tier_config()),
     })

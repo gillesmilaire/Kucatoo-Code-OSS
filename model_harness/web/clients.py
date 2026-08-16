@@ -66,6 +66,15 @@ CREATE TABLE IF NOT EXISTS deployment_events (
     detail TEXT,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tier_config (
+    tier TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    price_id TEXT,
+    memory_mb INTEGER,
+    volume_gb INTEGER,
+    image_tag TEXT,
+    updated_at TEXT NOT NULL
+);
 """
 
 # Column additions for databases created before the hosting-tiers schema.
@@ -116,6 +125,26 @@ def _migrate(db) -> None:
             db.execute(f"ALTER TABLE clients ADD COLUMN {name} {coltype}")
 
 
+def _seed_tier_config(db) -> None:
+    """Seed ``tier_config`` rows from the code catalog (INSERT OR IGNORE).
+
+    The catalog (model_harness/web/hosting_tiers.py) is the code truth for
+    the VM shape; the DB row only carries the operator's ``enabled``
+    switch (plus a snapshot of the shape and the price env at seed time).
+    """
+    from model_harness.web import hosting_tiers  # deferred import
+    for spec in hosting_tiers.TIER_DEFAULTS:
+        db.execute(
+            "INSERT OR IGNORE INTO tier_config"
+            " (tier, enabled, price_id, memory_mb, volume_gb, image_tag,"
+            "  updated_at)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (spec["tier"], int(spec["enabled"]),
+             os.environ.get(spec["price_env"]) or "",
+             int(spec["memory_mb"]), int(spec["volume_gb"]),
+             spec["image_tag"], _utcnow()))
+
+
 @contextmanager
 def _connect():
     path = _db_file()
@@ -125,6 +154,7 @@ def _connect():
     try:
         db.executescript(SCHEMA)
         _migrate(db)
+        _seed_tier_config(db)
         yield db
         db.commit()
     finally:
@@ -280,6 +310,39 @@ def set_client_deployment(
             cur = db.execute(
                 f"UPDATE clients SET {', '.join(sets)}"
                 " WHERE stripe_customer_id = ?", params)
+        return cur.rowcount > 0
+    except sqlite3.Error as exc:
+        logger.warning("clients store deployment update failed: %s", exc)
+        return False
+
+
+def update_client_deployment(identifier: str, **fields) -> bool:
+    """Update deployment fields for a client matched by customer id, clerk
+    id or email — hook-created rows may lack a Stripe customer id.
+    Non-None fields overwrite; None keeps the stored value."""
+    identifier = (identifier or "").strip()
+    if not identifier:
+        return False
+    try:
+        with _connect() as db:
+            row = db.execute(
+                "SELECT id FROM clients WHERE stripe_customer_id = ?"
+                " OR clerk_user_id = ? OR email = ? LIMIT 1",
+                (identifier, identifier, identifier)).fetchone()
+            if row is None:
+                return False
+            sets = ["updated_at = ?"]
+            params: list = [_utcnow()]
+            for key in ("tier", "vm_size", "memory_mb", "volume_gb",
+                        "subdomain", "fly_app"):
+                if key in fields and fields[key] is not None:
+                    sets.append(f"{key} = ?")
+                    params.append(fields[key])
+            if len(sets) == 1:
+                return False  # nothing to change
+            params.append(row["id"])
+            cur = db.execute(
+                f"UPDATE clients SET {', '.join(sets)} WHERE id = ?", params)
         return cur.rowcount > 0
     except sqlite3.Error as exc:
         logger.warning("clients store deployment update failed: %s", exc)
@@ -470,6 +533,112 @@ def has_active_subscription(clerk_user_id: str) -> bool:
         return row is not None
     except sqlite3.Error as exc:
         logger.warning("clients store subscription check failed: %s", exc)
+        return False
+
+
+def find_client(identifier: str) -> dict | None:
+    """A client row matched by Stripe customer id, clerk id or email."""
+    identifier = (identifier or "").strip()
+    if not identifier:
+        return None
+    try:
+        with _connect() as db:
+            row = db.execute(
+                "SELECT * FROM clients WHERE stripe_customer_id = ?"
+                " OR clerk_user_id = ? OR email = ? LIMIT 1",
+                (identifier, identifier, identifier)).fetchone()
+        return dict(row) if row else None
+    except sqlite3.Error as exc:
+        logger.warning("clients store find failed: %s", exc)
+        return None
+
+
+def ensure_client(email: str, **fields) -> dict | None:
+    """Find a client by email, or create a minimal row (pay-hub hook path).
+
+    The Kucatoo-Pay hub owns billing; its provision hook knows the paying
+    email but not yet a Stripe customer id, so the row is created keyed on
+    the email alone. Extra fields (status/price_id/…) apply on create.
+    Returns the row, or None on failure (fail-open).
+    """
+    email = (email or "").strip()
+    if not email:
+        return None
+    try:
+        with _connect() as db:
+            row = db.execute(
+                "SELECT * FROM clients WHERE email = ? LIMIT 1",
+                (email,)).fetchone()
+            if row is None:
+                now = _utcnow()
+                db.execute(
+                    "INSERT INTO clients (clerk_user_id, email,"
+                    " stripe_customer_id, stripe_subscription_id, price_id,"
+                    " status, subdomain, fly_app, tier, vm_size, memory_mb,"
+                    " volume_gb, created_at, updated_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (fields.get("clerk_user_id"), email,
+                     fields.get("stripe_customer_id"),
+                     fields.get("stripe_subscription_id"),
+                     fields.get("price_id"),
+                     fields.get("status") or "active",
+                     fields.get("subdomain"), fields.get("fly_app"),
+                     fields.get("tier"), fields.get("vm_size"),
+                     fields.get("memory_mb"), fields.get("volume_gb"),
+                     now, now))
+                row = db.execute(
+                    "SELECT * FROM clients WHERE email = ? LIMIT 1",
+                    (email,)).fetchone()
+        return dict(row) if row else None
+    except sqlite3.Error as exc:
+        logger.warning("clients store ensure failed: %s", exc)
+        return None
+
+
+# ── Tier config (owner toggles, hosting plan §6) ────────────────────────
+# tier_config rows are seeded from the hosting_tiers catalog on connect;
+# the operator toggles `enabled` from Settings. Everything tier-shaped
+# (deploy picker, checkout prices, upgrade targets) reads this table.
+
+def list_tier_config() -> list[dict]:
+    """All tier rows, catalog order (micro → pro)."""
+    try:
+        with _connect() as db:
+            rows = db.execute(
+                "SELECT * FROM tier_config ORDER BY tier").fetchall()
+        return [dict(row) for row in rows]
+    except sqlite3.Error as exc:
+        logger.warning("clients store tier config list failed: %s", exc)
+        return []
+
+
+def get_tier_config(tier: str) -> dict | None:
+    """One tier row, or None (unknown tier / storage error — fail-open)."""
+    if not tier:
+        return None
+    try:
+        with _connect() as db:
+            row = db.execute(
+                "SELECT * FROM tier_config WHERE tier = ?",
+                (tier,)).fetchone()
+        return dict(row) if row else None
+    except sqlite3.Error as exc:
+        logger.warning("clients store tier config lookup failed: %s", exc)
+        return None
+
+
+def set_tier_enabled(tier: str, enabled: bool) -> bool:
+    """Flip a tier's ``enabled`` switch. False when the tier is unknown."""
+    if not tier:
+        return False
+    try:
+        with _connect() as db:
+            cur = db.execute(
+                "UPDATE tier_config SET enabled = ?, updated_at = ?"
+                " WHERE tier = ?", (1 if enabled else 0, _utcnow(), tier))
+        return cur.rowcount > 0
+    except sqlite3.Error as exc:
+        logger.warning("clients store tier toggle failed: %s", exc)
         return False
 
 
