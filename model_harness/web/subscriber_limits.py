@@ -35,9 +35,24 @@ _DEFAULT_CAPS = {
     "pro": 15.0,
 }
 
-#: Sticker blended rate for the "tokens left" estimate (flash, 60/40
-#: input/output mix, pre-cache) — displayed as an approximation only.
-_FLASH_BLENDED_USD_PER_1M = 3.6
+#: Fallback blended rate when the Flash rate card is unavailable
+#: (USD per 1M tokens, 60/40 input/output mix, pre-cache). The REAL
+#: estimate derives from DEEPSEEK_V4_FLASH.cost_per_1k_* so it tracks the
+#: provider rate card — recalibrate core/config.py after every provider
+#: repricing (DeepSeek's peak/off-peak card changed 2026-08-17).
+_FLASH_BLENDED_USD_PER_1M_FALLBACK = 3.6
+
+
+def _flash_blended_usd_per_1m() -> float:
+    """Blended Flash sticker rate per 1M tokens, derived from the registry
+    rate card (60% input / 40% output, no cache discount — the customer-
+    facing token estimate stays conservative)."""
+    try:
+        from model_harness.core.config import DEEPSEEK_V4_FLASH
+        return (0.6 * DEEPSEEK_V4_FLASH.cost_per_1k_input
+                + 0.4 * DEEPSEEK_V4_FLASH.cost_per_1k_output) * 1000.0
+    except Exception:  # noqa: BLE001 — the estimate is cosmetic
+        return _FLASH_BLENDED_USD_PER_1M_FALLBACK
 
 
 def _float_env(name: str, default: float) -> float:
@@ -114,7 +129,7 @@ def status(clerk_user_id: str, subscriber_row: dict | None) -> dict:
         "remaining_usd": round(remaining, 2),
         "shared_models": shared_models(tier),
         "approx_tokens_left": (
-            int(remaining / _FLASH_BLENDED_USD_PER_1M * 1_000_000)
+            int(remaining / _flash_blended_usd_per_1m() * 1_000_000)
             if cap > 0 else 0),
         "over_cap": cap > 0 and usage["cost_usd"] >= cap,
     }
