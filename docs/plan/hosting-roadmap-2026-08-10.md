@@ -195,6 +195,25 @@ discounts). Optional founder urgency ("first N founding members") —
 publish one end condition and honor it; the anchor becomes the real
 monthly price via new price ids after it expires.
 
+**Unit economics (STAFF-ONLY — do not ship to customer docs; the served
+wiki and help.html carry prices + token allowances only).** Worst case =
+the customer maxes the shared-model cap every month. Token counts at the
+DeepSeek peak card (flash $0.44/$1.32 per 1M in/out, pro $1.32/$3.96;
+60/40 blend → flash ~$0.79/M, pro ~$2.38/M), pre-cache. Stripe ≈ 2.9% +
+30¢. Infra = `yyz` tier defaults (Micro 1 GB / Basic 2 GB / Plus 3 GB /
+Pro 5 GB volumes).
+
+| Tier | Price | Tokens (shared) | Infra | Fees | Model worst case | **Worst-case margin** | Typical margin (~30% cap) |
+|---|---|---|---|---|---|---|---|
+| Micro | $12 | — (BYOK) | $2.32 | $0.65 | $0 | **+$9.03 (75%)** | +$9.03 (75%) |
+| Basic | $19 | ~7.6M Flash | $3.86 | $0.85 | $6.00 | **+$8.29 (44%)** | +$12.49 (66%) |
+| Plus | $29 | ~12.6M Flash / ~4.2M Pro | $6.80 | $1.14 | $10.00 | **+$11.06 (38%)** | +$18.06 (62%) |
+| Pro | $49 | ~19M Flash / ~6.3M Pro | $12.68 | $1.72 | $15.00 | **+$19.60 (40%)** | +$30.10 (61%) |
+
+Real model cost sits below the sticker (cache hits 3.2% of input,
+off-peak = half); caps charge at peak, so this table is the conservative
+view.
+
 **The grandfathered-price back-door:** caps are denominated in **operator
 dollars**, never tokens. If provider rates rise, the customer's price
 stays grandfathered and the token count silently declines — the

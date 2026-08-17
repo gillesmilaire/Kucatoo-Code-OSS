@@ -912,65 +912,23 @@
                     <tr>
                         <td><strong>Basic</strong></td>
                         <td>shared-cpu-1x</td><td>512 MB</td><td>1–5 GB</td>
-                        <td>DeepSeek V4 Flash (capped)</td><td>$19/mo</td>
+                        <td>DeepSeek V4 Flash (~7.6M tokens)</td><td>$19/mo</td>
                         <td>BYOK chat, agents, TTS via provider APIs</td>
                     </tr>
                     <tr>
                         <td><strong>Plus</strong></td>
                         <td>shared-cpu-1x</td><td>1 GB</td><td>1–5 GB</td>
-                        <td>Flash + V4 Pro (capped)</td><td>$29/mo</td>
+                        <td>Flash + V4 Pro (~12.6M / ~4.2M)</td><td>$29/mo</td>
                         <td>Semantic memory recall running offline</td>
                     </tr>
                     <tr>
                         <td><strong>Pro</strong> (later)</td>
                         <td>shared-cpu-1x</td><td>2 GB</td><td>1–5 GB</td>
-                        <td>Flash + V4 Pro (capped)</td><td>$49/mo</td>
+                        <td>Flash + V4 Pro (~19M / ~6.3M)</td><td>$49/mo</td>
                         <td>Heavy multi-agent / teams usage</td>
                     </tr>
                 </tbody>
             </table>
-
-            <h3>What's included — and what it costs us</h3>
-            <p>
-                Transparency note: this is the full unit economics of each
-                plan. Token counts are estimates at our provider's current
-                rates (peak pricing, before prompt-cache discounts). If the
-                provider raises rates, <strong>your price stays fixed and the
-                token count adjusts</strong> — our dollar exposure never
-                changes. Worst case = you use every included token in a
-                month; most customers use far less.
-            </p>
-            <table class="help-table">
-                <thead>
-                    <tr><th>Tier</th><th>Founding price</th><th>Shared tokens included</th><th>Hosting cost (VM + disk)</th><th>Model cost, worst case</th><th>Margin, worst case</th></tr>
-                </thead>
-                <tbody>
-                    <tr>
-                        <td><strong>Micro</strong></td><td>$12/mo</td>
-                        <td>— (BYOK only)</td><td>$2.32</td><td>$0.00</td><td>75%</td>
-                    </tr>
-                    <tr>
-                        <td><strong>Basic</strong></td><td>$19/mo</td>
-                        <td>~7.6M Flash</td><td>$3.86</td><td>$6.00</td><td>44%</td>
-                    </tr>
-                    <tr>
-                        <td><strong>Plus</strong></td><td>$29/mo</td>
-                        <td>~12.6M Flash or ~4.2M Pro</td><td>$6.80</td><td>$10.00</td><td>38%</td>
-                    </tr>
-                    <tr>
-                        <td><strong>Pro</strong> (later)</td><td>$49/mo</td>
-                        <td>~19M Flash or ~6.3M Pro</td><td>$12.68</td><td>$15.00</td><td>40%</td>
-                    </tr>
-                </tbody>
-            </table>
-            <p class="note">
-                Typical margins run higher (Basic ≈ 66%, Plus ≈ 62%,
-                Pro ≈ 61%) because most customers use well under their
-                allowance, and our real model cost is usually below the
-                sticker: prompt caching (agent loops are ~97% cheaper on
-                repeated context) and off-peak hours (half price) both come
-                out of our side, not your allowance.
-            </p>
 
             <h3>What tier do I need?</h3>
             <ul>

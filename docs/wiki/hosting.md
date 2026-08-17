@@ -135,46 +135,24 @@ table; the Stripe price ids remain env-driven (`STRIPE_PRICE_ID_*`).
 ## Subscriber shared-model caps (pricing locked 2026-08-16)
 
 Paid plans include the tier's shared DeepSeek models on the operator's
-key within a **dollar budget per calendar month** — dollars, never
-tokens, so provider price increases shrink the token allowance, not the
-operator's exposure (the grandfathered-price back-door). Sticker-rate
-priced; cache hits and off-peak are margin upside. `subscriber_limits.py`
-+ the `subscriber_usage` ledger + the query gate (`query_gates.py`):
-model gating, over-cap 402 with a BYOK/upgrade hint, and a user's own
-key always bypasses. Budgets env-tunable:
+key within a monthly allowance. The budget is dollar-denominated
+internally, so provider price increases shrink the token allowance, not
+the operator's exposure (the grandfathered-price back-door — see
+`docs/plan/hosting-roadmap-2026-08-10.md` for the unit economics, which
+is staff-only). `subscriber_limits.py` + the `subscriber_usage` ledger +
+the query gate (`query_gates.py`): model gating, over-cap 402 with a
+BYOK/upgrade hint, and a user's own key always bypasses.
 
-| Tier | Shared models | Cap (default) |
+| Tier | Shared models | ≈ tokens / month (peak, pre-cache) |
 |---|---|---|
-| Micro | none (BYOK only) | $0 (`SUBSCRIBER_CAP_MICRO_USD`) |
-| Basic | deepseek-v4-flash | $6 (`SUBSCRIBER_CAP_BASIC_USD`) |
-| Plus | flash + deepseek-v4-pro | $10 (`SUBSCRIBER_CAP_PLUS_USD`) |
-| Pro | flash + deepseek-v4-pro | $15 (`SUBSCRIBER_CAP_PRO_USD`) |
+| Micro | none (BYOK only) | — |
+| Basic | deepseek-v4-flash | ~7.6M |
+| Plus | flash + deepseek-v4-pro | ~12.6M Flash / ~4.2M Pro |
+| Pro | flash + deepseek-v4-pro | ~19M Flash / ~6.3M Pro |
 
 Founding prices $12 / $19 / $29 / $49 (anchors $16/$24/$39/$69; quarterly
 and annual billing −15%; no top-ups v1) — see the roadmap's product-tiers
 section.
-
-## Plan economics (2026-08-17 rate card)
-
-Unit economics per plan, worst case = the customer maxes the shared-model
-cap every month. Token counts are estimates at the DeepSeek peak card
-(flash $0.44/$1.32 per 1M in/out, pro $1.32/$3.96; blended 60/40 →
-flash ~$0.79/M, pro ~$2.38/M), pre-cache. Stripe fees ≈ 2.9% + 30¢.
-Infra = Toronto `yyz` tier defaults (Micro 1 GB / Basic 2 GB / Plus 3 GB /
-Pro 5 GB volumes).
-
-| Tier | Price | Tokens (shared) | Infra | Fees | Model worst case | **Worst-case margin** | Typical margin (~30% cap) |
-|---|---|---|---|---|---|---|---|
-| Micro | $12 | — (BYOK) | $2.32 | $0.65 | $0 | **+$9.03 (75%)** | +$9.03 (75%) |
-| Basic | $19 | ~7.6M Flash | $3.86 | $0.85 | $6.00 | **+$8.29 (44%)** | +$12.49 (66%) |
-| Plus | $29 | ~12.6M Flash / ~4.2M Pro | $6.80 | $1.14 | $10.00 | **+$11.06 (38%)** | +$18.06 (62%) |
-| Pro | $49 | ~19M Flash / ~6.3M Pro | $12.68 | $1.72 | $15.00 | **+$19.60 (40%)** | +$30.10 (61%) |
-
-Real model cost usually sits below the sticker (cache hits 3.2% of input,
-off-peak = half) — the caps charge at peak, so the table is the
-conservative view. The customer-facing version of this table ships in
-`templates/help.html` §19 (a transparency differentiator — see the
-operator's pricing decision in the roadmap).
 
 ## Central pay hub (Kucatoo-Pay)
 
