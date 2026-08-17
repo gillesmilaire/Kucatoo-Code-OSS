@@ -386,6 +386,10 @@ async def _agent_run_async(
                 run_prompt_tokens / 1000 * cfg_cost.cost_per_1k_input
                 + run_completion_tokens / 1000 * cfg_cost.cost_per_1k_output
             )
+        # Subscriber shared-key accounting: charge the estimated run cost
+        # against the tier's dollar budget.
+        if has_request_context() and getattr(g, "subscriber_shared", None):
+            clients_store.record_subscriber_cost(g.clerk_user_id, cost)
 
         # SkillDAG mining (optional sidecar, fail-open, fire-and-forget):
         # mine reusable skills from the finished agent run.

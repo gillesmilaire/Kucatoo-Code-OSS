@@ -28,6 +28,13 @@ tracking is the meter; a hard cap is the only new piece needed for trials.
 Revisit key economics (reselling access, volume discounts) only once there
 is volume to bargain with.
 
+**Positioning (2026-08-16):** the provider harnesses (Kimi Code, Qwen
+Code, DeepSeek Harness, z.ai) are single-provider silos. Kucatoo-Code's
+moat is **neutrality**: one mesh across all of them, on the customer's
+own VM, with their own keys — the provider harnesses become complements
+(BYOK), not competitors. Shared DeepSeek quotas are starter fuel, not the
+product.
+
 ## The four stages
 
 ### Stage 1 — Reseller (validate demand, manual ops)
@@ -161,25 +168,44 @@ it reasonable. Not designed for now.
     sweep destroy → DNS-cleanup note → status terminated, row kept;
     undo within the window; destroy now refuses client-row apps).
 
-## Product tiers (first decision 2026-08-10, revised 2026-08-14)
+## Product tiers (locked 2026-08-16)
 
-- **Kucatoo-Coder Basic BYOK — $8 USD/month recurring** (test-mode price id
-  `price_1U2vnzLHj4B38tEsPP2oHvnH`). Basic includes **DeepSeek V4 Flash on
-  shared operator keys** — a Basic client needs no keys at all. All other
-  providers require the client's own keys (BYOK): their models should render
-  grayed/disabled in the model picker for key-less clients.
-- **Tier set (revised 2026-08-14)** — infra side, all-inclusive fly.io
-  Toronto `yyz` pricing (USD), from the tiers plan §1 table:
-  - **Micro** 1x / 256 MB / slim — $2.32–2.92/mo (vol 1–5 GB). Cheapest
-    BYOK tier + the registry utility apps. Tight: RSS 250–400 MB measured.
-  - **Basic** 1x / 512 MB / slim — $3.71–4.31/mo. Recommended default.
-  - **Plus** 1x / 1 GB / full — $6.50–7.10/mo.
-  - **Pro** (later) 1x / 2 GB / full — $12.08–12.68/mo.
-  - Escape hatches 4 GB / 8 GB (2x $24.02+ / 4x $47.88+) — operator-assigned.
-  - Product-price sanity (operator decides; Stripe fees ~3% and USD/CAD FX
-    on top): the current **$8 Basic** clears ~2× its $3.71–4.31 infra cost;
-    **Plus needs ≥ $14** and **Pro ≥ $24** to keep that ratio, **Micro ~$5**.
-  - All prices quoted in **USD** (fly.io bills USD).
+Positioning: Kucatoo-Code is the **neutral layer** over the provider
+harnesses (Kimi Code / Qwen Code / DeepSeek Harness / z.ai are
+single-provider silos; Kucatoo runs all of them through one mesh, on the
+customer's own VM, with BYOK). We never compete on token-bucket size
+against the providers' token plans — shared DeepSeek quotas are starter
+fuel; heavy users bring their own provider plans (BYOK), which costs us
+zero COGS.
+
+**Founding prices** (Stripe price ids = founding prices; anchors are
+marketing only; grandfathering is automatic because Stripe prices are
+immutable — existing customers never see an increase):
+
+| Tier | Founding/mo | Anchor | Quarterly (−15%) | Annual (−15%) | Shared models | COGS cap/mo |
+|---|---|---|---|---|---|---|
+| Micro | **$12** | $16 | $10.20 | $10.20 | none (BYOK only) | $0 |
+| Basic | **$19** | $24 | $16.15 | $16.15 | DeepSeek V4 Flash | **$6** |
+| Plus | **$29** | $39 | $24.65 | $24.65 | Flash + V4 Pro | **$10** |
+| Pro | **$49** | $69 | $41.65 | $41.65 | Flash + V4 Pro | **$15** |
+
+Billing terms: monthly / quarterly / annual — quarterly and annual get a
+15% discount (operator's choice; mirrors Kimi/z.ai's billing-term
+discounts). Optional founder urgency ("first N founding members") —
+publish one end condition and honor it; the anchor becomes the real
+monthly price via new price ids after it expires.
+
+**The grandfathered-price back-door:** caps are denominated in **operator
+dollars**, never tokens. If provider rates rise, the customer's price
+stays grandfathered and the token count silently declines — the
+operator's exposure (the dollar cap) never moves. Rates are recalibrated
+quarterly via the cost tracker; caps are env-tunable
+(`SUBSCRIBER_CAP_*_USD`). Implemented 2026-08-16: `subscriber_limits.py`
++ `subscriber_usage` ledger + the query gate (model gating, over-cap
+402 with BYOK/upgrade hint, own key always bypasses) + usage badge.
+**No top-ups in v1** — BYOK and upgrades are the escape valves; bulk
+token resale (Phase B below) comes later.
+
 - **Flash shared-key trial allowance (decided 2026-08-10): 5 queries OR
   50,000 tokens, whichever comes first, and the trial expires 48 hours
   after it starts.** Enforcement maps to the existing usage tracking
@@ -205,6 +231,24 @@ it reasonable. Not designed for now.
   deploy tool is retired. Identity bridge (Clerk ↔ hub email/metadata)
   is the one open decision — tiers plan §7.
 - Revisit tiers/key economics only once there is volume to bargain with.
+
+## Medium/long-term phases (deferred, recorded 2026-08-16)
+
+- **Phase B — Power resale:** resell provider token-plan buckets (the
+  $25/$99 wholesale plans) at markup for heavy users. The dollar ledger
+  built for caps is the same ledger credit packs will use; the only real
+  code is a one-time-payment checkout mode in the hub. Deliberately
+  deferred.
+- **Phase C — Self-host:** open-weight models for large clients +
+  fine-tuning / post-training services (note: GLM-5.2 is MIT open
+  weights — genuinely hostable). Stage-4 servers of this roadmap.
+- **Phase D/E — Harness hosting + provider partnerships (ON HOLD):**
+  hosting the other harnesses (ZCode / Kimi Code / Qwen Code / DeepSeek
+  Harness). Gating is licensing/partnerships, not engineering — the hub
+  is already multi-product. ZCode license check 2026-08-16: only
+  Electron/Chromium runtime licenses ship, **no app-level license** —
+  treat as proprietary until the vendor says otherwise. The operator is
+  doing the licensing/partnership homework; nothing is scheduled.
 
 ## Open questions to revisit
 

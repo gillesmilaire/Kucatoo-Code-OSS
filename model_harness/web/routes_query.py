@@ -64,6 +64,7 @@ from model_harness.web.query_gates import (  # noqa: E402
     _trial_user_id,
     _validate_context_files,
     _validate_query_inputs,
+    subscriber_gate_error,
 )
 from model_harness.web.query_stream import _query_stream  # noqa: E402
 from model_harness.web.direct_chat import _direct_stream_async  # noqa: E402
@@ -193,6 +194,15 @@ def api_query():
         clients_store.record_trial_query(trial_user)
         # Stashed for the stream-done token accounting below.
         g.trial_user_id = trial_user
+
+    # Paid subscriber shared-model gate: tier's shared models within the
+    # tier's dollar budget; anything else needs the user's own key.
+    subscriber_error = subscriber_gate_error(model_id)
+    if subscriber_error:
+        return Response(
+            json_dumps({"event": "error", "data": subscriber_error}),
+            status=402, mimetype="application/json",
+        )
 
     harness = get_harness()
     if model_id and model_id not in harness.registry:

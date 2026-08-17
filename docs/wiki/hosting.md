@@ -132,6 +132,28 @@ audited in `deployment_events` (`tier_toggle`). The deploy picker,
 `resolve_tier` validation and the checkout price lookup all read the same
 table; the Stripe price ids remain env-driven (`STRIPE_PRICE_ID_*`).
 
+## Subscriber shared-model caps (pricing locked 2026-08-16)
+
+Paid plans include the tier's shared DeepSeek models on the operator's
+key within a **dollar budget per calendar month** — dollars, never
+tokens, so provider price increases shrink the token allowance, not the
+operator's exposure (the grandfathered-price back-door). Sticker-rate
+priced; cache hits and off-peak are margin upside. `subscriber_limits.py`
++ the `subscriber_usage` ledger + the query gate (`query_gates.py`):
+model gating, over-cap 402 with a BYOK/upgrade hint, and a user's own
+key always bypasses. Budgets env-tunable:
+
+| Tier | Shared models | Cap (default) |
+|---|---|---|
+| Micro | none (BYOK only) | $0 (`SUBSCRIBER_CAP_MICRO_USD`) |
+| Basic | deepseek-v4-flash | $6 (`SUBSCRIBER_CAP_BASIC_USD`) |
+| Plus | flash + deepseek-v4-pro | $10 (`SUBSCRIBER_CAP_PLUS_USD`) |
+| Pro | flash + deepseek-v4-pro | $15 (`SUBSCRIBER_CAP_PRO_USD`) |
+
+Founding prices $12 / $19 / $29 / $49 (anchors $16/$24/$39/$69; quarterly
+and annual billing −15%; no top-ups v1) — see the roadmap's product-tiers
+section.
+
 ## Central pay hub (Kucatoo-Pay)
 
 Kucatoo-Pay (FastAPI/SQLAlchemy) is the central payment app: checkout,

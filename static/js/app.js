@@ -4725,7 +4725,9 @@
             const data = await resp.json();
             state.userRole = data.role || null;
             state.trial = data.trial || null;
+            state.subscriber = data.subscriber || null;
             updateTrialBadge(state.trial);
+            updateSubscriberBadge(state.subscriber);
             if (state.trial) {
                 // Re-render now that the trial model lock is known (models
                 // may have loaded before /api/auth/me resolved).
@@ -4791,6 +4793,26 @@
             Math.round(tLeft / 1000) + 'k/' + Math.round(trial.max_tokens / 1000) + 'k tokens left';
         els.quotaBadge.title = 'Trial expires ' + trial.expires_at +
             ' — add your own provider keys to keep using other models';
+    }
+
+    function updateSubscriberBadge(sub) {
+        if (!els.quotaBadge) return;
+        if (!sub) { els.quotaBadge.hidden = true; return; }
+        els.quotaBadge.hidden = false;
+        if (sub.cap_usd <= 0) {
+            els.quotaBadge.textContent =
+                sub.tier + ': BYOK only — add your own provider keys';
+            els.quotaBadge.title = 'Your plan has no shared-model quota';
+            return;
+        }
+        const pct = Math.min(100, Math.round(sub.used_usd / sub.cap_usd * 100));
+        const left = Math.round(sub.approx_tokens_left / 1000);
+        els.quotaBadge.textContent =
+            sub.tier + ': ' + pct + '% of shared quota' +
+            (sub.over_cap ? ' — EXHAUSTED' : ' (~' + left + 'k tokens left)');
+        els.quotaBadge.title = '$' + sub.used_usd + ' of $' + sub.cap_usd +
+            ' shared-model budget this month — add your own provider keys' +
+            ' in Settings to keep going without limits';
     }
 
     async function loadGuests() {

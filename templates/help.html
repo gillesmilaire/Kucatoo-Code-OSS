@@ -895,35 +895,36 @@
                 one per client — your workspace, history and memory are fully
                 isolated. Each site is deployed on one of these tiers, with a
                 choice of disk size (1 / 2 / 3 / 5 GB — disk can grow later
-                but not shrink). Prices are in US dollars.
+                but not shrink). Prices are in US dollars; quarterly and annual
+                billing save 15%.
             </p>
             <table class="help-table">
                 <thead>
-                    <tr><th>Tier</th><th>VM</th><th>Memory</th><th>Disk</th><th>Build</th><th>Indicative cost</th><th>Fits</th></tr>
+                    <tr><th>Tier</th><th>VM</th><th>Memory</th><th>Disk</th><th>Shared models</th><th>Founding price</th><th>Fits</th></tr>
                 </thead>
                 <tbody>
                     <tr>
                         <td><strong>Micro</strong></td>
                         <td>shared-cpu-1x</td><td>256 MB</td><td>1–5 GB</td>
-                        <td>slim</td><td>$2.32–2.92/mo</td>
+                        <td>BYOK only</td><td>$12/mo</td>
                         <td>BYOK chat only — the smallest, lightest tier</td>
                     </tr>
                     <tr>
                         <td><strong>Basic</strong></td>
                         <td>shared-cpu-1x</td><td>512 MB</td><td>1–5 GB</td>
-                        <td>slim</td><td>$3.71–4.31/mo</td>
+                        <td>DeepSeek V4 Flash (capped)</td><td>$19/mo</td>
                         <td>BYOK chat, agents, TTS via provider APIs</td>
                     </tr>
                     <tr>
                         <td><strong>Plus</strong></td>
                         <td>shared-cpu-1x</td><td>1 GB</td><td>1–5 GB</td>
-                        <td>full</td><td>$6.50–7.10/mo</td>
+                        <td>Flash + V4 Pro (capped)</td><td>$29/mo</td>
                         <td>Semantic memory recall running offline</td>
                     </tr>
                     <tr>
                         <td><strong>Pro</strong> (later)</td>
                         <td>shared-cpu-1x</td><td>2 GB</td><td>1–5 GB</td>
-                        <td>full</td><td>$12.08–12.68/mo</td>
+                        <td>Flash + V4 Pro (capped)</td><td>$49/mo</td>
                         <td>Heavy multi-agent / teams usage</td>
                     </tr>
                 </tbody>
@@ -935,17 +936,24 @@
                     plain BYOK chat. It is intentionally tight — heavy use
                     belongs on Basic.</li>
                 <li><strong>Basic</strong> is enough for almost everyone: chat,
-                    agent runs and tools, with model calls going to the providers
-                    whose keys you added in
+                    agent runs and tools, with DeepSeek V4 Flash included on
+                    the shared key (a capped monthly allowance) and every
+                    other model running on the keys you add in
                     <a href="/settings">Settings</a>. The slim build leaves out
                     the heavy local-embedding libraries, which is what lets it
                     run comfortably in 512 MB.</li>
                 <li><strong>Plus</strong> adds the <em>full</em> build — local
-                    sentence embeddings for semantic memory recall — and more
-                    memory and disk to carry them. Pick it when you want memory
-                    recall to work without any provider calls.</li>
+                    sentence embeddings for semantic memory recall — plus
+                    DeepSeek V4 Pro on the shared key and more memory and
+                    disk to carry them.</li>
                 <li><strong>Pro</strong> is planned for heavier multi-agent and
                     team workloads and becomes available later.</li>
+                <li><strong>Bring your own keys:</strong> every tier accepts
+                    your own provider keys (DeepSeek, Kimi, GLM, Qwen,
+                    MiniMax) — your requests then run on your own quota, with
+                    no shared-allowance limits. Heavy users should bring a
+                    provider plan: it is cheaper than any top-up and your
+                    provider bill does not change.</li>
             </ul>
             <p class="note">
                 You can move between tiers at any time: memory/disk changes are

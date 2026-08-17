@@ -15,6 +15,7 @@ from model_harness.core.interfaces import HarnessError
 from model_harness.skilldag import enrich_with_skilldag, schedule_mining
 from model_harness.web import clients as clients_store
 from model_harness.web import guests
+from model_harness.web import subscriber_limits
 from model_harness.web.permissions import (
     DEFAULT_TIMEOUT_SEC,
     live_agent_runs,
@@ -76,6 +77,41 @@ def _trial_user_id() -> str | None:
     if clients_store.has_active_subscription(clerk_user_id):
         return None
     return clerk_user_id
+
+
+def subscriber_gate_error(model_id: str | None) -> str | None:
+    """The subscriber shared-model gate: a message to 402, or None.
+
+    Applies to PAID subscribers (active subscription) driving the shared
+    DeepSeek models: the model must be in the tier's shared set and the
+    tier's dollar budget must not be exhausted. A user's OWN provider key
+    always bypasses (BYOK runs on their quota). On the allowed shared-key
+    path it sets ``g.subscriber_shared`` (cost recording at stream done)
+    and ``g.subscriber_tier`` (status payloads).
+    """
+    if (getattr(g, "user_role", None) != "token"
+            or getattr(g, "auth_via", None) != "clerk"):
+        return None
+    clerk_user_id = getattr(g, "clerk_user_id", None)
+    if not clerk_user_id:
+        return None
+    row = clients_store.find_client(clerk_user_id)
+    if row is None or not clients_store.has_active_subscription(clerk_user_id):
+        return None  # trials/guests/unmanaged paths are handled elsewhere
+    if model_id is None:
+        model_id = _default_model_id(get_harness())
+    cfg_model = get_harness().registry.get(model_id)
+    own_key = bool(
+        cfg_model is not None
+        and clients_store.get_subscriber_key(clerk_user_id, cfg_model.provider))
+    allowed, message = subscriber_limits.gate(
+        model_id, clerk_user_id, own_key, row)
+    if not allowed:
+        return message
+    if not own_key:
+        g.subscriber_shared = True
+        g.subscriber_tier = row.get("tier") or "basic"
+    return None
 
 
 # Plan mode output files: Plan-N.md in the workspace root, where N is

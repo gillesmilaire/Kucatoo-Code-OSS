@@ -304,6 +304,11 @@ async def _direct_stream_async(
     # Hosted trial accounting: charge the run against the trial budget.
     if has_request_context() and getattr(g, "trial_user_id", None):
         clients_store.record_trial_tokens(g.trial_user_id, total_tokens)
+    # Subscriber shared-key accounting: charge the mesh-reported cost
+    # against the tier's dollar budget (cache-aware — the mesh cost is
+    # the real spend, not the sticker estimate).
+    if has_request_context() and getattr(g, "subscriber_shared", None):
+        clients_store.record_subscriber_cost(g.clerk_user_id, cost)
 
     # SkillDAG mining (optional sidecar, fail-open, fire-and-forget):
     # mine reusable skills from the finished exchange.

@@ -141,6 +141,13 @@ def api_auth_me():
         if clerk_user_id and not clients_store.has_active_subscription(
                 clerk_user_id):
             payload["trial"] = clients_store.trial_status(clerk_user_id)
+    if role == "token" and getattr(g, "auth_via", None) == "clerk":
+        clerk_user_id = getattr(g, "clerk_user_id", None)
+        if clerk_user_id and clients_store.has_active_subscription(
+                clerk_user_id):
+            from model_harness.web import subscriber_limits
+            payload["subscriber"] = subscriber_limits.status(
+                clerk_user_id, clients_store.find_client(clerk_user_id))
     return jsonify(payload)
 
 

@@ -75,6 +75,12 @@ CREATE TABLE IF NOT EXISTS tier_config (
     image_tag TEXT,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS subscriber_usage (
+    clerk_user_id TEXT NOT NULL,
+    month TEXT NOT NULL,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (clerk_user_id, month)
+);
 """
 
 # Column additions for databases created before the hosting-tiers schema.
@@ -726,6 +732,50 @@ def set_client_status(identifier: str, status: str) -> bool:
     except sqlite3.Error as exc:
         logger.warning("clients store status set failed: %s", exc)
         return False
+
+
+# ── Subscriber shared-key usage (dollar caps, pricing locked 2026-08-16) ─
+# Paid customers drive the tier's shared models against the operator's
+# key within a dollar budget per calendar month. Dollars, never tokens:
+# provider price increases shrink the token allowance, not the operator's
+# exposure (the grandfathered-price back-door). Enforced by
+# model_harness/web/subscriber_limits.py + query_gates.py.
+
+def _usage_month() -> str:
+    return time.strftime("%Y-%m", time.gmtime())
+
+
+def subscriber_usage(clerk_user_id: str) -> dict:
+    """``{"month": "YYYY-MM", "cost_usd": float}`` (0 for unknown users)."""
+    if not clerk_user_id:
+        return {"month": _usage_month(), "cost_usd": 0.0}
+    month = _usage_month()
+    try:
+        with _connect() as db:
+            row = db.execute(
+                "SELECT cost_usd FROM subscriber_usage"
+                " WHERE clerk_user_id = ? AND month = ?",
+                (clerk_user_id, month)).fetchone()
+        return {"month": month, "cost_usd": float(row["cost_usd"]) if row else 0.0}
+    except sqlite3.Error as exc:
+        logger.warning("clients store subscriber usage failed: %s", exc)
+        return {"month": month, "cost_usd": 0.0}
+
+
+def record_subscriber_cost(clerk_user_id: str, cost_usd: float) -> None:
+    """Add ``cost_usd`` to the user's current-month bucket (upsert)."""
+    if not clerk_user_id or cost_usd <= 0:
+        return
+    try:
+        with _connect() as db:
+            db.execute(
+                "INSERT INTO subscriber_usage (clerk_user_id, month, cost_usd)"
+                " VALUES (?, ?, ?)"
+                " ON CONFLICT (clerk_user_id, month)"
+                " DO UPDATE SET cost_usd = cost_usd + excluded.cost_usd",
+                (clerk_user_id, _usage_month(), cost_usd))
+    except sqlite3.Error as exc:
+        logger.warning("clients store subscriber cost failed: %s", exc)
 
 
 # ── Subscriber BYOK provider keys ───────────────────────────────────────

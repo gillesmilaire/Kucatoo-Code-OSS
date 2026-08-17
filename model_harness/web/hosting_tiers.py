@@ -37,6 +37,10 @@ TIER_DEFAULTS = (
         "image_tag": "kucatoo-code:slim",
         "price_env": "STRIPE_PRICE_ID_MICRO",
         "enabled": 1,
+        # Shared-key access (subscriber caps): Micro is BYOK-only — no
+        # shared models, no operator-key budget.
+        "shared_models": (),
+        "cap_env": "SUBSCRIBER_CAP_MICRO_USD",
     },
     {
         "tier": "basic",
@@ -48,6 +52,8 @@ TIER_DEFAULTS = (
         "image_tag": "kucatoo-code:slim",
         "price_env": "STRIPE_PRICE_ID",
         "enabled": 1,
+        "shared_models": ("deepseek-v4-flash",),
+        "cap_env": "SUBSCRIBER_CAP_BASIC_USD",
     },
     {
         "tier": "plus",
@@ -59,6 +65,8 @@ TIER_DEFAULTS = (
         "image_tag": "kucatoo-code:full",
         "price_env": "STRIPE_PRICE_ID_PLUS",
         "enabled": 1,
+        "shared_models": ("deepseek-v4-flash", "deepseek-v4-pro"),
+        "cap_env": "SUBSCRIBER_CAP_PLUS_USD",
     },
     {
         "tier": "pro",
@@ -70,6 +78,8 @@ TIER_DEFAULTS = (
         "image_tag": "kucatoo-code:full",
         "price_env": "STRIPE_PRICE_ID_PRO",
         "enabled": 0,
+        "shared_models": ("deepseek-v4-flash", "deepseek-v4-pro"),
+        "cap_env": "SUBSCRIBER_CAP_PRO_USD",
     },
 )
 

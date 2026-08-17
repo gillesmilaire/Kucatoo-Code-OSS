@@ -4,8 +4,9 @@ Offline tests for the hosted trial limits (shared-key DeepSeek Flash trial).
 A signed-in Clerk user WITHOUT an active subscription is capped to
 ``deepseek-v4-flash`` on the operator's shared key: 5 queries OR 50,000
 tokens, whichever first, expiring 48 hours after the first query. The whole
-feature is env-gated (``TRIAL_LIMITS_ENABLED``); subscribers, the API_TOKEN
-path, guests and local dev are uncapped.
+feature is env-gated (``TRIAL_LIMITS_ENABLED``); subscribers bypass the
+trial caps (they are governed by their plan's shared-model gate instead),
+the API_TOKEN path, guests and local dev are uncapped.
 
 Everything runs offline: Clerk verification is monkeypatched at the
 ``auth_clerk.verify_token_claims`` seam and /api/query runs against a stub
@@ -230,10 +231,23 @@ class TestUncappedCallers:
         clients_store.upsert_from_subscription(
             stripe_customer_id="cus_trial_sub",
             clerk_user_id=CLERK_SUB, status="active")
+        # Subscribers bypass the TRIAL caps; the subscriber shared-model
+        # gate (plan pricing 2026-08-16) allows Flash on the default basic
+        # tier within the dollar budget.
         for _ in range(7):
-            resp = _post_query(app)
+            resp = _post_query(app, model=DEEPSEEK_V4_FLASH.model_id)
             assert resp.status_code == 200
             resp.get_data()
+
+    def test_active_subscriber_gated_on_non_shared_model(self, app):
+        clients_store.upsert_from_subscription(
+            stripe_customer_id="cus_trial_sub",
+            clerk_user_id=CLERK_SUB, status="active")
+        # A non-shared model without the user's own key is refused with
+        # the BYOK/upgrade hint (new subscriber gate).
+        resp = _post_query(app, model=KIMI_K3.model_id)
+        assert resp.status_code == 402
+        assert "not included" in resp.get_json()["data"]
 
     def test_trialing_subscriber_uncapped(self, tmp_path, monkeypatch):
         app = _make_app(tmp_path, monkeypatch,
@@ -243,7 +257,7 @@ class TestUncappedCallers:
                 stripe_customer_id="cus_trialing",
                 clerk_user_id="user_trialing_sub", status="trialing")
             for _ in range(7):
-                resp = _post_query(app)
+                resp = _post_query(app, model=DEEPSEEK_V4_FLASH.model_id)
                 assert resp.status_code == 200
                 resp.get_data()
         finally:
