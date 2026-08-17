@@ -193,10 +193,15 @@ class TestPersistence:
         assert est["calibrated"] is False
 
     def test_cost_from_config_rates(self, store_dir):
-        # deepseek-v4-flash: 0.002 in / 0.006 out per 1k → blended 0.004.
+        # deepseek-v4-flash rates come from core.config (peak card) — the
+        # test derives the expectation from the same source so provider
+        # repricings only change core/config.py, never this assertion.
+        from model_harness.core.config import DEEPSEEK_V4_FLASH
         budget.record_run("deepseek-v4-flash", "suite:x", 1, 1000, 10, 100)
         est = budget.estimate_run("deepseek-v4-flash", "suite:x", 1)
-        expected = est["tokens"] / 1000 * (0.002 + 0.006) / 2
+        expected = (est["tokens"] / 1000
+                    * (DEEPSEEK_V4_FLASH.cost_per_1k_input
+                       + DEEPSEEK_V4_FLASH.cost_per_1k_output) / 2)
         assert est["cost_usd"] == pytest.approx(expected)
 
     def test_cost_explicit_rates(self, store_dir):

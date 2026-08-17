@@ -206,16 +206,19 @@ quarterly via the cost tracker; caps are env-tunable
 **No top-ups in v1** — BYOK and upgrades are the escape valves; bulk
 token resale (Phase B below) comes later.
 
-⚠️ **2026-08-17: DeepSeek's peak/off-peak repricing took effect** (reported
-increases up to 1,100%; Flash/Pro ~4× within two weeks; off-peak = half
-of peak). Action required before any paying customer runs a shared-model
-query: recalibrate `core/config.py` `cost_per_1k_*` + `cache_price_ratio`
-for deepseek-v4-flash / deepseek-v4-pro to the NEW PEAK rates (the dollar
-ledger and the cost tracker both price from that card — stale rates would
-under-charge the caps and silently raise real COGS). Charge caps at peak;
-off-peak is margin (or, later, an hour-aware cost tracker). The
-customer-facing token estimates shrink accordingly — that is the
-back-door working, not a defect.
+⚠️ **2026-08-17: DeepSeek's peak/off-peak repricing took effect** (off-peak
+= half of peak; peak hours 01:00–04:00 and 06:00–10:00 UTC). The
+headlines (+1,100%) were rises from the ultra-low intro prices — the
+resulting card is still far BELOW our previous conservative estimates.
+`core/config.py` recalibrated 2026-08-17 to the new PEAK rates (flash
+$0.44/M in, $1.32/M out; pro $1.32/M in, $3.96/M out; cache hits 3.2%;
+1M context both models). Caps charge at peak — off-peak and cache are
+margin. Token estimates at the new card: **Basic $6 ≈ 7.6M Flash**;
+**Plus $10 ≈ 12.6M Flash** (or ~4.2M Pro); **Pro $15 ≈ 19M Flash**
+(or ~6.3M Pro) — the back-door works both ways: rates rose, and our
+caps became MORE generous in tokens because the old card was
+conservative. Revisit the caps only if the next repricing moves rates
+above the card.
 
 - **Flash shared-key trial allowance (decided 2026-08-10): 5 queries OR
   50,000 tokens, whichever comes first, and the trial expires 48 hours

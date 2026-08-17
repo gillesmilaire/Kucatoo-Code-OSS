@@ -393,10 +393,13 @@ DEEPSEEK_V4_PRO = ProviderConfig(
     label="DeepSeek V4 Pro",
     description="DeepSeek V4 Pro - professional-grade reasoning & multimodal",
     temperature=0.2,
-    cache_price_ratio=0.1,
-    cost_per_1k_input=0.004,
-    cost_per_1k_output=0.012,
-    max_context_window=128_000,
+    # Rates = DeepSeek's 2026-08-17 peak card (off-peak is half; peak
+    # hours 01:00-04:00 and 06:00-10:00 UTC). Caps charge at PEAK —
+    # off-peak and cache hits are margin. Cache hit = 0.044/1.32 ≈ 3.3%.
+    cache_price_ratio=0.032,
+    cost_per_1k_input=0.00132,
+    cost_per_1k_output=0.00396,
+    max_context_window=1_000_000,
     supports_tools=True,
     supports_vision=True,
     # DeepSeek does automatic server-side context caching and reports
@@ -418,10 +421,12 @@ DEEPSEEK_V4_FLASH = ProviderConfig(
     label="DeepSeek V4 Flash",
     description="DeepSeek V4 Flash - fast, cost-effective variant",
     temperature=0.2,
-    cache_price_ratio=0.1,
-    cost_per_1k_input=0.002,
-    cost_per_1k_output=0.006,
-    max_context_window=128_000,
+    # Rates = DeepSeek's 2026-08-17 peak card (off-peak is half). Cache
+    # hit = 0.014/0.44 ≈ 3.2%.
+    cache_price_ratio=0.032,
+    cost_per_1k_input=0.00044,
+    cost_per_1k_output=0.00132,
+    max_context_window=1_000_000,
     supports_tools=True,
     supports_vision=True,
     # DeepSeek does automatic server-side context caching and reports
