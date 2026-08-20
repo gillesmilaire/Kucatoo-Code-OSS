@@ -182,12 +182,12 @@ zero COGS.
 marketing only; grandfathering is automatic because Stripe prices are
 immutable — existing customers never see an increase):
 
-| Tier | Founding/mo | Anchor | Quarterly (−15%) | Annual (−15%) | Shared models | COGS cap/mo |
-|---|---|---|---|---|---|---|
-| Micro | **$12** | $16 | $10.20 | $10.20 | none (BYOK only) | $0 |
-| Basic | **$19** | $24 | $16.15 | $16.15 | DeepSeek V4 Flash | **$6** |
-| Plus | **$29** | $39 | $24.65 | $24.65 | Flash + V4 Pro | **$10** |
-| Pro | **$49** | $69 | $41.65 | $41.65 | Flash + V4 Pro | **$15** |
+| Tier | Founding/mo | Anchor | Quarterly (−15%) | Annual (−15%) | Shared models | Credits/mo | COGS cap/mo |
+|---|---|---|---|---|---|---|---|
+| Micro | **$12** | $16 | $10.20 | $10.20 | none (BYOK only) | 0 | $0 |
+| Basic | **$19** | $24 | $16.15 | $16.15 | DeepSeek V4 Flash | 600 | **$6** |
+| Plus | **$29** | $39 | $24.65 | $24.65 | Flash + V4 Pro | 1,000 | **$10** |
+| Pro | **$49** | $69 | $41.65 | $41.65 | Flash + V4 Pro | 1,500 | **$15** |
 
 Billing terms: monthly / quarterly / annual — quarterly and annual get a
 15% discount (operator's choice; mirrors Kimi/z.ai's billing-term
@@ -195,29 +195,35 @@ discounts). Optional founder urgency ("first N founding members") —
 publish one end condition and honor it; the anchor becomes the real
 monthly price via new price ids after it expires.
 
+**Customer-facing unit = credits** (1 credit = $0.01 of included model
+usage). The ledger and gate run on dollars; credits are the stable
+abstraction — a Flash and a Pro run debit different credit counts, and
+the credit's meaning never changes when the provider reprices. No token
+counts in customer copy.
+
 **Unit economics (STAFF-ONLY — do not ship to customer docs; the served
-wiki and help.html carry prices + token allowances only).** Worst case =
+wiki and help.html carry prices + credits only).** Worst case =
 the customer maxes the shared-model cap every month. Token counts at the
 DeepSeek peak card (flash $0.44/$1.32 per 1M in/out, pro $1.32/$3.96;
 60/40 blend → flash ~$0.79/M, pro ~$2.38/M), pre-cache. Stripe ≈ 2.9% +
 30¢. Infra = `yyz` tier defaults (Micro 1 GB / Basic 2 GB / Plus 3 GB /
 Pro 5 GB volumes).
 
-| Tier | Price | Tokens (shared) | Infra | Fees | Model worst case | **Worst-case margin** | Typical margin (~30% cap) |
+| Tier | Price | Credits (shared) | Infra | Fees | Model worst case | **Worst-case margin** | Typical margin (~30% cap) |
 |---|---|---|---|---|---|---|---|
-| Micro | $12 | — (BYOK) | $2.32 | $0.65 | $0 | **+$9.03 (75%)** | +$9.03 (75%) |
-| Basic | $19 | ~7.6M Flash | $3.86 | $0.85 | $6.00 | **+$8.29 (44%)** | +$12.49 (66%) |
-| Plus | $29 | ~12.6M Flash / ~4.2M Pro | $6.80 | $1.14 | $10.00 | **+$11.06 (38%)** | +$18.06 (62%) |
-| Pro | $49 | ~19M Flash / ~6.3M Pro | $12.68 | $1.72 | $15.00 | **+$19.60 (40%)** | +$30.10 (61%) |
+| Micro | $12 | 0 (BYOK) | $2.32 | $0.65 | $0 | **+$9.03 (75%)** | +$9.03 (75%) |
+| Basic | $19 | 600 (~7.6M Flash) | $3.86 | $0.85 | $6.00 | **+$8.29 (44%)** | +$12.49 (66%) |
+| Plus | $29 | 1,000 (~12.6M Flash / ~4.2M Pro) | $6.80 | $1.14 | $10.00 | **+$11.06 (38%)** | +$18.06 (62%) |
+| Pro | $49 | 1,500 (~19M Flash / ~6.3M Pro) | $12.68 | $1.72 | $15.00 | **+$19.60 (40%)** | +$30.10 (61%) |
 
 Real model cost sits below the sticker (cache hits 3.2% of input,
 off-peak = half); caps charge at peak, so this table is the conservative
 view.
 
 **The grandfathered-price back-door:** caps are denominated in **operator
-dollars**, never tokens. If provider rates rise, the customer's price
-stays grandfathered and the token count silently declines — the
-operator's exposure (the dollar cap) never moves. Rates are recalibrated
+dollars**, never tokens. If provider rates rise, the customer's price and
+credit balance stay fixed — the number of tokens a credit buys silently
+declines, while the operator's exposure (the dollar cap) never moves. Rates are recalibrated
 quarterly via the cost tracker; caps are env-tunable
 (`SUBSCRIBER_CAP_*_USD`). Implemented 2026-08-16: `subscriber_limits.py`
 + `subscriber_usage` ledger + the query gate (model gating, over-cap
@@ -232,12 +238,10 @@ resulting card is still far BELOW our previous conservative estimates.
 `core/config.py` recalibrated 2026-08-17 to the new PEAK rates (flash
 $0.44/M in, $1.32/M out; pro $1.32/M in, $3.96/M out; cache hits 3.2%;
 1M context both models). Caps charge at peak — off-peak and cache are
-margin. Token estimates at the new card: **Basic $6 ≈ 7.6M Flash**;
-**Plus $10 ≈ 12.6M Flash** (or ~4.2M Pro); **Pro $15 ≈ 19M Flash**
-(or ~6.3M Pro) — the back-door works both ways: rates rose, and our
-caps became MORE generous in tokens because the old card was
-conservative. Revisit the caps only if the next repricing moves rates
-above the card.
+margin. The customer-facing credit balance is unchanged by the repricing;
+internally, the token-equivalent behind each credit grew (Basic $6 now
+≈ 7.6M Flash instead of ~1.67M at the old card). Revisit the caps only if
+the next repricing moves rates above the card.
 
 - **Flash shared-key trial allowance (decided 2026-08-10): 5 queries OR
   50,000 tokens, whichever comes first, and the trial expires 48 hours

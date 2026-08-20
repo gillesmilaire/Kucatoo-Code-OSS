@@ -912,23 +912,30 @@
                     <tr>
                         <td><strong>Basic</strong></td>
                         <td>shared-cpu-1x</td><td>512 MB</td><td>1–5 GB</td>
-                        <td>DeepSeek V4 Flash (~7.6M tokens)</td><td>$19/mo</td>
+                        <td>DeepSeek V4 Flash (600 credits)</td><td>$19/mo</td>
                         <td>BYOK chat, agents, TTS via provider APIs</td>
                     </tr>
                     <tr>
                         <td><strong>Plus</strong></td>
                         <td>shared-cpu-1x</td><td>1 GB</td><td>1–5 GB</td>
-                        <td>Flash + V4 Pro (~12.6M / ~4.2M)</td><td>$29/mo</td>
+                        <td>Flash + V4 Pro (1,000 credits)</td><td>$29/mo</td>
                         <td>Semantic memory recall running offline</td>
                     </tr>
                     <tr>
                         <td><strong>Pro</strong> (later)</td>
                         <td>shared-cpu-1x</td><td>2 GB</td><td>1–5 GB</td>
-                        <td>Flash + V4 Pro (~19M / ~6.3M)</td><td>$49/mo</td>
+                        <td>Flash + V4 Pro (1,500 credits)</td><td>$49/mo</td>
                         <td>Heavy multi-agent / teams usage</td>
                     </tr>
                 </tbody>
             </table>
+            <p class="note">
+                <strong>Credits</strong> are how we meter shared-model usage:
+                1 credit = $0.01 of included model usage. A Flash request and a
+                Pro request simply use different numbers of credits. Your price
+                and credit balance are fixed month to month — if our provider
+                reprices, the credit value never changes.
+            </p>
 
             <h3>What tier do I need?</h3>
             <ul>
@@ -937,15 +944,15 @@
                     belongs on Basic.</li>
                 <li><strong>Basic</strong> is enough for almost everyone: chat,
                     agent runs and tools, with DeepSeek V4 Flash included on
-                    the shared key (a capped monthly allowance) and every
+                    the shared key (600 credits / month) and every
                     other model running on the keys you add in
                     <a href="/settings">Settings</a>. The slim build leaves out
                     the heavy local-embedding libraries, which is what lets it
                     run comfortably in 512 MB.</li>
                 <li><strong>Plus</strong> adds the <em>full</em> build — local
                     sentence embeddings for semantic memory recall — plus
-                    DeepSeek V4 Pro on the shared key and more memory and
-                    disk to carry them.</li>
+                    DeepSeek V4 Pro on the shared key (1,000 credits / month)
+                    and more memory and disk to carry them.</li>
                 <li><strong>Pro</strong> is planned for heavier multi-agent and
                     team workloads and becomes available later.</li>
                 <li><strong>Bring your own keys:</strong> every tier accepts

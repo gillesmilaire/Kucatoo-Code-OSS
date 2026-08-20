@@ -111,7 +111,7 @@ def test_gate_policy_decisions():
     # Over cap refused.
     clients_store.record_subscriber_cost(CLERK, 6.0)
     ok, message = subscriber_limits.gate("deepseek-v4-flash", CLERK, False, row)
-    assert not ok and "exhausted" in message
+    assert not ok and "credits are used up" in message
 
 
 # ── usage ledger ───────────────────────────────────────────────────────
@@ -132,11 +132,11 @@ def test_status_payload_shape():
     clients_store.record_subscriber_cost(CLERK, 4.0)
     status = subscriber_limits.status(CLERK, {"tier": "plus"})
     assert status["tier"] == "plus"
-    assert status["cap_usd"] == 10.0
-    assert status["used_usd"] == 4.0
-    assert status["remaining_usd"] == 6.0
+    # 1 credit = $0.01 → Plus cap $10 = 1,000 credits; $4 used = 400 credits.
+    assert status["cap_credits"] == 1000
+    assert status["credits_used"] == 400
+    assert status["credits_left"] == 600
     assert status["over_cap"] is False
-    assert status["approx_tokens_left"] > 0
     assert "deepseek-v4-pro" in status["shared_models"]
 
 
@@ -181,7 +181,7 @@ def test_gate_blocks_over_cap(monkeypatch):
     _seed_subscriber(tier="basic")
     clients_store.record_subscriber_cost(CLERK, 6.0)
     message = _gate("deepseek-v4-flash", monkeypatch=monkeypatch)
-    assert message and "exhausted" in message
+    assert message and "credits are used up" in message
 
 
 def test_gate_ignores_trials_and_guests(monkeypatch):

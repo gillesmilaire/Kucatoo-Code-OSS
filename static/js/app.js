@@ -4799,20 +4799,19 @@
         if (!els.quotaBadge) return;
         if (!sub) { els.quotaBadge.hidden = true; return; }
         els.quotaBadge.hidden = false;
-        if (sub.cap_usd <= 0) {
+        if (sub.cap_credits <= 0) {
             els.quotaBadge.textContent =
                 sub.tier + ': BYOK only — add your own provider keys';
-            els.quotaBadge.title = 'Your plan has no shared-model quota';
+            els.quotaBadge.title = 'Your plan has no included credits';
             return;
         }
-        const pct = Math.min(100, Math.round(sub.used_usd / sub.cap_usd * 100));
-        const left = Math.round(sub.approx_tokens_left / 1000);
+        const pct = Math.min(100, Math.round(sub.credits_used / sub.cap_credits * 100));
         els.quotaBadge.textContent =
-            sub.tier + ': ' + pct + '% of shared quota' +
-            (sub.over_cap ? ' — EXHAUSTED' : ' (~' + left + 'k tokens left)');
-        els.quotaBadge.title = '$' + sub.used_usd + ' of $' + sub.cap_usd +
-            ' shared-model budget this month — add your own provider keys' +
-            ' in Settings to keep going without limits';
+            sub.tier + ': ' + pct + '% of ' + sub.cap_credits + ' credits' +
+            (sub.over_cap ? ' — EXHAUSTED' : ' (' + sub.credits_left + ' left)');
+        els.quotaBadge.title = sub.credits_used + ' of ' + sub.cap_credits +
+            ' credits this month (1 credit = $0.01 of included model usage) — ' +
+            'add your own provider keys in Settings to keep going without limits';
     }
 
     async function loadGuests() {

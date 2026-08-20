@@ -136,19 +136,21 @@ table; the Stripe price ids remain env-driven (`STRIPE_PRICE_ID_*`).
 
 Paid plans include the tier's shared DeepSeek models on the operator's
 key within a monthly allowance. The budget is dollar-denominated
-internally, so provider price increases shrink the token allowance, not
+internally, so provider price increases shrink the token-equivalent, not
 the operator's exposure (the grandfathered-price back-door — see
 `docs/plan/hosting-roadmap-2026-08-10.md` for the unit economics, which
-is staff-only). `subscriber_limits.py` + the `subscriber_usage` ledger +
-the query gate (`query_gates.py`): model gating, over-cap 402 with a
-BYOK/upgrade hint, and a user's own key always bypasses.
+is staff-only). Customer-facing unit = **credits** (1 credit = $0.01 of
+included usage; Flash and Pro runs debit different credit counts).
+`subscriber_limits.py` + the `subscriber_usage` ledger + the query gate
+(`query_gates.py`): model gating, over-cap 402 with a BYOK/upgrade hint,
+and a user's own key always bypasses.
 
-| Tier | Shared models | ≈ tokens / month (peak, pre-cache) |
+| Tier | Shared models | Credits / month |
 |---|---|---|
-| Micro | none (BYOK only) | — |
-| Basic | deepseek-v4-flash | ~7.6M |
-| Plus | flash + deepseek-v4-pro | ~12.6M Flash / ~4.2M Pro |
-| Pro | flash + deepseek-v4-pro | ~19M Flash / ~6.3M Pro |
+| Micro | none (BYOK only) | 0 |
+| Basic | deepseek-v4-flash | 600 |
+| Plus | flash + deepseek-v4-pro | 1,000 |
+| Pro | flash + deepseek-v4-pro | 1,500 |
 
 Founding prices $12 / $19 / $29 / $49 (anchors $16/$24/$39/$69; quarterly
 and annual billing −15%; no top-ups v1) — see the roadmap's product-tiers
