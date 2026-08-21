@@ -301,9 +301,10 @@ async def _direct_stream_async(
     # Guest accounting: charge the run against the guest's token budget.
     if has_request_context() and getattr(g, "user_role", None) == "guest" and getattr(g, "guest_record", None):
         guests.record_tokens(g.guest_record["token"], total_tokens)
-    # Hosted trial accounting: charge the run against the trial budget.
+    # Hosted trial accounting: charge the run's cost as credits against
+    # the trial budget (1 credit = $0.01; cost is cache-aware).
     if has_request_context() and getattr(g, "trial_user_id", None):
-        clients_store.record_trial_tokens(g.trial_user_id, total_tokens)
+        clients_store.record_trial_credits(g.trial_user_id, cost)
     # Subscriber shared-key accounting: charge the mesh-reported cost
     # against the tier's dollar budget (cache-aware — the mesh cost is
     # the real spend, not the sticker estimate).

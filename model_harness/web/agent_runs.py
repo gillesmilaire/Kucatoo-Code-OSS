@@ -373,9 +373,6 @@ async def _agent_run_async(
         # Guest accounting: charge the agent run against the guest's budget.
         if has_request_context() and getattr(g, "user_role", None) == "guest" and getattr(g, "guest_record", None):
             guests.record_tokens(g.guest_record["token"], total_tokens)
-        # Hosted trial accounting: charge the run against the trial budget.
-        if has_request_context() and getattr(g, "trial_user_id", None):
-            clients_store.record_trial_tokens(g.trial_user_id, total_tokens)
         model_used = model_id or getattr(agent, "model_id", "")
         # Cost is estimated from the registry per-1K rates — agent steps bypass
         # the mesh cost tracker.
@@ -386,6 +383,10 @@ async def _agent_run_async(
                 run_prompt_tokens / 1000 * cfg_cost.cost_per_1k_input
                 + run_completion_tokens / 1000 * cfg_cost.cost_per_1k_output
             )
+        # Hosted trial accounting: charge the run's cost as credits against
+        # the trial budget (1 credit = $0.01).
+        if has_request_context() and getattr(g, "trial_user_id", None):
+            clients_store.record_trial_credits(g.trial_user_id, cost)
         # Subscriber shared-key accounting: charge the estimated run cost
         # against the tier's dollar budget.
         if has_request_context() and getattr(g, "subscriber_shared", None):

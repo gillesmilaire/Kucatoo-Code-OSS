@@ -78,7 +78,7 @@ it reasonable. Not designed for now.
 | fly.io | per-client micro-VMs | Dockerfile + fly.toml exist; flyctl CLI wrapper done 2026-08-10 (`routes_fly.py`); **tiered provisioning + REST client done 2026-08-15** (`fly_client.py` ported from the retired deploy tool; Machines API when `FLY_API_TOKEN` set, flyctl fallback for local dev) |
 | Sites tab | operator control plane for client VMs | skeleton (staging/backup) + fly list/provision/destroy done; tier picker + toggles + upgrade/termination pending |
 | Clients table | clerk ↔ stripe ↔ fly mapping + status | **done** (`clients.db`: subscription + tier/vm fields + `deployment_events` audit, 2026-08-10/11) |
-| Usage caps | trial-tier ceiling on shared keys | **done** 2026-08-10 (`6574284`): trial ledger in `clients.db` (5 queries / 50k tokens / 48h), model allowlist to `deepseek-v4-flash`, BYOK bypass via stored subscriber keys, 429 hard block with usage status, token accounting in both direct-chat and agent paths; gate moved to `model_harness/web/query_gates.py` in the 2026-08-15 query refactor |
+| Usage caps | trial-tier ceiling on shared keys | **done** 2026-08-10 (`6574284`): trial ledger in `clients.db` (5 queries / 50k tokens / 48h → credit-denominated 2026-08-16: 5 queries / 30 credits / 48h, 1 credit = $0.01), model allowlist to `deepseek-v4-flash`, BYOK bypass via stored subscriber keys, 429 hard block with usage status, credit accounting in both direct-chat and agent paths; gate moved to `model_harness/web/query_gates.py` in the 2026-08-15 query refactor |
 | Tier toggles | operator on/off per tier (new 2026-08-14) | spec only — `tier_config` table + owner Settings UI, see tiers plan §6 |
 
 ## Hardening checklist (applies at every stage)
@@ -243,14 +243,14 @@ internally, the token-equivalent behind each credit grew (Basic $6 now
 ≈ 7.6M Flash instead of ~1.67M at the old card). Revisit the caps only if
 the next repricing moves rates above the card.
 
-- **Flash shared-key trial allowance (decided 2026-08-10): 5 queries OR
-  50,000 tokens, whichever comes first, and the trial expires 48 hours
-  after it starts.** Enforcement maps to the existing usage tracking
-  (queries + tokens per workspace are already metered in
-  workspace_stats); new pieces: a per-client trial ledger (started_at,
-  queries_used, tokens_used) and a hard block in the query path when any
-  of the three limits is hit, with a clear "trial exhausted — subscribe"
-  response.
+- **Flash shared-key trial allowance (decided 2026-08-10, credit-denominated
+  2026-08-16): 5 queries OR 30 credits, whichever comes first, and the
+  trial expires 48 hours after it starts.** 1 credit = $0.01 of included
+  model usage (the same unit as subscriber plans; a run's credits = its
+  cost). Enforcement maps to the existing usage tracking; new pieces: a
+  per-client trial ledger (started_at, queries_used, credits_used) and a
+  hard block in the query path when any of the three limits is hit, with
+  a clear "trial exhausted — subscribe" response.
 - Implementation hooks: the `clients` table already has the `tier` field
   (schema done 2026-08-11); remaining — the model list endpoint annotates
   models with availability for the caller's tier/keys; the UI disables (not

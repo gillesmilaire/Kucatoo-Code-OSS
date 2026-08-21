@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS trial_usage (
     clerk_user_id TEXT PRIMARY KEY,
     started_at TEXT NOT NULL,
     queries_used INTEGER NOT NULL DEFAULT 0,
-    tokens_used INTEGER NOT NULL DEFAULT 0
+    credits_used INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS subscriber_keys (
     clerk_user_id TEXT NOT NULL,
@@ -95,10 +95,19 @@ _CLIENTS_EXTRA_COLUMNS = (
     ("deletion_scheduled_at", "TEXT"),
 )
 
+#: trial_usage column added when trials moved to credit metering
+#: (2026-08-16) — databases created before that have ``tokens_used`` only.
+_TRIAL_EXTRA_COLUMNS = (
+    ("credits_used", "INTEGER"),
+)
+
 # Hosted trial limits (shared-key DeepSeek Flash trial for signed-in Clerk
 # users without an active subscription). Defaults; overridable via env.
+# Credits: 1 credit = $0.01 of included model usage (matches the
+# subscriber plan unit). 30 credits = $0.30 ≈ ~380k Flash tokens at the
+# 2026-08-17 peak card.
 TRIAL_MAX_QUERIES = 5
-TRIAL_MAX_TOKENS = 50_000
+TRIAL_MAX_CREDITS = 30
 TRIAL_WINDOW_HOURS = 48
 
 _DB_PATH: Path | None = None
@@ -130,6 +139,11 @@ def _migrate(db) -> None:
     for name, coltype in _CLIENTS_EXTRA_COLUMNS:
         if name not in have:
             db.execute(f"ALTER TABLE clients ADD COLUMN {name} {coltype}")
+    # trial_usage gained credits_used when trials moved to credit metering.
+    trial_cols = {row[1] for row in db.execute("PRAGMA table_info(trial_usage)")}
+    for name, coltype in _TRIAL_EXTRA_COLUMNS:
+        if name not in trial_cols:
+            db.execute(f"ALTER TABLE trial_usage ADD COLUMN {name} {coltype}")
 
 
 def _seed_tier_config(db) -> None:
@@ -414,8 +428,9 @@ def list_deployment_events(
 # ── Hosted trial limits (shared-key DeepSeek Flash trial) ───────────────
 # A signed-in Clerk user WITHOUT an active subscription gets the trial
 # model on the operator's shared key, capped at TRIAL_MAX_QUERIES queries
-# OR TRIAL_MAX_TOKENS tokens, whichever first, expiring TRIAL_WINDOW_HOURS
-# after the first query. Off unless TRIAL_LIMITS_ENABLED is truthy.
+# OR TRIAL_MAX_CREDITS credits (1 credit = $0.01), whichever first,
+# expiring TRIAL_WINDOW_HOURS after the first query. Off unless
+# TRIAL_LIMITS_ENABLED is truthy.
 
 def trial_limits_enabled() -> bool:
     """True when the hosted trial caps are enforced (env, default off)."""
@@ -435,7 +450,7 @@ def trial_limits() -> dict:
     """The effective trial limits (env-overridable for testing/tuning)."""
     return {
         "max_queries": _int_env("TRIAL_MAX_QUERIES", TRIAL_MAX_QUERIES),
-        "max_tokens": _int_env("TRIAL_MAX_TOKENS", TRIAL_MAX_TOKENS),
+        "max_credits": _int_env("TRIAL_MAX_CREDITS", TRIAL_MAX_CREDITS),
         "window_hours": _int_env("TRIAL_WINDOW_HOURS", TRIAL_WINDOW_HOURS),
     }
 
@@ -473,13 +488,13 @@ def trial_expires_at(rec: dict) -> str:
 
 
 def trial_within_limits(rec: dict | None) -> bool:
-    """True while the trial user has queries/tokens/time left."""
+    """True while the trial user has queries/credits/time left."""
     if rec is None:
         return False
     limits = trial_limits()
     if rec["queries_used"] >= limits["max_queries"]:
         return False
-    if rec["tokens_used"] >= limits["max_tokens"]:
+    if rec["credits_used"] >= limits["max_credits"]:
         return False
     return trial_expires_at(rec) > _utcnow()
 
@@ -497,17 +512,19 @@ def record_trial_query(clerk_user_id: str) -> None:
         logger.warning("clients store trial query failed: %s", exc)
 
 
-def record_trial_tokens(clerk_user_id: str, n: int) -> None:
-    """Add ``n`` LLM tokens to the usage counter (called at stream done)."""
-    if not clerk_user_id or n <= 0:
+def record_trial_credits(clerk_user_id: str, cost_usd: float) -> None:
+    """Add ``cost_usd`` converted to credits (1 credit = $0.01) to the
+    trial's credit counter (called at stream done)."""
+    credits = int(round(cost_usd * 100))
+    if not clerk_user_id or credits <= 0:
         return
     try:
         with _connect() as db:
             db.execute(
-                "UPDATE trial_usage SET tokens_used = tokens_used + ?"
-                " WHERE clerk_user_id = ?", (n, clerk_user_id))
+                "UPDATE trial_usage SET credits_used = credits_used + ?"
+                " WHERE clerk_user_id = ?", (credits, clerk_user_id))
     except sqlite3.Error as exc:
-        logger.warning("clients store trial tokens failed: %s", exc)
+        logger.warning("clients store trial credits failed: %s", exc)
 
 
 def trial_status(clerk_user_id: str) -> dict | None:
@@ -519,8 +536,8 @@ def trial_status(clerk_user_id: str) -> dict | None:
     return {
         "queries_used": rec["queries_used"],
         "max_queries": limits["max_queries"],
-        "tokens_used": rec["tokens_used"],
-        "max_tokens": limits["max_tokens"],
+        "credits_used": rec["credits_used"],
+        "max_credits": limits["max_credits"],
         "started_at": rec["started_at"],
         "expires_at": trial_expires_at(rec),
         "within_limits": trial_within_limits(rec),

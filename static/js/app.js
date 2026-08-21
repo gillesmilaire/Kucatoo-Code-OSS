@@ -4786,11 +4786,11 @@
         if (!els.quotaBadge) return;
         if (!trial) { els.quotaBadge.hidden = true; return; }
         const qLeft = Math.max(0, trial.max_queries - trial.queries_used);
-        const tLeft = Math.max(0, trial.max_tokens - trial.tokens_used);
+        const cLeft = Math.max(0, trial.max_credits - trial.credits_used);
         els.quotaBadge.hidden = false;
         els.quotaBadge.textContent =
             'trial: ' + qLeft + '/' + trial.max_queries + ' queries, ' +
-            Math.round(tLeft / 1000) + 'k/' + Math.round(trial.max_tokens / 1000) + 'k tokens left';
+            cLeft + '/' + trial.max_credits + ' credits left';
         els.quotaBadge.title = 'Trial expires ' + trial.expires_at +
             ' — add your own provider keys to keep using other models';
     }

@@ -2,8 +2,9 @@
 Offline tests for the hosted trial limits (shared-key DeepSeek Flash trial).
 
 A signed-in Clerk user WITHOUT an active subscription is capped to
-``deepseek-v4-flash`` on the operator's shared key: 5 queries OR 50,000
-tokens, whichever first, expiring 48 hours after the first query. The whole
+``deepseek-v4-flash`` on the operator's shared key: 5 queries OR 30
+credits (1 credit = $0.01), whichever first, expiring 48 hours after the
+first query. The whole
 feature is env-gated (``TRIAL_LIMITS_ENABLED``); subscribers bypass the
 trial caps (they are governed by their plan's shared-model gate instead),
 the API_TOKEN path, guests and local dev are uncapped.
@@ -72,7 +73,7 @@ def _isolate_env(monkeypatch):
     """Keep Clerk/trial env isolated from the developer .env."""
     for name in ("CLERK_PUBLISHABLE_KEY", "VITE_CLERK_PUBLISHABLE_KEY",
                  "CLERK_REQUIRE_SIGNIN", "TRIAL_LIMITS_ENABLED",
-                 "TRIAL_MAX_QUERIES", "TRIAL_MAX_TOKENS",
+                 "TRIAL_MAX_QUERIES", "TRIAL_MAX_CREDITS",
                  "TRIAL_WINDOW_HOURS"):
         monkeypatch.delenv(name, raising=False)
     # Deterministic guest allowlist (the developer .env may override it).
@@ -171,14 +172,15 @@ class TestTrialEnforcement:
         assert body["usage"]["queries_used"] == 5
         assert body["usage"]["max_queries"] == 5
 
-    def test_token_cap_trips_429(self, app, monkeypatch):
-        monkeypatch.setenv("TRIAL_MAX_TOKENS", "25")
+    def test_credit_cap_trips_429(self, app, monkeypatch):
+        monkeypatch.setenv("TRIAL_MAX_CREDITS", "15")
+        app.test_trial_harness.provider_mesh._last_cost = 0.10  # 10 credits
         resp = _post_query(app)
         assert resp.status_code == 200
-        resp.get_data()  # first run records 20 tokens (usage stub)
+        resp.get_data()  # first run records 10 credits
         resp = _post_query(app)
         assert resp.status_code == 200
-        resp.get_data()  # 40 tokens total — over the 25 cap
+        resp.get_data()  # 20 credits total — over the 15 cap
         resp = _post_query(app)
         assert resp.status_code == 429
         assert resp.get_json()["data"] == "quota_exceeded"
@@ -210,19 +212,20 @@ class TestTrialEnforcement:
         assert app.test_trial_harness.calls[0]["model_id"] == \
             DEEPSEEK_V4_FLASH.model_id
 
-    def test_trial_tokens_recorded_at_stream_done(self, app):
+    def test_trial_credits_recorded_at_stream_done(self, app):
+        app.test_trial_harness.provider_mesh._last_cost = 0.10
         resp = _post_query(app)
         resp.get_data()
         status = clients_store.trial_status(CLERK_SUB)
         assert status["queries_used"] == 1
-        assert status["tokens_used"] == 20
+        assert status["credits_used"] == 10  # $0.10 → 10 credits
 
     def test_auth_me_reports_trial(self, app):
         resp = app.test_client().get("/api/auth/me", headers=_clerk_headers())
         assert resp.status_code == 200
         trial = resp.get_json()["trial"]
         assert trial["max_queries"] == 5
-        assert trial["max_tokens"] == 50000
+        assert trial["max_credits"] == 30
         assert trial["within_limits"] is True
 
 
