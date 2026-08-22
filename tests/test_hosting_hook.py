@@ -134,6 +134,55 @@ def test_grant_provisions_and_audits(client, monkeypatch):
     assert all(e["operator"] == "pay-hub" for e in events if e["operator"])
 
 
+def test_grant_honors_plan_tier_and_extra_volume(client, monkeypatch):
+    stub = _StubFly()
+    monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
+    resp = client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "plan": "plus_monthly", "storage_gb": 2}, headers=_auth())
+    assert resp.status_code == 200
+    row = clients_store.find_client("ada@example.com")
+    assert row["tier"] == "plus"
+    assert row["volume_gb"] == 5  # plus default 3 + 2 extra GB
+    volumes = [c for c in stub.calls if c[0] == "create_volume"]
+    assert volumes and volumes[0][3] == 5
+
+
+def test_grant_plan_default_volume_when_no_extra(client, monkeypatch):
+    stub = _StubFly()
+    monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
+    resp = client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "plan": "plus_monthly"}, headers=_auth())
+    assert resp.status_code == 200
+    row = clients_store.find_client("ada@example.com")
+    assert row["tier"] == "plus"
+    assert row["volume_gb"] == 3
+
+
+def test_grant_snaps_invalid_volume_up_to_offered(client, monkeypatch):
+    stub = _StubFly()
+    monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
+    resp = client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "plan": "basic_monthly", "storage_gb": 2}, headers=_auth())  # 2+2=4 → 5
+    assert resp.status_code == 200
+    row = clients_store.find_client("ada@example.com")
+    assert row["tier"] == "basic"
+    assert row["volume_gb"] == 5
+
+
+def test_grant_unknown_plan_falls_back_to_basic(client, monkeypatch):
+    stub = _StubFly()
+    monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
+    resp = client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "plan": "not_a_tier_monthly"}, headers=_auth())
+    assert resp.status_code == 200
+    row = clients_store.find_client("ada@example.com")
+    assert row["tier"] == "basic"
+
+
 def test_grant_skips_when_already_provisioned(client, monkeypatch):
     stub = _StubFly()
     monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)

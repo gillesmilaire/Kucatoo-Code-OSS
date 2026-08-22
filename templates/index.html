@@ -1161,6 +1161,7 @@
         window.__AUTH_REQUIRED__ = {{ (auth_required | default(false)) | tojson }};
         window.__API_TOKEN__ = {{ (api_token | default(none)) | tojson }};
         window.CLERK_PUBLISHABLE_KEY = {{ (clerk_publishable_key | default(none)) | tojson }};
+        window.PAY_HUB_URL = {{ (pay_hub_url | default('https://pay.kucatoo.ai')) | tojson }};
     </script>
     <script src="{{ url_for('static', filename='js/clerk-auth.js') }}?v={{ js_version }}"></script>
     <script src="{{ url_for('static', filename='js/voice-commands.js') }}?v={{ vc_version }}"></script>

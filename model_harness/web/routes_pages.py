@@ -24,6 +24,7 @@ from flask import (
     session,
 )
 
+from model_harness.web import pay_hub
 from model_harness.web.auth import ROLE_OWNER, request_authenticated
 from model_harness.web.auth_clerk import publishable_key as clerk_publishable_key
 from model_harness.web.routes_common import (
@@ -97,6 +98,8 @@ def index() -> str:
         # Remote deployments (e.g. Fly): the :5001 supervisor doesn't exist
         # and 127.0.0.1 would mean the visitor's machine — hide the controls.
         remote_mode=os.environ.get("KUCATOO_REMOTE") == "1",
+        # Customer-facing hub for the upgrade / manage-plan link.
+        pay_hub_url=pay_hub.hub_url(),
     )
 
 
@@ -429,7 +432,23 @@ def settings_page() -> str:
     return render_template("settings.html", theme=theme,
                            css_version=_css_version(),
                            clerk_publishable_key=clerk_publishable_key(),
-                           is_owner=getattr(g, "user_role", None) == ROLE_OWNER)
+                           is_owner=getattr(g, "user_role", None) == ROLE_OWNER,
+                           pay_hub_url=pay_hub.hub_url())
+
+
+@bp.route("/billing/return")
+def billing_return() -> str:
+    """Post-checkout landing page (the hub's success/cancel return_url).
+
+    Shows a neutral "your plan is activating…" note and a link to the hub;
+    the entitlement webhook/provision hook (not this page) is the
+    authoritative grant, so it deliberately says nothing about success or
+    failure.
+    """
+    theme = session.get("theme", "dark")
+    return render_template("billing_return.html", theme=theme,
+                           css_version=_css_version(),
+                           pay_hub_url=pay_hub.hub_url())
 
 
 # ── Theme persistence (unchanged from Kucatoo) ──────────────────────

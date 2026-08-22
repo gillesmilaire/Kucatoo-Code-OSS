@@ -47,6 +47,17 @@ def product() -> str:
     return (os.environ.get("PAY_HUB_PRODUCT") or "coder").strip()
 
 
+def hub_url() -> str:
+    """The customer-facing hub URL for the upgrade / manage-plan link.
+
+    Follows ``PAY_HUB_URL`` when set; otherwise falls back to the
+    production hub so the Settings/upgrade links always point somewhere
+    sensible (including local dev).
+    """
+    env = (os.environ.get("PAY_HUB_URL") or "").strip().rstrip("/")
+    return env or "https://pay.kucatoo.ai"
+
+
 def _hub_url() -> str:
     return (os.environ.get("PAY_HUB_URL") or "").strip().rstrip("/")
 

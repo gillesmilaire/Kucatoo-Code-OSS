@@ -40,7 +40,7 @@ _VALID_SPLITS = ("visible", "heldout", "all")
 # In-memory run registry, newest first. Entries:
 # {run_id, model, suite, split, judge, status (running|done|failed),
 #  started_at (iso), started_ts, ended_ts, pid, returncode, log_path,
-#  report_path, pass_rate, total_tokens, error_tail}
+#  progress_path, report_path, pass_rate, total_tokens, error_tail}
 _RUNS: list[dict] = []
 _LOCK = threading.Lock()
 
@@ -163,6 +163,11 @@ def _wait_for_run(entry: dict, proc, log_f, data_dir: Path) -> None:
             log_f.close()
         except Exception:
             pass
+        # The progress file is only meaningful while the run is live.
+        try:
+            Path(entry.get("progress_path") or "").unlink(missing_ok=True)
+        except OSError:
+            pass
     with _LOCK:
         entry["returncode"] = returncode
         entry["ended_ts"] = time.time()
@@ -189,6 +194,33 @@ def _serialize(entry: dict) -> dict:
     end = entry.get("ended_ts") or time.time()
     out["elapsed_s"] = round(max(0.0, end - entry["started_ts"]), 1)
     return out
+
+
+def _read_progress(entry: dict) -> dict | None:
+    """Best-effort read of the runner's progress file for a running
+    entry: {completed, total, passed, last_task, last_passed, ts}.
+    Returns None when missing/partial (the atomic rename means a reader
+    never sees a half-written file, but the poll can still race the
+    final delete) — the UI simply shows elapsed-only until the next
+    poll."""
+    path = entry.get("progress_path")
+    if not path:
+        return None
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        completed = int(data["completed"])
+        total = int(data["total"])
+        if not (0 <= completed <= total):
+            return None
+        return {
+            "completed": completed,
+            "total": total,
+            "passed": int(data.get("passed") or 0),
+            "last_task": str(data.get("last_task") or ""),
+            "last_passed": bool(data.get("last_passed")),
+        }
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        return None
 
 
 @bp.route("/api/eval/suites")
@@ -274,10 +306,17 @@ def api_eval_run():
 
     env = dict(os.environ)
     env["EVAL_MODEL_ID"] = model_id
+    # Unbuffered child stdio: per-task progress lines must reach the run
+    # log as they happen, not in one block-buffered flush at exit.
+    env["PYTHONUNBUFFERED"] = "1"
+    progress_path = log_dir / f"{run_id}.progress.json"
     cmd = [sys.executable, str(_RUNNER_SCRIPT),
            "--suite", str(_SUITES_DIR / suite_name),
            "--split", split,
-           "--judge" if judge else "--no-judge"]
+           "--judge" if judge else "--no-judge",
+           # Per-task progress JSON the runner overwrites after each
+           # task; /api/eval/runs reads it for the spinner's task count.
+           "--progress-file", str(progress_path)]
     entry = {
         "run_id": run_id,
         "model": model_id,
@@ -291,6 +330,7 @@ def api_eval_run():
         "pid": None,
         "returncode": None,
         "log_path": str(log_path),
+        "progress_path": str(progress_path),
         "report_path": None,
         "pass_rate": None,
         "total_tokens": None,
@@ -321,5 +361,14 @@ def api_eval_runs():
         for entry in _RUNS:
             if entry["status"] == "done" and entry.get("pass_rate") is None:
                 _attach_report(entry, data_dir)
-        entries = [_serialize(e) for e in _RUNS]
+        entries = []
+        for entry in _RUNS:
+            serialized = _serialize(entry)
+            # Live task counts for the spinner badge come from the
+            # runner's progress file, only while the run is active.
+            if serialized["status"] == "running":
+                progress = _read_progress(entry)
+                if progress is not None:
+                    serialized["progress"] = progress
+            entries.append(serialized)
     return jsonify({"ok": True, "runs": entries})

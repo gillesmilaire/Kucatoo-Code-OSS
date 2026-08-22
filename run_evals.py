@@ -46,8 +46,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
+import time
 from pathlib import Path
 
 # Ensure the project root is on sys.path so ``import model_harness`` works
@@ -149,6 +151,14 @@ def _parse_args(argv=None) -> argparse.Namespace:
         default=None,
         help="Refuse to run when the estimated cost exceeds this budget "
              "(default: no gate). Real (non-demo) runs only.",
+    )
+    p.add_argument(
+        "--progress-file",
+        default=None,
+        help="Overwrite this file with a small progress JSON after every "
+             "task ({completed, total, passed, last_task, last_passed, ts}). "
+             "The Jobs page reads it to show live task counts on the "
+             "run spinner. Best-effort: write failures never fail the run.",
     )
     return p.parse_args(argv)
 
@@ -304,6 +314,53 @@ async def _run_demo(args) -> object:
                           split=args.split)
 
 
+def _write_progress(path: Path, completed: int, total: int,
+                    passed: int, result) -> None:
+    """Atomically overwrite the progress JSON for the Jobs page spinner.
+
+    Write-then-rename so a concurrent reader (/api/eval/runs polling every
+    10s) never sees a half-written file. Best-effort: an OSError is
+    reported once to stderr and never propagates into the run.
+    """
+    payload = {
+        "completed": completed,
+        "total": total,
+        "passed": passed,
+        "last_task": result.task_id,
+        "last_passed": bool(result.passed),
+        "ts": time.time(),
+    }
+    try:
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:
+        print(f"progress file write failed: {exc}", file=sys.stderr)
+
+
+def _make_task_reporter(args):
+    """Build the EvalRunner on_task_done callback: one stderr line per
+    task (live progress for terminal runs and the run log) plus the
+    progress-file overwrite when --progress-file was given."""
+    progress_path = Path(args.progress_file) if args.progress_file else None
+    tally = {"passed": 0}
+
+    def on_task_done(completed: int, total: int, result) -> None:
+        if result.passed:
+            tally["passed"] += 1
+        verdict = "pass" if result.passed else "FAIL"
+        print(
+            f"[{completed}/{total}] {result.task_id} — {verdict} "
+            f"({result.steps_used} steps, {result.tokens_used:,} tokens)",
+            file=sys.stderr,
+        )
+        if progress_path is not None:
+            _write_progress(progress_path, completed, total,
+                            tally["passed"], result)
+
+    return on_task_done
+
+
 async def _run_real(args) -> object:
     """Best-effort real-harness run; requires configured provider keys."""
     from model_harness.evals import (
@@ -411,7 +468,8 @@ async def _run_real(args) -> object:
         )
         return None
 
-    runner = EvalRunner(factory, judge=judge)
+    runner = EvalRunner(factory, judge=judge,
+                        on_task_done=_make_task_reporter(args))
     suite_result = await runner.run_suite(suite)
 
     # Record actuals so the estimator converges on reality.

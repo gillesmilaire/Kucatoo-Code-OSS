@@ -7,15 +7,20 @@ guard (auth.py) and verifies the token itself.
 
 Body (hub ``app/provision_hook.py``):
 
-    grant  → {"event": "grant",  "slug": "<slug>", "email": "<payer>", "env": {...}}
+    grant  → {"event": "grant",  "slug": "<slug>", "email": "<payer>",
+              "plan": "plus_quarterly", "bandwidth": "large", "storage_gb": 2}
     revoke → {"event": "revoke", "slug": "<slug>", "email": "<payer>"}
 
 - **grant** provisions the client VM through the same path as the Sites
   tab (``routes_fly.run_provision``). The hub already verified the
-  entitlement, so the price gate is skipped (``require_price=False``);
-  the tier is picked from the client's stored price when it maps to a
-  tier, else Basic. Idempotent-ish: a client that already has a
-  ``fly_app`` is left alone (recorded, not re-provisioned).
+  entitlement, so the price gate is skipped (``require_price=False``).
+  The tier is resolved from the purchased ``plan`` key (its first segment:
+  micro/basic/plus/pro); when ``plan`` is absent it falls back to the
+  client's stored price → tier, else Basic. Volume = the tier default +
+  ``storage_gb`` extra GB, snapped up to the nearest offered fly size.
+  ``bandwidth`` is recorded in the audit (fly has no bandwidth API — it is
+  metered later, not enforced here). Idempotent-ish: a client that already
+  has a ``fly_app`` is left alone (recorded, not re-provisioned).
 - **revoke** suspends the app (REST ``suspend_app``); with only the
   flyctl fallback the event is recorded and the suspend is left to the
   operator (set ``FLY_API_TOKEN`` for automation).
@@ -52,6 +57,39 @@ def _presented_token() -> str:
     return ""
 
 
+def _tier_from_plan(plan: str) -> str | None:
+    """``plus_quarterly`` -> ``plus`` when it names a known tier."""
+    tier = (plan or "").split("_", 1)[0].strip().lower()
+    return tier if tier in hosting_tiers.TIER_NAMES else None
+
+
+def _tier_from_price(row: dict) -> str | None:
+    """The stored price_id mapped back to a tier via the tier price envs."""
+    for spec in hosting_tiers.TIER_DEFAULTS:
+        if row.get("price_id") and \
+                hosting_tiers.tier_price_id(spec["tier"]) == row["price_id"]:
+            return spec["tier"]
+    return None
+
+
+def _as_int(value) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _snap_volume(total: int, offered) -> int:
+    """Snap a requested total-GB up to the nearest offered fly volume size."""
+    sizes = sorted(int(s) for s in (offered or ()))
+    if not sizes:
+        return max(int(total), 1)
+    for size in sizes:
+        if total <= size:
+            return size
+    return sizes[-1]
+
+
 @bp.post("/api/hosting/hook")
 def api_hosting_hook():
     token = _hook_token()
@@ -82,16 +120,21 @@ def api_hosting_hook():
             return jsonify({"ok": True, "event": "grant", "skipped": True,
                             "fly_app": row["fly_app"]})
 
-        # Tier: the client's stored price when it maps to a tier, else Basic.
-        tier = "basic"
-        for spec in hosting_tiers.TIER_DEFAULTS:
-            if row.get("price_id") and \
-                    hosting_tiers.tier_price_id(spec["tier"]) == row["price_id"]:
-                tier = spec["tier"]
-                break
-        default_volume = hosting_tiers.default_by_tier(tier)["volume_gb"]
+        # Tier: the hub's grant payload carries the purchased plan key
+        # (e.g. "plus_quarterly"); fall back to the client's stored price
+        # mapped to a tier, else Basic. Volume = the tier default + any
+        # extra disk GB, snapped up to the nearest offered fly size.
+        plan = (body.get("plan") or "").strip().lower()
+        tier = (_tier_from_plan(plan)
+                or _tier_from_price(row)
+                or "basic")
+        spec = hosting_tiers.default_by_tier(tier) or {}
+        default_volume = int(spec.get("volume_gb") or 2)
+        extra_gb = _as_int(body.get("storage_gb")) or 0
+        volume_gb = _snap_volume(default_volume + extra_gb,
+                                 spec.get("volumes_gb") or (1, 2, 3, 5))
         params, tier_error = hosting_tiers.resolve_tier(
-            tier, default_volume, clients_store.list_tier_config(),
+            tier, volume_gb, clients_store.list_tier_config(),
             require_price=False)  # the hub is the gate
         if tier_error:
             return jsonify({"ok": False, "error": tier_error}), 400
@@ -102,9 +145,14 @@ def api_hosting_hook():
             name = routes_fly._prefix() + name
         subdomain = (body.get("subdomain") or "").strip() or email.split("@", 1)[0]
         hook_body = {"subdomain": subdomain}
+        gate_notes = ["pay-hub grant (entitlement verified by the hub)"]
+        if body.get("bandwidth"):
+            gate_notes.append(f"bandwidth={body.get('bandwidth')}")
+        if extra_gb:
+            gate_notes.append(f"extra disk +{extra_gb} GB")
         return routes_fly.run_provision(
             name, params, hook_body, customer=email,
-            gate_notes=["pay-hub grant (entitlement verified by the hub)"],
+            gate_notes=gate_notes,
             operator="pay-hub")
 
     if event == "revoke":

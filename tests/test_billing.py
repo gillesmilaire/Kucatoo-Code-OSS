@@ -127,6 +127,18 @@ CHECKOUT_SESSION = {
 }
 
 
+def test_billing_return_page(monkeypatch, tmp_path):
+    """GET /billing/return renders the post-checkout landing page."""
+    monkeypatch.delenv("PAY_HUB_URL", raising=False)
+    app = _make_app(tmp_path)
+    resp = app.test_client().get("/billing/return")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "activating" in html
+    assert "Manage plan" in html
+    assert "pay.kucatoo.ai" in html
+
+
 # ──────────────────────────────────────────────────────────────────────
 # Checkout
 # ──────────────────────────────────────────────────────────────────────

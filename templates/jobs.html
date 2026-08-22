@@ -311,7 +311,10 @@
                              opacity="0.92"/>
                 </g>
             </svg>
-            <div class="loader-timer" id="jobsLoaderTimer">0.0s</div>
+            <div class="loader-timer" id="jobsLoaderTimer"><span
+                    id="jobsLoaderElapsed">0s</span><span
+                    class="loader-tasks" id="jobsLoaderTasks"
+                    hidden></span></div>
         </div>
         <div class="jobs-loader-label" id="jobsLoaderLabel">Running…</div>
     </div>
@@ -320,6 +323,7 @@
         window.CLERK_PUBLISHABLE_KEY = {{ (clerk_publishable_key | default(none)) | tojson }};
     </script>
     <script src="{{ url_for('static', filename='js/clerk-auth.js') }}?v={{ css_version }}"></script>
+    <script src="{{ url_for('static', filename='js/job_announce.js') }}?v={{ css_version }}"></script>
     <script>
     async function api(path, opts) {
         const r = await fetch(path, opts);
@@ -349,18 +353,35 @@
     // adopt bar posts against it.
     let CURRENT_ARTIFACT = '';
     let jobsLoaderTimerId = null;
-    let jobsLoaderStartedAt = 0;
+    let jobsLoaderAnchor = 0;   // wall-clock ms the elapsed is measured from
+    let jobsLoaderKey = '';     // identity of the shown loader context
 
-    function showJobsLoader(label) {
+    function showJobsLoader(label, anchorMs, tasksText) {
         document.getElementById('jobsLoaderLabel').textContent = label;
-        document.getElementById('jobsLoader').hidden = false;
-        const t = document.getElementById('jobsLoaderTimer');
-        jobsLoaderStartedAt = performance.now();
-        t.textContent = '0.0s';
+        const tasksEl = document.getElementById('jobsLoaderTasks');
+        tasksEl.textContent = tasksText || '';
+        tasksEl.hidden = !tasksText;
+        // Poll re-invocation for the same run: only the task counter
+        // changes. Never reset the clock here — loadEvalRuns re-shows
+        // this loader every 10s poll, and resetting was the "elapsed
+        // snaps back to 0 at 10s" bug.
+        const key = anchorMs ? 'run:' + anchorMs : 'adhoc:' + label;
+        const overlay = document.getElementById('jobsLoader');
+        if (!overlay.hidden && jobsLoaderKey === key) return;
+        overlay.hidden = false;
+        jobsLoaderKey = key;
+        // Anchor to the run's wall-clock start when known so the badge
+        // shows true job elapsed and survives page reloads; adhoc flows
+        // (workflows, adopt, patch eval) anchor to "now" as before.
+        jobsLoaderAnchor = anchorMs || Date.now();
         if (jobsLoaderTimerId) clearInterval(jobsLoaderTimerId);
-        jobsLoaderTimerId = setInterval(() => {
-            t.textContent = ((performance.now() - jobsLoaderStartedAt) / 1000).toFixed(1) + 's';
-        }, 100);
+        const elapsedEl = document.getElementById('jobsLoaderElapsed');
+        const render = () => {
+            elapsedEl.textContent = fmtEvalElapsed(
+                Math.max(0, (Date.now() - jobsLoaderAnchor) / 1000));
+        };
+        render();
+        jobsLoaderTimerId = setInterval(render, 1000);
     }
 
     function hideJobsLoader() {
@@ -369,6 +390,16 @@
             clearInterval(jobsLoaderTimerId);
             jobsLoaderTimerId = null;
         }
+        jobsLoaderKey = '';
+    }
+
+    // Audio notice when a spinner event finishes (chime + speech,
+    // honouring the main page's Audio-tab + alert-toggle prefs). Always
+    // guarded: a missing/broken announcer must never break a flow.
+    function announceJob(ok, text) {
+        try {
+            if (window.JobAnnounce) window.JobAnnounce.event(ok, text);
+        } catch (err) { /* audio is best-effort */ }
     }
 
     // Reload every state-bearing section from the server. Called after any
@@ -530,8 +561,11 @@
             try {
                 const { data } = await api('/api/schedules/' + btn.dataset.run + '/run', { method: 'POST' });
                 alert(data.ok ? 'Run finished: ' + data.status : 'Run failed: ' + (data.error || data.status));
+                announceJob(!!data.ok, 'Scheduled run ' +
+                    (data.ok ? 'finished: ' + (data.status || 'done') : 'failed') + '.');
             } catch (err) {
                 alert('Run failed: ' + err.message);
+                announceJob(false, 'Scheduled run failed.');
             } finally {
                 hideJobsLoader();
                 RUN_IN_PROGRESS = false;
@@ -612,12 +646,14 @@
             document.getElementById('viewerHint').hidden = true;
             viewer.textContent = JSON.stringify(res.data || {}, null, 2);
             viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            announceJob(true, 'Held-out evaluation finished.');
             await refreshAll();
         } catch (err) {
             const viewer = document.getElementById('diffViewer');
             viewer.hidden = false;
             document.getElementById('viewerHint').hidden = true;
             viewer.textContent = 'Adoption failed: ' + err.message;
+            announceJob(false, 'Adoption failed.');
         } finally {
             hideJobsLoader();
             if (btn) btn.disabled = false;
@@ -949,7 +985,13 @@
             setLoopRunStatus('', false);
         }
         // A cycle that just finished changed profiles/proposals/baselines.
-        if (LOOP_LAST_STATUS === 'running') refreshAll();
+        if (LOOP_LAST_STATUS === 'running') {
+            refreshAll();
+            const okCycle = !!last && last.status !== 'failed';
+            announceJob(okCycle, okCycle
+                ? 'Autopilot cycle finished.'
+                : 'Autopilot cycle failed.');
+        }
         LOOP_LAST_STATUS = last ? last.status : null;
     }
 
@@ -1166,8 +1208,12 @@
                       + 'suggesting Run optimizer).';
             }
             showViewerJson(data);
+            announceJob(!!data.proposal, data.proposal
+                ? 'Profile optimization finished. Proposal written.'
+                : 'Profile optimization finished with no parseable proposal.');
         } catch (err) {
             showViewerJson({ error: String(err) });
+            announceJob(false, 'Profile optimization failed.');
         } finally {
             hideJobsLoader();
             btn.disabled = false;
@@ -1332,14 +1378,20 @@
             }
             // Background evaluation: poll until the patch verdict moves.
             const deadline = Date.now() + 90 * 60 * 1000;
+            let verdict = 'pending';
             while (Date.now() < deadline) {
                 await new Promise(r => setTimeout(r, 15000));
                 const { data } = await api('/api/profile-proposals');
                 const f = (data.files || []).find(x => x.name === name);
-                if (f && f.verdict && f.verdict !== 'pending') break;
+                if (f && f.verdict && f.verdict !== 'pending') {
+                    verdict = f.verdict;
+                    break;
+                }
             }
             await refreshAll();
             loadLoopBalances();  // spend changed — refresh account view
+            announceJob(verdict !== 'pending' && verdict !== 'error',
+                'Patch evaluation finished: ' + verdict + '.');
         } catch (err) {
             showViewerJson({ error: String(err) });
         } finally {
@@ -1466,10 +1518,30 @@
         return esc(parts.join(' · ') || '—');
     }
 
+    // run_id -> status at the previous poll; a running → done/failed
+    // flip is the "exam finished" moment (audio announcement).
+    let EVAL_SEEN = {};
+
     async function loadEvalRuns() {
         const { data } = await api('/api/eval/runs');
         if (!data.ok) return;
         const runs = data.runs || [];
+        runs.forEach(r => {
+            const prev = EVAL_SEEN[r.run_id];
+            EVAL_SEEN[r.run_id] = r.status;
+            if (prev !== 'running'
+                    || (r.status !== 'done' && r.status !== 'failed')) return;
+            if (r.status === 'failed') {
+                announceJob(false, 'Exam run failed for ' + r.model +
+                    '. Check the jobs page.');
+            } else {
+                const pct = (r.pass_rate !== null && r.pass_rate !== undefined)
+                    ? '. Pass rate ' + Math.round(r.pass_rate * 100)
+                      + ' percent.' : '.';
+                announceJob(true, 'Exam finished. ' + r.model + ' on ' +
+                    r.suite + pct);
+            }
+        });
         document.getElementById('evalTable').hidden = runs.length === 0;
         document.getElementById('evalBody').innerHTML = runs.map(r => {
             const statusColor = r.status === 'done' ? '#4ade80'
@@ -1488,10 +1560,20 @@
             clearInterval(EVAL_POLL_ID);
             EVAL_POLL_ID = null;
         }
-        // Rainbow spinner + elapsed while any exam runs in the background.
+        // Rainbow spinner + elapsed/task count while any exam runs in
+        // the background. Elapsed anchors to the run's started_at, so
+        // this 10s-poll re-invocation never resets the clock, and the
+        // task counter comes from the runner's progress file.
         const first = runs.find(r => r.status === 'running');
         if (first) {
-            showJobsLoader('Running exam: ' + first.model + ' · ' + first.suite);
+            const started = first.started_at
+                ? Date.parse(first.started_at) : NaN;
+            const p = first.progress;
+            const tasks = p
+                ? (p.completed + '/' + p.total + ' tasks') : '';
+            showJobsLoader(
+                'Running exam: ' + first.model + ' · ' + first.suite,
+                isNaN(started) ? null : started, tasks);
         } else if (!RUN_IN_PROGRESS) {
             hideJobsLoader();
         }

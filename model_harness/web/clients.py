@@ -81,6 +81,12 @@ CREATE TABLE IF NOT EXISTS subscriber_usage (
     cost_usd REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (clerk_user_id, month)
 );
+CREATE TABLE IF NOT EXISTS subscriber_egress (
+    clerk_user_id TEXT NOT NULL,
+    month TEXT NOT NULL,
+    bytes INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (clerk_user_id, month)
+);
 """
 
 # Column additions for databases created before the hosting-tiers schema.
@@ -93,6 +99,7 @@ _CLIENTS_EXTRA_COLUMNS = (
     ("memory_mb", "INTEGER"),
     ("volume_gb", "INTEGER"),
     ("deletion_scheduled_at", "TEXT"),
+    ("bandwidth", "TEXT"),
 )
 
 #: trial_usage column added when trials moved to credit metering
@@ -355,7 +362,7 @@ def update_client_deployment(identifier: str, **fields) -> bool:
             sets = ["updated_at = ?"]
             params: list = [_utcnow()]
             for key in ("tier", "vm_size", "memory_mb", "volume_gb",
-                        "subdomain", "fly_app"):
+                        "subdomain", "fly_app", "bandwidth"):
                 if key in fields and fields[key] is not None:
                     sets.append(f"{key} = ?")
                     params.append(fields[key])

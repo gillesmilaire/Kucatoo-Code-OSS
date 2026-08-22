@@ -819,11 +819,26 @@ body.theme-light .loader-overlay {
     font-weight: 700;
     font-size: 0.8rem;
     line-height: 1;
+    text-align: center;
     background: rgba(0, 0, 0, 0.6);
     padding: 0.2rem 0.6rem;
     border-radius: 6px;
     border: 1px solid var(--border);
     letter-spacing: 0.02em;
+}
+/* Second line inside the timer pill: live eval task counts ("14/39
+   tasks") under the elapsed time. The [hidden] guard is needed because
+   the display:block above would otherwise override the UA's
+   [hidden] { display: none }. */
+.loader-timer .loader-tasks {
+    display: block;
+    margin-top: 0.18rem;
+    font-size: 0.68rem;
+    font-weight: 600;
+    opacity: 0.85;
+}
+.loader-timer .loader-tasks[hidden] {
+    display: none;
 }
 body.theme-light .loader-timer {
     background: rgba(255, 255, 255, 0.85);

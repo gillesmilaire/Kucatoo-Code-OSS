@@ -17,6 +17,14 @@
                          border: 1px solid var(--border-color, #555);
                          border-radius: 8px; padding: 0.9rem 1rem;
                          margin-bottom: 0.9rem; }
+        .plan-card { background: var(--bg-secondary, #2a2a3a);
+                     border: 1px solid var(--border-color, #555);
+                     border-radius: 8px; padding: 0.9rem 1rem;
+                     margin-bottom: 1.4rem; }
+        .plan-card h2 { font-size: 1rem; margin: 0 0 0.25rem; }
+        .plan-card p { color: var(--text-muted); font-size: 0.82rem; margin: 0 0 0.6rem; }
+        .plan-card a { color: var(--accent, #4a9); text-decoration: none; font-size: 0.85rem; }
+        .plan-card a:hover { text-decoration: underline; }
         .provider-card h2 { font-size: 1rem; margin: 0 0 0.25rem; }
         .provider-meta { color: var(--text-muted); font-size: 0.78rem;
                          margin-bottom: 0.6rem; }
@@ -63,6 +71,15 @@
     </header>
 
     <div class="settings-wrap">
+        <div class="plan-card">
+            <h2>Your Kucatoo-Code plan</h2>
+            <p>
+                Upgrade, downgrade, or manage your subscription and add-ons
+                (bandwidth and extra disk). Billing is handled by Kucatoo.
+            </p>
+            <a href="{{ pay_hub_url }}" target="_blank" rel="noopener">Manage plan &nearr;</a>
+        </div>
+
         <h2 style="font-size:1.1rem;">Your provider API keys (BYOK)</h2>
         <p class="settings-intro">
             Add your own provider API keys to run models on your own quota.

@@ -4792,7 +4792,8 @@
             'trial: ' + qLeft + '/' + trial.max_queries + ' queries, ' +
             cLeft + '/' + trial.max_credits + ' credits left';
         els.quotaBadge.title = 'Trial expires ' + trial.expires_at +
-            ' — add your own provider keys to keep using other models';
+            ' — click to upgrade, or add your own provider keys in Settings';
+        makeQuotaBadgeClickable();
     }
 
     function updateSubscriberBadge(sub) {
@@ -4802,7 +4803,9 @@
         if (sub.cap_credits <= 0) {
             els.quotaBadge.textContent =
                 sub.tier + ': BYOK only — add your own provider keys';
-            els.quotaBadge.title = 'Your plan has no included credits';
+            els.quotaBadge.title = 'Your plan has no included credits' +
+                ' — click to manage your plan';
+            makeQuotaBadgeClickable();
             return;
         }
         const pct = Math.min(100, Math.round(sub.credits_used / sub.cap_credits * 100));
@@ -4811,7 +4814,17 @@
             (sub.over_cap ? ' — EXHAUSTED' : ' (' + sub.credits_left + ' left)');
         els.quotaBadge.title = sub.credits_used + ' of ' + sub.cap_credits +
             ' credits this month (1 credit = $0.01 of included model usage) — ' +
-            'add your own provider keys in Settings to keep going without limits';
+            'click to manage your plan, or add your own provider keys in Settings';
+        makeQuotaBadgeClickable();
+    }
+
+    function makeQuotaBadgeClickable() {
+        if (!els.quotaBadge) return;
+        els.quotaBadge.style.cursor = 'pointer';
+        els.quotaBadge.onclick = () => {
+            const url = window.PAY_HUB_URL || 'https://pay.kucatoo.ai';
+            window.open(url, '_blank', 'noopener');
+        };
     }
 
     async function loadGuests() {

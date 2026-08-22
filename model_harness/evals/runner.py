@@ -49,6 +49,7 @@ class EvalRunner:
         agent_factory: AgentFactory,
         judge: Optional[Any] = None,
         thrash_threshold: int = 3,
+        on_task_done: Optional[Callable[[int, int, "TaskResult"], None]] = None,
     ):
         """
         Args:
@@ -58,17 +59,32 @@ class EvalRunner:
                 expectations.
             thrash_threshold: consecutive identical tool calls counted
                 as thrash by the trajectory grader.
+            on_task_done: optional progress callback invoked after each
+                task as (completed, total, result). Used for live progress
+                (CLI stderr lines, the Jobs page spinner progress file);
+                callback errors are logged and never fail the run.
         """
         self.agent_factory = agent_factory
         self.judge = judge
         self.thrash_threshold = thrash_threshold
+        self.on_task_done = on_task_done
 
     async def run_suite(self, suite: GoldenSuite) -> SuiteResult:
         """Run every task in the suite sequentially and aggregate."""
         start = time.perf_counter()
         results: list[TaskResult] = []
-        for example in suite.tasks:
-            results.append(await self.run_task(example))
+        total = len(suite.tasks)
+        for completed, example in enumerate(suite.tasks, start=1):
+            result = await self.run_task(example)
+            results.append(result)
+            if self.on_task_done is not None:
+                try:
+                    self.on_task_done(completed, total, result)
+                except Exception:
+                    logger.warning(
+                        "on_task_done callback failed for %s",
+                        example.id, exc_info=True,
+                    )
         return SuiteResult(
             suite_name=suite.name,
             suite_version=suite.version,

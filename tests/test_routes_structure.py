@@ -175,6 +175,7 @@ EXPECTED_RULES = {
     ("/api/billing/checkout", frozenset({"POST"})),
     ("/api/billing/clients", frozenset({"GET"})),
     ("/api/billing/webhook", frozenset({"POST"})),
+    ("/billing/return", frozenset({"GET"})),
     ("/api/drive/status", frozenset({"GET"})),
     ("/api/drive/connect", frozenset({"GET"})),
     ("/api/drive/callback", frozenset({"GET"})),

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kucatoo-Code — Subscription</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ css_version }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile.css') }}?v={{ css_version }}">
+    <style>
+        body { overflow-y: auto; }
+        .return-wrap { max-width: 34rem; margin: 4rem auto; padding: 0 1rem;
+                       text-align: center; }
+        .return-wrap h1 { font-size: 1.3rem; }
+        .return-wrap p { color: var(--text-muted); font-size: 0.9rem; }
+        .return-wrap .actions { margin-top: 1.5rem; }
+        .return-wrap a { color: var(--accent, #4a9); text-decoration: none;
+                         margin: 0 0.75rem; }
+        .return-wrap a:hover { text-decoration: underline; }
+    </style>
+</head>
+<body class="theme-{{ theme }}">
+
+    <header class="app-header help-head">
+        <div class="header-row">
+            <div class="header-section header-left">
+                <a href="/" class="btn btn-mode active" title="Back to the app">&larr; Back to app</a>
+            </div>
+            <div class="header-section header-right">
+                <span class="logo-chip">
+                    <img src="{{ url_for('static', filename='kucatoo_logo.png') }}"
+                         alt="Kucatoo-Code" class="header-logo">
+                </span>
+                <span class="header-title">Kucatoo-Code · Subscription</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="return-wrap">
+        <h1>Your plan is activating…</h1>
+        <p>
+            It can take a minute or two for your subscription and any add-ons to
+            take effect. Your access updates automatically once the payment is
+            confirmed — no further action is needed.
+        </p>
+        <div class="actions">
+            <a href="/">&larr; Back to the app</a>
+            <a href="{{ pay_hub_url }}" target="_blank" rel="noopener">Manage plan &nearr;</a>
+        </div>
+    </div>
+
+</body>
+</html>
