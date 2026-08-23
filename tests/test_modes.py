@@ -654,6 +654,38 @@ class TestModePlumbing:
         assert success is False
         assert error == "User denied 'write_file'"
 
+    async def test_tool_gate_handler_blocks_tool(self, tool_system):
+        agent = ReActAgent(
+            StubHarness(), tool_system, model_id="test-model",
+            mode=AgentMode.WRITE_TEST, auto_confirm_tools=True,
+        )
+
+        async def gate(tool_name):
+            return False, "bandwidth allowance is used up"
+
+        agent.tool_gate_handler = gate
+        success, _, error = await agent._execute_tool_call(
+            "list_files", {"directory": "."}
+        )
+        assert success is False
+        assert "bandwidth allowance is used up" in error
+
+    async def test_tool_gate_handler_allows_when_ok(self, tool_system):
+        agent = ReActAgent(
+            StubHarness(), tool_system, model_id="test-model",
+            mode=AgentMode.WRITE_TEST, auto_confirm_tools=True,
+        )
+
+        async def gate(tool_name):
+            return True, ""
+
+        agent.tool_gate_handler = gate
+        success, _, error = await agent._execute_tool_call(
+            "list_files", {"directory": "."}
+        )
+        assert success is True
+        assert error is None
+
     async def test_ask_user_routes_through_question_handler(self, tool_system):
         agent = ReActAgent(
             StubHarness(), tool_system, model_id="test-model", mode=AgentMode.PLAN

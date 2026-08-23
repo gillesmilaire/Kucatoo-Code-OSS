@@ -44,6 +44,12 @@ _DEFAULT_CAPS = {
     "pro": 15.0,
 }
 
+#: Monthly egress allowance per bandwidth add-on tier (GB). Small is
+#: included in every plan; medium/large are paid add-ons. Env-tunable via
+#: SUBSCRIBER_BANDWIDTH_<TIER>_GB so the operator can dial without a deploy.
+_DEFAULT_BANDWIDTH_GB = {"small": 10, "medium": 100, "large": 1000}
+_GB = 1024 ** 3
+
 
 def _float_env(name: str, default: float) -> float:
     try:
@@ -74,6 +80,79 @@ def cap_usd(tier: str) -> float:
 def used_usd(clerk_user_id: str) -> dict:
     """``{"month": "YYYY-MM", "cost_usd": float}`` for the current month."""
     return clients_store.subscriber_usage(clerk_user_id)
+
+
+def bandwidth_tier(subscriber_row: dict | None) -> str:
+    """The client's bandwidth add-on tier (rows without one default to small)."""
+    tier = ((subscriber_row or {}).get("bandwidth") or "small").strip().lower()
+    return tier if tier in _DEFAULT_BANDWIDTH_GB else "small"
+
+
+def bandwidth_allowance_bytes(subscriber_row: dict | None) -> int:
+    """The tier's monthly egress allowance in bytes (env-tunable)."""
+    tier = bandwidth_tier(subscriber_row)
+    gb = _float_env(f"SUBSCRIBER_BANDWIDTH_{tier.upper()}_GB",
+                    _DEFAULT_BANDWIDTH_GB[tier])
+    return int(gb * _GB)
+
+
+def egress_used(clerk_user_id: str) -> int:
+    """Metered egress bytes for the current month (persisted total)."""
+    return clients_store.subscriber_egress_used(clerk_user_id)
+
+
+def live_egress_used(clerk_user_id: str) -> int:
+    """Current egress estimate = persisted month total + unsampled delta.
+
+    The delta is the interface counter since the last 30 s sample, so an
+    in-flight download counts even before the next sample is persisted.
+    """
+    from model_harness.web import egress
+    return egress_used(clerk_user_id) + egress.unsampled_delta()
+
+
+#: Warn band: at this fraction of the allowance the UI flags "approaching
+#: limit"; at 100% the tool gate blocks heavy work.
+_BANDWIDTH_WARN_FRACTION = 0.8
+
+
+def bandwidth_snapshot(clerk_user_id: str, subscriber_row: dict | None,
+                       *, live: bool = False) -> dict:
+    """One bandwidth usage snapshot: tier, bytes, percent and the flags.
+
+    ``live=True`` adds the unsampled counter delta (for the tool gate, so an
+    in-flight download counts); ``live=False`` uses the persisted month total
+    (for the badge).
+    """
+    allowance = bandwidth_allowance_bytes(subscriber_row)
+    used = live_egress_used(clerk_user_id) if live else egress_used(clerk_user_id)
+    pct = int(round(used / allowance * 100)) if allowance > 0 else 0
+    return {
+        "tier": bandwidth_tier(subscriber_row),
+        "used_bytes": used,
+        "allowance_bytes": allowance,
+        "pct": pct,
+        "warn": allowance > 0
+        and used >= allowance * _BANDWIDTH_WARN_FRACTION
+        and used < allowance,
+        "over": allowance > 0 and used >= allowance,
+    }
+
+
+def bandwidth_tool_gate(clerk_user_id: str,
+                        subscriber_row: dict | None) -> tuple[bool, str]:
+    """``(allowed, message)`` for tool execution against the bandwidth allowance.
+
+    Only heavy work (tools that download/upload) is gated — chat/inference
+    stays open. Uses the live estimate so the boundary reflects an in-flight
+    download, not just the last persisted 30 s sample.
+    """
+    snap = bandwidth_snapshot(clerk_user_id, subscriber_row, live=True)
+    if snap["over"]:
+        return False, (
+            f"your plan's {snap['tier']} bandwidth allowance is used up this"
+            " month — upgrade your plan to keep downloading or uploading data.")
+    return True, ""
 
 
 def _to_credits(cost_usd: float) -> int:
@@ -109,11 +188,12 @@ def gate(model_id: str, clerk_user_id: str, has_own_key: bool,
 
 
 def status(clerk_user_id: str, subscriber_row: dict | None) -> dict:
-    """The customer-facing UI payload: tier, credits used/left, models."""
+    """The customer-facing UI payload: tier, credits used/left, bandwidth, models."""
     tier = tier_of(subscriber_row)
     cap = cap_usd(tier)
     usage = used_usd(clerk_user_id)
     remaining = max(0.0, cap - usage["cost_usd"])
+    bw = bandwidth_snapshot(clerk_user_id, subscriber_row)
     return {
         "tier": tier,
         "cap_credits": _to_credits(cap),
@@ -122,4 +202,10 @@ def status(clerk_user_id: str, subscriber_row: dict | None) -> dict:
         "month": usage["month"],
         "shared_models": shared_models(tier),
         "over_cap": cap > 0 and usage["cost_usd"] >= cap,
+        "bandwidth": bw["tier"],
+        "egress_bytes": bw["used_bytes"],
+        "egress_allowance_bytes": bw["allowance_bytes"],
+        "bandwidth_pct": bw["pct"],
+        "bandwidth_warn": bw["warn"],
+        "over_bandwidth": bw["over"],
     }

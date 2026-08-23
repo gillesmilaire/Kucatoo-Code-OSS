@@ -3111,11 +3111,13 @@
                 break;
             }
             case 'cap_warning': {
-                // Pre-cap heads-up (80%/90% of the time budget). Warn with
-                // audio + speech so the user can react BEFORE the hard cap.
+                // Pre-cap heads-up (80%/90% of the time budget, or the
+                // bandwidth allowance). Warn with audio + speech so the user
+                // can react BEFORE the hard cap.
                 const w = payload.data || {};
                 const msg = w.message || 'Time budget warning.';
-                appendTrace('obs', '[time] ' + msg);
+                const prefix = w.kind === 'bandwidth' ? '[bandwidth] ' : '[time] ';
+                appendTrace('obs', prefix + msg);
                 toast(msg, 'error');
                 speakAlert(msg);
                 alertBeep([[660, 0.12], [880, 0.12]]);
@@ -4793,37 +4795,50 @@
             cLeft + '/' + trial.max_credits + ' credits left';
         els.quotaBadge.title = 'Trial expires ' + trial.expires_at +
             ' — click to upgrade, or add your own provider keys in Settings';
-        makeQuotaBadgeClickable();
+        // Trial user → checkout (buy a plan); subscriber → Customer Portal.
+        makeQuotaBadgeClickable(window.PAY_HUB_URL || 'https://pay.kucatoo.ai');
+    }
+
+    function fmtGB(bytes) {
+        return (bytes / (1024 * 1024 * 1024)).toFixed(1);
     }
 
     function updateSubscriberBadge(sub) {
         if (!els.quotaBadge) return;
         if (!sub) { els.quotaBadge.hidden = true; return; }
         els.quotaBadge.hidden = false;
+        const bw = sub.egress_allowance_bytes
+            ? ' · bandwidth ' + fmtGB(sub.egress_bytes) + '/' +
+              fmtGB(sub.egress_allowance_bytes) + ' GB'
+            : '';
+        const bwFlag = sub.over_bandwidth ? ' — BW EXCEEDED'
+            : (sub.bandwidth_warn ? ' — BW LOW' : '');
         if (sub.cap_credits <= 0) {
             els.quotaBadge.textContent =
-                sub.tier + ': BYOK only — add your own provider keys';
+                sub.tier + ': BYOK only — add your own provider keys' + bwFlag;
             els.quotaBadge.title = 'Your plan has no included credits' +
-                ' — click to manage your plan';
-            makeQuotaBadgeClickable();
+                (bw ? bw : '') + ' — click to manage your plan';
+            makeQuotaBadgeClickable('/api/billing/manage');
             return;
         }
         const pct = Math.min(100, Math.round(sub.credits_used / sub.cap_credits * 100));
         els.quotaBadge.textContent =
             sub.tier + ': ' + pct + '% of ' + sub.cap_credits + ' credits' +
-            (sub.over_cap ? ' — EXHAUSTED' : ' (' + sub.credits_left + ' left)');
+            (sub.over_cap ? ' — EXHAUSTED' : ' (' + sub.credits_left + ' left)') +
+            bwFlag;
         els.quotaBadge.title = sub.credits_used + ' of ' + sub.cap_credits +
-            ' credits this month (1 credit = $0.01 of included model usage) — ' +
-            'click to manage your plan, or add your own provider keys in Settings';
-        makeQuotaBadgeClickable();
+            ' credits this month (1 credit = $0.01 of included model usage)' +
+            (bw ? bw : '') +
+            ' — click to manage your plan, or add your own provider keys in Settings';
+        makeQuotaBadgeClickable('/api/billing/manage');
     }
 
-    function makeQuotaBadgeClickable() {
+    function makeQuotaBadgeClickable(url) {
         if (!els.quotaBadge) return;
         els.quotaBadge.style.cursor = 'pointer';
         els.quotaBadge.onclick = () => {
-            const url = window.PAY_HUB_URL || 'https://pay.kucatoo.ai';
-            window.open(url, '_blank', 'noopener');
+            window.open(url || window.PAY_HUB_URL || 'https://pay.kucatoo.ai',
+                        '_blank', 'noopener');
         };
     }
 

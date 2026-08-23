@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 from flask import Blueprint, g, jsonify, request
 
 from model_harness.core.config import DEFAULT_PROVIDERS, PROVIDER_BASE_URLS
 from model_harness.web import clients as clients_store
 from model_harness.web import hosting_tiers
+from model_harness.web import subscriber_limits
 from model_harness.web.auth import ROLE_OWNER
 
 logger = logging.getLogger(__name__)
@@ -215,3 +217,143 @@ def api_settings_tiers_patch():
         "tiers": hosting_tiers.picker_payload(
             clients_store.list_tier_config()),
     })
+
+
+# ── Custom (business) domain (Plus/Pro) ───────────────────────────────
+# Bring-your-own-domain: the customer points a hostname at their VM. One
+# CNAME record; fly auto-issues the managed cert once DNS resolves. Tier-gated
+# (Plus/Pro) because there is no infra cost — a premium signal, not a billed
+# line item. Clerk Allowed-Origins must also list the domain (see
+# docs/plan/custom-domains-2026-08-22.md).
+
+_DOMAIN_RE = re.compile(
+    r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+_BLOCKED_SUFFIXES = ("kucatoo.ai", "kucatoo.com", "fly.dev")
+
+
+def _normalize_domain(raw) -> str | None:
+    """Validate + lowercase a bare hostname; None when unusable/blocked.
+
+    Deliberately strict: a scheme, port, path or userinfo means it is a URL,
+    not a hostname — reject it (the UI asks for ``app.you.com`` only).
+    """
+    domain = (raw or "").strip().lower()
+    if not domain or len(domain) > 253:
+        return None
+    if not _DOMAIN_RE.match(domain):
+        return None
+    if domain in _BLOCKED_SUFFIXES or domain.endswith(
+            tuple("." + s for s in _BLOCKED_SUFFIXES)):
+        return None
+    return domain
+
+
+def _domain_client(clerk_user_id: str) -> tuple[dict | None, str | None]:
+    """The client row for a Clerk user, or a (None, error) tier gate."""
+    row = clients_store.find_client(clerk_user_id)
+    if row is None or not row.get("fly_app"):
+        return None, "no provisioned site for this account yet"
+    if subscriber_limits.tier_of(row) not in ("plus", "pro"):
+        return None, "custom domains require the Plus or Pro plan"
+    return row, None
+
+
+def _domain_cname(row: dict) -> str:
+    return f"{row['fly_app']}.fly.dev"
+
+
+@bp.route("/api/settings/domain")
+def api_settings_domain_get():
+    clerk_user_id, err = _require_clerk_user()
+    if err:
+        return err
+    row, gate = _domain_client(clerk_user_id)
+    if row is None:
+        return jsonify({"ok": True, "allowed": False, "error": gate}), 200
+    domain = row.get("custom_domain") or None
+    status = row.get("custom_domain_status") or "none"
+    records = {"cname": f"{domain}  →  {_domain_cname(row)}"} if domain else {}
+    return jsonify({"ok": True, "allowed": True, "custom_domain": domain,
+                    "status": status, "records": records}), 200
+
+
+@bp.route("/api/settings/domain", methods=["POST"])
+def api_settings_domain_set():
+    clerk_user_id, err = _require_clerk_user()
+    if err:
+        return err
+    row, gate = _domain_client(clerk_user_id)
+    if row is None:
+        return jsonify({"ok": False, "error": gate}), 403
+    body = request.get_json(silent=True) or {}
+    domain = _normalize_domain(body.get("domain"))
+    if not domain:
+        return jsonify({"ok": False, "error": "invalid domain"}), 400
+    identifier = row.get("stripe_customer_id") or row.get("clerk_user_id") or ""
+    if clients_store.domain_in_use(domain, exclude_identifier=identifier):
+        return jsonify({"ok": False, "error": "that domain is already in use"}), 409
+
+    clients_store.update_client_deployment(
+        identifier, custom_domain=domain, custom_domain_status="pending_cert")
+    from model_harness.web import clerk_admin, fly_client, routes_fly
+    client = routes_fly._fly_client()
+    notes = []
+    if client is not None:
+        try:
+            client.add_certificate(row["fly_app"], domain)
+        except fly_client.FlyAPIError as exc:
+            notes.append(f"cert request failed: {exc}")
+    # Clerk Allowed-Origin (so the JS SDK accepts the hostname) — fail-open.
+    origin_ok, origin_note = clerk_admin.add_allowed_origin(domain)
+    if not origin_ok:
+        notes.append(origin_note)
+    return jsonify({"ok": True, "custom_domain": domain, "status": "pending_cert",
+                    "records": {"cname": f"{domain}  →  {_domain_cname(row)}"},
+                    "note": "; ".join(notes)}), 200
+
+
+@bp.route("/api/settings/domain/verify", methods=["POST"])
+def api_settings_domain_verify():
+    clerk_user_id, err = _require_clerk_user()
+    if err:
+        return err
+    row, gate = _domain_client(clerk_user_id)
+    if row is None:
+        return jsonify({"ok": False, "error": gate}), 403
+    domain = row.get("custom_domain")
+    if not domain:
+        return jsonify({"ok": False, "error": "no custom domain set"}), 400
+    from model_harness.web import routes_fly
+    client = routes_fly._fly_client()
+    if client is None:
+        return jsonify({"ok": True,
+                        "status": row.get("custom_domain_status") or "pending_cert"}), 200
+    cert = client.get_certificate(row["fly_app"], domain)
+    active = bool(cert and cert.get("configured"))
+    status = "active" if active else "pending_cert"
+    if active:
+        identifier = row.get("stripe_customer_id") or row.get("clerk_user_id") or ""
+        clients_store.update_client_deployment(identifier, custom_domain_status="active")
+    return jsonify({"ok": True, "status": status, "cert": cert}), 200
+
+
+@bp.route("/api/settings/domain", methods=["DELETE"])
+def api_settings_domain_delete():
+    clerk_user_id, err = _require_clerk_user()
+    if err:
+        return err
+    row, gate = _domain_client(clerk_user_id)
+    if row is None:
+        return jsonify({"ok": False, "error": gate}), 403
+    domain = row.get("custom_domain")
+    if domain:
+        from model_harness.web import fly_client, routes_fly
+        client = routes_fly._fly_client()
+        if client is not None:
+            try:
+                client.delete_certificate(row["fly_app"], domain)
+            except fly_client.FlyAPIError:
+                pass  # best effort — the row clear is what matters
+    identifier = row.get("stripe_customer_id") or row.get("clerk_user_id") or ""
+    clients_store.clear_client_domain(identifier)
+    return jsonify({"ok": True}), 200

@@ -240,6 +240,40 @@ class FlyClient:
         data = self._graphql(query, {"appId": app_name, "hostname": hostname})
         return data.get("addCertificate", {}).get("certificate", {})
 
+    def get_certificate(self, app_name: str, hostname: str) -> dict:
+        """The managed cert for ``hostname`` (``{}`` when none yet).
+
+        Returns the raw GraphQL node (``{hostname, configured, ...}``) so the
+        caller can read issuance state; ``configured=True`` means issued/active.
+        """
+        query = """
+        query($appId: ID!) {
+          app(id: $appId) {
+            certificates {
+              nodes { hostname configured clientStatus }
+            }
+          }
+        }"""
+        try:
+            data = self._graphql(query, {"appId": app_name})
+        except FlyAPIError:
+            return {}
+        nodes = ((data.get("app") or {}).get("certificates") or {}).get("nodes") or []
+        for node in nodes:
+            if isinstance(node, dict) and node.get("hostname") == hostname:
+                return node
+        return {}
+
+    def delete_certificate(self, app_name: str, hostname: str) -> dict:
+        """Remove the managed certificate for ``hostname``."""
+        query = """
+        mutation($appId: ID!, $hostname: String!) {
+          deleteCertificate(input: {appId: $appId, hostname: $hostname}) {
+            app { id }
+          }
+        }"""
+        return self._graphql(query, {"appId": app_name, "hostname": hostname})
+
     # ------------------------------------------------------------------
     # machine config builder
     # ------------------------------------------------------------------

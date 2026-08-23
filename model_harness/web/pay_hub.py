@@ -106,3 +106,80 @@ def entitled(email: str) -> tuple[bool, dict | None]:
     if payload is None:
         return False, None
     return bool(payload.get("entitled")), payload
+
+
+def portal_url(email: str, return_url: str) -> str | None:
+    """The Stripe Customer Portal URL for a customer, brokered S2S by the hub.
+
+    Existing customers manage/upgrade/downgrade through the portal so Stripe
+    prorates (upgrades immediately, downgrades at period end) instead of the
+    checkout stacking a second subscription. Returns None on any failure —
+    callers fail open with a clear message.
+    """
+    email = (email or "").strip()
+    if not email or not configured():
+        return None
+    try:
+        resp = requests.post(
+            f"{_hub_url()}/api/portal",
+            json={"email": email, "product": product(),
+                  "return_url": return_url},
+            headers={"Authorization":
+                     f"Bearer {(os.environ.get('PAY_HUB_API_KEY') or '').strip()}"},
+            timeout=_REQUEST_TIMEOUT,
+        )
+        if resp.status_code >= 400:
+            logger.warning("pay hub portal -> HTTP %s: %s",
+                           resp.status_code, resp.text[:200])
+            return None
+        payload = resp.json()
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("pay hub portal call failed: %s", exc)
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return payload.get("portal_url") or None
+
+
+def change_plan(email: str, plan: str, bandwidth: str | None = None,
+                storage_gb: int | None = None) -> tuple[bool, str]:
+    """Prorated plan change via the hub's ``POST /api/subscription/change``.
+
+    The hub updates the subscription items with proration (no hosted Portal);
+    its ``subscription.updated`` webhook then fires the ``change`` provision
+    hook to re-shape the VM. Returns ``(ok, message)``.
+    """
+    email = (email or "").strip()
+    plan = (plan or "").strip()
+    if not email or not configured():
+        return False, "billing not configured (PAY_HUB_URL/PAY_HUB_API_KEY)"
+    if not plan:
+        return False, "plan is required"
+    payload: dict = {"email": email, "product": product(), "price": plan}
+    if bandwidth:
+        payload["bandwidth"] = bandwidth
+    if storage_gb:
+        payload["storage_gb"] = storage_gb
+    try:
+        resp = requests.post(
+            f"{_hub_url()}/api/subscription/change",
+            json=payload,
+            headers={"Authorization":
+                     f"Bearer {(os.environ.get('PAY_HUB_API_KEY') or '').strip()}"},
+            timeout=_REQUEST_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        logger.warning("pay hub change plan failed: %s", exc)
+        return False, "billing hub unreachable"
+    if resp.status_code >= 400:
+        detail = ""
+        try:
+            body = resp.json()
+            detail = (body or {}).get("detail") or ""
+        except ValueError:
+            body = None
+        detail = detail or (resp.text or "")[:200]
+        logger.warning("pay hub change plan -> HTTP %s: %s",
+                       resp.status_code, detail)
+        return False, detail or f"billing hub HTTP {resp.status_code}"
+    return True, ""

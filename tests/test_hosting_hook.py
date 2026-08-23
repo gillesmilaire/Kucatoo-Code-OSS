@@ -46,6 +46,17 @@ class _StubFly:
     def list_volumes(self, name):
         return []
 
+    def list_machines(self, name):
+        return [{"id": self.machine_id}]
+
+    def update_machine(self, name, mid, config_update):
+        self.calls.append(("update_machine", name, mid, config_update))
+        return {}
+
+    def extend_volume(self, name, vid, size_gb):
+        self.calls.append(("extend_volume", name, vid, size_gb))
+        return {}
+
     def create_machine(self, name, config, region=None, name_=None):
         self.calls.append(("create_machine", name, config, region))
         return {"id": self.machine_id}
@@ -123,15 +134,32 @@ def test_grant_provisions_and_audits(client, monkeypatch):
     assert resp.status_code == 200
     assert data["ok"] is True
     assert data["deploy"] == "done"
-    assert data["name"] == "kucatoo-ada"
+    assert data["name"].startswith("kucatoo-k-")
     row = clients_store.find_client("ada@example.com")
     assert row is not None
     assert row["status"] == "active"
-    assert row["fly_app"] == "kucatoo-ada"
+    assert row["fly_app"].startswith("kucatoo-k-")
+    assert row["slug"].startswith("k-")
     assert row["tier"] == "basic"
     events = clients_store.list_deployment_events()
     assert any(e["event_type"] == "provision" for e in events)
     assert all(e["operator"] == "pay-hub" for e in events if e["operator"])
+
+
+def test_grant_unique_names_across_email_collisions(client, monkeypatch):
+    """Two emails that normalize to the same slug get distinct app names."""
+    stub = _StubFly()
+    monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
+    headers = _auth()
+    client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com"}, headers=headers)
+    client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ad-a@example.com"}, headers=headers)
+    a = clients_store.find_client("ada@example.com")
+    b = clients_store.find_client("ad-a@example.com")
+    assert a["fly_app"].startswith("kucatoo-k-")
+    assert b["fly_app"].startswith("kucatoo-k-")
+    assert a["fly_app"] != b["fly_app"]
 
 
 def test_grant_honors_plan_tier_and_extra_volume(client, monkeypatch):
@@ -183,38 +211,114 @@ def test_grant_unknown_plan_falls_back_to_basic(client, monkeypatch):
     assert row["tier"] == "basic"
 
 
-def test_grant_skips_when_already_provisioned(client, monkeypatch):
+def test_grant_upgrades_existing_client(client, monkeypatch):
     stub = _StubFly()
     monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
     headers = _auth()
-    client.post("/api/hosting/hook",
-                json={"event": "grant", "slug": "ada",
-                      "email": "ada@example.com"}, headers=headers)
-    n_before = len(stub.calls)
-    resp = client.post("/api/hosting/hook",
-                       json={"event": "grant", "slug": "ada",
-                             "email": "ada@example.com"}, headers=headers)
-    data = resp.get_json()
+    # First: provision at micro.
+    client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "plan": "micro_monthly"}, headers=headers)
+    assert clients_store.find_client("ada@example.com")["tier"] == "micro"
+    # Second: upgrade to plus (same client → change, not re-provision).
+    resp = client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "plan": "plus_monthly"}, headers=headers)
     assert resp.status_code == 200
-    assert data["skipped"] is True
-    assert len(stub.calls) == n_before  # no second machine
+    row = clients_store.find_client("ada@example.com")
+    assert row["tier"] == "plus"
+    assert row["memory_mb"] == 1024
+    assert row["volume_gb"] == 3
+    assert any(c[0] == "update_machine" for c in stub.calls)
 
 
-def test_revoke_suspends(client, monkeypatch):
+def test_grant_downgrade_refuses_volume_shrink(client, monkeypatch):
     stub = _StubFly()
     monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
     headers = _auth()
-    client.post("/api/hosting/hook",
-                json={"event": "grant", "slug": "ada",
-                      "email": "ada@example.com"}, headers=headers)
+    client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "plan": "plus_monthly"}, headers=headers)  # volume 3
+    resp = client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "plan": "basic_monthly"}, headers=headers)  # volume 2 → shrink
+    assert resp.status_code == 400
+    assert "volume shrink" in resp.get_json()["error"]
+
+
+def test_grant_downgrade_same_volume_allowed(client, monkeypatch):
+    stub = _StubFly()
+    monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
+    headers = _auth()
+    client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "plan": "plus_monthly"}, headers=headers)  # plus, volume 3
+    resp = client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "plan": "basic_monthly", "storage_gb": 1}, headers=headers)  # 2+1=3
+    assert resp.status_code == 200
+    row = clients_store.find_client("ada@example.com")
+    assert row["tier"] == "basic"
+    assert row["memory_mb"] == 512
+    assert row["volume_gb"] == 3
+
+
+def test_change_event_applies_plan_change(client, monkeypatch):
+    stub = _StubFly()
+    monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
+    headers = _auth()
+    client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "plan": "micro_monthly"}, headers=headers)
+    resp = client.post("/api/hosting/hook", json={
+        "event": "change", "slug": "ada", "email": "ada@example.com",
+        "plan": "plus_monthly"}, headers=headers)
+    assert resp.status_code == 200
+    row = clients_store.find_client("ada@example.com")
+    assert row["tier"] == "plus"
+
+
+def test_grant_persists_bandwidth_tier(client, monkeypatch):
+    stub = _StubFly()
+    monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
+    resp = client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "plan": "basic_monthly", "bandwidth": "large"}, headers=_auth())
+    assert resp.status_code == 200
+    row = clients_store.find_client("ada@example.com")
+    assert row["bandwidth"] == "large"
+
+
+def test_revoke_enters_limbo_then_grant_resumes(client, monkeypatch):
+    stub = _StubFly()
+    monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
+    headers = _auth()
+    client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "plan": "basic_monthly"}, headers=headers)
+
+    # Cancel → limbo: status pending_deletion + a scheduled destroy, but the
+    # VM is NOT suspended (read/download stays available).
     resp = client.post("/api/hosting/hook",
                        json={"event": "revoke", "email": "ada@example.com"},
                        headers=headers)
     data = resp.get_json()
     assert resp.status_code == 200
-    assert data["fly_app"] == "kucatoo-ada"
-    assert data["note"] == "suspended"
-    assert ("suspend", "kucatoo-ada") in stub.calls
+    assert data["status"] == "pending_deletion"
+    assert data["deletion_scheduled_at"]
+    assert not any(c[0] == "suspend" for c in stub.calls)  # no suspend
+    row = clients_store.find_client("ada@example.com")
+    assert row["status"] == "pending_deletion"
+    assert row["deletion_scheduled_at"]
+
+    # Re-subscribe within the week → resume: active + schedule cleared.
+    resp = client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "plan": "basic_monthly"}, headers=headers)
+    assert resp.status_code == 200
+    row = clients_store.find_client("ada@example.com")
+    assert row["status"] == "active"
+    assert row["deletion_scheduled_at"] is None
 
 
 def test_unknown_event_rejected(client):

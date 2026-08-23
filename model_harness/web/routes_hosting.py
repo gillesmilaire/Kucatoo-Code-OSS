@@ -9,21 +9,26 @@ Body (hub ``app/provision_hook.py``):
 
     grant  → {"event": "grant",  "slug": "<slug>", "email": "<payer>",
               "plan": "plus_quarterly", "bandwidth": "large", "storage_gb": 2}
+    change → {"event": "change", "slug": "<slug>", "email": "<payer>",
+              "plan": "basic_monthly", "bandwidth": "medium", "storage_gb": 0}
     revoke → {"event": "revoke", "slug": "<slug>", "email": "<payer>"}
 
 - **grant** provisions the client VM through the same path as the Sites
-  tab (``routes_fly.run_provision``). The hub already verified the
-  entitlement, so the price gate is skipped (``require_price=False``).
-  The tier is resolved from the purchased ``plan`` key (its first segment:
-  micro/basic/plus/pro); when ``plan`` is absent it falls back to the
-  client's stored price → tier, else Basic. Volume = the tier default +
+  tab (``routes_fly.run_provision``), OR — when the client already has a
+  ``fly_app`` — applies the new shape as a tier change (upgrade/downgrade).
+  A client in the termination grace window is resumed (pending deletion
+  cleared). The tier is resolved from the purchased ``plan`` key (its first
+  segment: micro/basic/plus/pro); when ``plan`` is absent it falls back to
+  the client's stored price → tier, else Basic. Volume = the tier default +
   ``storage_gb`` extra GB, snapped up to the nearest offered fly size.
-  ``bandwidth`` is recorded in the audit (fly has no bandwidth API — it is
-  metered later, not enforced here). Idempotent-ish: a client that already
-  has a ``fly_app`` is left alone (recorded, not re-provisioned).
-- **revoke** suspends the app (REST ``suspend_app``); with only the
-  flyctl fallback the event is recorded and the suspend is left to the
-  operator (set ``FLY_API_TOKEN`` for automation).
+  ``bandwidth`` is persisted on the client row (metered app-side later).
+- **change** applies a plan change (upgrade/downgrade) to an already-
+  provisioned VM via ``routes_fly.change_client_tier`` (memory up/down,
+  image swap, volume extend-only).
+- **revoke** (subscription deleted) enters the **1-week grace**: the VM
+  stays running for read/download, ``status`` becomes ``pending_deletion``,
+  and the sweep destroys it once ``TERMINATION_GRACE_DAYS`` elapses. Resume
+  within the window = a new grant (re-subscribe).
 
 Every hook call is audited to ``deployment_events`` (operator "pay-hub").
 """
@@ -31,8 +36,10 @@ Every hook call is audited to ``deployment_events`` (operator "pay-hub").
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import os
+from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, request
 
@@ -90,6 +97,21 @@ def _snap_volume(total: int, offered) -> int:
     return sizes[-1]
 
 
+def _unique_slug() -> str:
+    """A fresh, un-guessable customer slug (``k-<12 hex>``).
+
+    Derived from a CSPRNG (``secrets.token_hex``) and checked against
+    ``clients.slug`` so it is unique in our table; the DB autoincrement id is
+    no longer exposed in the URL. Regenerates on the (astronomically unlikely)
+    collision.
+    """
+    import secrets
+    while True:
+        slug = "k-" + secrets.token_hex(6)
+        if not clients_store.slug_exists(slug):
+            return slug
+
+
 @bp.post("/api/hosting/hook")
 def api_hosting_hook():
     token = _hook_token()
@@ -111,14 +133,6 @@ def api_hosting_hook():
         row = clients_store.ensure_client(email, status="active")
         if row is None:
             return jsonify({"ok": False, "error": "failed to ensure client row."}), 500
-        # A client that already has an app is not re-provisioned.
-        if row.get("fly_app"):
-            clients_store.record_deployment_event(
-                "hook_grant_skipped", fly_app=row["fly_app"],
-                operator="pay-hub",
-                detail=f"client {email} already provisioned")
-            return jsonify({"ok": True, "event": "grant", "skipped": True,
-                            "fly_app": row["fly_app"]})
 
         # Tier: the hub's grant payload carries the purchased plan key
         # (e.g. "plus_quarterly"); fall back to the client's stored price
@@ -139,15 +153,34 @@ def api_hosting_hook():
         if tier_error:
             return jsonify({"ok": False, "error": tier_error}), 400
 
-        raw_name = (body.get("slug") or "").strip() or email.split("@", 1)[0]
-        name = routes_fly._normalize_name(raw_name)
-        if not name.startswith(routes_fly._prefix()):
-            name = routes_fly._prefix() + name
-        subdomain = (body.get("subdomain") or "").strip() or email.split("@", 1)[0]
+        # Persist the purchased bandwidth tier so the meter knows the
+        # allowance (small/medium/large); unknown keys keep the stored value.
+        bandwidth = (body.get("bandwidth") or "").strip().lower()
+        if bandwidth:
+            clients_store.update_client_deployment(email, bandwidth=bandwidth)
+
+        # Re-subscribe within the termination grace window → resume: clear
+        # the pending deletion (back to active) before the shape is applied.
+        if (row.get("status") or "") == clients_store.PENDING_DELETION:
+            clients_store.cancel_deletion(email)
+
+        # Already provisioned → this is an upgrade/downgrade (or resume):
+        # change the existing VM to the new shape instead of re-provisioning.
+        if row.get("fly_app"):
+            return routes_fly.change_client_tier(row, params, operator="pay-hub")
+
+        # First provision. The app name and subdomain come from a stable,
+        # un-guessable slug stored on the row (generated once, never changes).
+        slug = row.get("slug")
+        if not slug:
+            slug = _unique_slug()
+            clients_store.update_client_deployment(email, slug=slug)
+        name = routes_fly._prefix() + slug  # already lowercase, no normalize needed
+        subdomain = slug
         hook_body = {"subdomain": subdomain}
         gate_notes = ["pay-hub grant (entitlement verified by the hub)"]
-        if body.get("bandwidth"):
-            gate_notes.append(f"bandwidth={body.get('bandwidth')}")
+        if bandwidth:
+            gate_notes.append(f"bandwidth={bandwidth}")
         if extra_gb:
             gate_notes.append(f"extra disk +{extra_gb} GB")
         return routes_fly.run_provision(
@@ -155,26 +188,53 @@ def api_hosting_hook():
             gate_notes=gate_notes,
             operator="pay-hub")
 
-    if event == "revoke":
+    if event == "change":
+        # A plan change (upgrade/downgrade via the Customer Portal or a new
+        # checkout): apply the new shape to the already-provisioned VM.
         row = clients_store.find_client(email) if email else None
-        fly_app = row.get("fly_app") if row else None
-        client = routes_fly._fly_client()
-        note = ""
-        if fly_app and client is not None:
-            try:
-                client.suspend_app(fly_app)
-                note = "suspended"
-            except fly_client.FlyAPIError as exc:
-                note = f"suspend failed: {exc}"
-        elif fly_app:
-            note = ("suspend needs FLY_API_TOKEN (flyctl fallback has no"
-                    " suspend) — recorded for the operator")
-        else:
-            note = "no client row / fly_app found"
+        if row is None or not row.get("fly_app"):
+            return jsonify({"ok": False, "error":
+                            "no provisioned client row for change."}), 400
+        plan = (body.get("plan") or "").strip().lower()
+        tier = (_tier_from_plan(plan) or _tier_from_price(row) or "basic")
+        spec = hosting_tiers.default_by_tier(tier) or {}
+        default_volume = int(spec.get("volume_gb") or 2)
+        extra_gb = _as_int(body.get("storage_gb")) or 0
+        volume_gb = _snap_volume(default_volume + extra_gb,
+                                 spec.get("volumes_gb") or (1, 2, 3, 5))
+        params, tier_error = hosting_tiers.resolve_tier(
+            tier, volume_gb, clients_store.list_tier_config(),
+            require_price=False)
+        if tier_error:
+            return jsonify({"ok": False, "error": tier_error}), 400
+        bandwidth = (body.get("bandwidth") or "").strip().lower()
+        if bandwidth:
+            clients_store.update_client_deployment(email, bandwidth=bandwidth)
+        return routes_fly.change_client_tier(row, params, operator="pay-hub")
+
+    if event == "revoke":
+        # Subscription deleted → 1-week grace ("limbo"): keep the VM running
+        # so the customer can still read/download their workspace, clear the
+        # active status (shared-model access is gated), and schedule destroy
+        # once the grace window elapses. Resume within the week = re-subscribe
+        # (the grant handler above clears the pending deletion).
+        row = clients_store.find_client(email) if email else None
+        if row is None:
+            return jsonify({"ok": False, "error": "no client row for revoke."}), 400
+        fly_app = row.get("fly_app")
+        due = (datetime.now(timezone.utc) +
+               timedelta(days=routes_fly._termination_grace_days())).strftime(
+                   "%Y-%m-%dT%H:%M:%SZ")
+        identifier = row.get("stripe_customer_id") or row.get("email") or email
+        clients_store.schedule_deletion(identifier, due)
         clients_store.record_deployment_event(
-            "hook_revoke", fly_app=fly_app, operator="pay-hub", detail=note)
-        return jsonify({"ok": True, "event": "revoke",
-                        "fly_app": fly_app, "note": note})
+            "hook_revoke_limbo", fly_app=fly_app, operator="pay-hub",
+            detail=json.dumps({
+                "deletion_scheduled_at": due,
+                "note": "grace window — VM stays up for read/download"}))
+        return jsonify({"ok": True, "event": "revoke", "fly_app": fly_app,
+                        "status": "pending_deletion",
+                        "deletion_scheduled_at": due})
 
     return jsonify({"ok": False,
                     "error": f"unknown event '{event}' (expected grant|revoke)."}), 400

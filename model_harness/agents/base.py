@@ -180,8 +180,13 @@ class BaseAgent(ABC):
         #       Invoked for the `ask_user` tool (available in all modes
         #       when a handler is installed); None means the user did
         #       not answer (timeout/dismissed).
+        #   tool_gate_handler(tool_name) -> (allowed: bool, message: str)
+        #       Checked before EVERY tool call; when allowed is False the
+        #       tool is refused with ``message`` as the observation. Used
+        #       by the web layer for the bandwidth allowance.
         self.confirmation_handler: Any = None
         self.question_handler: Any = None
+        self.tool_gate_handler: Any = None
         # Mid-run instruction injection: the web layer (or any caller
         # holding a reference to the live agent) appends user text here;
         # the loop drains it into the message history at the start of
@@ -1677,6 +1682,16 @@ class BaseAgent(ABC):
         # question event and waits for the user's answer).
         if tool_name == "ask_user":
             return await self._handle_ask_user(arguments)
+
+        # Pre-tool gate (e.g. bandwidth): refuse the tool with a clear
+        # message before it runs anything heavy.
+        if self.tool_gate_handler is not None:
+            try:
+                allowed, gate_message = await self.tool_gate_handler(tool_name)
+            except Exception:
+                allowed, gate_message = True, ""
+            if not allowed:
+                return False, None, gate_message or f"Tool '{tool_name}' blocked"
 
         try:
             # Pass confirm=auto_confirm_tools so tools that declare

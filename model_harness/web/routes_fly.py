@@ -722,6 +722,106 @@ def api_fly_change_tier():
                     "health": {"ok": healthy, "detail": health_detail}})
 
 
+def _apply_fly_tier_change(client, app_name: str, params: dict,
+                           old_image, old_volume_gb) -> tuple[list[str], str | None]:
+    """Update a client's fly machine(s) to the new tier shape.
+
+    Returns ``(notes, error)`` — notes list what changed; ``error`` is set on
+    ``FlyAPIError`` (the caller audits and decides revert). Memory/CPU change
+    on every machine, image swap only when the build (slim↔full) changed, and
+    a volume extend only when the disk grew (extend-only, never shrink).
+    """
+    notes: list[str] = []
+    try:
+        machines = _as_list(client.list_machines(app_name), "machines")
+        if not machines:
+            raise fly_client.FlyAPIError(f"no machines found for '{app_name}'")
+        for machine in machines:
+            mid = machine.get("id")
+            if not mid:
+                continue
+            config_update = {
+                "guest": {"cpu_kind": "shared", "cpus": 1,
+                          "memory_mb": params["memory_mb"]},
+            }
+            if params["image_tag"] != old_image:
+                config_update["image"] = params["image_tag"]
+                notes.append(f"image → {params['image_tag']}")
+            client.update_machine(app_name, mid, config_update)
+        notes.append(f"memory → {params['memory_mb']} MB")
+        if old_volume_gb and params["volume_gb"] > old_volume_gb:
+            vols = _as_list(client.list_volumes(app_name), "volumes")
+            vol = next((v for v in vols if v.get("id")), None)
+            if vol:
+                client.extend_volume(app_name, vol["id"], params["volume_gb"])
+                notes.append(f"volume extended → {params['volume_gb']} GB")
+            else:
+                notes.append("no volume found — extend skipped")
+        return notes, None
+    except fly_client.FlyAPIError as exc:
+        return notes, str(exc)
+
+
+def change_client_tier(row: dict, params: dict, operator: str) -> tuple:
+    """Apply a tier change to a client VM — the pay-hub hook path.
+
+    Billing is owned by the hub (proration already handled), so this does the
+    fly change + persist + audit only. Idempotent: an unchanged shape returns
+    ``ok: True, unchanged: True`` instead of erroring. Returns a
+    ``(jsonify(...), status)`` response.
+    """
+    app_name = row.get("fly_app")
+    identifier = row.get("stripe_customer_id") or row.get("email") or ""
+    old = {
+        "tier": row.get("tier") or "unknown",
+        "memory_mb": row.get("memory_mb"),
+        "volume_gb": row.get("volume_gb"),
+    }
+    if old["volume_gb"] and params["volume_gb"] < old["volume_gb"]:
+        return jsonify({"ok": False, "error":
+                        f"volume shrink is not supported (extend-only):"
+                        f" current {old['volume_gb']} GB → requested"
+                        f" {params['volume_gb']} GB."}), 400
+    if (old["tier"] == params["tier"]
+            and old["memory_mb"] == params["memory_mb"]
+            and old["volume_gb"] == params["volume_gb"]):
+        return jsonify({"ok": True, "name": app_name, "unchanged": True,
+                        "tier": params["tier"]}), 200
+
+    old_image = None
+    if hosting_tiers.default_by_tier(old["tier"]):
+        old_image = hosting_tiers.default_by_tier(old["tier"])["image_tag"]
+
+    client = _fly_client()
+    if client is None:
+        clients_store.record_deployment_event(
+            "tier_change_failed", fly_app=app_name, operator=operator,
+            reason=f"tier {old['tier']} → {params['tier']}",
+            detail=json.dumps({"old": old, "new": params,
+                               "error": "FLY_API_TOKEN not set (REST path)"}))
+        return jsonify({"ok": False, "error":
+                        "tier changes require FLY_API_TOKEN (REST path)."}), 500
+
+    notes, error = _apply_fly_tier_change(client, app_name, params,
+                                          old_image, old["volume_gb"])
+    if error is not None:
+        clients_store.record_deployment_event(
+            "tier_change_failed", fly_app=app_name, operator=operator,
+            reason=f"tier {old['tier']} → {params['tier']}",
+            detail=json.dumps({"old": old, "new": params, "error": error}))
+        return jsonify({"ok": False, "error": f"fly change failed: {error}"}), 500
+
+    clients_store.update_client_deployment(
+        identifier, tier=params["tier"], vm_size=params["vm_size"],
+        memory_mb=params["memory_mb"], volume_gb=params["volume_gb"])
+    clients_store.record_deployment_event(
+        "tier_change", fly_app=app_name, operator=operator,
+        reason=f"tier {old['tier']} → {params['tier']}",
+        detail=json.dumps({"old": old, "new": params, "notes": notes}))
+    return jsonify({"ok": True, "name": app_name, "old": old, "new": params,
+                    "notes": notes}), 200
+
+
 # ── Termination safeguards (plan §4) ──────────────────────────────────
 
 def _termination_grace_days() -> int:

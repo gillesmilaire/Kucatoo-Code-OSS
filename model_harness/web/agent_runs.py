@@ -232,6 +232,42 @@ async def _agent_run_async(
 
         agent.question_handler = _question_handler
 
+        # Bandwidth tool gate: refuse heavy tool work once the month's
+        # egress allowance is spent (chat/inference stays open). The
+        # subscriber row is captured here (request context) and reused; the
+        # egress is read live per call so an in-flight download counts.
+        clerk_user_id = getattr(g, "clerk_user_id", "") if has_request_context() else ""
+        subscriber_row = clients_store.find_client(clerk_user_id) if clerk_user_id else None
+        bandwidth_warned = False
+
+        async def _tool_gate(tool_name):
+            nonlocal bandwidth_warned
+            if not clerk_user_id or subscriber_row is None:
+                return True, ""
+            from model_harness.web import subscriber_limits
+            allowed, message = subscriber_limits.bandwidth_tool_gate(
+                clerk_user_id, subscriber_row)
+            # In-stream warn: once the 80% band is crossed (and before the
+            # hard tool block), queue a cap_warning so the UI beeps/speaks/
+            # toasts. Fired once per run.
+            if allowed and not bandwidth_warned:
+                snap = subscriber_limits.bandwidth_snapshot(
+                    clerk_user_id, subscriber_row, live=True)
+                if snap["warn"]:
+                    bandwidth_warned = True
+                    agent._pending_cap_warnings.append({
+                        "kind": "bandwidth",
+                        "pct": snap["pct"] / 100.0,
+                        "message": (
+                            f"{snap['pct']}% of your {snap['tier']} bandwidth"
+                            " allowance is used — tool downloads may be"
+                            " limited once you hit 100%."
+                        ),
+                    })
+            return allowed, message
+
+        agent.tool_gate_handler = _tool_gate
+
         async def _pump() -> None:
             try:
                 run_kwargs = {}
@@ -333,7 +369,7 @@ async def _agent_run_async(
                         "pct": int(pct * 100) if pct is not None else None,
                         "elapsed": warn.get("elapsed"),
                         "budget": warn.get("budget"),
-                        "message": (
+                        "message": warn.get("message") or (
                             f"{int(pct * 100)}% of the time budget used "
                             f"({warn.get('elapsed', 0)}s of "
                             f"{warn.get('budget', 0):.0f}s)."

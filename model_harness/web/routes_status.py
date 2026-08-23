@@ -103,6 +103,18 @@ def api_tools_execute():
             status=409, mimetype="application/json",
         )
 
+    # Bandwidth tool gate (subscribers): refuse heavy tools once the month's
+    # egress allowance is spent — chat/inference stays open.
+    clerk_user_id = getattr(g, "clerk_user_id", None)
+    if clerk_user_id:
+        row = clients_store.find_client(clerk_user_id)
+        if row is not None and clients_store.has_active_subscription(clerk_user_id):
+            from model_harness.web import subscriber_limits
+            allowed, message = subscriber_limits.bandwidth_tool_gate(
+                clerk_user_id, row)
+            if not allowed:
+                return _error_response(RuntimeError(message), status=402)
+
     async def _do():
         # Self-reflection: while the app's own source tree is the workspace,
         # manual tool execution gets the same read-only policy as EXPLORE mode.

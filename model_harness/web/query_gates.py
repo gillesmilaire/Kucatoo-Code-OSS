@@ -98,6 +98,10 @@ def subscriber_gate_error(model_id: str | None) -> str | None:
     row = clients_store.find_client(clerk_user_id)
     if row is None or not clients_store.has_active_subscription(clerk_user_id):
         return None  # trials/guests/unmanaged paths are handled elsewhere
+    # NOTE: the bandwidth gate deliberately does NOT block chat/inference
+    # here — it gates only tool execution (see the tool_gate_handler and
+    # subscriber_limits.bandwidth_tool_gate), since egress is mostly text on
+    # the chat path and tool downloads are what reach gigabytes.
     if model_id is None:
         model_id = _default_model_id(get_harness())
     cfg_model = get_harness().registry.get(model_id)

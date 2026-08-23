@@ -31,9 +31,10 @@ import os
 import time
 
 import requests
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, redirect, request
 
 from model_harness.web import clients as clients_store
+from model_harness.web import pay_hub
 
 logger = logging.getLogger(__name__)
 
@@ -308,3 +309,56 @@ def _handle_subscription_status(subscription: dict, deleted: bool = False) -> No
 def list_clients():
     """Operator view: every recorded client subscription."""
     return jsonify({"ok": True, "clients": clients_store.list_clients()})
+
+
+@bp.get("/api/billing/manage")
+def manage_plan():
+    """Open the customer's Stripe Customer Portal (prorated plan changes).
+
+    Existing customers manage/upgrade/downgrade through the portal so Stripe
+    prorates — upgrades immediately, downgrades at period end — instead of the
+    hub checkout stacking a second subscription. Requires a signed-in Clerk
+    user whose email is the billing identity (identity bridge #6).
+    """
+    clerk_user_id = getattr(g, "clerk_user_id", None)
+    email = getattr(g, "clerk_email", None)
+    if not clerk_user_id or not email:
+        return jsonify({"ok": False, "error":
+                        "sign_in_required: manage plan needs a signed-in account"}), 401
+    if not pay_hub.configured():
+        return jsonify({"ok": False, "error":
+                        "billing_not_configured: set PAY_HUB_URL and PAY_HUB_API_KEY"}), 503
+    return_url = f"{request.host_url.rstrip('/')}/billing/return"
+    portal = pay_hub.portal_url(email, return_url)
+    if not portal:
+        return jsonify({"ok": False, "error":
+                        "could not open the billing portal (hub unreachable)"}), 502
+    return redirect(portal)
+
+
+@bp.post("/api/billing/change")
+def change_plan():
+    """Prorated plan change (upgrade/downgrade) via the hub's subscription API.
+
+    The customer picks a plan + add-ons on our side (Clerk-authenticated); we
+    S2S the change to the hub, which updates the subscription items prorated.
+    The hub's ``subscription.updated`` webhook then re-shapes the VM.
+    """
+    clerk_user_id = getattr(g, "clerk_user_id", None)
+    email = getattr(g, "clerk_email", None)
+    if not clerk_user_id or not email:
+        return jsonify({"ok": False, "error":
+                        "sign_in_required: plan change needs a signed-in account"}), 401
+    if not pay_hub.configured():
+        return jsonify({"ok": False, "error":
+                        "billing_not_configured: set PAY_HUB_URL and PAY_HUB_API_KEY"}), 503
+    body = request.get_json(silent=True) or {}
+    plan = (body.get("plan") or "").strip()
+    bandwidth = (body.get("bandwidth") or "").strip() or None
+    storage_gb = body.get("storage_gb")
+    if not plan:
+        return jsonify({"ok": False, "error": "plan is required"}), 400
+    ok, message = pay_hub.change_plan(email, plan, bandwidth, storage_gb)
+    if not ok:
+        return jsonify({"ok": False, "error": message}), 502
+    return jsonify({"ok": True})

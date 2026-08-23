@@ -282,6 +282,7 @@ class PlanningAgent(BaseAgent):
         # the execution sub-agent honors the same approval channel.
         executor.confirmation_handler = self.confirmation_handler
         executor.question_handler = self.question_handler
+        executor.tool_gate_handler = self.tool_gate_handler
 
         global_step_num = 1
         original_plan = list(plan_actions)  # Preserve for audit (AC-3.6)

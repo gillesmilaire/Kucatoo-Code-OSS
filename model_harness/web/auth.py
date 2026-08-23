@@ -210,6 +210,14 @@ def init_auth(app: Flask) -> None:
         # limits apply to hosted Clerk users, not the API_TOKEN path).
         g.auth_via = "clerk" if clerk_claims else role
         g.clerk_user_id = (clerk_claims or {}).get("sub")
+        g.clerk_email = (clerk_claims or {}).get("email")
+
+        # Bandwidth metering: accumulate this VM's egress against the
+        # signed-in user's monthly bucket (throttled, fail-open). Only
+        # meaningful on a single-tenant client VM; a no-op off-fly.
+        if g.clerk_user_id:
+            from model_harness.web import egress
+            egress.sample_egress(g.clerk_user_id)
 
         # BYOK: load the signed-in user's own provider keys into the
         # request-scoped override map (core/user_keys.py) so

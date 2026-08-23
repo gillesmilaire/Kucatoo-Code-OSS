@@ -110,3 +110,63 @@ def test_unconfigured_returns_none(monkeypatch):
     ok, payload = pay_hub.entitled("ada@example.com")
     assert ok is False
     assert payload is None
+
+
+def test_portal_url_round_trip(monkeypatch):
+    _configure(monkeypatch)
+    calls = []
+
+    def fake_post(url, json=None, headers=None, timeout=10):
+        calls.append((url, json, headers))
+        return _Resp(200, {"portal_url": "https://billing.stripe.com/p/session_1"})
+
+    monkeypatch.setattr(pay_hub.requests, "post", fake_post)
+    url = pay_hub.portal_url("ada@example.com", "https://coder.kucatoo.ai/billing/return")
+    assert url == "https://billing.stripe.com/p/session_1"
+    assert calls[0][0] == "https://pay.kucatoo.ai/api/portal"
+    assert calls[0][1] == {"email": "ada@example.com", "product": "coder",
+                           "return_url": "https://coder.kucatoo.ai/billing/return"}
+    assert calls[0][2]["Authorization"] == "Bearer sk_product_coder"
+
+
+def test_portal_url_fails_open_to_none(monkeypatch):
+    _configure(monkeypatch)
+    monkeypatch.setattr(
+        pay_hub.requests, "post",
+        lambda url, json=None, headers=None, timeout=10: _Resp(500, None, "boom"))
+    assert pay_hub.portal_url("ada@example.com", "https://x/") is None
+
+
+def test_portal_url_unconfigured_is_none(monkeypatch):
+    assert pay_hub.portal_url("ada@example.com", "https://x/") is None
+
+
+def test_change_plan_round_trip(monkeypatch):
+    _configure(monkeypatch)
+    calls = []
+
+    def fake_post(url, json=None, headers=None, timeout=10):
+        calls.append((url, json, headers))
+        return _Resp(200, {"ok": True, "subscription_id": "sub_1"})
+
+    monkeypatch.setattr(pay_hub.requests, "post", fake_post)
+    ok, message = pay_hub.change_plan("ada@example.com", "plus_monthly",
+                                      bandwidth="large", storage_gb=2)
+    assert ok is True and message == ""
+    assert calls[0][0] == "https://pay.kucatoo.ai/api/subscription/change"
+    assert calls[0][1] == {"email": "ada@example.com", "product": "coder",
+                           "price": "plus_monthly", "bandwidth": "large",
+                           "storage_gb": 2}
+    assert calls[0][2]["Authorization"] == "Bearer sk_product_coder"
+
+
+def test_change_plan_reports_hub_error(monkeypatch):
+    _configure(monkeypatch)
+    monkeypatch.setattr(
+        pay_hub.requests, "post",
+        lambda url, json=None, headers=None, timeout=10:
+        _Resp(422, {"detail": "Unknown bandwidth tier 'xl'"}))
+    ok, message = pay_hub.change_plan("ada@example.com", "plus_monthly",
+                                      bandwidth="xl")
+    assert ok is False
+    assert "Unknown bandwidth tier" in message

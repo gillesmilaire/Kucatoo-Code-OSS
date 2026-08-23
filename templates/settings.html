@@ -25,6 +25,15 @@
         .plan-card p { color: var(--text-muted); font-size: 0.82rem; margin: 0 0 0.6rem; }
         .plan-card a { color: var(--accent, #4a9); text-decoration: none; font-size: 0.85rem; }
         .plan-card a:hover { text-decoration: underline; }
+        .plan-change-form { display: flex; flex-wrap: wrap; gap: 0.6rem;
+                             align-items: flex-end; margin-bottom: 0.4rem; }
+        .plan-field { display: flex; flex-direction: column; gap: 0.2rem;
+                      font-size: 0.78rem; }
+        .plan-field span { font-weight: 600; }
+        .plan-field select, .plan-field input {
+            padding: 0.3rem 0.4rem; font-size: 0.85rem;
+            background: var(--bg-primary, #1e1e2e); color: var(--text-primary, #eee);
+            border: 1px solid var(--border-color, #555); border-radius: 4px; }
         .provider-card h2 { font-size: 1rem; margin: 0 0 0.25rem; }
         .provider-meta { color: var(--text-muted); font-size: 0.78rem;
                          margin-bottom: 0.6rem; }
@@ -74,10 +83,62 @@
         <div class="plan-card">
             <h2>Your Kucatoo-Code plan</h2>
             <p>
-                Upgrade, downgrade, or manage your subscription and add-ons
-                (bandwidth and extra disk). Billing is handled by Kucatoo.
+                Upgrade or downgrade your plan and add-ons (bandwidth + extra
+                disk). Changes are prorated — billing is handled by Kucatoo.
             </p>
-            <a href="{{ pay_hub_url }}" target="_blank" rel="noopener">Manage plan &nearr;</a>
+            <div class="plan-change-form">
+                <label class="plan-field">
+                    <span>Tier</span>
+                    <select id="planTier">
+                        <option value="micro">Micro</option>
+                        <option value="basic" selected>Basic</option>
+                        <option value="plus">Plus</option>
+                        <option value="pro">Pro</option>
+                    </select>
+                </label>
+                <label class="plan-field">
+                    <span>Billing</span>
+                    <select id="planInterval">
+                        <option value="monthly" selected>Monthly</option>
+                        <option value="quarterly">Quarterly</option>
+                        <option value="annual">Annual</option>
+                    </select>
+                </label>
+                <label class="plan-field">
+                    <span>Bandwidth</span>
+                    <select id="planBandwidth">
+                        <option value="">Small (included)</option>
+                        <option value="medium">Medium (100 GB)</option>
+                        <option value="large">Large (1 TB)</option>
+                    </select>
+                </label>
+                <label class="plan-field">
+                    <span>Extra disk (GB)</span>
+                    <input type="number" id="planStorageGb" min="0" max="4" step="1" value="0">
+                </label>
+                <button class="btn btn-primary" id="planChangeBtn">Change plan</button>
+                <span id="planChangeStatus" style="font-size:0.8rem;margin-left:0.5rem;"></span>
+            </div>
+            <p style="margin:0.6rem 0 0;">
+                <a href="/api/billing/manage">Manage billing (portal) &nearr;</a>
+            </p>
+        </div>
+
+        <div class="plan-card" id="domainCard" hidden>
+            <h2>Custom domain <span style="color:var(--text-muted);font-weight:normal;">(Plus / Pro)</span></h2>
+            <p>Serve your site from your own business hostname (e.g. <code>app.you.com</code>).
+                Add one CNAME at your DNS provider; the certificate issues automatically.</p>
+            <div id="domainStatus" style="font-size:0.82rem;margin-bottom:0.5rem;"></div>
+            <div class="domain-form" style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+                <input type="text" id="domainInput" placeholder="app.you.com"
+                       style="flex:1 1 14rem;padding:0.35rem 0.45rem;font-size:0.85rem;
+                              background:var(--bg-primary,#1e1e2e);color:var(--text-primary,#eee);
+                              border:1px solid var(--border-color,#555);border-radius:4px;">
+                <button class="btn btn-primary" id="domainSetBtn">Set domain</button>
+                <button class="btn btn-icon" id="domainVerifyBtn" hidden title="Re-check certificate">Verify</button>
+                <button class="btn btn-icon" id="domainRemoveBtn" hidden title="Remove domain">&#10005;</button>
+            </div>
+            <div id="domainRecords" style="font-size:0.8rem;margin-top:0.5rem;"></div>
         </div>
 
         <h2 style="font-size:1.1rem;">Your provider API keys (BYOK)</h2>
@@ -260,6 +321,104 @@
         loadTiers();  // re-render from the server's truth
     }
 
+    /* ---- Plan change (prorated, via the hub's subscription API) */
+    async function changePlan() {
+        const btn = document.getElementById('planChangeBtn');
+        const status = document.getElementById('planChangeStatus');
+        const tier = document.getElementById('planTier').value;
+        const interval = document.getElementById('planInterval').value;
+        const bandwidth = document.getElementById('planBandwidth').value;
+        const storageGb = parseInt(document.getElementById('planStorageGb').value, 10) || 0;
+        btn.disabled = true;
+        status.textContent = 'Updating…';
+        try {
+            const resp = await api('/api/billing/change', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    plan: tier + '_' + interval,
+                    bandwidth: bandwidth || null,
+                    storage_gb: storageGb || null,
+                }) });
+            if (resp.status === 401) {
+                status.textContent = 'Sign in to change your plan.';
+            } else if (resp.status >= 400 || !resp.data.ok) {
+                status.textContent = resp.data.error || 'Change failed.';
+            } else {
+                status.textContent = 'Plan changed — your VM is updating.';
+            }
+        } catch (err) {
+            status.textContent = 'Request failed.';
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    /* ---- Custom domain (Plus/Pro) */
+    function domainEls() {
+        return {
+            card: document.getElementById('domainCard'),
+            status: document.getElementById('domainStatus'),
+            input: document.getElementById('domainInput'),
+            records: document.getElementById('domainRecords'),
+            setBtn: document.getElementById('domainSetBtn'),
+            verifyBtn: document.getElementById('domainVerifyBtn'),
+            removeBtn: document.getElementById('domainRemoveBtn'),
+        };
+    }
+
+    async function loadDomain() {
+        const els = domainEls();
+        const { status, data } = await api('/api/settings/domain');
+        if (status !== 200 || !data || data.allowed === false) return;  // hidden below Plus
+        els.card.hidden = false;
+        if (data.custom_domain) {
+            els.input.value = data.custom_domain;
+            els.status.textContent = 'Status: ' + (data.status || 'pending');
+            els.records.textContent = data.records.cname || '';
+            els.verifyBtn.hidden = false;
+            els.removeBtn.hidden = false;
+        } else {
+            els.status.textContent = '';
+            els.records.textContent = '';
+            els.verifyBtn.hidden = true;
+            els.removeBtn.hidden = true;
+        }
+    }
+
+    async function setDomain() {
+        const els = domainEls();
+        const domain = els.input.value.trim();
+        if (!domain) return;
+        const { status, data } = await api('/api/settings/domain', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({domain: domain}) });
+        if (status >= 400 || !data.ok) {
+            els.status.textContent = data.error || 'Failed.';
+        } else {
+            els.status.textContent = 'Status: pending_cert';
+            els.records.textContent = data.records.cname || '';
+            els.verifyBtn.hidden = false;
+            els.removeBtn.hidden = false;
+        }
+    }
+
+    async function verifyDomain() {
+        const els = domainEls();
+        const { data } = await api('/api/settings/domain/verify', {method: 'POST'});
+        els.status.textContent = 'Status: ' + (data && data.status ? data.status : 'unknown');
+    }
+
+    async function removeDomain() {
+        if (!confirm('Remove your custom domain?')) return;
+        const els = domainEls();
+        await api('/api/settings/domain', {method: 'DELETE'});
+        els.input.value = '';
+        els.status.textContent = '';
+        els.records.textContent = '';
+        els.verifyBtn.hidden = true;
+        els.removeBtn.hidden = true;
+    }
+
     // Wait for the Clerk SDK (when enabled) so the fetch wrapper with the
     // session token is installed before any /api/* call; signed out with
     // auth required, show the gate and stop (a post-sign-in reload boots
@@ -274,6 +433,13 @@
                 }
             }
         } catch (e) {}
+        const planBtn = document.getElementById('planChangeBtn');
+        if (planBtn) planBtn.addEventListener('click', changePlan);
+        const d = domainEls();
+        if (d.setBtn) d.setBtn.addEventListener('click', setDomain);
+        if (d.verifyBtn) d.verifyBtn.addEventListener('click', verifyDomain);
+        if (d.removeBtn) d.removeBtn.addEventListener('click', removeDomain);
+        loadDomain();
         loadKeys();
         loadTiers();
     })();

@@ -26,7 +26,7 @@ import time
 
 import pytest
 import requests
-from flask import Flask
+from flask import Flask, g
 
 # Make the project root importable (same pattern as test_api_auth.py).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from model_harness.web import auth as web_auth
 from model_harness.web import auth_clerk
 from model_harness.web import clients as clients_store
+from model_harness.web import pay_hub
 from model_harness.web import routes_billing
 from model_harness.web.routes import register_routes
 
@@ -137,6 +138,73 @@ def test_billing_return_page(monkeypatch, tmp_path):
     assert "activating" in html
     assert "Manage plan" in html
     assert "pay.kucatoo.ai" in html
+
+
+def test_manage_plan_requires_clerk_email(tmp_path):
+    app = _make_app(tmp_path)
+    with app.test_request_context("/api/billing/manage"):
+        g.clerk_user_id = None
+        g.clerk_email = None
+        resp = app.view_functions["billing.manage_plan"]()
+        assert resp[1] == 401
+
+
+def test_manage_plan_503_when_hub_unconfigured(tmp_path, monkeypatch):
+    monkeypatch.delenv("PAY_HUB_URL", raising=False)
+    monkeypatch.delenv("PAY_HUB_API_KEY", raising=False)
+    app = _make_app(tmp_path)
+    with app.test_request_context("/api/billing/manage"):
+        g.clerk_user_id = "user_1"
+        g.clerk_email = "ada@example.com"
+        resp = app.view_functions["billing.manage_plan"]()
+        assert resp[1] == 503
+
+
+def test_manage_plan_redirects_to_portal(tmp_path, monkeypatch):
+    monkeypatch.setenv("PAY_HUB_URL", "https://pay.kucatoo.ai")
+    monkeypatch.setenv("PAY_HUB_API_KEY", "sk_product_coder")
+    monkeypatch.setattr(
+        pay_hub, "portal_url",
+        lambda email, return_url: "https://billing.stripe.com/p/session_1")
+    app = _make_app(tmp_path)
+    with app.test_request_context("/api/billing/manage"):
+        g.clerk_user_id = "user_1"
+        g.clerk_email = "ada@example.com"
+        resp = app.view_functions["billing.manage_plan"]()
+        assert resp.status_code == 302
+        assert resp.headers["Location"] == "https://billing.stripe.com/p/session_1"
+
+
+def test_change_plan_requires_clerk(tmp_path):
+    app = _make_app(tmp_path)
+    with app.test_request_context("/api/billing/change", method="POST",
+                                  data=json.dumps({"plan": "plus_monthly"}),
+                                  content_type="application/json"):
+        g.clerk_user_id = None
+        g.clerk_email = None
+        resp = app.view_functions["billing.change_plan"]()
+        assert resp[1] == 401
+
+
+def test_change_plan_calls_hub(tmp_path, monkeypatch):
+    monkeypatch.setenv("PAY_HUB_URL", "https://pay.kucatoo.ai")
+    monkeypatch.setenv("PAY_HUB_API_KEY", "sk_product_coder")
+    calls = []
+    monkeypatch.setattr(
+        pay_hub, "change_plan",
+        lambda email, plan, bandwidth=None, storage_gb=None:
+            calls.append((email, plan, bandwidth, storage_gb)) or (True, ""))
+    app = _make_app(tmp_path)
+    with app.test_request_context(
+            "/api/billing/change", method="POST",
+            data=json.dumps({"plan": "plus_monthly", "bandwidth": "large",
+                             "storage_gb": 2}),
+            content_type="application/json"):
+        g.clerk_user_id = "user_1"
+        g.clerk_email = "ada@example.com"
+        resp = app.view_functions["billing.change_plan"]()
+        assert resp.status_code == 200
+        assert calls == [("ada@example.com", "plus_monthly", "large", 2)]
 
 
 # ──────────────────────────────────────────────────────────────────────

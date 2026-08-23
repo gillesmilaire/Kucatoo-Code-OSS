@@ -140,6 +140,87 @@ def test_status_payload_shape():
     assert "deepseek-v4-pro" in status["shared_models"]
 
 
+# ── bandwidth allowance + egress metering ──────────────────────────────
+
+def test_bandwidth_tier_defaults():
+    assert subscriber_limits.bandwidth_tier(None) == "small"
+    assert subscriber_limits.bandwidth_tier({"bandwidth": "large"}) == "large"
+    assert subscriber_limits.bandwidth_tier({"bandwidth": "bogus"}) == "small"
+    assert subscriber_limits.bandwidth_allowance_bytes(None) == 10 * 1024 ** 3
+    assert (subscriber_limits.bandwidth_allowance_bytes({"bandwidth": "large"})
+            == 1000 * 1024 ** 3)
+
+
+def test_bandwidth_env_override(monkeypatch):
+    monkeypatch.setenv("SUBSCRIBER_BANDWIDTH_SMALL_GB", "20")
+    assert subscriber_limits.bandwidth_allowance_bytes(None) == 20 * 1024 ** 3
+
+
+def test_egress_ledger_accumulates_in_month():
+    assert subscriber_limits.egress_used(CLERK) == 0
+    clients_store.record_subscriber_egress(CLERK, 1000)
+    clients_store.record_subscriber_egress(CLERK, 500)
+    assert subscriber_limits.egress_used(CLERK) == 1500
+    # Zero/negative records are ignored.
+    clients_store.record_subscriber_egress(CLERK, 0)
+    clients_store.record_subscriber_egress(CLERK, -10)
+    assert subscriber_limits.egress_used(CLERK) == 1500
+
+
+def test_bandwidth_tool_gate_blocks_only_when_over():
+    row = {"bandwidth": "small"}
+    assert subscriber_limits.bandwidth_tool_gate(CLERK, row)[0]
+    # Well under allowance → allowed (no warn gating at the tool level).
+    clients_store.record_subscriber_egress(CLERK, 9 * 1024 ** 3)
+    assert subscriber_limits.bandwidth_tool_gate(CLERK, row)[0]
+    # At/over allowance → blocked.
+    clients_store.record_subscriber_egress(CLERK, 1 * 1024 ** 3)
+    ok, message = subscriber_limits.bandwidth_tool_gate(CLERK, row)
+    assert not ok and "bandwidth allowance is used up" in message
+
+
+def test_live_egress_includes_unsampled_delta(monkeypatch):
+    from model_harness.web import egress
+    egress._reset()
+    egress._last_value = 1000
+    monkeypatch.setattr(egress, "vm_tx_bytes", lambda: 1500)
+    clients_store.record_subscriber_egress(CLERK, 500)
+    # persisted 500 + unsampled delta (1500 - 1000) = 1000.
+    assert subscriber_limits.live_egress_used(CLERK) == 1000
+
+
+def test_status_includes_bandwidth():
+    clients_store.record_subscriber_egress(CLERK, 1024 ** 3)
+    status = subscriber_limits.status(CLERK, {"tier": "basic", "bandwidth": "medium"})
+    assert status["bandwidth"] == "medium"
+    assert status["egress_bytes"] == 1024 ** 3
+    assert status["egress_allowance_bytes"] == 100 * 1024 ** 3
+    assert status["bandwidth_pct"] == 1
+    assert status["bandwidth_warn"] is False
+    assert status["over_bandwidth"] is False
+
+
+def test_status_bandwidth_warn_band():
+    # 90 GB of a 100 GB allowance → warn (>= 80%), not over.
+    clients_store.record_subscriber_egress(CLERK, 90 * 1024 ** 3)
+    status = subscriber_limits.status(CLERK, {"tier": "basic", "bandwidth": "medium"})
+    assert status["bandwidth_warn"] is True
+    assert status["over_bandwidth"] is False
+
+
+def test_bandwidth_snapshot_live_includes_delta(monkeypatch):
+    from model_harness.web import egress
+    egress._reset()
+    egress._last_value = 0
+    monkeypatch.setattr(egress, "vm_tx_bytes", lambda: 9 * 1024 ** 3)
+    # small allowance = 10 GB; live = 0 persisted + 9 GB unsampled → 90%.
+    snap = subscriber_limits.bandwidth_snapshot(
+        CLERK, {"bandwidth": "small"}, live=True)
+    assert snap["pct"] == 90
+    assert snap["warn"] is True
+    assert snap["over"] is False
+
+
 # ── query gate (Flask g context) ───────────────────────────────────────
 
 def test_gate_allows_shared_model_and_flags_recording(monkeypatch):
@@ -182,6 +263,13 @@ def test_gate_blocks_over_cap(monkeypatch):
     clients_store.record_subscriber_cost(CLERK, 6.0)
     message = _gate("deepseek-v4-flash", monkeypatch=monkeypatch)
     assert message and "credits are used up" in message
+
+
+def test_query_gate_does_not_block_chat_on_bandwidth(monkeypatch):
+    """Bandwidth gates TOOLS only — chat/inference stays open even when over."""
+    _seed_subscriber(tier="basic")  # default bandwidth = small (10 GB)
+    clients_store.record_subscriber_egress(CLERK, 10 * 1024 ** 3)  # over
+    assert _gate("deepseek-v4-flash", monkeypatch=monkeypatch) is None
 
 
 def test_gate_ignores_trials_and_guests(monkeypatch):

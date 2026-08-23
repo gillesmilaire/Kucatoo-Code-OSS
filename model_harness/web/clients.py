@@ -100,6 +100,9 @@ _CLIENTS_EXTRA_COLUMNS = (
     ("volume_gb", "INTEGER"),
     ("deletion_scheduled_at", "TEXT"),
     ("bandwidth", "TEXT"),
+    ("slug", "TEXT"),
+    ("custom_domain", "TEXT"),
+    ("custom_domain_status", "TEXT"),
 )
 
 #: trial_usage column added when trials moved to credit metering
@@ -362,7 +365,8 @@ def update_client_deployment(identifier: str, **fields) -> bool:
             sets = ["updated_at = ?"]
             params: list = [_utcnow()]
             for key in ("tier", "vm_size", "memory_mb", "volume_gb",
-                        "subdomain", "fly_app", "bandwidth"):
+                        "subdomain", "fly_app", "bandwidth", "slug",
+                        "custom_domain", "custom_domain_status"):
                 if key in fields and fields[key] is not None:
                     sets.append(f"{key} = ?")
                     params.append(fields[key])
@@ -584,6 +588,61 @@ def find_client(identifier: str) -> dict | None:
         return None
 
 
+def slug_exists(slug: str) -> bool:
+    """True when a client already uses ``slug`` (app-name/subdomain uniqueness)."""
+    slug = (slug or "").strip()
+    if not slug:
+        return False
+    try:
+        with _connect() as db:
+            row = db.execute(
+                "SELECT 1 FROM clients WHERE slug = ? LIMIT 1", (slug,)).fetchone()
+        return row is not None
+    except sqlite3.Error as exc:
+        logger.warning("clients store slug check failed: %s", exc)
+        return False
+
+
+def clear_client_domain(identifier: str) -> bool:
+    """Clear ``custom_domain`` + ``custom_domain_status`` for a client."""
+    identifier = (identifier or "").strip()
+    if not identifier:
+        return False
+    try:
+        with _connect() as db:
+            cur = db.execute(
+                "UPDATE clients SET custom_domain = NULL,"
+                " custom_domain_status = 'none', updated_at = ?"
+                " WHERE stripe_customer_id = ? OR clerk_user_id = ? OR email = ?",
+                (_utcnow(), identifier, identifier, identifier))
+        return cur.rowcount > 0
+    except sqlite3.Error as exc:
+        logger.warning("clients store domain clear failed: %s", exc)
+        return False
+
+
+def domain_in_use(domain: str, exclude_identifier: str | None = None) -> bool:
+    """True when another client already owns ``domain`` (case-insensitive)."""
+    domain = (domain or "").strip().lower()
+    if not domain:
+        return False
+    try:
+        with _connect() as db:
+            rows = db.execute(
+                "SELECT stripe_customer_id, clerk_user_id, email"
+                " FROM clients WHERE lower(custom_domain) = ?", (domain,)).fetchall()
+        for row in rows:
+            values = [row[k] for k in ("stripe_customer_id", "clerk_user_id", "email")]
+            if exclude_identifier and exclude_identifier in values:
+                continue
+            if any(values):
+                return True
+        return False
+    except sqlite3.Error as exc:
+        logger.warning("clients store domain check failed: %s", exc)
+        return False
+
+
 def ensure_client(email: str, **fields) -> dict | None:
     """Find a client by email, or create a minimal row (pay-hub hook path).
 
@@ -800,6 +859,39 @@ def record_subscriber_cost(clerk_user_id: str, cost_usd: float) -> None:
                 (clerk_user_id, _usage_month(), cost_usd))
     except sqlite3.Error as exc:
         logger.warning("clients store subscriber cost failed: %s", exc)
+
+
+def subscriber_egress_used(clerk_user_id: str) -> int:
+    """Metered egress bytes for the current calendar month (0 if unknown)."""
+    if not clerk_user_id:
+        return 0
+    month = _usage_month()
+    try:
+        with _connect() as db:
+            row = db.execute(
+                "SELECT bytes FROM subscriber_egress"
+                " WHERE clerk_user_id = ? AND month = ?",
+                (clerk_user_id, month)).fetchone()
+        return int(row["bytes"]) if row else 0
+    except sqlite3.Error as exc:
+        logger.warning("clients store egress read failed: %s", exc)
+        return 0
+
+
+def record_subscriber_egress(clerk_user_id: str, bytes_: int) -> None:
+    """Add ``bytes_`` to the user's current-month egress bucket (upsert)."""
+    if not clerk_user_id or bytes_ <= 0:
+        return
+    try:
+        with _connect() as db:
+            db.execute(
+                "INSERT INTO subscriber_egress (clerk_user_id, month, bytes)"
+                " VALUES (?, ?, ?)"
+                " ON CONFLICT (clerk_user_id, month)"
+                " DO UPDATE SET bytes = bytes + excluded.bytes",
+                (clerk_user_id, _usage_month(), int(bytes_)))
+    except sqlite3.Error as exc:
+        logger.warning("clients store egress record failed: %s", exc)
 
 
 # ── Subscriber BYOK provider keys ───────────────────────────────────────
