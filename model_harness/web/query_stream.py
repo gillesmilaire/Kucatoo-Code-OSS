@@ -113,6 +113,8 @@ def _query_stream(
     # failed), so we don't send a duplicate.
     saw_done = False
     try:
+        from model_harness.core import user_keys as _uk
+        logger.warning("BYOK-QSTREAM: overrides=%s", _uk.user_key_overrides_active())
         for evt in stream(agen):
             if evt.startswith("data:") and '"done"' in evt:
                 saw_done = True

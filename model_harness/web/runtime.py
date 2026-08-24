@@ -170,6 +170,8 @@ class HarnessRuntime:
         mesh/adapters for the duration of the request.
         """
         ctx = contextvars.copy_context()
+        from model_harness.core import user_keys as _uk
+        logger.warning("BYOK-SUBMIT: ctx_override=%s", bool(ctx.get(_uk._OVERRIDES)))
         future: "concurrent.futures.Future[Any]" = concurrent.futures.Future()
         task_holder: dict[str, Any] = {}
 
@@ -233,6 +235,8 @@ class HarnessRuntime:
         q: "queue.Queue[Any]" = queue.Queue()
 
         async def _drain() -> None:
+            from model_harness.core import user_keys as _uk
+            logger.warning("BYOK-DRAIN: overrides=%s", _uk.user_key_overrides_active())
             try:
                 async for item in agen:
                     q.put(item)
@@ -241,6 +245,8 @@ class HarnessRuntime:
             finally:
                 q.put(_STREAM_DONE)
 
+        from model_harness.core import user_keys as _uk
+        logger.warning("BYOK-STREAM: overrides=%s", _uk.user_key_overrides_active())
         fut = self._submit(_drain())
 
         try:
