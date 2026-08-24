@@ -38,11 +38,11 @@ IMAGE_REGISTRY = "registry.fly.io"
 # code. Bump these whenever the images are rebuilt.
 SLIM_IMAGE = (
     f"{IMAGE_REGISTRY}/kucatoo-code:slim"
-    "@sha256:8c217989d0534df190d8c14dc91e3565d73dc2393db0edfc274537ce03822de4"
+    "@sha256:848af8ea592001c166957761bcbdc44d3a5d8dbdf086c6808292828ceaffd4ad"
 )
 FULL_IMAGE = (
     f"{IMAGE_REGISTRY}/kucatoo-code:full"
-    "@sha256:29ba3ea1ac04066f423ab09fedc1abc803114a28d7051118a5a378b87366d757"
+    "@sha256:50b9f13686effc8cc4ac136f167524ed828549cfa1e907bc6f6704f4240f0137"
 )
 
 #: Catalog order for the UI. Pro ships disabled (hidden until defined);
