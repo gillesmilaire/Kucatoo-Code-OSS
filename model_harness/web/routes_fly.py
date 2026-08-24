@@ -113,6 +113,14 @@ def _client_env() -> dict:
     for key, val in os.environ.items():
         if key.startswith("SUBSCRIBER_CAP_") or key.startswith("SUBSCRIBER_BANDWIDTH_"):
             env[key] = val
+    # Shared-model + tool provider keys (the operator's keys, used for the
+    # included shared models on Basic/Plus/Pro). Harmless on BYOK-only Micro.
+    for key in ("DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY", "GLM_API_KEY",
+                "KIMI_API_KEY", "MINIMAX_API_KEY", "MINIMAX_GROUP_ID",
+                "MOONSHOT_API_KEY", "TAVILY_API_KEY"):
+        val = os.environ.get(key)
+        if val:
+            env[key] = val
     env["API_TOKEN"] = secrets.token_hex(24)
     return env
 
