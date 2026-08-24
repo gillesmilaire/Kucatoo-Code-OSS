@@ -79,6 +79,18 @@ def _query_stream(
 
     started = time.time()
 
+    # Re-establish BYOK provider-key overrides for the streamed generator.
+    # teardown_request clears the request-scoped user_keys contextvar BEFORE
+    # Flask streams the response (stream_with_context preserves only the Flask
+    # request context, not our contextvar), so reload from g.clerk_user_id —
+    # which stream_with_context keeps alive — before the async mesh runs.
+    if has_request_context() and getattr(g, "clerk_user_id", None):
+        from model_harness.core import user_keys
+
+        _byok_ov = clients_store.get_subscriber_overrides(g.clerk_user_id)
+        if _byok_ov:
+            user_keys.set_user_key_overrides(_byok_ov)
+
     # Context files (validated already): read once, inject into both modes.
     context_block = ""
     if context_files:
