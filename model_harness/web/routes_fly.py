@@ -412,6 +412,18 @@ def _provision_rest(client: fly_client.FlyClient, name: str,
         notes.append("shared IPv4: allocated")
     except fly_client.FlyAPIError:
         notes.append("shared IPv4: skipped (best effort)")
+
+    # Create a release so the fly proxy registers the machine's services and
+    # the <app>.fly.dev DNS record resolves. The raw create_machine above
+    # provisions the machine but does NOT create a release — without one the
+    # app is unreachable. This is the step `flyctl deploy` does for us.
+    try:
+        release = client.create_release(name, params["image_tag"],
+                                        params["memory_mb"], region)
+        notes.append(f"release: created (v{release.get('version', '?')})")
+    except fly_client.FlyAPIError as exc:
+        notes.append(f"release: skipped ({exc})")
+
     subdomain = (body.get("subdomain") or "").strip() or None
     domain = (os.environ.get("FLY_APP_DOMAIN") or "").strip()
     if subdomain and domain:

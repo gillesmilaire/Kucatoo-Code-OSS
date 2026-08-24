@@ -229,6 +229,43 @@ class FlyClient:
         data = self._graphql(query, {"appId": app_name})
         return data.get("allocateIpAddress", {}).get("ipAddress", {})
 
+    def create_release(self, app_name: str, image: str, memory_mb: int,
+                       region: str) -> dict:
+        """Create a *release* so the fly proxy registers the machine's
+        services and the ``<app>.fly.dev`` DNS record resolves.
+
+        The raw Machines REST ``create_machine`` provisions the machine but
+        does NOT create a release — without one the app shows "hasn't been
+        released yet" and is unreachable (the fly proxy routes traffic by
+        release). ``flyctl deploy`` does this under the hood; here we call
+        the GraphQL ``createRelease`` mutation directly (GraphQL enums are
+        UPPERCASE, and ``platformVersion`` must be ``"machines"``).
+        """
+        query = """
+        mutation($input: CreateReleaseInput!) {
+          createRelease(input: $input) {
+            release { id version status }
+          }
+        }"""
+        definition = {
+            "app": app_name,
+            "primary_region": region,
+            "http_service": {"internal_port": 8080, "force_https": True},
+            "vm": [{"size": "shared-cpu-1x", "memory_mb": memory_mb}],
+            "mounts": [{"source": "data", "destination": "/data"}],
+        }
+        variables = {
+            "input": {
+                "appId": app_name,
+                "image": image,
+                "platformVersion": "machines",
+                "definition": definition,
+                "strategy": "IMMEDIATE",
+            }
+        }
+        data = self._graphql(query, variables)
+        return data.get("createRelease", {}).get("release", {})
+
     def add_certificate(self, app_name: str, hostname: str) -> dict:
         """Request a managed TLS certificate for the client hostname (best effort)."""
         query = """

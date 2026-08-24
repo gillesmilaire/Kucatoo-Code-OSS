@@ -74,6 +74,10 @@ class _StubFly:
         self.calls.append(("cert", name, hostname))
         return {}
 
+    def create_release(self, name, image, memory_mb, region):
+        self.calls.append(("release", name, image, memory_mb, region))
+        return {"version": 1}
+
     def suspend_app(self, name):
         self.calls.append(("suspend", name))
         return {}

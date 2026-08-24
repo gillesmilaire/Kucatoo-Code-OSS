@@ -319,6 +319,10 @@ class _StubFly:
         self.calls.append(("cert", name, hostname))
         return {}
 
+    def create_release(self, name, image, memory_mb, region):
+        self.calls.append(("release", name, image, memory_mb, region))
+        return {"version": 1}
+
     def list_machines(self, name):
         self.calls.append(("list_machines", name))
         return [{"id": self.machine_id}]
@@ -357,7 +361,7 @@ class TestRestPath:
         assert data["tier"] == "basic"
         kinds = [c[0] for c in stub.calls]
         assert kinds == ["create_app", "create_volume", "create_machine",
-                         "wait", "ip", "cert"]
+                         "wait", "ip", "release", "cert"]
         _, _, config, _ = stub.calls[2]
         assert config["image"] == "registry.fly.io/kucatoo-code:slim"
         assert config["guest"]["memory_mb"] == 512
