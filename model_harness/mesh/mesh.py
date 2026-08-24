@@ -623,6 +623,10 @@ class ProviderMesh:
         """
         from model_harness.core import user_keys
 
+        logger.warning(
+            "BYOK-MESH: overrides_active=%s model=%s",
+            user_keys.user_key_overrides_active(), model_id,
+        )
         if user_keys.user_key_overrides_active():
             cfg = self.harness.registry.get(model_id)
             if cfg is None:

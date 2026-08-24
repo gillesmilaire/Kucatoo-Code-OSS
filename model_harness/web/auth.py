@@ -235,6 +235,14 @@ def init_auth(app: Flask) -> None:
                     len(overrides), g.clerk_user_id, sorted(overrides),
                 )
 
+        # TEMP diagnostic: observe the resolved identity + override state.
+        from model_harness.core import user_keys as _uk
+        logger.warning(
+            "BYOK-AUTH: path=%s role=%s via=%s clerk=%s overrides_active=%s",
+            request.path, g.user_role, g.auth_via, g.clerk_user_id,
+            _uk.user_key_overrides_active(),
+        )
+
         if not request.path.startswith("/api/"):
             # Page gating: with Google OAuth configured, unauthenticated page
             # requests go to the gate (/auth/login) instead of the app —
