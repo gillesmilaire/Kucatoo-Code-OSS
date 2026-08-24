@@ -83,9 +83,42 @@ class FlyClient:
     # ------------------------------------------------------------------
     # apps
     # ------------------------------------------------------------------
-    def create_app(self, app_name: str) -> dict:
-        return self._request(
-            "POST", "/apps", {"app_name": app_name, "org_slug": self.org})
+    def _org_id(self) -> str:
+        """The numeric organization id for ``self.org`` (its slug).
+
+        ``createApp`` (GraphQL) wants the id, not the slug. Cached per client.
+        """
+        if getattr(self, "_org_id_cache", None):
+            return self._org_id_cache
+        query = """
+        query($slug: String!) {
+          organization(slug: $slug) { id }
+        }"""
+        data = self._graphql(query, {"slug": self.org})
+        self._org_id_cache = data.get("organization", {}).get("id") or self.org
+        return self._org_id_cache
+
+    def create_app(self, app_name: str, region: str = "fra") -> dict:
+        """Create the app via GraphQL so the ``<app>.fly.dev`` subdomain and
+        DNS record are enabled. The REST ``POST /apps`` creates a bare app
+        WITHOUT the subdomain, which leaves it unreachable (no release / no
+        DNS). ``enableSubdomains`` is the flag ``flyctl apps create`` sets.
+        """
+        query = """
+        mutation($input: CreateAppInput!) {
+          createApp(input: $input) { app { id name } }
+        }"""
+        variables = {
+            "input": {
+                "organizationId": self._org_id(),
+                "name": app_name,
+                "machines": True,
+                "enableSubdomains": True,
+                "preferredRegion": region,
+            }
+        }
+        data = self._graphql(query, variables)
+        return data.get("createApp", {}).get("app", {})
 
     def get_app(self, app_name: str) -> dict | None:
         try:

@@ -90,11 +90,18 @@ def test_request_204_returns_empty_dict(pair):
 
 # ── apps / machines / volumes shapes ──────────────────────────────────
 
-def test_create_app_uses_org_slug(pair):
+def test_create_app_uses_graphql_with_subdomains(pair):
     client, session = pair
     client.create_app("kucatoo-a")
-    call = _call(session.calls, "POST", f"{client.API_BASE}/apps")
-    assert call["json"] == {"app_name": "kucatoo-a", "org_slug": "myorg"}
+    create_calls = [c for c in session.calls
+                    if c["method"] == "POST" and c["url"] == client.GRAPHQL
+                    and "createApp" in c["json"]["query"]]
+    assert create_calls, "createApp GraphQL mutation not called"
+    inp = create_calls[0]["json"]["variables"]["input"]
+    assert inp["name"] == "kucatoo-a"
+    assert inp["enableSubdomains"] is True
+    assert inp["machines"] is True
+    assert inp["organizationId"] == "myorg"  # falls back to the slug when unknown
 
 
 def test_create_volume_and_extend(pair):

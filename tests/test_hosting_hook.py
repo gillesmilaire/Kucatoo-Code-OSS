@@ -35,8 +35,8 @@ class _StubFly:
         self.volume_id = "vol_1"
         self.machine_id = "mid_1"
 
-    def create_app(self, name):
-        self.calls.append(("create_app", name))
+    def create_app(self, name, region="fra"):
+        self.calls.append(("create_app", name, region))
         return {}
 
     def create_volume(self, name, region, size_gb, name_="data"):

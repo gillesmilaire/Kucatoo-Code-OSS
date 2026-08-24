@@ -362,7 +362,7 @@ def _provision_rest(client: fly_client.FlyClient, name: str,
     region = _region()
 
     try:
-        client.create_app(name)
+        client.create_app(name, region=region)
         notes.append("create app: ok")
     except fly_client.FlyAPIError as exc:
         if exc.status in (400, 409) and "already" in (exc.body or "").lower():
