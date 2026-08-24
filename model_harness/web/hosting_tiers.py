@@ -4,9 +4,10 @@ Settings-page owner toggles (§6) of the hosting plan.
 
 A tier is a triple of (image tag, memory, volume choices):
 
-- ``kucatoo-code:slim`` (Micro 256 MB / Basic 512 MB) vs
-  ``kucatoo-code:full`` (Plus 1 GB / Pro 2 GB) — the Dockerfile ``BUILD``
-  arg split; see docs/wiki/hosting.md.
+- ``registry.fly.io/kucatoo-code:slim`` (Micro 256 MB / Basic 512 MB) vs
+  ``registry.fly.io/kucatoo-code:full`` (Plus 1 GB / Pro 2 GB) — the
+  Dockerfile ``BUILD`` arg split, pushed to the fly.io registry; see
+  docs/wiki/hosting.md.
 - Volumes are fly.io's extend-only disks: the picker offers 1/2/3/5 GB
   per tier (defaults Micro 1 / Basic 2 / Plus 3 / Pro 5).
 - Prices are env-driven: a tier whose ``price_env`` is unset is "price
@@ -24,6 +25,12 @@ from __future__ import annotations
 
 import os
 
+#: Registry that hosts the shared tier images. The catalog stores the FULL
+#: pullable reference (registry + tag) so both the Machines API (``image=``)
+#: and the flyctl fallback (``--image``) resolve it without a local build.
+#: Change this single value if the images move (e.g. to Docker Hub).
+IMAGE_REGISTRY = "registry.fly.io"
+
 #: Catalog order for the UI. Pro ships disabled (hidden until defined);
 #: escape-hatch sizes (4/8 GB) are NOT tiers — operator-assigned only.
 TIER_DEFAULTS = (
@@ -34,7 +41,7 @@ TIER_DEFAULTS = (
         "memory_mb": 256,
         "volume_gb": 1,
         "volumes_gb": (1, 2, 3, 5),
-        "image_tag": "kucatoo-code:slim",
+        "image_tag": f"{IMAGE_REGISTRY}/kucatoo-code:slim",
         "price_env": "STRIPE_PRICE_ID_MICRO",
         "enabled": 1,
         # Shared-key access (subscriber caps): Micro is BYOK-only — no
@@ -49,7 +56,7 @@ TIER_DEFAULTS = (
         "memory_mb": 512,
         "volume_gb": 2,
         "volumes_gb": (1, 2, 3, 5),
-        "image_tag": "kucatoo-code:slim",
+        "image_tag": f"{IMAGE_REGISTRY}/kucatoo-code:slim",
         "price_env": "STRIPE_PRICE_ID",
         "enabled": 1,
         "shared_models": ("deepseek-v4-flash",),
@@ -62,7 +69,7 @@ TIER_DEFAULTS = (
         "memory_mb": 1024,
         "volume_gb": 3,
         "volumes_gb": (1, 2, 3, 5),
-        "image_tag": "kucatoo-code:full",
+        "image_tag": f"{IMAGE_REGISTRY}/kucatoo-code:full",
         "price_env": "STRIPE_PRICE_ID_PLUS",
         "enabled": 1,
         "shared_models": ("deepseek-v4-flash", "deepseek-v4-pro"),
@@ -75,7 +82,7 @@ TIER_DEFAULTS = (
         "memory_mb": 2048,
         "volume_gb": 5,
         "volumes_gb": (1, 2, 3, 5),
-        "image_tag": "kucatoo-code:full",
+        "image_tag": f"{IMAGE_REGISTRY}/kucatoo-code:full",
         "price_env": "STRIPE_PRICE_ID_PRO",
         "enabled": 0,
         "shared_models": ("deepseek-v4-flash", "deepseek-v4-pro"),

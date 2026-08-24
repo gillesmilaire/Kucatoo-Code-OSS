@@ -2,7 +2,10 @@
 # First-time setup (once):   fly volumes create data --size 10 -a kucatoo-code
 # Secrets (never in git):    fly secrets set KIMI_API_KEY=... GLM_API_KEY=... FLASK_SECRET=... -a kucatoo-code
 app = "kucatoo-code"
-primary_region = "fra"
+# Control-plane machine/volume currently live in iad (Ashburn); keep this
+# matching the deployed volume's region so `flyctl deploy` doesn't fight it.
+# Customer VMs are provisioned separately via FLY_APP_REGION (fra), not here.
+primary_region = "iad"
 
 [build]
 

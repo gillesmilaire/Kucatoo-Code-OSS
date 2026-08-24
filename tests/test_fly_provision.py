@@ -359,7 +359,7 @@ class TestRestPath:
         assert kinds == ["create_app", "create_volume", "create_machine",
                          "wait", "ip", "cert"]
         _, _, config, _ = stub.calls[2]
-        assert config["image"] == "kucatoo-code:slim"
+        assert config["image"] == "registry.fly.io/kucatoo-code:slim"
         assert config["guest"]["memory_mb"] == 512
         assert config["mounts"][0]["path"] == "/data"
         # Shape persisted + audited (clients.db lives in the fixture tmp dir).

@@ -20,6 +20,27 @@ import os
 
 import pytest
 
+# Python 3.13 on Windows now honours the ``mode`` argument to os.mkdir /
+# os.makedirs by writing a matching DACL (owner-only for 0o700), where every
+# earlier Python ignored it. pytest creates its temp dirs with mode=0o700 for
+# POSIX privacy; on Windows that drops the inherited ACL and denies Docker
+# Desktop's file-sharing read access to the bind-mounted tmp path, so docker
+# tests fail with "CreateFile ...: Access is denied". Restore the pre-3.13
+# behaviour here: ignore the mode on Windows so temp dirs inherit a normal,
+# Docker-readable ACL. POSIX is unaffected and keeps 0o700.
+if os.name == "nt":
+    _real_mkdir = os.mkdir
+    _real_makedirs = os.makedirs
+
+    def _mkdir(path, mode=0o777, *, dir_fd=None):
+        return _real_mkdir(path, dir_fd=dir_fd)
+
+    def _makedirs(name, mode=0o777, exist_ok=False):
+        return _real_makedirs(name, exist_ok=exist_ok)
+
+    os.mkdir = _mkdir
+    os.makedirs = _makedirs
+
 os.environ.setdefault("SKILLDAG_ENABLED", "false")
 os.environ["SKILLDAG_ENABLED"] = "false"
 os.environ["SKILLDAG_ENRICH_ENABLED"] = "false"

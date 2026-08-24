@@ -195,12 +195,12 @@ class TestLifecycle:
             managed["port"], managed["pid_file"],
             command=managed["command"], log_file=managed["log_file"],
         )
-        first = sm.stop_server(managed["pid_file"])
+        first = sm.stop_server(managed["pid_file"], port=managed["port"])
         assert first["ok"] is True
         assert not managed["pid_file"].exists()
         assert sm.server_status(managed["port"], managed["pid_file"])["running"] is False
 
-        second = sm.stop_server(managed["pid_file"])
+        second = sm.stop_server(managed["pid_file"], port=managed["port"])
         assert second["ok"] is True  # stopping a stopped server succeeds
 
     def test_restart_from_running_gets_new_pid(self, managed):

@@ -262,8 +262,8 @@ def test_tier_config_seeded_with_defaults():
     assert rows["pro"]["enabled"] == 0  # hidden until defined
     assert rows["micro"]["memory_mb"] == 256
     assert rows["basic"]["memory_mb"] == 512
-    assert rows["basic"]["image_tag"] == "kucatoo-code:slim"
-    assert rows["plus"]["image_tag"] == "kucatoo-code:full"
+    assert rows["basic"]["image_tag"] == "registry.fly.io/kucatoo-code:slim"
+    assert rows["plus"]["image_tag"] == "registry.fly.io/kucatoo-code:full"
 
 
 def test_seeding_is_idempotent():
@@ -315,7 +315,7 @@ def test_resolve_tier_validation(monkeypatch):
     assert err is None
     assert params["memory_mb"] == 512
     assert params["vm_size"] == "shared-cpu-1x"
-    assert params["image_tag"] == "kucatoo-code:slim"
+    assert params["image_tag"] == "registry.fly.io/kucatoo-code:slim"
     assert params["volume_gb"] == 2
     assert params["price_id"] == "price_basic"
     # Pro is disabled by default; unknown tier; bad volume; missing env.
@@ -345,7 +345,7 @@ def test_resolve_tier_without_price_requirement(monkeypatch):
     assert err is None
     assert params["tier"] == "plus"
     assert params["price_id"] == ""
-    assert params["image_tag"] == "kucatoo-code:full"
+    assert params["image_tag"] == "registry.fly.io/kucatoo-code:full"
     assert hosting_tiers.resolve_tier("mega", 1, require_price=False)[1]
     assert hosting_tiers.resolve_tier("basic", 9, require_price=False)[1]
 

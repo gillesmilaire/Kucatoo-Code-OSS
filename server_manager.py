@@ -194,11 +194,11 @@ def _port_owner_pid(port: int) -> int | None:
     """PID of the process listening on TCP ``port``, or None.
 
     Windows: parse ``netstat -ano`` (LISTENING rows whose local address
-    ends with ``:<port>``; last column is the PID). POSIX: ``lsof``, with
-    a ``netstat -ltnp`` parse as fallback. PID 0 / unparseable rows are
-    ignored.
+    has ``:<port>`` exactly after the last colon; last column is the PID).
+    POSIX: ``lsof``, with a ``netstat -ltnp`` parse as fallback. PID 0 /
+    unparseable rows are ignored.
     """
-    suffix = f":{port}"
+    port_s = str(port)
     if os.name == "nt":
         try:
             out = subprocess.run(
@@ -208,12 +208,15 @@ def _port_owner_pid(port: int) -> int | None:
             return None
         for line in out.splitlines():
             parts = line.split()
-            # TCP rows: proto, local, foreign, state, pid
+            # TCP rows: proto, local, foreign, state, pid. Match the port
+            # EXACTLY: local is "127.0.0.1:63742" or "[::1]:63742", so take
+            # the text after the last colon. A plain endswith(":5000") would
+            # also match a real listener on ":15000" and kill the wrong pid.
             if (
                 len(parts) >= 5
                 and parts[0].startswith("TCP")
                 and parts[3] == "LISTENING"
-                and parts[1].endswith(suffix)
+                and parts[1].rsplit(":", 1)[-1] == port_s
             ):
                 try:
                     pid = int(parts[-1])
@@ -251,7 +254,7 @@ def _port_owner_pid(port: int) -> int | None:
         if (
             len(parts) >= 7
             and parts[0].startswith("tcp")
-            and parts[3].endswith(suffix)
+            and parts[3].rsplit(":", 1)[-1] == port_s
             and parts[5] == "LISTEN"
         ):
             try:
