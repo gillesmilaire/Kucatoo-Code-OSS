@@ -44,6 +44,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import subprocess
 import time
 from datetime import datetime, timedelta, timezone
@@ -93,6 +94,27 @@ def _prefix() -> str:
 
 def _region() -> str:
     return os.environ.get("FLY_APP_REGION", _DEFAULT_REGION)
+
+
+def _client_env() -> dict:
+    """Env injected into each client VM at provision time.
+
+    Copies the shared Clerk keys (single Clerk instance for all customers),
+    the subscriber caps + bandwidth allowances (the VM enforces its own tier),
+    and mints a per-VM API token. Values come from the CONTROL PLANE's env
+    (set as fly secrets on kucatoo-code), so nothing is baked into the image.
+    """
+    env: dict = {}
+    for key in ("CLERK_PUBLISHABLE_KEY", "VITE_CLERK_PUBLISHABLE_KEY",
+                "CLERK_SECRET_KEY", "CLERK_REQUIRE_SIGNIN"):
+        val = os.environ.get(key)
+        if val:
+            env[key] = val
+    for key, val in os.environ.items():
+        if key.startswith("SUBSCRIBER_CAP_") or key.startswith("SUBSCRIBER_BANDWIDTH_"):
+            env[key] = val
+    env["API_TOKEN"] = secrets.token_hex(24)
+    return env
 
 
 def _fly_client() -> fly_client.FlyClient | None:
@@ -392,7 +414,7 @@ def _provision_rest(client: fly_client.FlyClient, name: str,
 
     config = fly_client.FlyClient.build_machine_config(
         image=params["image_tag"], volume_id=volume_id,
-        memory_mb=params["memory_mb"], env={})
+        memory_mb=params["memory_mb"], env=_client_env())
     try:
         machine = client.create_machine(name, config, region=region)
         machine_id = (machine or {}).get("id")
