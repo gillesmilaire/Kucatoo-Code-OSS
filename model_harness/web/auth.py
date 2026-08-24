@@ -229,6 +229,11 @@ def init_auth(app: Flask) -> None:
             overrides = clients_store.get_subscriber_overrides(g.clerk_user_id)
             if overrides:
                 user_keys.set_user_key_overrides(overrides)
+                logger.debug(
+                    "BYOK: loaded %d provider key override(s) for clerk user "
+                    "%s: %s",
+                    len(overrides), g.clerk_user_id, sorted(overrides),
+                )
 
         if not request.path.startswith("/api/"):
             # Page gating: with Google OAuth configured, unauthenticated page

@@ -26,6 +26,8 @@ asks for the harness).
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import contextvars
 import logging
 import queue
 import threading
@@ -154,6 +156,57 @@ class HarnessRuntime:
         assert self._loop is not None
         return self._loop
 
+    def _submit(self, coro: Any) -> "concurrent.futures.Future[Any]":
+        """Schedule ``coro`` on the background loop, preserving this thread's
+        contextvars.
+
+        ``asyncio.run_coroutine_threadsafe`` builds the Task ON the loop
+        thread, so the Task copies the *loop thread's* context and silently
+        drops the caller's. That loses request-scoped contextvars set in
+        ``before_request`` — most importantly the signed-in user's BYOK
+        provider-key overrides (``core/user_keys.py``) that
+        ``ProviderConfig.get_api_key`` resolves for the query. Creating the
+        Task with the caller's context keeps those overrides visible to the
+        mesh/adapters for the duration of the request.
+        """
+        ctx = contextvars.copy_context()
+        future: "concurrent.futures.Future[Any]" = concurrent.futures.Future()
+        task_holder: dict[str, Any] = {}
+
+        def _create_task() -> None:
+            if future.cancelled():
+                return
+            try:
+                task = self._loop.create_task(coro, context=ctx)
+            except BaseException as exc:
+                future.set_exception(exc)
+                return
+            task_holder["task"] = task
+
+            def _chain(t: asyncio.Task) -> None:
+                if future.done():
+                    return
+                if t.cancelled():
+                    future.cancel()
+                else:
+                    exc = t.exception()
+                    if exc is not None:
+                        future.set_exception(exc)
+                    else:
+                        future.set_result(t.result())
+
+            task.add_done_callback(_chain)
+
+        def _cancel_task(f: Any) -> None:
+            if f.cancelled():
+                task = task_holder.get("task")
+                if task is not None and not task.done():
+                    self._loop.call_soon_threadsafe(task.cancel)
+
+        future.add_done_callback(_cancel_task)
+        self._loop.call_soon_threadsafe(_create_task)
+        return future
+
     def run(self, coro: Any, timeout: float = 120.0) -> Any:
         """Schedule ``coro`` on the background loop and block for its result.
 
@@ -161,7 +214,7 @@ class HarnessRuntime:
         """
         self._ensure_started()
         assert self._loop is not None
-        future = asyncio.run_coroutine_threadsafe(coro, self._loop)
+        future = self._submit(coro)
         return future.result(timeout=timeout)
 
     def stream(self, agen: AsyncIterator[Any]) -> Any:
@@ -188,7 +241,7 @@ class HarnessRuntime:
             finally:
                 q.put(_STREAM_DONE)
 
-        fut = asyncio.run_coroutine_threadsafe(_drain(), self._loop)
+        fut = self._submit(_drain())
 
         try:
             while True:

@@ -14,8 +14,10 @@ Everything runs offline against a throwaway tmp clients.db.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
+import threading
 
 import pytest
 from flask import Flask, g
@@ -132,6 +134,38 @@ def test_override_only_applies_to_its_provider(cfg):
     user_keys.set_user_key_overrides({"kimi": {"api_key": "k-1", "base_url": None}})
     assert cfg.get_api_key() is None
     assert user_keys.user_key_overrides_active() is True
+
+
+# ── Runtime bridge (Flask thread → harness background loop) ─────────────
+# The mesh/adapters run on a dedicated background asyncio loop; a plain
+# ``run_coroutine_threadsafe`` drops the caller's contextvars, so the BYOK
+# override set in ``before_request`` never reached ``get_api_key``. The
+# runtime bridge must carry the request context across the thread boundary.
+
+def test_runtime_bridge_propagates_byok_overrides():
+    from model_harness.web.runtime import HarnessRuntime
+
+    rt = HarnessRuntime()
+    loop = asyncio.new_event_loop()
+    rt._loop = loop
+    rt._started = True  # skip _ensure_started (which builds the harness)
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+
+    user_keys.set_user_key_overrides({
+        "deepseek": {"api_key": KEY, "base_url": None},
+    })
+    try:
+        async def probe():
+            return user_keys.get_user_key_override("deepseek")
+
+        fut = rt._submit(probe())
+        assert fut.result(timeout=5) == {"api_key": KEY, "base_url": None}
+    finally:
+        user_keys.clear_user_key_overrides()
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(timeout=5)
+        loop.close()
 
 
 # ── Routes ──────────────────────────────────────────────────────────────
