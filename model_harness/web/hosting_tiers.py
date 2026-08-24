@@ -31,6 +31,17 @@ import os
 #: Change this single value if the images move (e.g. to Docker Hub).
 IMAGE_REGISTRY = "registry.fly.io"
 
+# Pinned tier-image digests (built with --provenance=false --sbom=false).
+# fly's Machines API caches the mutable `:slim`/`:full` tag resolution, so a
+# fresh push under the same tag does NOT reach newly-provisioned VMs until the
+# cache clears. Pin the verified digest so provisioning always runs the current
+# code. Bump these whenever the images are rebuilt.
+SLIM_IMAGE = (
+    f"{IMAGE_REGISTRY}/kucatoo-code:slim"
+    "@sha256:8c217989d0534df190d8c14dc91e3565d73dc2393db0edfc274537ce03822de4"
+)
+FULL_IMAGE = f"{IMAGE_REGISTRY}/kucatoo-code:full"
+
 #: Catalog order for the UI. Pro ships disabled (hidden until defined);
 #: escape-hatch sizes (4/8 GB) are NOT tiers — operator-assigned only.
 TIER_DEFAULTS = (
@@ -41,7 +52,7 @@ TIER_DEFAULTS = (
         "memory_mb": 256,
         "volume_gb": 1,
         "volumes_gb": (1, 2, 3, 5),
-        "image_tag": f"{IMAGE_REGISTRY}/kucatoo-code:slim",
+        "image_tag": SLIM_IMAGE,
         "price_env": "STRIPE_PRICE_ID_MICRO",
         "enabled": 1,
         # Shared-key access (subscriber caps): Micro is BYOK-only — no
@@ -56,7 +67,7 @@ TIER_DEFAULTS = (
         "memory_mb": 512,
         "volume_gb": 2,
         "volumes_gb": (1, 2, 3, 5),
-        "image_tag": f"{IMAGE_REGISTRY}/kucatoo-code:slim",
+        "image_tag": SLIM_IMAGE,
         "price_env": "STRIPE_PRICE_ID",
         "enabled": 1,
         "shared_models": ("deepseek-v4-flash",),
@@ -69,7 +80,7 @@ TIER_DEFAULTS = (
         "memory_mb": 1024,
         "volume_gb": 3,
         "volumes_gb": (1, 2, 3, 5),
-        "image_tag": f"{IMAGE_REGISTRY}/kucatoo-code:full",
+        "image_tag": FULL_IMAGE,
         "price_env": "STRIPE_PRICE_ID_PLUS",
         "enabled": 1,
         "shared_models": ("deepseek-v4-flash", "deepseek-v4-pro"),
@@ -82,7 +93,7 @@ TIER_DEFAULTS = (
         "memory_mb": 2048,
         "volume_gb": 5,
         "volumes_gb": (1, 2, 3, 5),
-        "image_tag": f"{IMAGE_REGISTRY}/kucatoo-code:full",
+        "image_tag": FULL_IMAGE,
         "price_env": "STRIPE_PRICE_ID_PRO",
         "enabled": 0,
         "shared_models": ("deepseek-v4-flash", "deepseek-v4-pro"),
