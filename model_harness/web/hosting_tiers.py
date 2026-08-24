@@ -40,7 +40,10 @@ SLIM_IMAGE = (
     f"{IMAGE_REGISTRY}/kucatoo-code:slim"
     "@sha256:8c217989d0534df190d8c14dc91e3565d73dc2393db0edfc274537ce03822de4"
 )
-FULL_IMAGE = f"{IMAGE_REGISTRY}/kucatoo-code:full"
+FULL_IMAGE = (
+    f"{IMAGE_REGISTRY}/kucatoo-code:full"
+    "@sha256:29ba3ea1ac04066f423ab09fedc1abc803114a28d7051118a5a378b87366d757"
+)
 
 #: Catalog order for the UI. Pro ships disabled (hidden until defined);
 #: escape-hatch sizes (4/8 GB) are NOT tiers — operator-assigned only.
