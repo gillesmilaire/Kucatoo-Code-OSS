@@ -39,6 +39,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from flask import Flask
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from model_harness.web.auth import init_auth, warn_if_exposed
 from model_harness.web.runtime import runtime
@@ -122,6 +123,14 @@ def create_app() -> Flask:
         template_folder=template_folder,
     )
     app.secret_key = os.environ.get("FLASK_SECRET", os.urandom(32).hex())
+
+    # Fly.io's edge proxy terminates TLS and forwards plain HTTP with
+    # ``X-Forwarded-Proto: https`` (one proxy hop). Trust that hop so
+    # ``request.scheme`` / ``request.host_url`` produce https:// URLs. Without
+    # this, the Stripe return_url is built as http:// and the hub's
+    # return_url allow-list rejects it ("return_url must use https"), which
+    # surfaces as a 502 on /api/billing/manage and /api/instances/create.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 
     app.config["PORT"] = int(os.environ.get("PORT", "5000"))
     app.config["HOST"] = os.environ.get("HOST", "127.0.0.1")
