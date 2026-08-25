@@ -610,6 +610,39 @@ def _health_check(app_name: str) -> tuple[bool, str]:
         return False, str(exc)
 
 
+@bp.route("/api/instances")
+def api_instances():
+    """The signed-in customer's instances (multi-instance console).
+
+    Scoped to the Clerk email (``g.clerk_email``) — a customer sees only
+    their own rows. Returns each instance's name, tier, URL, custom domain,
+    status and a best-effort health probe.
+    """
+    email = getattr(g, "clerk_email", None)
+    if not email:
+        return jsonify({"ok": False, "error": "sign in required."}), 401
+    instances = []
+    for row in clients_store.list_clients_for(email):
+        fly_app = row.get("fly_app") or ""
+        health_ok, health_detail = False, ""
+        if fly_app:
+            health_ok, health_detail = _health_check(fly_app)
+        instances.append({
+            "name": fly_app,
+            "slug": row.get("slug") or "",
+            "tier": row.get("tier") or "",
+            "status": row.get("status") or "",
+            "url": f"https://{fly_app}.fly.dev" if fly_app else "",
+            "custom_domain": row.get("custom_domain") or "",
+            "custom_domain_status": row.get("custom_domain_status") or "",
+            "memory_mb": row.get("memory_mb"),
+            "volume_gb": row.get("volume_gb"),
+            "health": {"ok": health_ok, "detail": health_detail},
+            "created_at": row.get("created_at"),
+        })
+    return jsonify({"ok": True, "instances": instances})
+
+
 @bp.route("/api/fly/change-tier", methods=["POST"])
 def api_fly_change_tier():
     """Change a deployed client's tier: billing first, then fly, then
