@@ -38,7 +38,7 @@ IMAGE_REGISTRY = "registry.fly.io"
 # code. Bump these whenever the images are rebuilt.
 SLIM_IMAGE = (
     f"{IMAGE_REGISTRY}/kucatoo-code:slim"
-    "@sha256:848af8ea592001c166957761bcbdc44d3a5d8dbdf086c6808292828ceaffd4ad"
+    "@sha256:425876e16dea44c2f6f35fd7f998fea42184bb1864b09f9bfba9d8de5c4d2bcc"
 )
 FULL_IMAGE = (
     f"{IMAGE_REGISTRY}/kucatoo-code:full"
