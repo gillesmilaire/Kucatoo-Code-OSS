@@ -438,12 +438,20 @@ def _provision_rest(client: fly_client.FlyClient, name: str,
         if not machine_id:
             return jsonify({"ok": False, "name": name,
                             "error": "create machine returned no id"}), notes
-        client.wait_for_state(name, machine_id, state="started",
-                              timeout=_MACHINE_WAIT_TIMEOUT)
-        notes.append(f"create machine: ok ({params['memory_mb']} MB, started)")
+        notes.append(f"create machine: ok ({params['memory_mb']} MB)")
     except fly_client.FlyAPIError as exc:
         return jsonify({"ok": False, "name": name,
                         "error": f"create machine failed: {exc}"}), notes
+
+    # Best-effort boot wait: a slow first boot must NOT abort the deploy —
+    # the shared-IP allocation, release and persistence below still run, so a
+    # customer VM that boots slowly still gets its .fly.dev DNS + client row.
+    try:
+        client.wait_for_state(name, machine_id, state="started",
+                              timeout=_MACHINE_WAIT_TIMEOUT)
+        notes.append("machine started")
+    except fly_client.FlyAPIError as exc:
+        notes.append(f"machine start wait: skipped ({exc})")
 
     # Shared IPv4 + cert are best-effort extras (never fail a deploy).
     try:
