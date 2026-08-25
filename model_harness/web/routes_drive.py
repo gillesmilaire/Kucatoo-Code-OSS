@@ -359,6 +359,7 @@ def api_drive_backup():
         "name": name,
         "folder": BACKUP_FOLDER_NAME,
         "size": len(payload),
+        "web_view_link": f"https://drive.google.com/file/d/{file_id}/view",
     })
 
 

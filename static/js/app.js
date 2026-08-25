@@ -1940,8 +1940,13 @@
             }
             filesStatus('Drive backup · ' + data.name + ' (' + data.size + ' bytes)',
                         'ok',
-                        'Uploaded to Google Drive folder "' + (data.folder || '') + '"');
+                        'Uploaded to Google Drive folder "' + (data.folder || '') + '"' +
+                        (data.web_view_link ? ' — ' + data.web_view_link : ''));
             toast('Drive backup uploaded: ' + data.name, 'ok');
+            if (data.web_view_link) {
+                try { window.open(data.web_view_link, '_blank', 'noopener'); }
+                catch (_) { /* popup blocked — link is in the status hover */ }
+            }
         } catch (err) {
             toast('Drive backup failed: ' + err.message, 'error');
             filesStatus('Drive backup failed: ' + err.message, 'error');
@@ -2081,16 +2086,46 @@
             row.className = 'files-row';
             const name = document.createElement('span');
             name.className = 'files-name';
-            name.textContent = (b.ts || b.id || '');
+            name.textContent = (b.created || b.backup_id || '');
             row.appendChild(name);
+            const dl = document.createElement('button');
+            dl.type = 'button';
+            dl.className = 'btn';
+            dl.textContent = 'Download';
+            dl.addEventListener('click', () => downloadBackup(b.backup_id));
+            row.appendChild(dl);
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'btn btn-primary';
             btn.textContent = 'Restore';
-            btn.addEventListener('click', () => restoreBackup(b.id, path));
+            btn.addEventListener('click', () => restoreBackup(b.backup_id, path));
             row.appendChild(btn);
             els.restoreList.appendChild(row);
         });
+    }
+
+    async function downloadBackup(backupId) {
+        if (!backupId) { toast('Missing backup id', 'error'); return; }
+        try {
+            const resp = await apiFetch('/api/files/backups/' +
+                encodeURIComponent(backupId) + '/download');
+            if (!resp.ok) {
+                const data = await resp.json().catch(() => ({}));
+                throw new Error(data.error || ('HTTP ' + resp.status));
+            }
+            const blob = await resp.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'kucatoo-backup-' + backupId + '.zip';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
+            toast('Backup downloaded', 'ok');
+        } catch (err) {
+            toast('Backup download failed: ' + err.message, 'error');
+        }
     }
 
     async function restoreBackup(backupId, path) {

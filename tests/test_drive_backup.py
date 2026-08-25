@@ -282,6 +282,7 @@ class TestBackup:
         assert data["name"].startswith("kucatoo-backup-")
         assert data["name"].endswith(".zip")
         assert data["size"] > 0
+        assert data["web_view_link"] == "https://drive.google.com/file/d/file-1/view"
 
         # Expired token -> refresh happened with the stored refresh_token.
         assert calls["refresh"]["refresh_token"] == "refresh-123"

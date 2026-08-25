@@ -308,6 +308,25 @@ class TestBackupRestore:
         )
         assert resp.status_code == 400
 
+    def test_download_backup_zip(self, client, seeded):
+        resp = client.post("/api/files/backup", json={"paths": ["hello.txt", "sub"]})
+        backup_id = resp.get_json()["backup_id"]
+        resp = client.get(f"/api/files/backups/{backup_id}/download")
+        assert resp.status_code == 200
+        assert resp.mimetype == "application/zip"
+        with zipfile.ZipFile(io.BytesIO(resp.data)) as zf:
+            names = set(zf.namelist())
+        assert "hello.txt" in names
+        assert "sub/note.md" in names
+
+    def test_download_backup_missing(self, client, seeded):
+        resp = client.get("/api/files/backups/20990101_000000_000000/download")
+        assert resp.status_code == 404
+
+    def test_download_backup_bad_id_rejected(self, client, seeded):
+        resp = client.get("/api/files/backups/.evil/download")
+        assert resp.status_code == 400
+
     def test_backup_no_valid_paths_rejected(self, client, seeded):
         resp = client.post("/api/files/backup", json={"paths": ["nope"]})
         assert resp.status_code == 400

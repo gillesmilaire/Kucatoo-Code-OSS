@@ -49,6 +49,7 @@ EXPECTED_RULES = {
     ("/api/feedback", frozenset({"POST"})),
     ("/api/files/backup", frozenset({"POST"})),
     ("/api/files/backups", frozenset({"GET"})),
+    ("/api/files/backups/<backup_id>/download", frozenset({"GET"})),
     ("/api/files/delete", frozenset({"POST"})),
     ("/api/files/gitignore", frozenset({"POST"})),
     ("/api/files/image", frozenset({"GET"})),

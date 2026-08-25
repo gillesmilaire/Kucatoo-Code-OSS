@@ -366,6 +366,39 @@ def api_files_backups_list():
     return jsonify({"ok": True, "path": rel.as_posix(), "backups": backups})
 
 
+@bp.route("/api/files/backups/<backup_id>/download")
+def api_files_backup_download(backup_id):
+    """Download a whole backup snapshot as a zip to the user's browser.
+
+    Bullet-proof recovery path: no Drive/OAuth dependency — the snapshot is
+    zipped from ``.kucatoo_backups/<backup_id>/`` and streamed directly.
+    """
+    backup_id = _safe_backup_id(backup_id)
+    if backup_id is None:
+        return _err("Invalid backup_id.")
+    backup_dir = _backups_root() / backup_id
+    if not backup_dir.is_dir():
+        return _err("Backup not found.", 404)
+
+    buf = io.BytesIO()
+    added = 0
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for child in sorted(backup_dir.rglob("*")):
+            if not child.is_file():
+                continue
+            zf.write(child, arcname=child.relative_to(backup_dir).as_posix())
+            added += 1
+    if added == 0:
+        return _err("Backup is empty.")
+    buf.seek(0)
+    return send_file(
+        buf,
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name=f"kucatoo-backup-{backup_id}.zip",
+    )
+
+
 @bp.route("/api/files/restore", methods=["POST"])
 def api_files_restore():
     body = request.get_json(silent=True) or {}
