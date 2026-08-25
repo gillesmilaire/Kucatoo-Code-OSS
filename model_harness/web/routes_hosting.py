@@ -189,7 +189,7 @@ def api_hosting_hook():
         if extra_gb:
             gate_notes.append(f"extra disk +{extra_gb} GB")
         return routes_fly.run_provision(
-            name, params, hook_body, customer=email,
+            name, params, hook_body, customer=identifier,
             gate_notes=gate_notes,
             operator="pay-hub")
 
