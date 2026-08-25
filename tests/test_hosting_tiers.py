@@ -121,6 +121,51 @@ def test_migration_is_a_noop_on_fresh_db():
     assert names.count("tier") == 1
 
 
+def test_multi_instance_migration_rebuilds_and_preserves(tmp_path):
+    """The legacy stripe_customer_id UNIQUE is dropped so a customer can hold
+    several instances; existing rows survive the rebuild."""
+    db_file = tmp_path / "data" / "clients.db"
+    db_file.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(db_file) as db:
+        db.executescript("""
+            CREATE TABLE clients (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                clerk_user_id TEXT,
+                email TEXT,
+                stripe_customer_id TEXT UNIQUE,
+                stripe_subscription_id TEXT,
+                price_id TEXT,
+                status TEXT,
+                subdomain TEXT,
+                fly_app TEXT,
+                tier TEXT,
+                vm_size TEXT,
+                memory_mb INTEGER,
+                volume_gb INTEGER,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                deletion_scheduled_at TEXT,
+                bandwidth TEXT,
+                slug TEXT,
+                custom_domain TEXT,
+                custom_domain_status TEXT
+            );
+        """)
+        db.execute(
+            "INSERT INTO clients (clerk_user_id, email, stripe_customer_id,"
+            " stripe_subscription_id, status, tier, created_at, updated_at)"
+            " VALUES ('user_bob', 'bob@example.com', 'cus_1', 'sub_1',"
+            " 'active', 'micro', 'x', 'x')")
+    # Any connect triggers the rebuild migration.
+    row = clients_store.find_client('bob@example.com')
+    assert row is not None and row["stripe_subscription_id"] == "sub_1"
+    # The legacy customer_id UNIQUE is gone: a second instance (same customer,
+    # different subscription) is now allowed.
+    clients_store.ensure_client(
+        'bob@example.com', stripe_subscription_id='sub_2', status='active')
+    assert len(clients_store.list_clients_for('bob@example.com')) == 2
+
+
 # ── set_client_deployment ─────────────────────────────────────────────
 
 def test_set_client_deployment_updates_fields():
