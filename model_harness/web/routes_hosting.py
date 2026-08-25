@@ -126,11 +126,16 @@ def api_hosting_hook():
     body = request.get_json(silent=True) or {}
     event = str(body.get("event") or "").strip().lower()
     email = (body.get("email") or "").strip()
+    subscription_id = (body.get("subscription_id") or "").strip() or None
+    # The instance key: one row per subscription (multi-instance). Falls back
+    # to email for legacy single-instance hook payloads.
+    identifier = subscription_id or email
 
     if event == "grant":
         if not email:
             return jsonify({"ok": False, "error": "grant requires an email."}), 400
-        row = clients_store.ensure_client(email, status="active")
+        row = clients_store.ensure_client(
+            email, stripe_subscription_id=subscription_id, status="active")
         if row is None:
             return jsonify({"ok": False, "error": "failed to ensure client row."}), 500
 
@@ -157,12 +162,12 @@ def api_hosting_hook():
         # allowance (small/medium/large); unknown keys keep the stored value.
         bandwidth = (body.get("bandwidth") or "").strip().lower()
         if bandwidth:
-            clients_store.update_client_deployment(email, bandwidth=bandwidth)
+            clients_store.update_client_deployment(identifier, bandwidth=bandwidth)
 
         # Re-subscribe within the termination grace window → resume: clear
         # the pending deletion (back to active) before the shape is applied.
         if (row.get("status") or "") == clients_store.PENDING_DELETION:
-            clients_store.cancel_deletion(email)
+            clients_store.cancel_deletion(identifier)
 
         # Already provisioned → this is an upgrade/downgrade (or resume):
         # change the existing VM to the new shape instead of re-provisioning.
@@ -174,7 +179,7 @@ def api_hosting_hook():
         slug = row.get("slug")
         if not slug:
             slug = _unique_slug()
-            clients_store.update_client_deployment(email, slug=slug)
+            clients_store.update_client_deployment(identifier, slug=slug)
         name = routes_fly._prefix() + slug  # already lowercase, no normalize needed
         subdomain = slug
         hook_body = {"subdomain": subdomain}
@@ -191,7 +196,7 @@ def api_hosting_hook():
     if event == "change":
         # A plan change (upgrade/downgrade via the Customer Portal or a new
         # checkout): apply the new shape to the already-provisioned VM.
-        row = clients_store.find_client(email) if email else None
+        row = clients_store.find_client(identifier) if identifier else None
         if row is None or not row.get("fly_app"):
             return jsonify({"ok": False, "error":
                             "no provisioned client row for change."}), 400
@@ -209,7 +214,7 @@ def api_hosting_hook():
             return jsonify({"ok": False, "error": tier_error}), 400
         bandwidth = (body.get("bandwidth") or "").strip().lower()
         if bandwidth:
-            clients_store.update_client_deployment(email, bandwidth=bandwidth)
+            clients_store.update_client_deployment(identifier, bandwidth=bandwidth)
         return routes_fly.change_client_tier(row, params, operator="pay-hub")
 
     if event == "revoke":
@@ -218,14 +223,13 @@ def api_hosting_hook():
         # active status (shared-model access is gated), and schedule destroy
         # once the grace window elapses. Resume within the week = re-subscribe
         # (the grant handler above clears the pending deletion).
-        row = clients_store.find_client(email) if email else None
+        row = clients_store.find_client(identifier) if identifier else None
         if row is None:
             return jsonify({"ok": False, "error": "no client row for revoke."}), 400
         fly_app = row.get("fly_app")
         due = (datetime.now(timezone.utc) +
                timedelta(days=routes_fly._termination_grace_days())).strftime(
                    "%Y-%m-%dT%H:%M:%SZ")
-        identifier = row.get("stripe_customer_id") or row.get("email") or email
         clients_store.schedule_deletion(identifier, due)
         clients_store.record_deployment_event(
             "hook_revoke_limbo", fly_app=fly_app, operator="pay-hub",

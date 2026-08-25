@@ -813,7 +813,7 @@ def change_client_tier(row: dict, params: dict, operator: str) -> tuple:
     ``(jsonify(...), status)`` response.
     """
     app_name = row.get("fly_app")
-    identifier = row.get("stripe_customer_id") or row.get("email") or ""
+    identifier = row.get("stripe_subscription_id") or row.get("stripe_customer_id") or row.get("email") or ""
     old = {
         "tier": row.get("tier") or "unknown",
         "memory_mb": row.get("memory_mb"),
@@ -1008,7 +1008,7 @@ def api_fly_terminate():
     due = (datetime.now(timezone.utc) +
            timedelta(days=_termination_grace_days())).strftime(
                "%Y-%m-%dT%H:%M:%SZ")
-    identifier = row.get("stripe_customer_id") or row.get("email") or ""
+    identifier = row.get("stripe_subscription_id") or row.get("stripe_customer_id") or row.get("email") or ""
     clients_store.schedule_deletion(identifier, due)
     clients_store.record_deployment_event(
         "pending_deletion", fly_app=app, operator=operator,
@@ -1037,7 +1037,7 @@ def api_fly_terminate_undo():
     if row is None:
         return jsonify({"ok": False, "error":
                         f"no client row for '{app}'."}), 400
-    identifier = row.get("stripe_customer_id") or row.get("email") or ""
+    identifier = row.get("stripe_subscription_id") or row.get("stripe_customer_id") or row.get("email") or ""
     if not clients_store.cancel_deletion(identifier):
         return jsonify({"ok": False, "error":
                         f"failed to undo the pending deletion for '{app}'."}), 500
@@ -1073,7 +1073,7 @@ def _sweep_terminations() -> list[str]:
     finalized = []
     for row in clients_store.list_deletions_due():
         app = row.get("fly_app")
-        identifier = row.get("stripe_customer_id") or row.get("email") or ""
+        identifier = row.get("stripe_subscription_id") or row.get("stripe_customer_id") or row.get("email") or ""
         if not app:
             clients_store.set_client_status(identifier,
                                             clients_store.TERMINATED)
