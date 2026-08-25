@@ -283,7 +283,16 @@ class FlyClient:
         definition = {
             "app": app_name,
             "primary_region": region,
-            "http_service": {"internal_port": 8080, "force_https": True},
+            "services": [
+                {
+                    "protocol": "tcp",
+                    "internal_port": 8080,
+                    "ports": [
+                        {"port": 80, "handlers": ["http"]},
+                        {"port": 443, "handlers": ["tls", "http"]},
+                    ],
+                }
+            ],
             "vm": [{"size": "shared-cpu-1x", "memory_mb": memory_mb}],
             "mounts": [{"source": "data", "destination": "/data"}],
         }
