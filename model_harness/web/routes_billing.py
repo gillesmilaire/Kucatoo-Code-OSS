@@ -333,7 +333,10 @@ def manage_plan():
     if not portal:
         return jsonify({"ok": False, "error":
                         "could not open the billing portal (hub unreachable)"}), 502
-    return redirect(portal)
+    # Return the URL as JSON so the frontend can fetch it with the Clerk JWT
+    # (apiFetch) and then navigate — a top-level navigation can't carry the
+    # Authorization header, so a redirect here would 401.
+    return jsonify({"ok": True, "portal_url": portal})
 
 
 @bp.post("/api/billing/change")

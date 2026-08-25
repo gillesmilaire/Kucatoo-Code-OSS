@@ -4978,9 +4978,29 @@
         if (!els.quotaBadge) return;
         els.quotaBadge.style.cursor = 'pointer';
         els.quotaBadge.onclick = () => {
-            window.open(url || window.PAY_HUB_URL || 'https://pay.kucatoo.ai',
-                        '_blank', 'noopener');
+            if (url === '/api/billing/manage') {
+                openBillingPortal();
+            } else {
+                window.open(url || window.PAY_HUB_URL || 'https://pay.kucatoo.ai',
+                            '_blank', 'noopener');
+            }
         };
+    }
+
+    // Open the Stripe Customer Portal by fetching the brokered URL with the
+    // Clerk JWT attached (apiFetch), then navigating — a plain window.open /
+    // href can't carry the Authorization header and would 401.
+    async function openBillingPortal() {
+        try {
+            const resp = await apiFetch('/api/billing/manage');
+            const data = await resp.json();
+            if (!resp.ok || !data.ok || !data.portal_url) {
+                throw new Error(data.error || ('HTTP ' + resp.status));
+            }
+            window.open(data.portal_url, '_blank', 'noopener');
+        } catch (err) {
+            toast('Could not open billing portal: ' + err.message, 'error');
+        }
     }
 
     async function loadGuests() {
@@ -5592,9 +5612,7 @@
             els.instancesSearch.addEventListener('input', renderInstances);
             els.instancesTierFilter.addEventListener('change', renderInstances);
             els.instancesCreateBtn.addEventListener('click', showInstanceCreateDialog);
-            els.instancesManageBtn.addEventListener('click', () => {
-                window.location.href = '/api/billing/manage';
-            });
+            els.instancesManageBtn.addEventListener('click', openBillingPortal);
         }
         if (els.guestCreateBtn) {
             els.guestCreateBtn.addEventListener('click', createGuest);

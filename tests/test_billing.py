@@ -160,7 +160,7 @@ def test_manage_plan_503_when_hub_unconfigured(tmp_path, monkeypatch):
         assert resp[1] == 503
 
 
-def test_manage_plan_redirects_to_portal(tmp_path, monkeypatch):
+def test_manage_plan_returns_portal_url(tmp_path, monkeypatch):
     monkeypatch.setenv("PAY_HUB_URL", "https://pay.kucatoo.ai")
     monkeypatch.setenv("PAY_HUB_API_KEY", "sk_product_coder")
     monkeypatch.setattr(
@@ -171,8 +171,10 @@ def test_manage_plan_redirects_to_portal(tmp_path, monkeypatch):
         g.clerk_user_id = "user_1"
         g.clerk_email = "ada@example.com"
         resp = app.view_functions["billing.manage_plan"]()
-        assert resp.status_code == 302
-        assert resp.headers["Location"] == "https://billing.stripe.com/p/session_1"
+        data = resp.get_json()
+        assert resp.status_code == 200
+        assert data["ok"] is True
+        assert data["portal_url"] == "https://billing.stripe.com/p/session_1"
 
 
 def test_change_plan_requires_clerk(tmp_path):

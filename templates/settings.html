@@ -120,7 +120,7 @@
                 <span id="planChangeStatus" style="font-size:0.8rem;margin-left:0.5rem;"></span>
             </div>
             <p style="margin:0.6rem 0 0;">
-                <a href="/api/billing/manage">Manage billing (portal) &nearr;</a>
+                <button class="btn" id="manageBillingBtn" type="button">Manage billing (portal) &nearr;</button>
             </p>
         </div>
 
@@ -353,6 +353,27 @@
         }
     }
 
+    /* ---- Manage billing (Stripe portal) */
+    async function openPortal() {
+        const btn = document.getElementById('manageBillingBtn');
+        const status = document.getElementById('planChangeStatus');
+        btn.disabled = true;
+        try {
+            const resp = await api('/api/billing/manage');
+            if (resp.status === 401) {
+                status.textContent = 'Sign in to manage billing.';
+            } else if (resp.status >= 400 || !resp.data.ok || !resp.data.portal_url) {
+                status.textContent = resp.data.error || 'Could not open billing portal.';
+            } else {
+                window.open(resp.data.portal_url, '_blank', 'noopener');
+            }
+        } catch (err) {
+            status.textContent = 'Request failed.';
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
     /* ---- Custom domain (Plus/Pro) */
     function domainEls() {
         return {
@@ -435,6 +456,8 @@
         } catch (e) {}
         const planBtn = document.getElementById('planChangeBtn');
         if (planBtn) planBtn.addEventListener('click', changePlan);
+        const manageBtn = document.getElementById('manageBillingBtn');
+        if (manageBtn) manageBtn.addEventListener('click', openPortal);
         const d = domainEls();
         if (d.setBtn) d.setBtn.addEventListener('click', setDomain);
         if (d.verifyBtn) d.verifyBtn.addEventListener('click', verifyDomain);
