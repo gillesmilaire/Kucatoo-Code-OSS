@@ -127,6 +127,7 @@
         wsMode: 'workspaces',  // 'workspaces' | 'projects'
         projects: [],          // Kucatoo-Sites projects [{name, path, active, ...}]
         instances: [],         // Customer's fly VMs [{name, tier, url, custom_domain, health, status}]
+        isOperator: false,     // true when authenticated as owner/API-token (not Clerk customer)
         // Usage tab: show zero-query projects in the projects table.
         showEmptyProjects: false,
         activeConsoleTab: 'tools', // currently selected console tab
@@ -4072,18 +4073,34 @@
         }
     }
 
+    // Hide the operator's local-sites registry + fly VM list from a signed-in
+    // CUSTOMER (Clerk): they see only "My instances", never the operator's
+    // projects or the full fly app list. Elements are marked .operator-only.
+    function applyOperatorVisibility() {
+        const isOp = !!state.isOperator;
+        document.querySelectorAll('.operator-only').forEach((el) => {
+            el.hidden = !isOp;
+        });
+    }
+
     async function loadSites() {
         showSitesLoader();
         try {
-            const resp = await apiFetch('/api/sites');
-            if (!resp.ok) throw new Error('HTTP ' + resp.status);
-            const data = await resp.json();
-            renderSites(data.sites || []);
-            loadFlyApps();
+            // The local-sites registry + fly VM list are operator-only; a
+            // customer skips them and only loads their own instances.
+            if (state.isOperator) {
+                const resp = await apiFetch('/api/sites');
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                const data = await resp.json();
+                renderSites(data.sites || []);
+                loadFlyApps();
+            }
             loadInstances();
         } catch (err) {
             console.error('Failed to load sites:', err);
-            els.sitesList.innerHTML = '<div class="model-meta">Failed to load sites.</div>';
+            if (state.isOperator) {
+                els.sitesList.innerHTML = '<div class="model-meta">Failed to load sites.</div>';
+            }
         } finally {
             hideSitesLoader();
         }
@@ -4848,6 +4865,8 @@
             if (!resp.ok) return;
             const data = await resp.json();
             state.userRole = data.role || null;
+            state.isOperator = !!data.is_operator;
+            applyOperatorVisibility();
             state.trial = data.trial || null;
             state.subscriber = data.subscriber || null;
             updateTrialBadge(state.trial);

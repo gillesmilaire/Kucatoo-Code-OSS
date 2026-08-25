@@ -660,14 +660,14 @@
 
                     <!-- Sites panel: run control + dev/beta/prod staging + backups -->
                     <div class="tab-panel" data-tab="sites" id="sitesPanel">
-                        <p class="panel-hint">All registered sites. Start/stop by port, stage releases with git worktrees (dev → beta → prod), and mirror the checked sites to D:\Backups\Kucatoo.</p>
-                        <div class="sites-toolbar">
+                        <p class="panel-hint operator-only">All registered sites. Start/stop by port, stage releases with git worktrees (dev → beta → prod), and mirror the checked sites to D:\Backups\Kucatoo.</p>
+                        <div class="sites-toolbar operator-only">
                             <button type="button" class="btn" id="sitesRefreshBtn" title="Reload the site list and live status">Refresh</button>
                             <button type="button" class="btn" id="sitesBackupBtn"
                                     title="Mirror the checked sites to D:\Backups\Kucatoo (robocopy /MIR, venvs excluded)">Run backup</button>
                         </div>
-                        <div class="sites-list" id="sitesList"></div>
-                        <pre class="tool-output" id="sitesOutput" hidden></pre>
+                        <div class="sites-list operator-only" id="sitesList"></div>
+                        <pre class="tool-output operator-only" id="sitesOutput" hidden></pre>
 
                         <!-- My instances: the signed-in customer's VMs (multi-instance) -->
                         <div class="fly-section">
@@ -715,7 +715,7 @@
                         </div>
 
                         <!-- Fly.io client VMs: one micro-VM per paying client -->
-                        <div class="fly-section">
+                        <div class="fly-section operator-only">
                             <div class="sites-toolbar">
                                 <span class="fly-section-title">Fly.io client VMs</span>
                                 <button type="button" class="btn" id="flyRefreshBtn"

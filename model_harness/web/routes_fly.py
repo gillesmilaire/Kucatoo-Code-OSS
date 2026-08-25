@@ -168,10 +168,19 @@ def _normalize_name(raw: str) -> str:
 
 
 def _operator_only():
-    """403 response unless the caller is the operator (owner/token role)."""
-    if getattr(g, "user_role", None) not in ("owner", "token"):
-        return jsonify({"ok": False, "error": "operator role required."}), 403
-    return None
+    """403 response unless the caller is the operator.
+
+    The operator authenticates as owner (Google session) or via the API_TOKEN
+    (``auth_via == "token"``). A signed-in Clerk customer also gets role
+    "token" but ``auth_via == "clerk"`` — and must NOT reach operator-only
+    resources (their own Sites tab / fly VM list, the operator's local project
+    registry, etc.).
+    """
+    role = getattr(g, "user_role", None)
+    via = getattr(g, "auth_via", None)
+    if role == "owner" or (role == "token" and via != "clerk"):
+        return None
+    return jsonify({"ok": False, "error": "operator role required."}), 403
 
 
 def _as_list(payload, key: str) -> list:

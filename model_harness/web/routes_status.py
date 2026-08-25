@@ -138,7 +138,9 @@ def api_auth_me():
     from flask import g, session
 
     role = getattr(g, "user_role", None)
-    payload = {"ok": True, "role": role,
+    via = getattr(g, "auth_via", None)
+    payload = {"ok": True, "role": role, "auth_via": via,
+               "is_operator": role == "owner" or (role == "token" and via != "clerk"),
                "token_enabled": web_auth.token_auth_enabled(
                    current_app.config.get("DATA_DIR_PATH"))}
     payload["trial"] = None

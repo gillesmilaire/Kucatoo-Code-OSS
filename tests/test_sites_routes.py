@@ -70,6 +70,16 @@ def app(registry, tmp_path, monkeypatch):
         "log_dir": tmp_path / "logs",
     }
     register_routes(flask_app)
+
+    # The sites routes are operator-only; the test app has no auth stack, so
+    # simulate the operator (API-token) identity for every request.
+    from flask import g as _g
+
+    @flask_app.before_request
+    def _simulate_operator():
+        _g.user_role = "token"
+        _g.auth_via = "token"
+
     return flask_app
 
 
