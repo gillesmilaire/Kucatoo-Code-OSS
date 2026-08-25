@@ -177,6 +177,56 @@ def test_manage_plan_returns_portal_url(tmp_path, monkeypatch):
         assert data["portal_url"] == "https://billing.stripe.com/p/session_1"
 
 
+def test_manage_plan_return_url_is_https_remote(tmp_path, monkeypatch):
+    """The Stripe return_url must be https even though Fly forwards plain
+    HTTP without X-Forwarded-Proto (regression: the hub rejected an http://
+    return_url, surfacing as a 502 on /api/billing/manage)."""
+    monkeypatch.setenv("PAY_HUB_URL", "https://pay.kucatoo.ai")
+    monkeypatch.setenv("PAY_HUB_API_KEY", "sk_product_coder")
+    monkeypatch.setenv("KUCATOO_REMOTE", "1")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    captured = {}
+
+    def fake_portal(email, return_url):
+        captured["return_url"] = return_url
+        return "https://billing.stripe.com/p/session_1"
+
+    monkeypatch.setattr(pay_hub, "portal_url", fake_portal)
+    app = _make_app(tmp_path)
+    with app.test_request_context(
+            "/api/billing/manage",
+            base_url="http://kucatoo-code.fly.dev/api/billing/manage"):
+        g.clerk_user_id = "user_1"
+        g.clerk_email = "ada@example.com"
+        resp = app.view_functions["billing.manage_plan"]()
+        assert resp.status_code == 200
+    assert captured["return_url"] == "https://kucatoo-code.fly.dev/billing/return"
+
+
+def test_manage_plan_return_url_is_http_local(tmp_path, monkeypatch):
+    """Local dev keeps http:// (no KUCATOO_REMOTE / production flags)."""
+    monkeypatch.setenv("PAY_HUB_URL", "https://pay.kucatoo.ai")
+    monkeypatch.setenv("PAY_HUB_API_KEY", "sk_product_coder")
+    monkeypatch.delenv("KUCATOO_REMOTE", raising=False)
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    captured = {}
+
+    def fake_portal(email, return_url):
+        captured["return_url"] = return_url
+        return "https://billing.stripe.com/p/session_1"
+
+    monkeypatch.setattr(pay_hub, "portal_url", fake_portal)
+    app = _make_app(tmp_path)
+    with app.test_request_context(
+            "/api/billing/manage",
+            base_url="http://localhost:5000/api/billing/manage"):
+        g.clerk_user_id = "user_1"
+        g.clerk_email = "ada@example.com"
+        resp = app.view_functions["billing.manage_plan"]()
+        assert resp.status_code == 200
+    assert captured["return_url"] == "http://localhost:5000/billing/return"
+
+
 def test_change_plan_requires_clerk(tmp_path):
     app = _make_app(tmp_path)
     with app.test_request_context("/api/billing/change", method="POST",

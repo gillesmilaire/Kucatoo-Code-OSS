@@ -35,6 +35,7 @@ from flask import Blueprint, g, jsonify, redirect, request
 
 from model_harness.web import clients as clients_store
 from model_harness.web import pay_hub
+from model_harness.web.routes_common import public_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -328,7 +329,7 @@ def manage_plan():
     if not pay_hub.configured():
         return jsonify({"ok": False, "error":
                         "billing_not_configured: set PAY_HUB_URL and PAY_HUB_API_KEY"}), 503
-    return_url = f"{request.host_url.rstrip('/')}/billing/return"
+    return_url = f"{public_base_url()}/billing/return"
     portal = pay_hub.portal_url(email, return_url)
     if not portal:
         return jsonify({"ok": False, "error":

@@ -62,7 +62,7 @@ from model_harness.web.routes_billing import (
     stripe_configured,
     update_subscription_price,
 )
-from model_harness.web.routes_common import BASE_DIR
+from model_harness.web.routes_common import BASE_DIR, public_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -681,7 +681,7 @@ def api_instances_create():
     if not pay_hub.configured():
         return jsonify({"ok": False, "error":
                         "billing not configured (PAY_HUB_URL/PAY_HUB_API_KEY)."}), 503
-    return_url = f"{request.host_url.rstrip('/')}/billing/return"
+    return_url = f"{public_base_url()}/billing/return"
     token = (body.get("idempotency_token") or "").strip() or None
     url = pay_hub.checkout_url(email, f"{tier}_monthly", return_url,
                                idempotency_token=token)

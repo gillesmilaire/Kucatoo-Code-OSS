@@ -23,7 +23,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from flask import Response
+from flask import Response, request
 
 from model_harness.core import profiles
 from model_harness.core.interfaces import HarnessError
@@ -36,6 +36,33 @@ logger = logging.getLogger(__name__)
 # generated-file locations (prompts/responses/data/logs) are resolved from
 # env vars in app.py and read from app.config["STORAGE_PATHS"].
 BASE_DIR = Path(__file__).resolve().parents[2]
+
+
+def public_base_url() -> str:
+    """The public (external) base URL of this app for the current request.
+
+    Fly.io's edge terminates TLS and forwards plain HTTP to the app without a
+    standard ``X-Forwarded-Proto`` header, so ``request.scheme`` reads ``http``
+    even though the visitor used https. Recover the public scheme from the
+    forwarded-proto headers when present, and otherwise force ``https`` for the
+    hosted control plane (``KUCATOO_REMOTE=1`` / ``ENVIRONMENT=production``,
+    where the edge has ``force_https``). Local dev stays ``http``.
+
+    Returns ``scheme://host`` with no trailing slash.
+    """
+    scheme = ""
+    for header in ("X-Forwarded-Proto", "Fly-Forwarded-Proto"):
+        value = (request.headers.get(header) or "").split(",")[0].strip().lower()
+        if value in ("http", "https"):
+            scheme = value
+            break
+    if not scheme:
+        if (os.environ.get("KUCATOO_REMOTE") == "1"
+                or os.environ.get("ENVIRONMENT") == "production"):
+            scheme = "https"
+        else:
+            scheme = request.scheme
+    return f"{scheme}://{request.host}"
 
 
 def get_harness():
@@ -228,6 +255,7 @@ def self_workspace_active() -> bool:
 __all__ = [
     "BASE_DIR",
     "get_harness",
+    "public_base_url",
     "self_workspace_active",
     "set_history_dir",
     "set_traces_dir",
