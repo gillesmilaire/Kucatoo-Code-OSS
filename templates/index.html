@@ -669,6 +669,51 @@
                         <div class="sites-list" id="sitesList"></div>
                         <pre class="tool-output" id="sitesOutput" hidden></pre>
 
+                        <!-- My instances: the signed-in customer's VMs (multi-instance) -->
+                        <div class="fly-section">
+                            <style>
+                                .instances-table { width:100%; border-collapse:collapse; font-size:0.85rem; }
+                                .instances-table th, .instances-table td {
+                                    padding:0.4rem 0.5rem; border-bottom:1px solid rgba(255,255,255,0.08);
+                                    text-align:left; vertical-align:middle; }
+                                .instances-table th { color:#94a0b8; font-weight:600; white-space:nowrap; }
+                                .instances-table a { color:#7aa2ff; text-decoration:none; }
+                                .health-dot { display:inline-block; width:10px; height:10px; border-radius:50%; }
+                            </style>
+                            <div class="sites-toolbar">
+                                <span class="fly-section-title">My instances</span>
+                                <input type="search" id="instancesSearch" class="form-control"
+                                       placeholder="Search name, URL or domain…"
+                                       style="max-width:15rem;" aria-label="Search instances">
+                                <select id="instancesTierFilter" class="form-control"
+                                        style="max-width:8rem;" aria-label="Filter by tier">
+                                    <option value="">All tiers</option>
+                                    <option value="micro">Micro</option>
+                                    <option value="basic">Basic</option>
+                                    <option value="plus">Plus</option>
+                                    <option value="pro">Pro</option>
+                                </select>
+                                <button type="button" class="btn btn-primary" id="instancesCreateBtn"
+                                        title="Create a new instance (Stripe checkout)">Create instance</button>
+                                <button type="button" class="btn" id="instancesManageBtn"
+                                        title="Manage billing (upgrade/downgrade/cancel via Stripe)">Manage billing</button>
+                            </div>
+                            <div style="overflow-x:auto;">
+                                <table class="instances-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Health</th><th>Instance</th><th>Tier</th>
+                                            <th>URL</th><th>Custom domain</th><th>Status</th><th>Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="instancesBody"></tbody>
+                                </table>
+                                <div class="model-meta" id="instancesEmpty" hidden>
+                                    No instances yet — create your first one.
+                                </div>
+                            </div>
+                        </div>
+
                         <!-- Fly.io client VMs: one micro-VM per paying client -->
                         <div class="fly-section">
                             <div class="sites-toolbar">

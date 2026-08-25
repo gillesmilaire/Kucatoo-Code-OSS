@@ -126,6 +126,7 @@
         activeWorkspace: null, // name of the active workspace
         wsMode: 'workspaces',  // 'workspaces' | 'projects'
         projects: [],          // Kucatoo-Sites projects [{name, path, active, ...}]
+        instances: [],         // Customer's fly VMs [{name, tier, url, custom_domain, health, status}]
         // Usage tab: show zero-query projects in the projects table.
         showEmptyProjects: false,
         activeConsoleTab: 'tools', // currently selected console tab
@@ -312,6 +313,13 @@
         flyProvisionBtn: $('flyProvisionBtn'),
         flyAppsList:    $('flyAppsList'),
         flyStatus:      $('flyStatus'),
+        // My instances (customer-facing multi-instance console)
+        instancesSearch:    $('instancesSearch'),
+        instancesTierFilter: $('instancesTierFilter'),
+        instancesCreateBtn:  $('instancesCreateBtn'),
+        instancesManageBtn:  $('instancesManageBtn'),
+        instancesBody:    $('instancesBody'),
+        instancesEmpty:   $('instancesEmpty'),
         // Auth / guests
         roleBadge:      $('roleBadge'),
         quotaBadge:     $('quotaBadge'),
@@ -4072,6 +4080,7 @@
             const data = await resp.json();
             renderSites(data.sites || []);
             loadFlyApps();
+            loadInstances();
         } catch (err) {
             console.error('Failed to load sites:', err);
             els.sitesList.innerHTML = '<div class="model-meta">Failed to load sites.</div>';
@@ -4304,6 +4313,117 @@
         });
         els.flyAppsList.innerHTML = '';
         els.flyAppsList.appendChild(fragment);
+    }
+
+    // -------------------------------------------------- My instances (customer)
+    async function loadInstances() {
+        if (!els.instancesBody) return;
+        try {
+            const resp = await apiFetch('/api/instances');
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            state.instances = data.instances || [];
+        } catch (err) {
+            state.instances = [];
+            els.instancesBody.innerHTML = '';
+            els.instancesEmpty.hidden = false;
+            els.instancesEmpty.textContent = 'Failed to load instances: ' + err.message;
+            return;
+        }
+        renderInstances();
+    }
+
+    function renderInstances() {
+        if (!els.instancesBody) return;
+        const q = (els.instancesSearch ? els.instancesSearch.value : '').trim().toLowerCase();
+        const tier = els.instancesTierFilter ? els.instancesTierFilter.value : '';
+        const rows = (state.instances || []).filter((it) => {
+            if (tier && it.tier !== tier) return false;
+            if (!q) return true;
+            return [it.name, it.slug, it.url, it.custom_domain, it.tier, it.status]
+                .join(' ').toLowerCase().includes(q);
+        });
+        els.instancesEmpty.hidden = rows.length > 0;
+        const frag = document.createDocumentFragment();
+        rows.forEach((it) => {
+            const h = it.health || {};
+            const dot = '<span class="health-dot" style="background:' +
+                (h.ok ? '#22c55e' : '#ef4444') + ';" title="' +
+                escapeHtml(h.detail || (h.ok ? 'up' : 'down')) + '"></span>';
+            const openUrl = it.custom_domain ? ('https://' + it.custom_domain) : (it.url || '');
+            const open = openUrl
+                ? '<a class="btn" href="' + escapeHtml(openUrl) + '" target="_blank" rel="noopener">Open</a>'
+                : '';
+            const urlCell = it.url
+                ? '<a href="' + escapeHtml(it.url) + '" target="_blank" rel="noopener">' +
+                  escapeHtml(it.url.replace('https://', '')) + '</a>'
+                : '—';
+            const tr = document.createElement('tr');
+            tr.innerHTML =
+                '<td>' + dot + '</td>' +
+                '<td><strong>' + escapeHtml(it.name || it.slug || '—') + '</strong></td>' +
+                '<td>' + escapeHtml(it.tier || '—') + '</td>' +
+                '<td>' + urlCell + '</td>' +
+                '<td>' + (it.custom_domain ? escapeHtml(it.custom_domain) : '—') + '</td>' +
+                '<td>' + escapeHtml(it.status || '—') + '</td>' +
+                '<td class="instance-actions">' + open + '</td>';
+            frag.appendChild(tr);
+        });
+        els.instancesBody.innerHTML = '';
+        els.instancesBody.appendChild(frag);
+    }
+
+    async function createInstance(tier) {
+        try {
+            const resp = await apiFetch('/api/instances/create', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ tier: tier }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            window.open(data.checkout_url, '_blank', 'noopener');
+            toast('Checkout opened — complete payment to provision the instance.', 'ok');
+        } catch (err) {
+            toast('Create failed: ' + err.message, 'error');
+        }
+    }
+
+    function showInstanceCreateDialog() {
+        const overlay = document.createElement('div');
+        overlay.style.cssText =
+            'position:fixed;inset:0;z-index:1000;display:grid;place-items:center;' +
+            'background:rgba(4,8,18,0.72);backdrop-filter:blur(4px);';
+        const panel = document.createElement('div');
+        panel.style.cssText =
+            'background:#101828;border:1px solid rgba(255,255,255,0.14);border-radius:14px;' +
+            'padding:1.25rem;width:min(24rem,92vw);color:#eaf0fb;font-family:inherit;';
+        panel.innerHTML =
+            '<h3 style="margin:0 0 0.3rem;">Create an instance</h3>' +
+            '<p style="margin:0 0 0.9rem;color:#94a0b8;font-size:0.85rem;">Choose a tier. ' +
+            'You will be sent to Stripe to start a new subscription.</p>';
+        [
+            {tier: 'micro', label: 'Micro', desc: '256 MB · BYOK only'},
+            {tier: 'basic', label: 'Basic', desc: '512 MB · Flash included'},
+            {tier: 'plus', label: 'Plus', desc: '1 GB · Flash + Pro'},
+            {tier: 'pro', label: 'Pro', desc: '2 GB · Flash + Pro'},
+        ].forEach((t) => {
+            const b = document.createElement('button');
+            b.className = 'btn';
+            b.style.cssText = 'display:block;width:100%;margin-bottom:0.5rem;text-align:left;';
+            b.innerHTML = '<strong>' + escapeHtml(t.label) + '</strong>' +
+                ' <span style="color:#94a0b8;">— ' + escapeHtml(t.desc) + '</span>';
+            b.addEventListener('click', () => { overlay.remove(); createInstance(t.tier); });
+            panel.appendChild(b);
+        });
+        const cancel = document.createElement('button');
+        cancel.className = 'btn';
+        cancel.style.cssText = 'display:block;width:100%;';
+        cancel.textContent = 'Cancel';
+        cancel.addEventListener('click', () => overlay.remove());
+        panel.appendChild(cancel);
+        overlay.appendChild(panel);
+        document.body.appendChild(overlay);
     }
 
     async function pollFlyDeploy(name) {
@@ -5446,6 +5566,14 @@
         if (els.flyRefreshBtn) {
             els.flyRefreshBtn.addEventListener('click', loadFlyApps);
             els.flyProvisionBtn.addEventListener('click', provisionFlyApp);
+        }
+        if (els.instancesSearch) {
+            els.instancesSearch.addEventListener('input', renderInstances);
+            els.instancesTierFilter.addEventListener('change', renderInstances);
+            els.instancesCreateBtn.addEventListener('click', showInstanceCreateDialog);
+            els.instancesManageBtn.addEventListener('click', () => {
+                window.location.href = '/api/billing/manage';
+            });
         }
         if (els.guestCreateBtn) {
             els.guestCreateBtn.addEventListener('click', createGuest);

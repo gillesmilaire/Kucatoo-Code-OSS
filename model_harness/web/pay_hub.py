@@ -141,6 +141,52 @@ def portal_url(email: str, return_url: str) -> str | None:
     return payload.get("portal_url") or None
 
 
+def checkout_url(
+    email: str,
+    plan: str,
+    return_url: str,
+    bandwidth: str | None = None,
+    storage_gb: int | None = None,
+) -> str | None:
+    """A Stripe Checkout URL for a NEW subscription, brokered S2S by the hub.
+
+    Multi-instance: each checkout creates a fresh subscription (a new
+    instance), distinct from the customer's existing ones. Returns None on
+    any failure — callers fail open with a clear message.
+    """
+    email = (email or "").strip()
+    plan = (plan or "").strip()
+    if not email or not plan or not configured():
+        return None
+    payload: dict = {
+        "product": product(),
+        "price": plan,
+        "email": email,
+        "return_url": return_url,
+    }
+    if bandwidth:
+        payload["bandwidth"] = bandwidth
+    if storage_gb:
+        payload["storage_gb"] = storage_gb
+    try:
+        resp = requests.post(
+            f"{_hub_url()}/api/checkout",
+            json=payload,
+            timeout=_REQUEST_TIMEOUT,
+        )
+        if resp.status_code >= 400:
+            logger.warning("pay hub checkout -> HTTP %s: %s",
+                           resp.status_code, resp.text[:200])
+            return None
+        body = resp.json()
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("pay hub checkout call failed: %s", exc)
+        return None
+    if not isinstance(body, dict):
+        return None
+    return body.get("checkout_url") or None
+
+
 def change_plan(email: str, plan: str, bandwidth: str | None = None,
                 storage_gb: int | None = None) -> tuple[bool, str]:
     """Prorated plan change via the hub's ``POST /api/subscription/change``.

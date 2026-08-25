@@ -643,6 +643,32 @@ def api_instances():
     return jsonify({"ok": True, "instances": instances})
 
 
+@bp.route("/api/instances/create", methods=["POST"])
+def api_instances_create():
+    """Create a new instance: broker a Stripe Checkout URL via the hub.
+
+    Clerk-authenticated (the customer's email is the billing identity). The
+    chosen tier maps to its monthly plan key; the hub creates a NEW
+    subscription (a new instance), so this never touches existing ones.
+    """
+    email = getattr(g, "clerk_email", None)
+    if not email:
+        return jsonify({"ok": False, "error": "sign in required."}), 401
+    body = request.get_json(silent=True) or {}
+    tier = (body.get("tier") or "").strip().lower()
+    if tier not in hosting_tiers.TIER_NAMES:
+        return jsonify({"ok": False, "error": "unknown tier."}), 400
+    if not pay_hub.configured():
+        return jsonify({"ok": False, "error":
+                        "billing not configured (PAY_HUB_URL/PAY_HUB_API_KEY)."}), 503
+    return_url = f"{request.host_url.rstrip('/')}/billing/return"
+    url = pay_hub.checkout_url(email, f"{tier}_monthly", return_url)
+    if not url:
+        return jsonify({"ok": False, "error":
+                        "could not create checkout (hub unreachable)."}), 502
+    return jsonify({"ok": True, "checkout_url": url})
+
+
 @bp.route("/api/fly/change-tier", methods=["POST"])
 def api_fly_change_tier():
     """Change a deployed client's tier: billing first, then fly, then
