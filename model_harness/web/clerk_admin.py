@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 
 import requests
 
@@ -22,6 +23,10 @@ logger = logging.getLogger(__name__)
 
 CLERK_API = "https://api.clerk.com/v1"
 _TIMEOUT = 10
+
+#: TTL cache for resolved user emails: clerk_user_id -> (expires_monotonic, email).
+_email_cache: dict[str, tuple[float, str]] = {}
+_EMAIL_TTL = 300.0  # 5 minutes
 
 
 def secret_key() -> str | None:
@@ -70,3 +75,39 @@ def add_allowed_origin(domain: str) -> tuple[bool, str]:
     except (requests.RequestException, ValueError) as exc:
         logger.warning("clerk admin add origin failed: %s", exc)
         return False, f"Clerk origin add failed ({exc}); add it in the dashboard"
+
+
+def get_user_email(clerk_user_id: str) -> str | None:
+    """The user's primary email from the Clerk Backend API, or None.
+
+    The session JWT may omit the ``email`` claim, so this resolves it from the
+    user id (the ``sub`` claim, which is always present) via ``GET /v1/users/{id}``
+    using the secret key. Cached briefly; fail-open (None on any error).
+    """
+    clerk_user_id = (clerk_user_id or "").strip()
+    if not clerk_user_id or not secret_key():
+        return None
+    now = time.monotonic()
+    hit = _email_cache.get(clerk_user_id)
+    if hit and hit[0] > now:
+        return hit[1]
+    try:
+        resp = requests.get(
+            f"{CLERK_API}/users/{clerk_user_id}", headers=_headers(),
+            timeout=_TIMEOUT)
+        resp.raise_for_status()
+        data = resp.json() or {}
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("clerk get_user_email failed: %s", exc)
+        return None
+    primary = data.get("primary_email_address_id")
+    emails = data.get("email_addresses") or []
+    email = next(
+        (e.get("email_address") for e in emails if e.get("id") == primary),
+        None,
+    )
+    if not email and emails:
+        email = emails[0].get("email_address")
+    if email:
+        _email_cache[clerk_user_id] = (now + _EMAIL_TTL, email)
+    return email or None

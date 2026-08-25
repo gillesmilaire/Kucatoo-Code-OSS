@@ -211,6 +211,13 @@ def init_auth(app: Flask) -> None:
         g.auth_via = "clerk" if clerk_claims else role
         g.clerk_user_id = (clerk_claims or {}).get("sub")
         g.clerk_email = (clerk_claims or {}).get("email")
+        if not g.clerk_email and g.clerk_user_id:
+            # The session JWT may omit the ``email`` claim; resolve it from the
+            # Clerk Backend API (secret key) via the always-present ``sub``.
+            from model_harness.web import clerk_admin
+            resolved = clerk_admin.get_user_email(g.clerk_user_id)
+            if resolved:
+                g.clerk_email = resolved
 
         # Bandwidth metering: accumulate this VM's egress against the
         # signed-in user's monthly bucket (throttled, fail-open). Only
