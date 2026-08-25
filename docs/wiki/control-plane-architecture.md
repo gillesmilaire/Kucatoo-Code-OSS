@@ -1,3 +1,9 @@
+---
+title: Control plane / data plane / billing plane
+sources: [model_harness/web/routes_fly.py, model_harness/web/pay_hub.py, model_harness/web/fly_client.py, model_harness/web/routes_hosting.py, model_harness/web/clients.py, model_harness/web/hosting_tiers.py, model_harness/web/routes_billing.py]
+verified_at: 2026-08-25
+---
+
 # Control plane / data plane / billing plane — architecture
 
 A one-page map of the Kucatoo hosted stack. Three planes, two external

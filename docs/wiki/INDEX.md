@@ -35,6 +35,7 @@ library explains.
 | [Web UI & API](web-ui-api.md) | Pages, console tabs, SSE event reference, usage stats/TSV export, guests (auto-generated route table) |
 | [Configuration](configuration.md) | Env vars, ports, data directories, .env loading |
 | [Hosting](hosting.md) | Client micro-VM tiers (Micro–Pro, slim/full, yyz USD pricing), tier toggles, central pay hub, provisioning path, upgrade/termination lifecycle |
+| [Control plane / data plane / billing plane](control-plane-architecture.md) | Three-plane hosting topology: control (`kucatoo-code`), billing (`kucatoo-pay`), data (`kucatoo-k-*`), and the arrows between them |
 
 ## Conventions
 
