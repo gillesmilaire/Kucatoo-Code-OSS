@@ -29,8 +29,8 @@ CREATE TABLE IF NOT EXISTS clients (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     clerk_user_id TEXT,
     email TEXT,
-    stripe_customer_id TEXT UNIQUE,
-    stripe_subscription_id TEXT,
+    stripe_customer_id TEXT,
+    stripe_subscription_id TEXT UNIQUE,
     price_id TEXT,
     status TEXT,
     subdomain TEXT,
@@ -154,6 +154,66 @@ def _migrate(db) -> None:
     for name, coltype in _TRIAL_EXTRA_COLUMNS:
         if name not in trial_cols:
             db.execute(f"ALTER TABLE trial_usage ADD COLUMN {name} {coltype}")
+    _migrate_clients_multi_instance(db)
+
+
+# Full clients table shape for the multi-instance rebuild (base + migrated
+# extras). One row per Stripe subscription; a customer may hold many.
+_CLIENTS_MULTI_SCHEMA = """
+CREATE TABLE clients (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clerk_user_id TEXT,
+    email TEXT,
+    stripe_customer_id TEXT,
+    stripe_subscription_id TEXT UNIQUE,
+    price_id TEXT,
+    status TEXT,
+    subdomain TEXT,
+    fly_app TEXT,
+    tier TEXT,
+    vm_size TEXT,
+    memory_mb INTEGER,
+    volume_gb INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deletion_scheduled_at TEXT,
+    bandwidth TEXT,
+    slug TEXT,
+    custom_domain TEXT,
+    custom_domain_status TEXT
+)
+"""
+
+_CLIENTS_ALL_COLUMNS = (
+    "id", "clerk_user_id", "email", "stripe_customer_id",
+    "stripe_subscription_id", "price_id", "status", "subdomain", "fly_app",
+    "tier", "vm_size", "memory_mb", "volume_gb", "created_at", "updated_at",
+    "deletion_scheduled_at", "bandwidth", "slug", "custom_domain",
+    "custom_domain_status",
+)
+
+
+def _migrate_clients_multi_instance(db) -> None:
+    """Rebuild ``clients`` to drop the one-row-per-customer UNIQUE.
+
+    SQLite can't ALTER TABLE ... DROP CONSTRAINT, so when the legacy
+    ``stripe_customer_id`` unique autoindex is still present, rebuild the
+    table (one row per ``stripe_subscription_id``). Runs after the column
+    additions so every extra column already exists.
+    """
+    legacy = False
+    for _seq, name, _unique, _origin, _partial in db.execute("PRAGMA index_list(clients)"):
+        if name.startswith("sqlite_autoindex_clients"):
+            cols = [r[2] for r in db.execute(f"PRAGMA index_info({name})")]
+            if cols == ["stripe_customer_id"]:
+                legacy = True
+    if not legacy:
+        return
+    cols = ", ".join(_CLIENTS_ALL_COLUMNS)
+    db.execute("ALTER TABLE clients RENAME TO clients_old")
+    db.execute(_CLIENTS_MULTI_SCHEMA)
+    db.execute(f"INSERT INTO clients ({cols}) SELECT {cols} FROM clients_old")
+    db.execute("DROP TABLE clients_old")
 
 
 def _seed_tier_config(db) -> None:
@@ -295,6 +355,26 @@ def list_clients() -> list[dict]:
         return []
 
 
+def list_clients_for(identifier: str) -> list[dict]:
+    """All instance rows for a customer (matched by email/clerk/customer id).
+
+    The customer-facing instances console uses this: one row per subscription.
+    """
+    identifier = (identifier or "").strip()
+    if not identifier:
+        return []
+    try:
+        with _connect() as db:
+            rows = db.execute(
+                "SELECT * FROM clients WHERE email = ? OR clerk_user_id = ?"
+                " OR stripe_customer_id = ? ORDER BY created_at ASC",
+                (identifier, identifier, identifier)).fetchall()
+        return [dict(row) for row in rows]
+    except sqlite3.Error as exc:
+        logger.warning("clients store list-for failed: %s", exc)
+        return []
+
+
 # ── Deployment / tier fields ───────────────────────────────────────────
 # The hosting tier chosen at deploy time (or changed by an up/downgrade)
 # is persisted on the client row so billing proration and the Sites tab
@@ -358,8 +438,9 @@ def update_client_deployment(identifier: str, **fields) -> bool:
         with _connect() as db:
             row = db.execute(
                 "SELECT id FROM clients WHERE stripe_customer_id = ?"
-                " OR clerk_user_id = ? OR email = ? LIMIT 1",
-                (identifier, identifier, identifier)).fetchone()
+                " OR stripe_subscription_id = ? OR clerk_user_id = ?"
+                " OR email = ? LIMIT 1",
+                (identifier, identifier, identifier, identifier)).fetchone()
             if row is None:
                 return False
             sets = ["updated_at = ?"]
@@ -580,8 +661,9 @@ def find_client(identifier: str) -> dict | None:
         with _connect() as db:
             row = db.execute(
                 "SELECT * FROM clients WHERE stripe_customer_id = ?"
-                " OR clerk_user_id = ? OR email = ? LIMIT 1",
-                (identifier, identifier, identifier)).fetchone()
+                " OR stripe_subscription_id = ? OR clerk_user_id = ?"
+                " OR email = ? LIMIT 1",
+                (identifier, identifier, identifier, identifier)).fetchone()
         return dict(row) if row else None
     except sqlite3.Error as exc:
         logger.warning("clients store find failed: %s", exc)
@@ -613,8 +695,9 @@ def clear_client_domain(identifier: str) -> bool:
             cur = db.execute(
                 "UPDATE clients SET custom_domain = NULL,"
                 " custom_domain_status = 'none', updated_at = ?"
-                " WHERE stripe_customer_id = ? OR clerk_user_id = ? OR email = ?",
-                (_utcnow(), identifier, identifier, identifier))
+                " WHERE stripe_customer_id = ? OR stripe_subscription_id = ?"
+                " OR clerk_user_id = ? OR email = ?",
+                (_utcnow(), identifier, identifier, identifier, identifier))
         return cur.rowcount > 0
     except sqlite3.Error as exc:
         logger.warning("clients store domain clear failed: %s", exc)
@@ -644,21 +727,28 @@ def domain_in_use(domain: str, exclude_identifier: str | None = None) -> bool:
 
 
 def ensure_client(email: str, **fields) -> dict | None:
-    """Find a client by email, or create a minimal row (pay-hub hook path).
+    """Find (or create) a client row — one per instance.
 
-    The Kucatoo-Pay hub owns billing; its provision hook knows the paying
-    email but not yet a Stripe customer id, so the row is created keyed on
-    the email alone. Extra fields (status/price_id/…) apply on create.
-    Returns the row, or None on failure (fail-open).
+    Multi-instance: when ``stripe_subscription_id`` is supplied the row is
+    matched/created by that subscription (each subscription = one instance).
+    Otherwise fall back to matching by email (legacy single-instance path).
+    Extra fields (status/price_id/…) apply on create. Returns the row, or
+    None on failure (fail-open).
     """
     email = (email or "").strip()
-    if not email:
+    sub_id = (fields.get("stripe_subscription_id") or "").strip() or None
+    if not email and not sub_id:
         return None
     try:
         with _connect() as db:
-            row = db.execute(
-                "SELECT * FROM clients WHERE email = ? LIMIT 1",
-                (email,)).fetchone()
+            if sub_id:
+                row = db.execute(
+                    "SELECT * FROM clients WHERE stripe_subscription_id = ?",
+                    (sub_id,)).fetchone()
+            else:
+                row = db.execute(
+                    "SELECT * FROM clients WHERE email = ? LIMIT 1",
+                    (email,)).fetchone()
             if row is None:
                 now = _utcnow()
                 db.execute(
@@ -669,16 +759,21 @@ def ensure_client(email: str, **fields) -> dict | None:
                     " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (fields.get("clerk_user_id"), email,
                      fields.get("stripe_customer_id"),
-                     fields.get("stripe_subscription_id"),
+                     sub_id,
                      fields.get("price_id"),
                      fields.get("status") or "active",
                      fields.get("subdomain"), fields.get("fly_app"),
                      fields.get("tier"), fields.get("vm_size"),
                      fields.get("memory_mb"), fields.get("volume_gb"),
                      now, now))
-                row = db.execute(
-                    "SELECT * FROM clients WHERE email = ? LIMIT 1",
-                    (email,)).fetchone()
+                if sub_id:
+                    row = db.execute(
+                        "SELECT * FROM clients WHERE stripe_subscription_id = ?",
+                        (sub_id,)).fetchone()
+                else:
+                    row = db.execute(
+                        "SELECT * FROM clients WHERE email = ? LIMIT 1",
+                        (email,)).fetchone()
         return dict(row) if row else None
     except sqlite3.Error as exc:
         logger.warning("clients store ensure failed: %s", exc)
@@ -754,9 +849,10 @@ def schedule_deletion(identifier: str, at_iso: str | None = None) -> bool:
             cur = db.execute(
                 "UPDATE clients SET status = ?, deletion_scheduled_at = ?,"
                 " updated_at = ? WHERE stripe_customer_id = ?"
-                " OR clerk_user_id = ? OR email = ?",
+                " OR stripe_subscription_id = ? OR clerk_user_id = ?"
+                " OR email = ?",
                 (PENDING_DELETION, at_iso, _utcnow(),
-                 identifier, identifier, identifier))
+                 identifier, identifier, identifier, identifier))
         return cur.rowcount > 0
     except sqlite3.Error as exc:
         logger.warning("clients store schedule deletion failed: %s", exc)
@@ -773,9 +869,9 @@ def cancel_deletion(identifier: str) -> bool:
             cur = db.execute(
                 "UPDATE clients SET status = 'active',"
                 " deletion_scheduled_at = NULL, updated_at = ?"
-                " WHERE stripe_customer_id = ? OR clerk_user_id = ?"
-                " OR email = ?",
-                (_utcnow(), identifier, identifier, identifier))
+                " WHERE stripe_customer_id = ? OR stripe_subscription_id = ?"
+                " OR clerk_user_id = ? OR email = ?",
+                (_utcnow(), identifier, identifier, identifier, identifier))
         return cur.rowcount > 0
     except sqlite3.Error as exc:
         logger.warning("clients store cancel deletion failed: %s", exc)
@@ -808,9 +904,9 @@ def set_client_status(identifier: str, status: str) -> bool:
         with _connect() as db:
             cur = db.execute(
                 "UPDATE clients SET status = ?, updated_at = ?"
-                " WHERE stripe_customer_id = ? OR clerk_user_id = ?"
-                " OR email = ?",
-                (status, _utcnow(), identifier, identifier, identifier))
+                " WHERE stripe_customer_id = ? OR stripe_subscription_id = ?"
+                " OR clerk_user_id = ? OR email = ?",
+                (status, _utcnow(), identifier, identifier, identifier, identifier))
         return cur.rowcount > 0
     except sqlite3.Error as exc:
         logger.warning("clients store status set failed: %s", exc)

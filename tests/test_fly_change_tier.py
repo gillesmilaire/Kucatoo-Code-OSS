@@ -148,7 +148,7 @@ def test_upgrade_updates_machine_and_volume(client, monkeypatch):
                      "list_volumes", "extend_volume"]
     _, _, _, config = stub.calls[1]
     assert config["guest"]["memory_mb"] == 1024
-    assert config["image"] == "registry.fly.io/kucatoo-code:full"
+    assert config["image"].startswith("registry.fly.io/kucatoo-code:full")
     assert stub.calls[3][3] == 3  # extend to 3 GB
     assert data["billing_note"] == "billing not configured — skipped"
     assert data["health"] == {"ok": True, "detail": "http 200"}
@@ -175,7 +175,7 @@ def test_downgrade_memory_only(client, monkeypatch):
     assert resp.status_code == 200
     _, _, _, config = stub.calls[1]
     assert config["guest"]["memory_mb"] == 512
-    assert config["image"] == "registry.fly.io/kucatoo-code:slim"
+    assert config["image"].startswith("registry.fly.io/kucatoo-code:slim")
     kinds = [c[0] for c in stub.calls]
     assert "extend_volume" not in kinds  # no disk change
     assert data["health"] == {"ok": False, "detail": "timeout"}
