@@ -147,12 +147,15 @@ def checkout_url(
     return_url: str,
     bandwidth: str | None = None,
     storage_gb: int | None = None,
+    idempotency_token: str | None = None,
 ) -> str | None:
     """A Stripe Checkout URL for a NEW subscription, brokered S2S by the hub.
 
     Multi-instance: each checkout creates a fresh subscription (a new
-    instance), distinct from the customer's existing ones. Returns None on
-    any failure — callers fail open with a clear message.
+    instance), distinct from the customer's existing ones. ``idempotency_token``
+    (client-generated) makes each intent unique so a customer can buy several
+    instances of the SAME tier. Returns None on any failure — callers fail
+    open with a clear message.
     """
     email = (email or "").strip()
     plan = (plan or "").strip()
@@ -168,6 +171,8 @@ def checkout_url(
         payload["bandwidth"] = bandwidth
     if storage_gb:
         payload["storage_gb"] = storage_gb
+    if idempotency_token:
+        payload["idempotency_token"] = idempotency_token
     try:
         resp = requests.post(
             f"{_hub_url()}/api/checkout",

@@ -4375,10 +4375,12 @@
 
     async function createInstance(tier) {
         try {
+            const token = (window.crypto && crypto.randomUUID)
+                ? crypto.randomUUID() : String(Date.now());
             const resp = await apiFetch('/api/instances/create', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ tier: tier }),
+                body: JSON.stringify({ tier: tier, idempotency_token: token }),
             });
             const data = await resp.json();
             if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));

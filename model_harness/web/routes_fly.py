@@ -662,7 +662,9 @@ def api_instances_create():
         return jsonify({"ok": False, "error":
                         "billing not configured (PAY_HUB_URL/PAY_HUB_API_KEY)."}), 503
     return_url = f"{request.host_url.rstrip('/')}/billing/return"
-    url = pay_hub.checkout_url(email, f"{tier}_monthly", return_url)
+    token = (body.get("idempotency_token") or "").strip() or None
+    url = pay_hub.checkout_url(email, f"{tier}_monthly", return_url,
+                               idempotency_token=token)
     if not url:
         return jsonify({"ok": False, "error":
                         "could not create checkout (hub unreachable)."}), 502
