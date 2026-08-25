@@ -613,16 +613,19 @@ def api_fly_provision_status(name: str):
 # ── Change tier (upgrade / downgrade, plan §3) ─────────────────────────
 
 def _health_check(app_name: str) -> tuple[bool, str]:
-    """Best-effort post-change health poll of the client app.
+    """Best-effort health poll of the client app.
 
-    The app has no unauthenticated health route, so ANY HTTP response
-    (200/401/…) proves the server is up; only transport failures count as
-    down. Plan §3 step 4: report the outcome in the Sites tab.
+    The app has no unauthenticated health route, so a 2xx/4xx (incl. 401 from
+    the auth guard) proves the server is up. A 5xx (the fly proxy returns 502/
+    503 when the app process inside the VM is down) or a transport failure
+    counts as DOWN — otherwise an idle/suspended VM whose app process isn't
+    running would read as "healthy".
     """
     try:
         resp = requests.get(f"https://{app_name}.fly.dev/api/status",
                             timeout=8)
-        return True, f"http {resp.status_code}"
+        ok = resp.status_code < 500
+        return ok, f"http {resp.status_code}"
     except requests.RequestException as exc:
         return False, str(exc)
 
