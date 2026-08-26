@@ -128,3 +128,14 @@ def test_annotate_apps_adds_display_name(store):
     apps = routes_fly._annotate_apps([{"name": "kucatoo-client-a"}])
     assert apps[0]["display_name"] == "Acme store"
     assert apps[0]["customer"] == "ada@example.com"
+
+
+def test_unique_slug_format(store):
+    """The slug is ``client-{32000+id:09d}-{6 lowercase letters}``."""
+    import re
+    from model_harness.web import routes_hosting
+    slug = routes_hosting._unique_slug(5)
+    assert re.fullmatch(r"client-\d{9}-[a-z]{6}", slug), slug
+    assert slug.startswith("client-000032005-")  # 32000 + 5
+    # The sequential part is stable; only the suffix varies.
+    assert routes_hosting._unique_slug(5).startswith("client-000032005-")

@@ -138,12 +138,12 @@ def test_grant_provisions_and_audits(client, monkeypatch):
     assert resp.status_code == 200
     assert data["ok"] is True
     assert data["deploy"] == "done"
-    assert data["name"].startswith("kucatoo-k-")
+    assert data["name"].startswith("kucatoo-client-")
     row = clients_store.find_client("ada@example.com")
     assert row is not None
     assert row["status"] == "active"
-    assert row["fly_app"].startswith("kucatoo-k-")
-    assert row["slug"].startswith("k-")
+    assert row["fly_app"].startswith("kucatoo-client-")
+    assert row["slug"].startswith("client-")
     assert row["tier"] == "basic"
     events = clients_store.list_deployment_events()
     assert any(e["event_type"] == "provision" for e in events)
@@ -183,8 +183,8 @@ def test_grant_unique_names_across_email_collisions(client, monkeypatch):
         "event": "grant", "slug": "ada", "email": "ad-a@example.com"}, headers=headers)
     a = clients_store.find_client("ada@example.com")
     b = clients_store.find_client("ad-a@example.com")
-    assert a["fly_app"].startswith("kucatoo-k-")
-    assert b["fly_app"].startswith("kucatoo-k-")
+    assert a["fly_app"].startswith("kucatoo-client-")
+    assert b["fly_app"].startswith("kucatoo-client-")
     assert a["fly_app"] != b["fly_app"]
 
 

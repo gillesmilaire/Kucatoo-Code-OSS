@@ -97,17 +97,21 @@ def _snap_volume(total: int, offered) -> int:
     return sizes[-1]
 
 
-def _unique_slug() -> str:
-    """A fresh, un-guessable customer slug (``k-<12 hex>``).
+def _unique_slug(client_id: int | None) -> str:
+    """A stable, readable, un-guessable customer slug.
 
-    Derived from a CSPRNG (``secrets.token_hex``) and checked against
-    ``clients.slug`` so it is unique in our table; the DB autoincrement id is
-    no longer exposed in the URL. Regenerates on the (astronomically unlikely)
-    collision.
+    ``client-{32000 + id:09d}-{6 lowercase letters}`` — the sequential part is
+    the DB autoincrement id (offset by 32000 so early ids don't read as "1"),
+    and the 6-letter CSPRNG suffix is the anti-guess component (~26^6 ≈ 309M).
+    Generated once, never changed. The full slug is still checked for
+    uniqueness, re-rolling the suffix on the (astronomically unlikely) collision.
     """
     import secrets
+    import string
     while True:
-        slug = "k-" + secrets.token_hex(6)
+        suffix = "".join(
+            secrets.choice(string.ascii_lowercase) for _ in range(6))
+        slug = f"client-{32000 + (client_id or 0):09d}-{suffix}"
         if not clients_store.slug_exists(slug):
             return slug
 
@@ -185,7 +189,7 @@ def api_hosting_hook():
         # un-guessable slug stored on the row (generated once, never changes).
         slug = row.get("slug")
         if not slug:
-            slug = _unique_slug()
+            slug = _unique_slug(row.get("id"))
             clients_store.update_client_deployment(identifier, slug=slug)
         name = routes_fly._prefix() + slug  # already lowercase, no normalize needed
         subdomain = slug

@@ -55,13 +55,18 @@ The RAM key must be scoped to DNS only — attach the built-in policy
 4. Provision a new instance; confirm the log note `dns: <slug>.kucatoo.ai → <app>.fly.dev`
    and that `https://<slug>.kucatoo.ai` resolves + serves a cert.
 
-## 6. Open decision — the slug format
+## 6. Slug format (decided)
 
-The subdomain uses the current **slug** (`k-<12 hex>` → `k-3d94c00aecae.kucatoo.ai`),
-which is unguessable but ugly. The earlier-discussed `client-000032001-<anti-guess>`
-format is a **separate** change to `_unique_slug()` (affects new instances only —
-slugs are immutable and baked into fly app names). Decide this before minting
-public subdomains at scale, since it becomes the customer-facing URL.
+The subdomain uses the **slug**, now minted as
+`client-{32000 + id:09d}-{6 random lowercase letters}`
+(e.g. `client-000032001-xkqmvz` → `client-000032001-xkqmvz.kucatoo.ai`):
+
+- `000032001` = the DB autoincrement id + a `32000` offset (readable, sortable,
+  collision-free; hides the tiny early count).
+- `xkqmvz` = 6 CSPRNG lowercase letters — the anti-guess component (~26⁶ ≈ 309M),
+  lowercase-only to avoid `0/O/1/l` typing confusion.
+- Generated once, never changed; only **new** instances get this format (existing
+  `k-<hex>` slugs stay as-is).
 
 ## 7. Files
 
