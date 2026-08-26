@@ -106,6 +106,7 @@ _CLIENTS_EXTRA_COLUMNS = (
     ("custom_domain", "TEXT"),
     ("custom_domain_status", "TEXT"),
     ("display_name", "TEXT"),
+    ("dns_record_id", "TEXT"),
 )
 
 #: trial_usage column added when trials moved to credit metering
@@ -184,7 +185,8 @@ CREATE TABLE clients (
     slug TEXT,
     custom_domain TEXT,
     custom_domain_status TEXT,
-    display_name TEXT
+    display_name TEXT,
+    dns_record_id TEXT
 )
 """
 
@@ -193,7 +195,7 @@ _CLIENTS_ALL_COLUMNS = (
     "stripe_subscription_id", "price_id", "status", "subdomain", "fly_app",
     "tier", "vm_size", "memory_mb", "volume_gb", "created_at", "updated_at",
     "deletion_scheduled_at", "bandwidth", "slug", "custom_domain",
-    "custom_domain_status", "display_name",
+    "custom_domain_status", "display_name", "dns_record_id",
 )
 
 
@@ -451,7 +453,8 @@ def update_client_deployment(identifier: str, **fields) -> bool:
             params: list = [_utcnow()]
             for key in ("tier", "vm_size", "memory_mb", "volume_gb",
                         "subdomain", "fly_app", "bandwidth", "slug",
-                        "custom_domain", "custom_domain_status"):
+                        "custom_domain", "custom_domain_status",
+                        "dns_record_id"):
                 if key in fields and fields[key] is not None:
                     sets.append(f"{key} = ?")
                     params.append(fields[key])

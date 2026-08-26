@@ -53,6 +53,7 @@ from pathlib import Path
 import requests
 from flask import Blueprint, g, jsonify, request
 
+from model_harness.web import aliyun_dns
 from model_harness.web import clients as clients_store
 from model_harness.web import fly_client
 from model_harness.web import hosting_tiers
@@ -262,7 +263,8 @@ def _resolve_tier_and_gate(body: dict):
 
 def _persist_provision(name: str, params: dict, customer: str | None,
                        gate_notes: list[str],
-                       operator: str | None = None) -> None:
+                       operator: str | None = None,
+                       dns_record_id: str | None = None) -> None:
     """Persist the chosen shape on the client row + audit the deploy."""
     clients_store.record_deployment_event(
         "provision",
@@ -277,7 +279,8 @@ def _persist_provision(name: str, params: dict, customer: str | None,
             customer,
             tier=params["tier"], vm_size=params["vm_size"],
             memory_mb=params["memory_mb"],
-            volume_gb=params["volume_gb"], fly_app=name)
+            volume_gb=params["volume_gb"], fly_app=name,
+            dns_record_id=dns_record_id)
 
 
 def _parse_apps_json(text: str) -> list[dict] | None:
@@ -393,10 +396,12 @@ def _popen_deploy(name: str, image_tag: str, log_file: Path) -> subprocess.Popen
 
 
 def _provision_rest(client: fly_client.FlyClient, name: str,
-                    params: dict, body: dict) -> tuple[dict | None, list[str]]:
+                    params: dict, body: dict) -> tuple[dict | None, list[str], str | None]:
     """Create app + volume + machine via the Machines API (synchronous).
 
-    Returns ``(error_response, notes)`` — error_response is None on success.
+    Returns ``(error_response, notes, dns_record_id)`` — error_response is
+    None on success; dns_record_id is the Alibaba CNAME record id when one was
+    created (None otherwise), for the later sweep-time delete.
     """
     notes: list[str] = []
     region = _region()
@@ -409,7 +414,7 @@ def _provision_rest(client: fly_client.FlyClient, name: str,
             notes.append("create app: already exists (skipped)")
         else:
             return jsonify({"ok": False, "name": name,
-                            "error": f"create app failed: {exc}"}), notes
+                            "error": f"create app failed: {exc}"}), notes, None
 
     volume_id = None
     try:
@@ -425,10 +430,10 @@ def _provision_rest(client: fly_client.FlyClient, name: str,
             notes.append("create volume: already exists (skipped)")
         else:
             return jsonify({"ok": False, "name": name,
-                            "error": f"create volume failed: {exc}"}), notes
+                            "error": f"create volume failed: {exc}"}), notes, None
     if not volume_id:
         return jsonify({"ok": False, "name": name,
-                        "error": "create volume returned no volume id"}), notes
+                        "error": "create volume returned no volume id"}), notes, None
 
     config = fly_client.FlyClient.build_machine_config(
         image=params["image_tag"], volume_id=volume_id,
@@ -438,11 +443,11 @@ def _provision_rest(client: fly_client.FlyClient, name: str,
         machine_id = (machine or {}).get("id")
         if not machine_id:
             return jsonify({"ok": False, "name": name,
-                            "error": "create machine returned no id"}), notes
+                            "error": "create machine returned no id"}), notes, None
         notes.append(f"create machine: ok ({params['memory_mb']} MB)")
     except fly_client.FlyAPIError as exc:
         return jsonify({"ok": False, "name": name,
-                        "error": f"create machine failed: {exc}"}), notes
+                        "error": f"create machine failed: {exc}"}), notes, None
 
     # Best-effort boot wait: a slow first boot must NOT abort the deploy —
     # the shared-IP allocation, release and persistence below still run, so a
@@ -474,13 +479,24 @@ def _provision_rest(client: fly_client.FlyClient, name: str,
 
     subdomain = (body.get("subdomain") or "").strip() or None
     domain = (os.environ.get("FLY_APP_DOMAIN") or "").strip()
+
+    # Public <slug>.<domain> subdomain: create the Alibaba CNAME first (fly's
+    # cert issuance needs the DNS to resolve), then request the cert.
+    dns_record_id = None
+    if subdomain and domain and aliyun_dns.configured():
+        dns_record_id = aliyun_dns.create_subdomain_record(subdomain, name)
+        if dns_record_id:
+            notes.append(f"dns: {subdomain}.{domain} → {name}.fly.dev")
+        else:
+            notes.append("dns: skipped (alidns call failed)")
+
     if subdomain and domain:
         try:
             client.add_certificate(name, f"{subdomain}.{domain}")
             notes.append(f"cert: requested for {subdomain}.{domain}")
         except fly_client.FlyAPIError:
             notes.append("cert: skipped (best effort)")
-    return None, notes
+    return None, notes, dns_record_id
 
 
 def run_provision(name: str, params: dict, body: dict,
@@ -494,11 +510,11 @@ def run_provision(name: str, params: dict, body: dict,
     """
     client = _fly_client()
     if client is not None:
-        error, notes = _provision_rest(client, name, params, body)
+        error, notes, dns_record_id = _provision_rest(client, name, params, body)
         if error:
             return error
         _persist_provision(name, params, customer, gate_notes,
-                           operator=operator)
+                           operator=operator, dns_record_id=dns_record_id)
         # REST provisions complete synchronously: record a done entry so
         # the status endpoint (and any polling client) sees a settled state.
         _DEPLOYS[name] = {"status": "done", "tier": params["tier"],
@@ -1224,12 +1240,16 @@ def _sweep_terminations() -> list[str]:
                 "terminate_destroy_failed", fly_app=app, operator="sweep",
                 detail=str(detail))
             continue
+        # Delete the public <slug>.<domain> CNAME (best-effort; the app is
+        # already gone so a failure here only leaves a dangling record).
+        dns_record_id = row.get("dns_record_id")
+        dns_ok = aliyun_dns.delete_record(dns_record_id) if dns_record_id else None
         clients_store.record_deployment_event(
-            "dns_cleanup_pending", fly_app=app, operator="sweep",
+            "dns_cleanup", fly_app=app, operator="sweep",
             detail=json.dumps({
                 "subdomain": row.get("subdomain"),
-                "note": "remove the Alibaba DNS record manually (v1 — no"
-                        " Alibaba API client yet)"}))
+                "record_id": dns_record_id or None,
+                "deleted": dns_ok}))
         clients_store.set_client_status(identifier, clients_store.TERMINATED)
         clients_store.record_deployment_event(
             "terminated", fly_app=app, operator="sweep",

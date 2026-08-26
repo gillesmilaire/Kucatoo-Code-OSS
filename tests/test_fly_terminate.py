@@ -232,7 +232,7 @@ def test_sweep_destroys_due_apps(client, monkeypatch):
     events = clients_store.list_deployment_events(fly_app=APP)
     kinds = [e["event_type"] for e in events]
     assert kinds[0] == "terminated"
-    assert "dns_cleanup_pending" in kinds  # Alibaba record: manual in v1
+    assert "dns_cleanup" in kinds  # Alibaba CNAME record deleted on sweep
 
 
 def test_apps_listing_runs_lazy_sweep(client, monkeypatch):
