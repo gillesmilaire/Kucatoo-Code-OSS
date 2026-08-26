@@ -4392,7 +4392,7 @@
         const rows = (state.instances || []).filter((it) => {
             if (tier && it.tier !== tier) return false;
             if (!q) return true;
-            return [it.name, it.slug, it.url, it.custom_domain, it.tier, it.status]
+            return [it.display_name, it.name, it.slug, it.url, it.custom_domain, it.tier, it.status]
                 .join(' ').toLowerCase().includes(q);
         });
         els.instancesEmpty.hidden = rows.length > 0;
@@ -4413,26 +4413,55 @@
             const tr = document.createElement('tr');
             tr.innerHTML =
                 '<td>' + dot + '</td>' +
-                '<td><strong>' + escapeHtml(it.name || it.slug || '—') + '</strong></td>' +
+                '<td><strong>' + escapeHtml(it.display_name || it.name || it.slug || '—') + '</strong></td>' +
                 '<td>' + escapeHtml(it.tier || '—') + '</td>' +
                 '<td>' + urlCell + '</td>' +
                 '<td>' + (it.custom_domain ? escapeHtml(it.custom_domain) : '—') + '</td>' +
                 '<td>' + escapeHtml(it.status || '—') + '</td>' +
-                '<td class="instance-actions">' + open + '</td>';
+                '<td class="instance-actions">' + open +
+                (it.subscription_id
+                    ? ' <button type="button" class="btn" data-rename="' +
+                      escapeHtml(it.subscription_id) + '" data-current="' +
+                      escapeHtml(it.display_name || '') + '">Rename</button>'
+                    : '') + '</td>';
             frag.appendChild(tr);
         });
         els.instancesBody.innerHTML = '';
         els.instancesBody.appendChild(frag);
+        els.instancesBody.querySelectorAll('[data-rename]').forEach((b) => {
+            b.addEventListener('click', () =>
+                renameInstance(b.dataset.rename, b.dataset.current));
+        });
     }
 
-    async function createInstance(tier) {
+    async function renameInstance(subscriptionId, currentName) {
+        const name = window.prompt('Rename this instance:', currentName || '');
+        if (name === null) return;
+        try {
+            const resp = await apiFetch('/api/instances/rename', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ subscription_id: subscriptionId, display_name: name }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            toast('Instance renamed', 'ok');
+            loadInstances();
+        } catch (err) {
+            toast('Rename failed: ' + err.message, 'error');
+        }
+    }
+
+    async function createInstance(tier, displayName) {
         try {
             const token = (window.crypto && crypto.randomUUID)
                 ? crypto.randomUUID() : String(Date.now());
+            const body = { tier: tier, idempotency_token: token };
+            if (displayName && displayName.trim()) body.display_name = displayName.trim();
             const resp = await apiFetch('/api/instances/create', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ tier: tier, idempotency_token: token }),
+                body: JSON.stringify(body),
             });
             const data = await resp.json();
             if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
@@ -4456,6 +4485,15 @@
             '<h3 style="margin:0 0 0.3rem;">Create an instance</h3>' +
             '<p style="margin:0 0 0.9rem;color:#94a0b8;font-size:0.85rem;">Choose a tier. ' +
             'You will be sent to Stripe to start a new subscription.</p>';
+        const nameInput = document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.maxLength = 60;
+        nameInput.placeholder = 'Name this instance (optional) — e.g. "Acme storefront"';
+        nameInput.style.cssText =
+            'width:100%;margin-bottom:0.9rem;padding:0.5rem 0.6rem;box-sizing:border-box;' +
+            'background:#0b1222;border:1px solid rgba(255,255,255,0.16);border-radius:8px;' +
+            'color:#eaf0fb;font-family:inherit;';
+        panel.appendChild(nameInput);
         [
             {tier: 'micro', label: 'Micro', desc: '256 MB · BYOK only'},
             {tier: 'basic', label: 'Basic', desc: '512 MB · Flash included'},
@@ -4467,7 +4505,10 @@
             b.style.cssText = 'display:block;width:100%;margin-bottom:0.5rem;text-align:left;';
             b.innerHTML = '<strong>' + escapeHtml(t.label) + '</strong>' +
                 ' <span style="color:#94a0b8;">— ' + escapeHtml(t.desc) + '</span>';
-            b.addEventListener('click', () => { overlay.remove(); createInstance(t.tier); });
+            b.addEventListener('click', () => {
+                overlay.remove();
+                createInstance(t.tier, nameInput.value);
+            });
             panel.appendChild(b);
         });
         const cancel = document.createElement('button');

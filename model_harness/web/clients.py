@@ -17,8 +17,10 @@ from __future__ import annotations
 import calendar
 import logging
 import os
+import secrets
 import sqlite3
 import time
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -103,6 +105,7 @@ _CLIENTS_EXTRA_COLUMNS = (
     ("slug", "TEXT"),
     ("custom_domain", "TEXT"),
     ("custom_domain_status", "TEXT"),
+    ("display_name", "TEXT"),
 )
 
 #: trial_usage column added when trials moved to credit metering
@@ -180,7 +183,8 @@ CREATE TABLE clients (
     bandwidth TEXT,
     slug TEXT,
     custom_domain TEXT,
-    custom_domain_status TEXT
+    custom_domain_status TEXT,
+    display_name TEXT
 )
 """
 
@@ -189,7 +193,7 @@ _CLIENTS_ALL_COLUMNS = (
     "stripe_subscription_id", "price_id", "status", "subdomain", "fly_app",
     "tier", "vm_size", "memory_mb", "volume_gb", "created_at", "updated_at",
     "deletion_scheduled_at", "bandwidth", "slug", "custom_domain",
-    "custom_domain_status",
+    "custom_domain_status", "display_name",
 )
 
 
@@ -726,6 +730,97 @@ def domain_in_use(domain: str, exclude_identifier: str | None = None) -> bool:
         return False
 
 
+# ── Display names (customer-meaningful instance labels) ────────────────
+# One per instance, unique within a customer (case-insensitive), sanitized to
+# a programmatically-safe charset, never blank (a memorable default word-pair
+# is minted when the customer doesn't name it).
+
+_DISPLAY_NAME_MAX = 60
+_DISPLAY_NAME_OK_PUNCT = " -_.'&(),/#@+"
+
+_ADJECTIVES = ("calm", "bright", "quiet", "swift", "bold", "clever", "cosmic",
+               "gentle", "keen", "lucid", "merry", "nimble", "prudent",
+               "radiant", "serene", "vivid")
+_NOUNS = ("panda", "otter", "falcon", "lynx", "koala", "badger", "heron",
+          "marlin", "gecko", "crane", "bison", "wren", "ibex", "dolphin",
+          "gopher", "beaver")
+
+
+def sanitize_display_name(raw) -> tuple[str | None, str | None]:
+    """``(clean_name, error)`` — normalize + validate a customer display name.
+
+    Control/format characters become spaces, whitespace collapses, length is
+    capped, and the result may contain only letters/digits/space plus a small
+    safe punctuation set — nothing hard to handle programmatically (no quotes,
+    backslashes, brackets, colons, emoji, bidi/zero-width marks, …).
+    """
+    if not isinstance(raw, str):
+        return None, "name must be a string"
+    name = "".join(c if (c >= " " and c != "\x7f") else " " for c in raw)
+    name = "".join(c for c in name if unicodedata.category(c) != "Cf")
+    name = " ".join(name.split())
+    if not name:
+        return None, "name is empty"
+    if len(name) > _DISPLAY_NAME_MAX:
+        return None, f"name too long (max {_DISPLAY_NAME_MAX} characters)"
+    for c in name:
+        if c.isalnum() or c in _DISPLAY_NAME_OK_PUNCT:
+            continue
+        return None, f"character not allowed in name: {c!r}"
+    return name, None
+
+
+def display_name_taken(email: str, name: str,
+                       exclude_sub_id: str | None = None) -> bool:
+    """True when another instance of the same customer already uses ``name``
+    (case-insensitive). Fails open (False) on storage errors."""
+    email = (email or "").strip()
+    name = (name or "").strip().lower()
+    if not email or not name:
+        return False
+    try:
+        with _connect() as db:
+            q = ("SELECT 1 FROM clients WHERE email = ? AND"
+                 " LOWER(COALESCE(display_name, '')) = ?")
+            args: list = [email, name]
+            if exclude_sub_id:
+                q += " AND stripe_subscription_id != ?"
+                args.append(exclude_sub_id)
+            return db.execute(q, args).fetchone() is not None
+    except sqlite3.Error as exc:
+        logger.warning("clients store display-name taken check failed: %s", exc)
+        return False
+
+
+def _default_display_name(email: str) -> str:
+    """A memorable default instance name, unique within the customer."""
+    base = f"{secrets.choice(_ADJECTIVES)}-{secrets.choice(_NOUNS)}"
+    if not display_name_taken(email, base):
+        return base
+    n = 2
+    while display_name_taken(email, f"{base}-{n}"):
+        n += 1
+    return f"{base}-{n}"
+
+
+def set_display_name(subscription_id: str, name: str) -> bool:
+    """Rename one instance (matched by its subscription id)."""
+    subscription_id = (subscription_id or "").strip()
+    name = (name or "").strip()
+    if not subscription_id or not name:
+        return False
+    try:
+        with _connect() as db:
+            cur = db.execute(
+                "UPDATE clients SET display_name = ?, updated_at = ?"
+                " WHERE stripe_subscription_id = ?",
+                (name, _utcnow(), subscription_id))
+            return cur.rowcount > 0
+    except sqlite3.Error as exc:
+        logger.warning("clients store display-name set failed: %s", exc)
+        return False
+
+
 def ensure_client(email: str, **fields) -> dict | None:
     """Find (or create) a client row — one per instance.
 
@@ -739,6 +834,11 @@ def ensure_client(email: str, **fields) -> dict | None:
     sub_id = (fields.get("stripe_subscription_id") or "").strip() or None
     if not email and not sub_id:
         return None
+    # Resolve the display name BEFORE opening the write connection: the default
+    # generator runs its own uniqueness query, which must not nest _connect().
+    display_name = (fields.get("display_name") or "").strip() or None
+    if display_name is None and email:
+        display_name = _default_display_name(email)
     try:
         with _connect() as db:
             if sub_id:
@@ -755,8 +855,8 @@ def ensure_client(email: str, **fields) -> dict | None:
                     "INSERT INTO clients (clerk_user_id, email,"
                     " stripe_customer_id, stripe_subscription_id, price_id,"
                     " status, subdomain, fly_app, tier, vm_size, memory_mb,"
-                    " volume_gb, created_at, updated_at)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " volume_gb, display_name, created_at, updated_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (fields.get("clerk_user_id"), email,
                      fields.get("stripe_customer_id"),
                      sub_id,
@@ -765,6 +865,7 @@ def ensure_client(email: str, **fields) -> dict | None:
                      fields.get("subdomain"), fields.get("fly_app"),
                      fields.get("tier"), fields.get("vm_size"),
                      fields.get("memory_mb"), fields.get("volume_gb"),
+                     display_name,
                      now, now))
                 if sub_id:
                     row = db.execute(

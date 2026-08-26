@@ -150,6 +150,28 @@ def test_grant_provisions_and_audits(client, monkeypatch):
     assert all(e["operator"] == "pay-hub" for e in events if e["operator"])
 
 
+def test_grant_stores_display_name(client, monkeypatch):
+    stub = _StubFly()
+    monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
+    resp = client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "display_name": "Acme storefront"}, headers=_auth())
+    assert resp.status_code == 200
+    row = clients_store.find_client("ada@example.com")
+    assert row["display_name"] == "Acme storefront"
+
+
+def test_grant_defaults_display_name(client, monkeypatch):
+    stub = _StubFly()
+    monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
+    resp = client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com"},
+        headers=_auth())
+    assert resp.status_code == 200
+    row = clients_store.find_client("ada@example.com")
+    assert row["display_name"]  # non-empty memorable default
+
+
 def test_grant_unique_names_across_email_collisions(client, monkeypatch):
     """Two emails that normalize to the same slug get distinct app names."""
     stub = _StubFly()

@@ -648,7 +648,11 @@ def api_instances():
         if fly_app:
             health_ok, health_detail = _health_check(fly_app)
         instances.append({
+            "id": row.get("id"),
             "name": fly_app,
+            "display_name": row.get("display_name") or fly_app
+                or row.get("slug") or "",
+            "subscription_id": row.get("stripe_subscription_id") or "",
             "slug": row.get("slug") or "",
             "tier": row.get("tier") or "",
             "status": row.get("status") or "",
@@ -681,14 +685,59 @@ def api_instances_create():
     if not pay_hub.configured():
         return jsonify({"ok": False, "error":
                         "billing not configured (PAY_HUB_URL/PAY_HUB_API_KEY)."}), 503
+
+    # Optional display name — sanitize + enforce per-customer uniqueness now
+    # so two checkouts can't reserve the same label.
+    display_name = None
+    raw_name = body.get("display_name")
+    if raw_name is not None and str(raw_name).strip():
+        display_name, name_err = clients_store.sanitize_display_name(raw_name)
+        if display_name is None:
+            return jsonify({"ok": False, "error": name_err}), 400
+        if clients_store.display_name_taken(email, display_name):
+            return jsonify({"ok": False, "error":
+                            "you already have an instance with that name."}), 409
+
     return_url = f"{public_base_url()}/billing/return"
     token = (body.get("idempotency_token") or "").strip() or None
     url = pay_hub.checkout_url(email, f"{tier}_monthly", return_url,
-                               idempotency_token=token)
+                               idempotency_token=token,
+                               display_name=display_name)
     if not url:
         return jsonify({"ok": False, "error":
                         "could not create checkout (hub unreachable)."}), 502
     return jsonify({"ok": True, "checkout_url": url})
+
+
+@bp.route("/api/instances/rename", methods=["POST"])
+def api_instances_rename():
+    """Rename one of the signed-in customer's instances.
+
+    The instance is matched by its Stripe subscription id (the unique
+    instance key). The new name is sanitized and must not collide with the
+    customer's other instances (case-insensitive).
+    """
+    email = getattr(g, "clerk_email", None)
+    if not email:
+        return jsonify({"ok": False, "error": "sign in required."}), 401
+    body = request.get_json(silent=True) or {}
+    subscription_id = (body.get("subscription_id") or "").strip()
+    raw_name = body.get("display_name")
+    if not subscription_id:
+        return jsonify({"ok": False, "error": "subscription_id is required."}), 400
+    name, name_err = clients_store.sanitize_display_name(raw_name)
+    if name is None:
+        return jsonify({"ok": False, "error": name_err}), 400
+
+    row = clients_store.find_client(subscription_id)
+    if row is None or (row.get("email") or "").strip() != email:
+        return jsonify({"ok": False, "error": "instance not found."}), 404
+    if clients_store.display_name_taken(email, name, exclude_sub_id=subscription_id):
+        return jsonify({"ok": False,
+                        "error": "you already have an instance with that name."}), 409
+    if not clients_store.set_display_name(subscription_id, name):
+        return jsonify({"ok": False, "error": "could not rename the instance."}), 500
+    return jsonify({"ok": True, "display_name": name})
 
 
 @bp.route("/api/fly/change-tier", methods=["POST"])

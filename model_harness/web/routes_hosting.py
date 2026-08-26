@@ -134,8 +134,15 @@ def api_hosting_hook():
     if event == "grant":
         if not email:
             return jsonify({"ok": False, "error": "grant requires an email."}), 400
+        # The customer's chosen display name rides the checkout metadata; a
+        # blank/invalid value falls back to the store's default word-pair.
+        display_name = None
+        raw_name = body.get("display_name")
+        if raw_name:
+            display_name, _name_err = clients_store.sanitize_display_name(raw_name)
         row = clients_store.ensure_client(
-            email, stripe_subscription_id=subscription_id, status="active")
+            email, stripe_subscription_id=subscription_id, status="active",
+            display_name=display_name)
         if row is None:
             return jsonify({"ok": False, "error": "failed to ensure client row."}), 500
 

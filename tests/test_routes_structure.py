@@ -75,6 +75,7 @@ EXPECTED_RULES = {
     ("/api/hosting/hook", frozenset({"POST"})),
     ("/api/instances", frozenset({"GET"})),
     ("/api/instances/create", frozenset({"POST"})),
+    ("/api/instances/rename", frozenset({"POST"})),
     ("/api/memory", frozenset({"GET"})),
     ("/api/memory/remember", frozenset({"POST"})),
     ("/api/memory/stats", frozenset({"GET"})),
