@@ -117,3 +117,14 @@ def test_set_display_name_updates_row(store):
     assert store.set_display_name("sub_1", "New name") is True
     row = store.find_client("sub_1")
     assert row["display_name"] == "New name"
+
+
+def test_annotate_apps_adds_display_name(store):
+    """The operator fly-apps list joins display_name + customer from clients.db."""
+    from model_harness.web import routes_fly
+    store.ensure_client("ada@example.com", stripe_subscription_id="sub_1",
+                        status="active", display_name="Acme store",
+                        fly_app="kucatoo-client-a")
+    apps = routes_fly._annotate_apps([{"name": "kucatoo-client-a"}])
+    assert apps[0]["display_name"] == "Acme store"
+    assert apps[0]["customer"] == "ada@example.com"

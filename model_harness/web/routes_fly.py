@@ -336,6 +336,7 @@ def _annotate_apps(apps: list[dict]) -> list[dict]:
             app["customer"] = row.get("email") or row.get("stripe_customer_id")
             app["client_status"] = row.get("status")
             app["deletion_scheduled_at"] = row.get("deletion_scheduled_at")
+            app["display_name"] = row.get("display_name")
     return apps
 
 

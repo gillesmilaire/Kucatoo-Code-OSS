@@ -4335,8 +4335,9 @@
                   (a.volume_gb ? ' / ' + escapeHtml(String(a.volume_gb)) + ' GB' : '')
                 : '';
             row.innerHTML =
-                '<span class="site-name">' + escapeHtml(a.name) + '</span>' +
+                '<span class="site-name">' + escapeHtml(a.display_name || a.name) + '</span>' +
                 '<span class="site-meta">' +
+                    (a.display_name ? escapeHtml(a.name) + ' · ' : '') +
                     escapeHtml(a.status || '') +
                     tierBits +
                     (a.customer ? ' · ' + escapeHtml(a.customer) : '') +
