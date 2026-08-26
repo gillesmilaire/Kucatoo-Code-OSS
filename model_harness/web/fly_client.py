@@ -23,6 +23,29 @@ from __future__ import annotations
 
 import requests
 
+#: The fly.io regions customers/operator may place an instance in. Code →
+#: human label. Source: https://fly.io/docs/reference/regions/
+FLY_REGIONS: dict[str, str] = {
+    "ams": "Amsterdam, Netherlands",
+    "arn": "Stockholm, Sweden",
+    "bom": "Mumbai, India",
+    "cdg": "Paris, France",
+    "dfw": "Dallas, Texas (US)",
+    "ewr": "Secaucus, NJ (US)",
+    "fra": "Frankfurt, Germany",
+    "gru": "Sao Paulo, Brazil",
+    "iad": "Ashburn, Virginia (US)",
+    "jnb": "Johannesburg, South Africa",
+    "lax": "Los Angeles, California (US)",
+    "lhr": "London, United Kingdom",
+    "nrt": "Tokyo, Japan",
+    "ord": "Chicago, Illinois (US)",
+    "sin": "Singapore, Singapore",
+    "sjc": "San Jose, California (US)",
+    "syd": "Sydney, Australia",
+    "yyz": "Toronto, Canada",
+}
+
 
 class FlyAPIError(RuntimeError):
     """Raised for non-2xx API/GraphQL responses (carries status + body)."""

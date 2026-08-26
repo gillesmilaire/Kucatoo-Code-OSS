@@ -97,6 +97,30 @@ def _region() -> str:
     return os.environ.get("FLY_APP_REGION", _DEFAULT_REGION)
 
 
+def _resolve_region(raw) -> tuple[str | None, str | None]:
+    """``(region, error)`` — validate a requested fly region.
+
+    Blank falls back to the configured default (``FLY_APP_REGION``/``fra``);
+    anything not in ``fly_client.FLY_REGIONS`` is an error.
+    """
+    raw = (raw or "").strip().lower()
+    if not raw:
+        return _region(), None
+    if raw in fly_client.FLY_REGIONS:
+        return raw, None
+    return None, f"unknown region '{raw}'"
+
+
+@bp.route("/api/fly/regions")
+def api_fly_regions():
+    """The selectable fly.io regions (public list — both customer and operator
+    UIs fetch this; no operator guard, the normal /api/* auth applies)."""
+    return jsonify({"ok": True, "default": _region(), "regions": [
+        {"code": code, "label": label}
+        for code, label in fly_client.FLY_REGIONS.items()
+    ]})
+
+
 def _client_env() -> dict:
     """Env injected into each client VM at provision time.
 
@@ -280,7 +304,7 @@ def _persist_provision(name: str, params: dict, customer: str | None,
             tier=params["tier"], vm_size=params["vm_size"],
             memory_mb=params["memory_mb"],
             volume_gb=params["volume_gb"], fly_app=name,
-            dns_record_id=dns_record_id)
+            dns_record_id=dns_record_id, region=params.get("region"))
 
 
 def _parse_apps_json(text: str) -> list[dict] | None:
@@ -404,7 +428,7 @@ def _provision_rest(client: fly_client.FlyClient, name: str,
     created (None otherwise), for the later sweep-time delete.
     """
     notes: list[str] = []
-    region = _region()
+    region = params.get("region") or _region()
 
     try:
         client.create_app(name, region=region)
@@ -508,6 +532,11 @@ def run_provision(name: str, params: dict, body: dict,
     otherwise. Shared by the provision route and the pay-hub hook
     (``routes_hosting.py``).
     """
+    region, region_err = _resolve_region(body.get("region"))
+    if region_err:
+        return jsonify({"ok": False, "error": region_err}), 400
+    params["region"] = region
+
     client = _fly_client()
     if client is not None:
         error, notes, dns_record_id = _provision_rest(client, name, params, body)
@@ -531,7 +560,7 @@ def run_provision(name: str, params: dict, body: dict,
         ("create app", ["apps", "create", name]),
         ("create volume", ["volumes", "create", "data",
                            "--size", str(params["volume_gb"]),
-                           "-a", name, "-r", _region(), "--yes"]),
+                           "-a", name, "-r", params.get("region") or _region(), "--yes"]),
     ]
     notes = []
     for label, args in steps:
@@ -672,6 +701,7 @@ def api_instances():
             "subscription_id": row.get("stripe_subscription_id") or "",
             "slug": row.get("slug") or "",
             "tier": row.get("tier") or "",
+            "region": row.get("region") or "",
             "status": row.get("status") or "",
             "url": f"https://{fly_app}.fly.dev" if fly_app else "",
             "custom_domain": row.get("custom_domain") or "",
@@ -717,9 +747,13 @@ def api_instances_create():
 
     return_url = f"{public_base_url()}/billing/return"
     token = (body.get("idempotency_token") or "").strip() or None
+    region, region_err = _resolve_region(body.get("region"))
+    if region_err:
+        return jsonify({"ok": False, "error": region_err}), 400
     url = pay_hub.checkout_url(email, f"{tier}_monthly", return_url,
                                idempotency_token=token,
-                               display_name=display_name)
+                               display_name=display_name,
+                               region=region)
     if not url:
         return jsonify({"ok": False, "error":
                         "could not create checkout (hub unreachable)."}), 502

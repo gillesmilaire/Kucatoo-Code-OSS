@@ -4415,7 +4415,8 @@
             tr.innerHTML =
                 '<td>' + dot + '</td>' +
                 '<td><strong>' + escapeHtml(it.display_name || it.name || it.slug || '—') + '</strong></td>' +
-                '<td>' + escapeHtml(it.tier || '—') + '</td>' +
+                '<td>' + escapeHtml(it.tier || '—') +
+                (it.region ? ' <span style="color:#94a0b8;">(' + escapeHtml(it.region) + ')</span>' : '') + '</td>' +
                 '<td>' + urlCell + '</td>' +
                 '<td>' + (it.custom_domain ? escapeHtml(it.custom_domain) : '—') + '</td>' +
                 '<td>' + escapeHtml(it.status || '—') + '</td>' +
@@ -4453,12 +4454,13 @@
         }
     }
 
-    async function createInstance(tier, displayName) {
+    async function createInstance(tier, displayName, region) {
         try {
             const token = (window.crypto && crypto.randomUUID)
                 ? crypto.randomUUID() : String(Date.now());
             const body = { tier: tier, idempotency_token: token };
             if (displayName && displayName.trim()) body.display_name = displayName.trim();
+            if (region && region.trim()) body.region = region.trim();
             const resp = await apiFetch('/api/instances/create', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -4473,7 +4475,8 @@
         }
     }
 
-    function showInstanceCreateDialog() {
+    async function showInstanceCreateDialog() {
+        const regions = await loadFlyRegions();
         const overlay = document.createElement('div');
         overlay.style.cssText =
             'position:fixed;inset:0;z-index:1000;display:grid;place-items:center;' +
@@ -4495,6 +4498,25 @@
             'background:#0b1222;border:1px solid rgba(255,255,255,0.16);border-radius:8px;' +
             'color:#eaf0fb;font-family:inherit;';
         panel.appendChild(nameInput);
+
+        const regionLabel = document.createElement('label');
+        regionLabel.style.cssText =
+            'display:block;margin-bottom:0.9rem;color:#94a0b8;font-size:0.85rem;';
+        regionLabel.textContent = 'Region ';
+        const regionSel = document.createElement('select');
+        regionSel.style.cssText =
+            'background:#0b1222;color:#eaf0fb;border:1px solid rgba(255,255,255,0.16);' +
+            'border-radius:8px;padding:0.35rem 0.5rem;font-family:inherit;';
+        (regions.regions || []).forEach((r) => {
+            const opt = document.createElement('option');
+            opt.value = r.code;
+            opt.textContent = r.label + ' (' + r.code + ')';
+            if (r.code === (regions.default || 'fra')) opt.selected = true;
+            regionSel.appendChild(opt);
+        });
+        regionLabel.appendChild(regionSel);
+        panel.appendChild(regionLabel);
+
         [
             {tier: 'micro', label: 'Micro', desc: '256 MB · BYOK only'},
             {tier: 'basic', label: 'Basic', desc: '512 MB · Flash included'},
@@ -4508,7 +4530,7 @@
                 ' <span style="color:#94a0b8;">— ' + escapeHtml(t.desc) + '</span>';
             b.addEventListener('click', () => {
                 overlay.remove();
-                createInstance(t.tier, nameInput.value);
+                createInstance(t.tier, nameInput.value, regionSel.value);
             });
             panel.appendChild(b);
         });
@@ -4579,7 +4601,48 @@
         return flyTiersCache;
     }
 
-    function showFlyDeployDialog(tiers) {
+    let flyRegionsCache = null;
+    async function loadFlyRegions() {
+        if (flyRegionsCache) return flyRegionsCache;
+        try {
+            const resp = await apiFetch('/api/fly/regions');
+            const data = await resp.json();
+            flyRegionsCache = (resp.ok && data.ok && data.regions) ? data : null;
+        } catch (err) {
+            flyRegionsCache = null;
+        }
+        if (!flyRegionsCache) {
+            // Fallback list so the dropdown still renders if the endpoint is
+            // unavailable — resolve_tier/_resolve_region enforce server-side.
+            flyRegionsCache = {
+                default: 'fra',
+                regions: [
+                    { code: 'fra', label: 'Frankfurt, Germany' },
+                    { code: 'ams', label: 'Amsterdam, Netherlands' },
+                    { code: 'lhr', label: 'London, United Kingdom' },
+                    { code: 'iad', label: 'Ashburn, Virginia (US)' },
+                    { code: 'sin', label: 'Singapore, Singapore' },
+                    { code: 'syd', label: 'Sydney, Australia' },
+                ],
+            };
+        }
+        return flyRegionsCache;
+    }
+
+    function regionSelectHtml(regions, defaultRegion, id) {
+        let html = '<select id="' + id + '" style="margin-left:0.4rem;background:#0b1226;' +
+            'color:#eaf0fb;border:1px solid rgba(255,255,255,0.2);border-radius:6px;' +
+            'padding:0.2rem 0.4rem;">';
+        (regions || []).forEach((r) => {
+            html += '<option value="' + escapeHtml(r.code) + '"' +
+                (r.code === (defaultRegion || 'fra') ? ' selected' : '') + '>' +
+                escapeHtml(r.label) + ' (' + escapeHtml(r.code) + ')</option>';
+        });
+        html += '</select>';
+        return html;
+    }
+
+    function showFlyDeployDialog(tiers, regions) {
         return new Promise((resolve) => {
             const overlay = document.createElement('div');
             overlay.style.cssText =
@@ -4623,6 +4686,9 @@
                 'Client (email/customer id) <input id="flyCustomer" placeholder="optional when billing is off" ' +
                 'style="margin-left:0.4rem;width:13rem;background:#0b1226;color:#eaf0fb;border:1px solid ' +
                 'rgba(255,255,255,0.2);border-radius:6px;padding:0.2rem 0.4rem;"></label>';
+            html += '<label style="display:block;margin-bottom:0.9rem;color:#94a0b8;font-size:0.85rem;">' +
+                'Region ' + regionSelectHtml((regions || {}).regions, (regions || {}).default, 'flyRegion') +
+                '</label>';
             html += '<div style="display:flex;gap:0.6rem;justify-content:flex-end;">' +
                 '<button class="btn" id="flyCancel" type="button">Cancel</button>' +
                 '<button class="btn btn-primary" id="flyDeploy" type="button">Deploy</button></div>';
@@ -4676,6 +4742,7 @@
                     volume_gb: volumeSel.value,
                     name: panel.querySelector('#flySlug').value,
                     customer: panel.querySelector('#flyCustomer').value,
+                    region: panel.querySelector('#flyRegion').value,
                 });
             });
             overlay.addEventListener('click', (e) => { if (e.target === overlay) close(null); });
@@ -4684,7 +4751,8 @@
 
     async function provisionFlyApp() {
         const tiers = await loadFlyTiers();
-        const choice = await showFlyDeployDialog(tiers || []);
+        const regions = await loadFlyRegions();
+        const choice = await showFlyDeployDialog(tiers || [], regions);
         if (!choice) return;
         const slug = (choice.name || '').trim();
         if (!slug) { toast('App slug is required', 'error'); return; }
@@ -4699,6 +4767,7 @@
                     tier: choice.tier,
                     volume_gb: choice.volume_gb,
                     customer: (choice.customer || '').trim() || undefined,
+                    region: (choice.region || '').trim() || undefined,
                 }),
             });
             const data = await resp.json();

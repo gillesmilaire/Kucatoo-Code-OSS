@@ -172,6 +172,38 @@ def test_grant_defaults_display_name(client, monkeypatch):
     assert row["display_name"]  # non-empty memorable default
 
 
+def test_grant_honors_region(client, monkeypatch):
+    stub = _StubFly()
+    monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
+    resp = client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "region": "lhr"}, headers=_auth())
+    assert resp.status_code == 200
+    row = clients_store.find_client("ada@example.com")
+    assert row["region"] == "lhr"
+    app_calls = [c for c in stub.calls if c[0] == "create_app"]
+    assert app_calls and app_calls[0][2] == "lhr"
+
+
+def test_grant_invalid_region_rejected(client, monkeypatch):
+    stub = _StubFly()
+    monkeypatch.setattr(routes_fly, "_fly_client", lambda: stub)
+    resp = client.post("/api/hosting/hook", json={
+        "event": "grant", "slug": "ada", "email": "ada@example.com",
+        "region": "not_a_region"}, headers=_auth())
+    assert resp.status_code == 400
+
+
+def test_resolve_region_default_and_validation(monkeypatch):
+    monkeypatch.delenv("FLY_APP_REGION", raising=False)
+    region, err = routes_fly._resolve_region("")
+    assert err is None and region == "fra"  # default
+    region, err = routes_fly._resolve_region("LHR")
+    assert err is None and region == "lhr"  # lowercased
+    region, err = routes_fly._resolve_region("nope")
+    assert region is None and err
+
+
 def test_grant_unique_names_across_email_collisions(client, monkeypatch):
     """Two emails that normalize to the same slug get distinct app names."""
     stub = _StubFly()

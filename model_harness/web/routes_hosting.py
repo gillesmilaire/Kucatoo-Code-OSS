@@ -194,6 +194,8 @@ def api_hosting_hook():
         name = routes_fly._prefix() + slug  # already lowercase, no normalize needed
         subdomain = slug
         hook_body = {"subdomain": subdomain}
+        if body.get("region"):
+            hook_body["region"] = body.get("region")
         gate_notes = ["pay-hub grant (entitlement verified by the hub)"]
         if bandwidth:
             gate_notes.append(f"bandwidth={bandwidth}")
