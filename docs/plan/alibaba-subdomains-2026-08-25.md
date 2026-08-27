@@ -1,74 +1,92 @@
-# `*.kucatoo.ai` public subdomains via Alibaba DNS — feature spec
+# `*.kucatoo.ai` public subdomains via Alibaba DNS — implemented
 
-Date: 2026-08-25 · Status: **implemented (inactive until the RAM key is set)** ·
-Product: Kucatoo-Code hosting.
+Date: 2026-08-27 · Status: **implemented + verified** (cert issued on test
+instances) · Product: Kucatoo-Code hosting.
 
 ## 1. Goal
 
 Give every customer VM a public `<slug>.kucatoo.ai` hostname in addition to its
 `.fly.dev` one. The `.fly.dev` URL always works; the `.kucatoo.ai` one is the
-nicer, branded URL. fly.io issues a per-subdomain TLS cert once the DNS resolves.
+branded URL, with a fly-managed TLS cert (Let's Encrypt, RSA + ECDSA).
 
 ## 2. Why per-record, not a wildcard
 
 Each VM is its own fly.io app, so a single `*.kucatoo.ai` CNAME can't point at
-them all. We create **one CNAME per VM**: `<slug>.kucatoo.ai → <app>.fly.dev`.
+them all. We create a small set of DNS records **per VM**.
 
-## 3. What was built
+## 3. The actual flow (3 DNS records, not one)
 
-- **`model_harness/web/aliyun_dns.py`** — a small Alibaba Cloud DNS (alidns)
-  client: `AddDomainRecord` / `DeleteDomainRecord`, signed with the RPC
-  signature v1.0 (HMAC-SHA1). Verified byte-for-byte against
-  `aliyun-python-sdk-core`'s `rpc_signature_composer` (golden test).
-- **`clients.db`** — new `dns_record_id TEXT` column (auto-migrated).
-- **Provision** (`_provision_rest`) — after the app is created, create the CNAME
-  and store its `RecordId` on the client row; then request the fly cert (best
-  effort, as before).
-- **Sweep** (`_sweep_terminations`) — after the VM is destroyed, delete the
-  CNAME record (best-effort) and audit it as `dns_cleanup` (replaces the old
-  manual `dns_cleanup_pending` note).
+fly.io's custom-domain cert requires **three** records per instance, returned by
+the cert request as `dns_requirements`:
+
+| Record | RR | Type | Value |
+|---|---|---|---|
+| Routing CNAME | `<slug>` | CNAME | `<token>.<app>.fly.dev` (fly's per-app token) |
+| ACME challenge | `_acme-challenge.<slug>` | CNAME | `<slug>.kucatoo.ai.<token>.flydns.net` |
+| Ownership TXT | `_fly-ownership.<slug>` | TXT | `app-<token>` |
+
+These token values are **per-app** — fetched from fly, never hardcoded.
+
+## 4. Code
+
+- **`fly_client.add_certificate(app, hostname)`** — uses the **REST** Machines
+  API `POST /apps/{app}/certificates/acme` (not GraphQL), returns the full
+  response including `dns_requirements`. Fail-open (`{}`).
+- **`aliyun_dns.py`** — `add_record(domain, rr, type, value)` (CNAME/TXT/A),
+  `delete_record(id)`; RPC signature v1.0 (HMAC-SHA1), verified against the
+  official `aliyun-python-sdk-core` (golden test).
+- **Provision** (`routes_fly._provision_rest`) — after the app/machine/release,
+  request the cert, read `dns_requirements`, and create all three records; return
+  their record ids.
+- **`clients.dns_record_id`** — stores a JSON array of the record ids (so sweep
+  can delete all three).
+- **Sweep** (`routes_fly._sweep_terminations`) — on destroy, parse the JSON list
+  and delete every DNS record (`dns_cleanup` audit event).
 
 **Fail-open throughout:** no keys / failed call = no DNS record, but provision
-and destroy proceed unchanged.
+and destroy proceed unchanged (the `.fly.dev` URL always works).
 
-## 4. Env / secrets (the part the operator does)
+## 5. Alibaba AccessKey setup (operator)
 
-Set these on the **control plane** (`kucatoo-code`) — no other app needs them:
+1. In the Alibaba console (the account that owns `kucatoo.ai` Cloud DNS), create
+   a **RAM user** with only **`AliyunDNSFullAccess`** attached, then create an
+   **AccessKey** for it.
+2. Copy the **ID and secret together as a pair** — the secret is shown only once
+   at creation.
+3. Set on the control plane:
 
 ```
-ALIBABA_ACCESS_KEY_ID=<RAM AccessKey id>
-ALIBABA_ACCESS_KEY_SECRET=<RAM AccessKey secret>
-FLY_APP_DOMAIN=kucatoo.ai          # already set
+flyctl secrets set -a kucatoo-code `
+  ALIBABA_ACCESS_KEY_ID=LTAI… `
+  ALIBABA_ACCESS_KEY_SECRET=…
 ```
 
-The RAM key must be scoped to DNS only — attach the built-in policy
-**`AliyunDNSFullAccess`** (no wider scope). It's $0; no new fly resources.
+`FLY_APP_DOMAIN=kucatoo.ai` is already set.
 
-> These are secrets. Use `flyctl secrets set -a kucatoo-code ALIBABA_ACCESS_KEY_ID=… ALIBABA_ACCESS_KEY_SECRET=…`.
+> Leave the AccessKey's **Network Access Control off** — the control plane's
+> fly.io egress IP changes on every deploy, so IP allow-listing would break DNS
+> provisioning on the next deploy.
 
-## 5. Activation checklist (operator)
+## 6. Troubleshooting (the failure signatures we hit)
 
-1. Create a RAM user + AccessKey in the Alibaba console; attach
-   `AliyunDNSFullAccess`.
-2. `flyctl secrets set -a kucatoo-code ALIBABA_ACCESS_KEY_ID=… ALIBABA_ACCESS_KEY_SECRET=…`.
-3. Deploy the control plane (picks up the code — it is already committed).
-4. Provision a new instance; confirm the log note `dns: <slug>.kucatoo.ai → <app>.fly.dev`
-   and that `https://<slug>.kucatoo.ai` resolves + serves a cert.
+| Symptom | Cause |
+|---|---|
+| `InvalidAccessKeyId.NotFound` ("access key is not found") | AccessKey ID invalid / wrong account / deleted RAM user |
+| `Specified signature is not matched` | valid ID but the **secret is the wrong one** for that ID (mixed up a pair) |
+| cert `Not verified` forever | missing the ownership TXT / ACME records (or DNS not yet propagated) |
+| `addCertificate` GraphQL "missing required arguments" | used the old `input:` wrapper — now fixed to REST |
 
-## 6. Slug format (decided)
+Cert issuance is **async**: after the records are correct, fly verifies and
+issues within a few minutes. `flyctl certs list -a <app>` shows the state
+(`Issued` when done); `flyctl certs check <hostname> -a <app>` re-triggers.
 
-The subdomain uses the **slug**, now minted as
-`client-{32000 + id:09d}-{6 random lowercase letters}`
-(e.g. `client-000032001-xkqmvz` → `client-000032001-xkqmvz.kucatoo.ai`):
+## 7. Slug format (decided)
 
-- `000032001` = the DB autoincrement id + a `32000` offset (readable, sortable,
-  collision-free; hides the tiny early count).
-- `xkqmvz` = 6 CSPRNG lowercase letters — the anti-guess component (~26⁶ ≈ 309M),
-  lowercase-only to avoid `0/O/1/l` typing confusion.
-- Generated once, never changed; only **new** instances get this format (existing
-  `k-<hex>` slugs stay as-is).
+`client-{32000 + id:09d}-{6 random lowercase letters}` (e.g.
+`client-000032001-xkqmvz`) — sequential + readable, with a 6-letter CSPRNG
+anti-guess suffix. Generated once, never changed.
 
-## 7. Files
+## 8. Files
 
-Control plane: `aliyun_dns.py` (new), `clients.py`, `routes_fly.py`;
-tests `test_aliyun_dns.py` (new), `test_fly_terminate.py`.
+Control plane: `aliyun_dns.py`, `fly_client.py`, `routes_fly.py`, `clients.py`;
+tests `test_aliyun_dns.py`, `test_fly_terminate.py`.
