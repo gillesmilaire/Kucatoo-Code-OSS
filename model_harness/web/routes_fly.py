@@ -121,13 +121,17 @@ def api_fly_regions():
     ]})
 
 
-def _client_env() -> dict:
+def _client_env(tier: str) -> dict:
     """Env injected into each client VM at provision time.
 
     Copies the shared Clerk keys (single Clerk instance for all customers),
     the subscriber caps + bandwidth allowances (the VM enforces its own tier),
-    and mints a per-VM API token. Values come from the CONTROL PLANE's env
-    (set as fly secrets on kucatoo-code), so nothing is baked into the image.
+    the shared-model provider key (DeepSeek) ONLY when the tier includes shared
+    models, and mints a per-VM API token. Values come from the CONTROL PLANE's
+    env (set as fly secrets on kucatoo-code), so nothing is baked into the image.
+
+    BYOK-only tiers (Micro) get NO operator provider key — the customer's own
+    keys (``subscriber_keys``) are applied per-request, not in the VM env.
     """
     env: dict = {}
     for key in ("CLERK_PUBLISHABLE_KEY", "VITE_CLERK_PUBLISHABLE_KEY",
@@ -138,14 +142,13 @@ def _client_env() -> dict:
     for key, val in os.environ.items():
         if key.startswith("SUBSCRIBER_CAP_") or key.startswith("SUBSCRIBER_BANDWIDTH_"):
             env[key] = val
-    # Shared-model + tool provider keys (the operator's keys, used for the
-    # included shared models on Basic/Plus/Pro). Harmless on BYOK-only Micro.
-    for key in ("DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY", "GLM_API_KEY",
-                "KIMI_API_KEY", "MINIMAX_API_KEY", "MINIMAX_GROUP_ID",
-                "MOONSHOT_API_KEY", "TAVILY_API_KEY"):
-        val = os.environ.get(key)
-        if val:
-            env[key] = val
+    # Shared-model key only: DeepSeek for Basic/Plus/Pro (which include
+    # deepseek-v4-flash / -pro). Nothing else — the operator's other provider
+    # keys (Kimi, GLM, DashScope, MiniMax, Moonshot, Tavily) must never reach
+    # a customer VM; those are BYOK, not shared models.
+    spec = hosting_tiers.default_by_tier((tier or "").strip().lower()) or {}
+    if (spec.get("shared_models") or ()) and os.environ.get("DEEPSEEK_API_KEY"):
+        env["DEEPSEEK_API_KEY"] = os.environ["DEEPSEEK_API_KEY"]
     env["API_TOKEN"] = secrets.token_hex(24)
     return env
 
@@ -461,7 +464,7 @@ def _provision_rest(client: fly_client.FlyClient, name: str,
 
     config = fly_client.FlyClient.build_machine_config(
         image=params["image_tag"], volume_id=volume_id,
-        memory_mb=params["memory_mb"], env=_client_env())
+        memory_mb=params["memory_mb"], env=_client_env(params["tier"]))
     try:
         machine = client.create_machine(name, config, region=region)
         machine_id = (machine or {}).get("id")

@@ -204,6 +204,30 @@ def test_resolve_region_default_and_validation(monkeypatch):
     assert region is None and err
 
 
+def test_client_env_tier_scoped_provider_keys(monkeypatch):
+    """Only the shared-model key (DeepSeek) reaches an entitled VM; BYOK-only
+    Micro gets none; the operator's other provider keys never leak."""
+    provider_keys = ("DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY", "GLM_API_KEY",
+                     "KIMI_API_KEY", "MINIMAX_API_KEY", "MINIMAX_GROUP_ID",
+                     "MOONSHOT_API_KEY", "TAVILY_API_KEY")
+    for k in provider_keys:
+        monkeypatch.delenv(k, raising=False)
+        monkeypatch.setenv(k, "op-" + k)
+
+    micro = routes_fly._client_env("micro")
+    for k in provider_keys:
+        assert k not in micro, k  # BYOK-only: no operator keys at all
+
+    basic = routes_fly._client_env("basic")
+    assert basic.get("DEEPSEEK_API_KEY") == "op-DEEPSEEK_API_KEY"
+    for k in provider_keys:
+        if k != "DEEPSEEK_API_KEY":
+            assert k not in basic, k
+
+    assert micro["API_TOKEN"] and basic["API_TOKEN"]
+    assert micro["API_TOKEN"] != basic["API_TOKEN"]
+
+
 def test_grant_unique_names_across_email_collisions(client, monkeypatch):
     """Two emails that normalize to the same slug get distinct app names."""
     stub = _StubFly()
