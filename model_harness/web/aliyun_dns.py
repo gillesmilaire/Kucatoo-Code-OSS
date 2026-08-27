@@ -113,6 +113,22 @@ def _call(action: str, extra: dict) -> dict | None:
     return body
 
 
+def add_record(domain: str, rr: str, record_type: str, value: str) -> str | None:
+    """Create one DNS record (CNAME/TXT/A) under ``domain``.
+
+    Returns the record id (needed for the later delete) on success, else None.
+    """
+    if not configured() or not domain or not rr or not record_type or not value:
+        return None
+    body = _call("AddDomainRecord", {
+        "DomainName": domain,
+        "RR": rr,
+        "Type": record_type,
+        "Value": value,
+    })
+    return (body or {}).get("RecordId") or None
+
+
 def create_subdomain_record(slug: str, app_name: str) -> str | None:
     """Create ``CNAME <slug>.<domain> → <app_name>.fly.dev``.
 

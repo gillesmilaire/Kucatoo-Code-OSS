@@ -332,15 +332,20 @@ class FlyClient:
         return data.get("createRelease", {}).get("release", {})
 
     def add_certificate(self, app_name: str, hostname: str) -> dict:
-        """Request a managed TLS certificate for the client hostname (best effort)."""
-        query = """
-        mutation($appId: ID!, $hostname: String!) {
-          addCertificate(appId: $appId, hostname: $hostname) {
-            certificate { hostname configured }
-          }
-        }"""
-        data = self._graphql(query, {"appId": app_name, "hostname": hostname})
-        return data.get("addCertificate", {}).get("certificate", {})
+        """Request a managed TLS certificate for ``hostname`` via the REST
+        Machines API (``POST /apps/{app}/certificates/acme``).
+
+        Returns the full response, including ``dns_requirements`` — the exact
+        DNS records (CNAME/A, ACME challenge, ownership TXT) the caller must
+        create for fly to validate ownership and issue the cert. Fail-open:
+        ``{}`` on any error.
+        """
+        try:
+            return self._request(
+                "POST", f"/apps/{app_name}/certificates/acme",
+                {"hostname": hostname})
+        except FlyAPIError:
+            return {}
 
     def get_certificate(self, app_name: str, hostname: str) -> dict:
         """The managed cert for ``hostname`` (``{}`` when none yet).

@@ -75,6 +75,29 @@ def test_delete_unconfigured_returns_false():
     assert aliyun_dns.delete_record("12345") is False
 
 
+def test_add_record_generic_types(monkeypatch):
+    monkeypatch.setenv("ALIBABA_ACCESS_KEY_ID", "k")
+    monkeypatch.setenv("ALIBABA_ACCESS_KEY_SECRET", "s")
+    monkeypatch.setenv("FLY_APP_DOMAIN", "kucatoo.ai")
+
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return {"RecordId": "abc123", "RequestId": "r"}
+
+    monkeypatch.setattr(aliyun_dns.requests, "get", lambda *a, **kw: _Resp())
+    assert aliyun_dns.add_record("kucatoo.ai", "_fly-ownership.client-1",
+                                 "TXT", "app-token") == "abc123"
+    assert aliyun_dns.add_record("kucatoo.ai", "_acme-challenge.client-1",
+                                 "CNAME", "client-1.kucatoo.ai.tok.flydns.net") \
+        == "abc123"
+
+
+def test_add_record_unconfigured_returns_none():
+    assert aliyun_dns.add_record("kucatoo.ai", "x", "TXT", "v") is None
+
+
 def test_delete_returns_true_on_success(monkeypatch):
     monkeypatch.setenv("ALIBABA_ACCESS_KEY_ID", "k")
     monkeypatch.setenv("ALIBABA_ACCESS_KEY_SECRET", "s")
