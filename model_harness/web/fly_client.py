@@ -335,7 +335,7 @@ class FlyClient:
         """Request a managed TLS certificate for the client hostname (best effort)."""
         query = """
         mutation($appId: ID!, $hostname: String!) {
-          addCertificate(input: {appId: $appId, hostname: $hostname}) {
+          addCertificate(appId: $appId, hostname: $hostname) {
             certificate { hostname configured }
           }
         }"""
@@ -370,7 +370,7 @@ class FlyClient:
         """Remove the managed certificate for ``hostname``."""
         query = """
         mutation($appId: ID!, $hostname: String!) {
-          deleteCertificate(input: {appId: $appId, hostname: $hostname}) {
+          deleteCertificate(appId: $appId, hostname: $hostname) {
             app { id }
           }
         }"""
