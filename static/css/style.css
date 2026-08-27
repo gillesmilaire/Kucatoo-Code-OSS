@@ -200,6 +200,16 @@ body {
     color: var(--text-muted);
     font-style: italic;
 }
+.footer-legal {
+    margin-top: 0.35rem;
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+.footer-disclaimer { opacity: 0.85; }
+.footer-links a { color: var(--text-muted); text-decoration: none; }
+.footer-links a:hover { text-decoration: underline; }
 
 /* Main: 4 columns — model selector | prompt | response | capability console.
    The grid row `1fr` already handles the height; we just constrain it via
