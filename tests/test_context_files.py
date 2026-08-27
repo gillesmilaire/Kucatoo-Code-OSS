@@ -229,3 +229,16 @@ class TestBuildContextBlock:
 
     def test_empty_when_nothing_readable(self, ws_env):
         assert routes_query._build_context_block(["nope.txt"]) == ""
+
+
+# ──────────────────────────────────────────────────────────────────────
+# SSE_HEADERS must not carry hop-by-hop headers (regression: waitress 3.x
+# raises "Connection is a hop-by-hop header" on /api/query → 500).
+# ──────────────────────────────────────────────────────────────────────
+
+def test_sse_headers_have_no_hop_by_hop_headers():
+    from model_harness.web.streaming import SSE_HEADERS
+    hop_by_hop = {"Connection", "Keep-Alive", "Proxy-Authenticate",
+                  "Proxy-Authorization", "TE", "Trailer",
+                  "Transfer-Encoding", "Upgrade"}
+    assert not (set(SSE_HEADERS) & hop_by_hop), SSE_HEADERS

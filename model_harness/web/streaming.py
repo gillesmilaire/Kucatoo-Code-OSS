@@ -109,8 +109,10 @@ def jsonify_safe(obj: Any) -> Any:
 # Standard headers for an SSE response. ``X-Accel-Buffering: no`` is essential
 # behind nginx — without it, the reverse proxy buffers the stream and the
 # client sees nothing until the buffer fills or the request ends.
+# NOTE: no ``Connection`` header here — it is a hop-by-hop header that WSGI
+# applications must NOT set (PEP 3333); waitress 3.x raises on it, which
+# surfaced as a 500 on /api/query. The server manages the connection itself.
 SSE_HEADERS = {
     "Cache-Control": "no-cache",
     "X-Accel-Buffering": "no",
-    "Connection": "keep-alive",
 }
