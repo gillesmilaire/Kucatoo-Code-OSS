@@ -391,7 +391,7 @@ DEEPSEEK_V4_PRO = ProviderConfig(
     api_base="https://api.deepseek.com",
     api_key_env="DEEPSEEK_API_KEY",
     label="DeepSeek V4 Pro",
-    description="DeepSeek V4 Pro - professional-grade reasoning & multimodal",
+    description="DeepSeek V4 Pro - professional-grade reasoning (text-only)",
     temperature=0.2,
     # Rates = DeepSeek's 2026-08-17 peak card (off-peak is half; peak
     # hours 01:00-04:00 and 06:00-10:00 UTC). Caps charge at PEAK —
@@ -401,7 +401,7 @@ DEEPSEEK_V4_PRO = ProviderConfig(
     cost_per_1k_output=0.00396,
     max_context_window=1_000_000,
     supports_tools=True,
-    supports_vision=True,
+    supports_vision=False,
     # DeepSeek does automatic server-side context caching and reports
     # prompt_cache_hit_tokens / prompt_cache_miss_tokens in usage.
     supports_prompt_cache=True,
@@ -410,7 +410,7 @@ DEEPSEEK_V4_PRO = ProviderConfig(
     supports_reasoning_effort=True,
     reasoning_efforts=["low", "medium", "high", "max"],
     priority=3,
-    tags=["deepseek", "pro", "reasoning", "multimodal"],
+    tags=["deepseek", "pro", "reasoning"],
 )
 
 DEEPSEEK_V4_FLASH = ProviderConfig(
@@ -419,7 +419,7 @@ DEEPSEEK_V4_FLASH = ProviderConfig(
     api_base="https://api.deepseek.com",
     api_key_env="DEEPSEEK_API_KEY",
     label="DeepSeek V4 Flash",
-    description="DeepSeek V4 Flash - fast, cost-effective variant",
+    description="DeepSeek V4 Flash - fast, cost-effective variant (text-only)",
     temperature=0.2,
     # Rates = DeepSeek's 2026-08-17 peak card (off-peak is half). Cache
     # hit = 0.014/0.44 ≈ 3.2%.
@@ -428,7 +428,7 @@ DEEPSEEK_V4_FLASH = ProviderConfig(
     cost_per_1k_output=0.00132,
     max_context_window=1_000_000,
     supports_tools=True,
-    supports_vision=True,
+    supports_vision=False,
     # DeepSeek does automatic server-side context caching and reports
     # prompt_cache_hit_tokens / prompt_cache_miss_tokens in usage.
     supports_prompt_cache=True,
@@ -438,6 +438,30 @@ DEEPSEEK_V4_FLASH = ProviderConfig(
     reasoning_efforts=["low", "medium", "high", "max"],
     priority=4,
     tags=["deepseek", "flash", "fast", "cheap"],
+)
+
+DEEPSEEK_V4_FLASH_VISION_EXP = ProviderConfig(
+    model_id="deepseek-v4-flash-vision-exp",
+    provider="deepseek",
+    api_base="https://api.deepseek.com",
+    api_key_env="DEEPSEEK_API_KEY",
+    label="DeepSeek V4 Flash Vision",
+    description="DeepSeek V4 Flash Vision (exp) - image understanding (JPEG/PNG/GIF/WebP), 1M context",
+    temperature=0.2,
+    # Same pricing as deepseek-v4-flash (peak card: $0.44/M cache-miss input,
+    # $1.32/M output; cache hit = 0.014/0.44 ≈ 3.2%).
+    cache_price_ratio=0.032,
+    cost_per_1k_input=0.00044,
+    cost_per_1k_output=0.00132,
+    max_context_window=1_000_000,
+    supports_tools=True,
+    supports_vision=True,
+    supports_prompt_cache=True,
+    # Vision model also accepts reasoning_effort (thinking default on).
+    supports_reasoning_effort=True,
+    reasoning_efforts=["low", "medium", "high", "max"],
+    priority=4,
+    tags=["deepseek", "vision", "multimodal", "flash"],
 )
 
 GLM_53 = ProviderConfig(
@@ -469,6 +493,36 @@ GLM_53 = ProviderConfig(
     reasoning_efforts=["low", "high", "max"],
     priority=3,
     tags=["glm", "zhipu", "code", "reasoning", "flagship"],
+)
+
+GLM_53_FLASH = ProviderConfig(
+    model_id="glm-5.3-flash",
+    provider="glm",
+    # GLM-5.3-Flash (released 2026-08-26) is natively multimodal
+    # (text/image/video/file input). It is served from the SAME z.ai
+    # international CODING endpoint + key as GLM-5.2/5.3 — verified live:
+    # the standard api/paas/v4 endpoint returns 429/1113 "Insufficient
+    # balance or no resource package" on this account, while
+    # api/coding/paas/v4 returns 200 (the coding plan carries the funded
+    # resource package).
+    api_base="https://api.z.ai/api/coding/paas/v4",
+    api_key_env="GLM_API_KEY",
+    api_key_env_fallback="ZAI_API_KEY",
+    label="GLM 5.3 Flash",
+    description="Zhipu GLM 5.3 Flash - natively multimodal (vision) MoE model, 1M context",
+    temperature=0.2,
+    # z.ai list rates: $0.15/M input, $0.50/M output.
+    cost_per_1k_input=0.00015,
+    cost_per_1k_output=0.0005,
+    max_context_window=1_048_576,
+    supports_tools=True,
+    supports_vision=True,
+    # GLM-5.3-Flash accepts top-level reasoning_effort low/high/max
+    # (default max) — same contract as GLM-5.3 / Kimi K3.
+    supports_reasoning_effort=True,
+    reasoning_efforts=["low", "high", "max"],
+    priority=4,
+    tags=["glm", "zhipu", "code", "vision", "multimodal", "flash"],
 )
 
 GLM_52_CODE = ProviderConfig(
@@ -577,7 +631,9 @@ DEFAULT_PROVIDERS: list[ProviderConfig] = [
     KIMI_K27_HIGHSPEED,
     DEEPSEEK_V4_PRO,
     DEEPSEEK_V4_FLASH,
+    DEEPSEEK_V4_FLASH_VISION_EXP,
     GLM_53,
+    GLM_53_FLASH,
     GLM_52_CODE,
     QWEN_38_MAX,
     QWEN_37_MAX,

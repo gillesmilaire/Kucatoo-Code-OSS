@@ -30,8 +30,10 @@ from flask import Flask
 from model_harness.agents.react import ReActAgent
 from model_harness.core.config import (
     DEEPSEEK_V4_FLASH,
+    DEEPSEEK_V4_FLASH_VISION_EXP,
     DEEPSEEK_V4_PRO,
     GLM_52_CODE,
+    GLM_53_FLASH,
     KIMI_K27_CODE,
     KIMI_K27_HIGHSPEED,
     KIMI_K3,
@@ -162,6 +164,31 @@ class TestProviderConfigFields:
         for cfg in (DEEPSEEK_V4_PRO, DEEPSEEK_V4_FLASH):
             assert cfg.supports_reasoning_effort is True
             assert cfg.reasoning_efforts == ["low", "medium", "high", "max"]
+
+    def test_deepseek_v4_text_only_and_vision_split(self):
+        # Only the -vision-exp variant accepts images; the base flash/pro
+        # models are text-only (api-docs.deepseek.com/guides/vision).
+        assert DEEPSEEK_V4_PRO.supports_vision is False
+        assert DEEPSEEK_V4_FLASH.supports_vision is False
+        v = DEEPSEEK_V4_FLASH_VISION_EXP
+        assert v.model_id == "deepseek-v4-flash-vision-exp"
+        assert v.supports_vision is True
+        assert v.supports_tools is True
+        # Vision model mirrors flash pricing (peak card).
+        assert v.cost_per_1k_input == DEEPSEEK_V4_FLASH.cost_per_1k_input
+        assert v.cost_per_1k_output == DEEPSEEK_V4_FLASH.cost_per_1k_output
+        assert v.reasoning_efforts == ["low", "medium", "high", "max"]
+
+    def test_glm_53_flash_preset(self):
+        v = GLM_53_FLASH
+        assert v.model_id == "glm-5.3-flash"
+        # Served from the z.ai coding endpoint (same funded package as
+        # GLM-5.2/5.3), not the standard api/paas/v4 endpoint.
+        assert v.api_base == "https://api.z.ai/api/coding/paas/v4"
+        assert v.supports_vision is True
+        assert v.supports_tools is True
+        assert v.max_context_window == 1_048_576
+        assert v.reasoning_efforts == ["low", "high", "max"]
 
     def test_unverified_models_stay_unsupported(self):
         # Conservative: no verified reasoning_effort support for these.

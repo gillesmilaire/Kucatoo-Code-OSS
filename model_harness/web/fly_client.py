@@ -21,7 +21,11 @@ https://fly.io/docs/machines/api/
 
 from __future__ import annotations
 
+import logging
+
 import requests
+
+logger = logging.getLogger(__name__)
 
 #: The fly.io regions customers/operator may place an instance in. Code →
 #: human label. Source: https://fly.io/docs/reference/regions/
@@ -166,8 +170,8 @@ class FlyClient:
         """App list via GraphQL, shaped like the old ``flyctl apps list``
         parse: name/status/latest_deploy/created_at. Fail-open to []."""
         query = """
-        query($first: Int) {
-          apps(type: "container", first: $first) {
+        query($org: ID, $first: Int) {
+          apps(type: "container", first: $first, organizationId: $org) {
             nodes {
               name
               status
@@ -176,8 +180,9 @@ class FlyClient:
           }
         }"""
         try:
-            data = self._graphql(query, {"first": 200})
-        except FlyAPIError:
+            data = self._graphql(query, {"org": self._org_id(), "first": 200})
+        except FlyAPIError as exc:
+            logger.warning("fly list_apps failed: %s", exc)
             return []
         apps = []
         for node in ((data.get("apps") or {}).get("nodes") or []):
