@@ -159,7 +159,7 @@
         </div>
         <div id="providerCards"></div>
 
-        {% if is_owner %}
+        {% if is_operator %}
         <div class="operator-links">
             <h2>Operator dashboards</h2>
             <p>
@@ -177,6 +177,11 @@
                 environment (<code>STRIPE_PRICE_ID_*</code>).
             </p>
             <div id="tierToggles" style="display:grid;gap:0.4rem;margin-top:0.5rem;"></div>
+        </div>
+        <div class="operator-links">
+            <h2>Feature toggles</h2>
+            <p>Enable or disable optional runtime features (take effect on the next request).</p>
+            <div id="flagToggles" style="display:grid;gap:0.4rem;margin-top:0.5rem;"></div>
         </div>
         {% endif %}
     </div>
@@ -283,7 +288,7 @@
         renderCards();
     }
 
-    /* ---- Hosting tier toggles (owner only — block renders via is_owner) */
+    /* ---- Hosting tier toggles (operator only — block renders via is_operator) */
     async function loadTiers() {
         const box = document.getElementById('tierToggles');
         if (!box) return;
@@ -321,6 +326,51 @@
             return;
         }
         loadTiers();  // re-render from the server's truth
+    }
+
+    /* ---- Feature toggles (fleet / memory / review) */
+    const FLAG_LABELS = {
+        fleet_telemetry_opt_in: 'Share anonymous fleet telemetry (aggregate per-model usage only)',
+        memory_recall_enabled: 'Memory recall (inject relevant memories into prompts)',
+        review_pass_enabled: 'Independent post-run review pass (Argus)',
+    };
+    async function loadFlags() {
+        const box = document.getElementById('flagToggles');
+        if (!box) return;
+        const { status, data } = await api('/api/settings/flags');
+        if (status !== 200 || !data.ok) {
+            box.innerHTML = '<span style="font-size:0.82rem;">Feature toggles unavailable.</span>';
+            return;
+        }
+        box.innerHTML = '';
+        Object.entries(data.flags || {}).forEach(([name, enabled]) => {
+            const label = document.createElement('label');
+            label.style.cssText =
+                'display:flex;align-items:center;gap:0.5rem;font-size:0.85rem;cursor:pointer;';
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = !!enabled;
+            cb.addEventListener('change', () => toggleFlag(name, cb));
+            label.appendChild(cb);
+            const text = document.createElement('span');
+            text.textContent = FLAG_LABELS[name] || name;
+            label.appendChild(text);
+            box.appendChild(label);
+        });
+    }
+
+    async function toggleFlag(name, cb) {
+        const body = {};
+        body[name] = cb.checked;
+        const { data } = await api('/api/settings/flags', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body) });
+        if (!data.ok) {
+            cb.checked = !cb.checked;
+            alert(data.error || 'Toggle failed');
+            return;
+        }
     }
 
     /* ---- Plan change (prorated, via the hub's subscription API) */
@@ -467,6 +517,7 @@
         loadDomain();
         loadKeys();
         loadTiers();
+        loadFlags();
     })();
     </script>
 </body>

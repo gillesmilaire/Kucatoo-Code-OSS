@@ -15,6 +15,7 @@ import time
 
 import requests
 
+from model_harness import feature_flags
 from model_harness.fleet.collector import collect
 
 logger = logging.getLogger(__name__)
@@ -24,8 +25,7 @@ _MIN_INTERVAL_SECONDS = 300  # never push more often than every 5 minutes
 
 
 def _enabled() -> bool:
-    return (os.environ.get("FLEET_TELEMETRY_OPT_IN") or "").lower() in (
-        "1", "true", "yes", "on")
+    return feature_flags.fleet_telemetry_opt_in()
 
 
 def _url() -> str:

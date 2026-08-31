@@ -88,7 +88,10 @@ def init_google_auth(app) -> None:
 def _allowed_emails() -> list[str]:
     return [
         e.strip().lower()
-        for e in os.environ.get("ALLOWED_EMAILS", "").split(",")
+        for e in os.environ.get(
+            "OPERATOR_ALLOWED_EMAILS",
+            os.environ.get("ALLOWED_EMAILS", ""),
+        ).split(",")
         if e.strip()
     ]
 

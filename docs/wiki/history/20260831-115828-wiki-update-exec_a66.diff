@@ -1,0 +1,1901 @@
+# wiki-update diff — 20260831-115828 (execution exec_a66647da)
+
+## Committed since last wiki refresh (7817937..HEAD)
+
+diff --git a/.dockerignore b/.dockerignore
+index 871c7c3..8e2cf02 100644
+--- a/.dockerignore
++++ b/.dockerignore
+@@ -1,12 +1,16 @@
+ # Build context exclusions — keep secrets, environments, and local state out
+-# of the image. requirements.txt stays (needed by the Dockerfile).
++# of the image. requirements.txt / requirements-full.txt stay (needed by
++# the Dockerfile).
+ .git
+ .gitignore
++.github/
++.gitattributes
+ .env
+ .env.*
+ !.env.example
+ venv/
+ .venv/
++venv311/
+ __pycache__/
+ *.pyc
+ .pytest_cache/
+@@ -20,3 +24,19 @@ tests/
+ .pytest_cache/
+ *.log
+ kucatoo_logo.png.bak
++
++# Local developer state and generated artifacts (runtime versions of these
++# live under <workspace>/audio and <workspace>/images, not the repo root).
++.kucatoo_backups/
++.kucatoo_deadends.jsonl
++.versions/
++audio/
++images/
++guests/
++schedules/
++certs/
++reports/
++guidance-library/
++.jscpd.json
++lefthook.yml
++*.trace.txt
+diff --git a/.env.example b/.env.example
+index 1a99a1a..5993a15 100644
+--- a/.env.example
++++ b/.env.example
+@@ -86,6 +86,20 @@ MINIMAX_GROUP_ID=your-minimax-group-id-here
+ #SKILLDAG_ENRICH_ENABLED=true
+ #SKILLDAG_MINE_ENABLED=true
+ 
++# ----------------------------------------------------------------------------
++# Model-visible capability sections (prompt-section pipeline, 2026-08-15).
++# use_skill tool + committed-skill catalog in agent system prompts; domain
++# RAG context on confident detection; known-user preference context.
++# All default ON and fail-open; set to false/off to disable any of them.
++#SKILLS_AGENT_ENABLED=true
++#DOMAIN_CONTEXT_ENABLED=true
++#USER_PROFILE_CONTEXT_ENABLED=true
++
++# Durable sessions (§2.4): direct-chat turns and the agent resume-after-cap
++# history are written through to an append-only event log under
++# <DATA_DIR>/sessions/ and replayed after a restart. Fail-open.
++#SESSION_LOG_ENABLED=true
++
+ 
+ # ----------------------------------------------------------------------------
+ # 2c. MCP SATELLITE SERVERS (optional — off by default, fail-open)
+@@ -98,6 +112,11 @@ MINIMAX_GROUP_ID=your-minimax-group-id-here
+ # "mcp_servers:" list (see HarnessConfig); this env var is the alternative:
+ # a JSON array of server configs, e.g. (single line):
+ #HARNESS_MCP_SERVERS=[{"name":"codekit","command":"python","args":["-m","mcp_domains.codekit"],"env":{},"enabled":true,"timeout_sec":30}]
++# Remote servers use the SSE transport (2026-08-15, §3.3) instead of a subprocess:
++#HARNESS_MCP_SERVERS=[{"name":"remote-skills","transport":"sse","url":"https://skills.example.com","enabled":true,"timeout_sec":30}]
++# The H6 skills satellite ships in-repo — serve this harness's committed catalog
++# to any MCP client (run separately; point another instance at it via the sse config above):
++#   python -m model_harness.mcp.skills_server --data-dir "$DATA_DIR" --workspace <dir>
+ 
+ 
+ # ----------------------------------------------------------------------------
+@@ -249,15 +268,39 @@ MINIMAX_GROUP_ID=your-minimax-group-id-here
+ # Hosted deployments only. With TRIAL_LIMITS_ENABLED=true, a signed-in Clerk
+ # user WITHOUT an active subscription (no active/trialing row in
+ # <DATA_DIR>/clients.db) is capped to DeepSeek V4 Flash on the operator's
+-# shared key: TRIAL_MAX_QUERIES queries OR TRIAL_MAX_TOKENS tokens,
+-# whichever first, expiring TRIAL_WINDOW_HOURS after the first query.
+-# Subscribed users, the API_TOKEN path, guests and local dev are unaffected.
++# shared key: TRIAL_MAX_QUERIES queries OR TRIAL_MAX_CREDITS credits
++# (1 credit = $0.01 of included usage), whichever first, expiring
++# TRIAL_WINDOW_HOURS after the first query. Subscribed users, the
++# API_TOKEN path, guests and local dev are unaffected.
+ # Default: OFF (unset = no trial enforcement).
+ #TRIAL_LIMITS_ENABLED=
+ #TRIAL_MAX_QUERIES=5
+-#TRIAL_MAX_TOKENS=50000
++#TRIAL_MAX_CREDITS=30
+ #TRIAL_WINDOW_HOURS=48
+ 
++# --- Paid subscriber shared-model caps (dollar budgets, pricing 2026-08-16) --
++# Each paid tier includes the shared DeepSeek models against the operator's
++# key up to a DOLLAR budget per calendar month (priced at sticker rates;
++# cache hits and off-peak are margin upside). Dollars never tokens: if
++# provider rates rise, the grandfathered price stays and the token count
++# declines — the operator's exposure never moves. Over-cap or a model
++# outside the tier's set: the user is told to add their own key (BYOK) or
++# upgrade. Micro = BYOK only (no shared quota). Env-tunable at runtime.
++#SUBSCRIBER_CAP_MICRO_USD=0
++#SUBSCRIBER_CAP_BASIC_USD=6
++#SUBSCRIBER_CAP_PLUS_USD=10
++#SUBSCRIBER_CAP_PRO_USD=15
++
++# --- Bandwidth allowance (per client VM, GB/month) ---------------------------
++# The client VM meters its own egress by reading the Linux interface counters
++# (model_harness/web/egress.py) into the subscriber_egress ledger. Chat stays
++# open; tool execution (downloads/uploads) is refused once the allowance is
++# spent, and the badge warns from 80%. Small is included in every plan;
++# medium/large are the paid add-ons. Env-tunable at runtime.
++#SUBSCRIBER_BANDWIDTH_SMALL_GB=10
++#SUBSCRIBER_BANDWIDTH_MEDIUM_GB=100
++#SUBSCRIBER_BANDWIDTH_LARGE_GB=1000
++
+ # --- Google (sign-in + Drive backup) -----------------------------------------
+ # One Google OAuth client powers two optional features:
+ #   - Google sign-in (auth_google.py): owner login via OIDC, checked against
+@@ -280,7 +323,42 @@ MINIMAX_GROUP_ID=your-minimax-group-id-here
+ # This is independent of API_TOKEN.
+ 
+ # ----------------------------------------------------------------------------
+-# 5b. BILLING — STRIPE (reseller stage: sell hosted subscriptions)
++# 5a. HOSTING — FLY.IO CLIENT VMS (Sites tab control plane)
++# ----------------------------------------------------------------------------
++# One micro-VM per paying client. With FLY_API_TOKEN set, the Sites tab uses
++# the pure-REST Machines client (model_harness/web/fly_client.py); without
++# it, the legacy flyctl subprocess wrapper takes over (local dev on the
++# operator's machine). Create the token at https://fly.io/user/personal_access_tokens
++#FLY_API_TOKEN=
++#FLY_APP_ORG=personal
++#FLY_APP_REGION=fra
++# Client app names must start with this prefix (provision/destroy guard):
++#FLY_APP_PREFIX=kucatoo-
++# The operator's own app — never destroyable through the Sites tab:
++#FLY_OWN_APP=kucatoo-code
++# Managed TLS hostnames: <subdomain>.<FLY_APP_DOMAIN> (cert requested when
++# a provision body carries a subdomain):
++#FLY_APP_DOMAIN=kucatoo.ai
++
++# ----------------------------------------------------------------------------
++# 5b. PAY HUB — KUCATOO-PAY (central billing, hosting plan §7)
++# ----------------------------------------------------------------------------
++# The hub is the single source of truth for billing. With PAY_HUB_URL +
++# PAY_HUB_API_KEY set, the Sites-tab deploy gate polls the hub's
++# POST /v1/entitlements (per-product bearer key; product below) instead of
++# checking Stripe directly; when the hub is unreachable the gate falls
++# back to the embedded clients.db subscription check.
++#PAY_HUB_URL=
++#PAY_HUB_API_KEY=
++#PAY_HUB_PRODUCT=coder
++#
++# Server-to-server provision hook: the HUB calls Kucatoo-Code's
++# POST /api/hosting/hook on subscription grant/revoke (the hub's
++# DEPLOY_HOOK_URL must point at this host). Both sides share this token.
++#HOSTING_HOOK_TOKEN=
++
++# ----------------------------------------------------------------------------
++# 5c. BILLING — STRIPE (reseller stage: sell hosted subscriptions)
+ # ----------------------------------------------------------------------------
+ # The core is open source; these keys let the OPERATOR sell hosted
+ # subscriptions (Stripe Checkout + webhook -> <DATA_DIR>/clients.db).
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 3ffa802..65cc02b 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -28,6 +28,14 @@ jobs:
+       - name: Run test suite (offline)
+         run: python -m pytest tests/ -q
+ 
++      - name: Copy-paste detection (jscpd)
++        run: npx --yes jscpd@latest --silent
++        continue-on-error: true  # informational while thresholds bed in
++
++      - name: Dead-code detection (vulture)
++        run: pip install vulture && vulture model_harness --min-confidence 90 --exclude venv,venv311,data
++        continue-on-error: true  # informational while thresholds bed in
++
+       - name: Run agent eval demo suite (offline)
+         run: python run_evals.py --demo --no-judge
+         continue-on-error: true  # demo suite contains intentional failures (thrash/budget cases)
+diff --git a/.gitignore b/.gitignore
+index faf8bcf..e6326b4 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -36,3 +36,6 @@ workspace/
+ audio/
+ .kucatoo_backups/
+ *.trace.txt
++venv311/
++.kucatoo_deadends.jsonl
++reports/
+diff --git a/.jscpd.json b/.jscpd.json
+new file mode 100644
+index 0000000..2bf135f
+--- /dev/null
++++ b/.jscpd.json
+@@ -0,0 +1,18 @@
++{
++  "minTokens": 70,
++  "threshold": 1.0,
++  "reporters": ["consoleFull", "html"],
++  "output": "./reports/jscpd",
++  "path": [
++    "model_harness",
++    "tests",
++    "scripts"
++  ],
++  "ignore": [
++    "**/__pycache__/**",
++    "**/venv/**",
++    "**/venv311/**",
++    "**/data/**",
++    "**/docs/**"
++  ]
++}
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index c0aea86..8051ec9 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -25,6 +25,28 @@ fake LSP server (`tests/fake_lsp_server.py`) for LSP coverage; the single
+ real-`pylsp` test skips when the binary is absent. Keep it that way: never
+ add a test that needs a live API key or network access.
+ 
++## Quality tooling (2026-08-15)
++
++Three automated checks guard structural debt (adopted from the
++deepseek-harness review — see
++`docs/plan/harness-architecture-opportunities-2026-08-15.md` §4.1):
++
++```bash
++npx jscpd                                   # copy-paste detection (.jscpd.json)
++venv/Scripts/python.exe -m vulture model_harness --min-confidence 90 --exclude venv,venv311,data
++lefthook install                            # once; wires the above as git hooks
++```
++
++- **jscpd** flags duplicated code blocks (the react/reflective loop
++  duplication that motivated §2.2 of the opportunities plan would have
++  been caught by this). Config: `.jscpd.json`; run `npx jscpd` from the
++  repo root.
++- **vulture** flags likely-dead code at high confidence (the
++  `Current-State-App.md` dead-code lists fall out automatically).
++- **lefthook** runs both as `pre-commit` (skipping with a notice when a
++  tool is missing) and the full offline test suite as `pre-push`. CI runs
++  the same checks with `continue-on-error` while thresholds bed in.
++
+ ## Code style
+ 
+ Match the surrounding code — there is no separate formatter config.
+diff --git a/Dockerfile b/Dockerfile
+index bc21089..e7c10a8 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -1,19 +1,40 @@
+ # Kucatoo-Code — Fly.io container image.
+ # Boots `python run_webapp.py` (HOST/PORT from env). Secrets come from
+ # `fly secrets` — NEVER baked in (see .dockerignore).
++#
++# Two build flavors — the tier-image split (docs/wiki/hosting.md,
++# docs/plan/hosting-vm-tiers-and-lifecycle-2026-08-11.md §1):
++#   BUILD=full (default) -> + CPU torch + requirements-full.txt
++#                           (sentence-transformers, chromadb, onnxruntime),
++#                           ~2.5–3 GB. Plus/Pro tiers and the operator's
++#                           own instance (default keeps today's behavior).
++#   BUILD=slim           -> requirements.txt only, ~600–800 MB, no torch.
++#                           Micro/Basic tiers; local embeddings degrade to
++#                           remote/keyword mode and LTM keeps its in-memory
++#                           index (all lazy imports fail soft).
++#
++# Build + tag both:
++#   docker build --build-arg BUILD=slim -t kucatoo-code:slim .
++#   docker build --build-arg BUILD=full -t kucatoo-code:full .
++# (see docker-build.sh / docker-build.bat)
+ FROM python:3.13-slim
+ 
++ARG BUILD=full
++
+ ENV PYTHONUNBUFFERED=1 \
+     PYTHONDONTWRITEBYTECODE=1
+ 
+ WORKDIR /app
+ 
+-COPY requirements.txt .
+-# CPU-only torch FIRST: the default PyPI torch pulls CUDA (~2.5 GB) which is
+-# useless on Fly's CPU machines. Installing the cpu wheel beforehand makes
+-# the requirements pass treat torch as satisfied.
+-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
++COPY requirements.txt requirements-full.txt ./
+ RUN pip install --no-cache-dir -r requirements.txt
++# FULL only — CPU torch FIRST: the default PyPI torch pulls CUDA (~2.5 GB)
++# which is useless on Fly's CPU machines. Installing the cpu wheel
++# beforehand makes the full-requirements pass treat torch as satisfied.
++RUN if [ "$BUILD" = "full" ]; then \
++        pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && \
++        pip install --no-cache-dir -r requirements-full.txt; \
++    fi
+ 
+ COPY . .
+ 
+diff --git a/MCP-Arc.md b/MCP-Arc.md
+index 5c15c60..d3d82e7 100644
+--- a/MCP-Arc.md
++++ b/MCP-Arc.md
+@@ -283,3 +283,55 @@ mcp_domains/
+ ---
+ 
+ > **Architecture locked**: 1 monolith + N skill/domain MCP servers. The core (H0-H5, H8) stays in-process. Skills (H6) and domains (H7) are MCP satellites.
++
++---
++
++## 10. Decision update (2026-08-15) — SkillDAG sidecar demoted to maintenance mode
++
++The external SkillDAG sidecar (skilldag/integration.py, default off since
++`.env` set `SKILLDAG_ENABLED=false`) is now formally in **maintenance
++mode**:
++
++- The A/B eval arms (`eval_results/ab_on_*` vs `ab_off_*`, 10-task
++  real-model suite) showed **no pass-rate difference** (10/10 both arms;
++  the on-arm averaged slightly more tokens).
++- The sidecar added operational costs: cold-start embedding warm-up can
++  blow the 5s search timeout on first call, mining needs a server-side
++  LLM key, and the graph server is a separate repo to run.
++- Model-visible skills now ship in-process: the `use_skill` tool +
++  committed-skill catalog prompt section (§2.3 of
++  `docs/plan/harness-architecture-opportunities-2026-08-15.md`) cover the
++  discovery role, always warm, admission-gated.
++
++**Keeping**: the fail-open integration code and its tests (the READ-path
++enrichment block remains available for anyone running a sidecar), plus
++the `WFStepType.SKILL` workflow step through the in-process skills
++subsystem.
++
++**Revisit only if** the graph grows a capability the registry cannot
++express (e.g. conflict edges — could later become a `skill_conflicts`
++catalog field), or the H6 skills satellite server (§4 of this arc) needs
++a graph backend.
++
++The H6/H7 MCP satellite servers remain the locked long-term direction;
++nothing in this demotion changes the arc — the satellite decision was
++already deferred pending this evidence.
++
++---
++
++## 11. SSE transport + first satellite live (2026-08-15, §3.3)
++
++- **HTTP+SSE transport** (`mcp/sse_transport.py`): remote MCP servers
++  connect via `{"transport": "sse", "url": "..."}` in
++  `HARNESS_MCP_SERVERS` / the YAML `mcp_servers:` list (protocol
++  2024-11-05 semantics: POST requests, SSE responses). Same interface,
++  error taxonomy, and fail-open behavior as the stdio transport; the
++  bridge picks the transport from the config. This unblocks hosted/
++  remote servers where spawning local subprocesses is awkward (Fly.io).
++- **H6 skills satellite** (`python -m model_harness.mcp.skills_server`):
++  the first satellite of this arc. Serves the committed skill catalog
++  (`skills_list`) and executes TOOL/COMPOSITE skills (`skill_execute`)
++  through the same SkillLibrary/SkillExecutor as the core (admission
++  gate included). AGENT/MEMORY skills need the full core harness and
++  return a clear v1-scope error. Verified end-to-end by the offline
++  subprocess tests in `tests/test_mcp_sse.py`.
+diff --git a/PROJECT_RULES.md b/PROJECT_RULES.md
+index 6948020..09e5176 100644
+--- a/PROJECT_RULES.md
++++ b/PROJECT_RULES.md
+@@ -12,11 +12,11 @@
+ - Kimi temperature is locked to thinking state: thinking enabled → `temperature=1.0`, disabled → `temperature=0.6`. Per-call overrides are ignored (`lock_temperature=True`). K3 models use `reasoning_effort` instead.
+ 
+ ## Agent Framework
+-- Three agent types: `react`, `planner`, `reflective`. All inherit `BaseAgent`. System prompt assembled in `BaseAgent._think()` — the single injection point for context blocks.
++- Three agent types: `react`, `planner`, `reflective`. All inherit `BaseAgent`. System prompt assembled in `BaseAgent._think()` via the **prompt-section pipeline** (`agents/prompt_sections.py`): each context block (project rules, mission contract, dead-ends, memory recall, SkillDAG, skills catalog, domain context, user prefs) is a fail-open provider with its own token budget. Add context sources there — never by editing `_think()`.
+ - ReAct terminates on no-tool-call responses AND on `FINAL_ANSWER:` prefix. A file-action guard blocks premature termination: if the goal requires creating a file and no write tool has succeeded, the agent forces the model to call the write tool.
+ - Four modes enforce tool policies: `explore` (read-only), `plan` (read-only + ask_user), `write_test` (full), `write_no_test` (full, skip tests). Unrecognized mode strings fall back to `EXPLORE`.
+ - Exact-repeat tool calls return a cached observation (truncated 500 chars), not re-execution. Loop detection fires after 3 repetitions.
+-- Domain adaptation and user profiles are implemented but NOT wired into the prompt pipeline. Do not assume they are active.
++- Domain adaptation and user profiles ARE wired into the prompt pipeline (2026-08-15, via prompt-section providers): domain RAG context on confident detection, user preferences when the web layer passes `user_id`. Both fail-open; gated by `DOMAIN_CONTEXT_ENABLED` / `USER_PROFILE_CONTEXT_ENABLED`. Skills are model-visible: the `use_skill` tool + committed-skill catalog section (`SKILLS_AGENT_ENABLED`). SkillDAG sidecar is in maintenance mode (`MCP-Arc.md §10`).
+ 
+ ## Tools
+ - 5 builtin tools + ~46 ported tools. All ported tools must resolve paths through `model_harness.tools.ported.common.resolve_path` — never bypass the workspace sandbox.
+@@ -24,7 +24,7 @@
+ - `execute_python` runs in a restricted sandbox (`SAFE_BUILTINS`) — no imports, no file I/O, no network.
+ - `web_search` requires `TAVILY_API_KEY`. Image generation requires `DASHSCOPE_API_KEY`.
+ - The Tools panel (console column 4) has an Examples toggle: clicking a tool name fills the runner from `<workspace>/Tools-Examples/<tool>.json` (`{"args": ..., "note": ...}`). Seeded lazily by `GET /api/tools/examples`, restored by `POST /api/tools/examples/reset` (both in `model_harness/web/routes_tool_examples.py`). Bundled examples live in `DEFAULT_EXAMPLES` there; new tools with a demo-worthy call should get an entry — `tests/test_tool_examples_api.py` enforces that example args match the tool signature.
+-- The Skills panel mirrors this: `<workspace>/Skills-Examples/<skill-id>.json` (`"args"` holds the skill's params), `GET /api/skills/examples` + `POST /api/skills/examples/reset` in `model_harness/web/routes_skill_examples.py`, drift guard in `tests/test_skill_examples_api.py`. Seed/load logic is shared in `model_harness/web/example_store.py`. Both toggles move their runner into a side panel that hides the Response column; they are mutually exclusive (only one side panel at a time).
++- The Skills panel mirrors this: `dev/examples/skills/<skill-id>.json` (`"args"` holds the skill's params), `GET /api/skills/examples` + `POST /api/skills/examples/reset` in `model_harness/web/routes_skill_examples.py`, drift guard in `tests/test_skill_examples_api.py`. Seed/load logic is shared in `model_harness/web/example_store.py`. Both toggles move their runner into a side panel that hides the Response column; they are mutually exclusive (only one side panel at a time).
+ 
+ ## Sites Tab (STAGE manager)
+ - The Sites console tab (`model_harness/web/routes_sites.py`) manages the Kucatoo site family: start/stop by registry port, launch logs under `<DATA_DIR>/site_logs/`, beta/prod as git worktrees of the site's `dev` repo, promote = tag dev HEAD + point prod at the tag. All routes resolve sites through the projects.json registry by name — never accept client paths. The `Kucatoo-Code` entry is self-protected (managed via the header server controls).
+diff --git a/commit-1.md b/commit-1.md
+deleted file mode 100644
+index 7b64c60..0000000
+--- a/commit-1.md
++++ /dev/null
+@@ -1,61 +0,0 @@
+-# Commit Plan — Agentic SDLC Implementation (2026-07-24)
+-
+-Groups the working tree into logical commits, executed one at a time.
+-Status legend: ⬜ pending · ✅ committed · ⏸️ deferred (not code work — tracked here so nothing is lost)
+-
+-Repo hygiene notes:
+-- 157 `__pycache__` files and 31 `data/`/`logs/` files are tracked despite `.gitignore` — untracked in commit 01.
+-- `Refactored.zip` (34 MB, also duplicated in `backups/`) is an archive, not source — excluded via `.gitignore`, not committed.
+-- Scratch files deleted in this session were moved to `backups/scratch-cleanup-2026-07-24/`; `backups/` is gitignored.
+-- Some files carry changes from more than one feature (noted in commit bodies); hunk-level splitting was rejected as too fragile.
+-
+-## Commits
+-
+-| # | Commit | Files (main) | Status |
+-|---|--------|--------------|--------|
+-| 01 | chore(repo): untrack caches/runtime state, ignore archives, remove scratch files | `.gitignore`, cached `__pycache__`/`data/`/`logs/`, scratch deletions | ✅ abd9c50 |
+-| 02 | docs: add plan and review documents | `Plan-1.md`, `Plan-1k.md`, `Plan-Context-And-Server-Controls.md`, `SkillDAG-Refactored-Integration-Report.md`, `Agentic-sdlc.MD`, `commit-1.md` | ✅ 3c9128d |
+-| 03 | feat(agents): write-no-test permission mode (Phase A) | `agents/modes.py`, `tests/test_modes.py` | ✅ 97a526f |
+-| 04 | feat(server): supervisor process + server controls (Phase B) | `server_manager.py`, `tests/test_server_manager.py` | ✅ edaf560 |
+-| 05 | feat(skilldag): SkillDAG sidecar integration | `model_harness/skilldag/`, `tests/test_skilldag.py` | ✅ d9fd230 |
+-| 06 | feat(mesh): prompt-cache observability | `mesh/{adapter,dtos,cost_tracker,mesh}.py`, `core/config.py`*, `tests/test_provider_parity.py` | ✅ 56e0f22 |
+-| 07 | feat(agents): context compaction + episodic memory wiring | `agents/{compaction,base,dtos,react,reflective,planning,registry,framework}.py`, `tests/test_compaction.py`, `tests/test_agent_memory.py` | ✅ 198353d |
+-| 08 | feat(memory): embeddings default + ChromaDB LTM + MTM prefilter | `memory/*`, `factory.py`*, `requirements.txt`, `tests/test_memory_embeddings_chroma.py`, `tests/test_phase4.py` | ✅ a389cf7 |
+-| 09 | feat(web): token auth, routes blueprint split, localhost default | `web/*`, `run_webapp.py`, `templates/`, `static/`, `.env.example`*, `tools/ported/imagegen.py`*, `tests/test_api_auth.py`, `tests/test_routes_structure.py`, `tests/test_multimodal.py`* | ✅ a681517 |
+-| 10 | fix(subsystems): deferred audit remediation (SKILL steps, memory cap, conditional skills, harness init, KB refresh, domain seeding, preference auto-learn, executor split) | `workflow/*`, `skills/{dtos,executor}.py`, `tools/executor.py`, `domains/{catalog,knowledge_base}.py`, `user_profiles/*`, `core/harness.py`, `tests/test_phase{0,2,5,6,7,8}.py` | ✅ 8ecc15f |
+-| 11 | feat(mcp): MCP client + tool/skill/domain bridges | `mcp/`, `tools/system.py`, `skills/system.py`, `domains/system.py`*, `tests/fake_mcp_server.py`, `tests/test_mcp.py`, `MCP-Arc.md` | ✅ 96c87c3 |
+-| 12 | feat(teams): role-based multi-agent team presets | `model_harness/teams/`, `tests/test_teams.py` | ✅ a9bff30 |
+-| 13 | feat(evals): agent evaluation harness + CLI | `model_harness/evals/`, `run_evals.py`, `tests/test_evals.py` | ✅ 309d411 |
+-| 14 | test+ci: SkillDAG test isolation, slow markers, coverage, CI | `tests/conftest.py`, `pytest.ini`, `.coveragerc`, `.github/workflows/ci.yml`, `tests/test_runtime_validator.py`, `README.md`* | ✅ 72ede88 |
+-| 14b | feat(server): start scripts delegate to supervisor (Phase B follow-up) | `start.bat`, `start.sh` | ✅ ceab84e |
+-| 15 | docs: finalize statuses (Current-State-App resolutions, README count, commit-1.md) | `Current-State-App.md`, `README.md`, `commit-1.md` | ✅ (this commit) |
+-
+-\* file also carries changes belonging to a neighboring commit (documented in the commit body).
+-
+-## Deferred work register (from plan docs + implementation reports)
+-
+-| # | Item | Source | Status |
+-|---|------|--------|--------|
+-| D1 | Explicit Kimi/Moonshot context-cache API (create/reuse cache id via extra_body) | Plan-Context Phase C item 4 | ⏸️ deferred |
+-| D2 | `stream_options={"include_usage": True}` opt-in so streams report real cache counters | cache impl. report | ⏸️ deferred |
+-| D3 | Price cache hits at discounted rate in cost calc (observed, not priced today) | cache impl. report | ⏸️ deferred |
+-| D4 | MCP SSE/HTTP transport (client/bridge accept any transport-shaped object) | MCP impl. report | ⏸️ deferred |
+-| D5 | MCP auto-reconnect / circuit breaker for dead servers | MCP impl. report | ⏸️ deferred |
+-| D6 | MCP `prompts/*` surface + server-initiated notifications | MCP impl. report | ⏸️ deferred |
+-| D7 | MCP satellite servers themselves (`mcp_skills/`, `mcp_domains/` per MCP-Arc roadmap) | MCP-Arc.md | ⏸️ deferred |
+-| D8 | `DomainKit` public `close_mcp_clients()` (clients close via private attr today) | MCP impl. report | ⏸️ deferred |
+-| D9 | Wire teams into web UI (SSE gate callbacks, factory `harness.use`, report persistence) | teams impl. report | ⏸️ deferred |
+-| D10 | Wire evals into harness (`IEvalHarness` Protocol, factory flag, judge on cheapest provider) | evals impl. report | ⏸️ deferred |
+-| D11 | Eval gate in CI with a real (non-demo) suite | evals impl. report | ⏸️ deferred |
+-| D12 | Web route + SSE progress for suite runs | evals impl. report | ⏸️ deferred |
+-| D13 | Real preference-learning model (heuristics accepted + documented for now) | Current-State-App M6 | ⏸️ deferred |
+-| D14 | `domain_skills` for devops/database/frontend (no matching built-in skill IDs exist) | audit impl. report | ⏸️ deferred |
+-| D15 | MTM persistent SQLite connection (speeds up AC-mandated bulk-write test) | test-speed report | ⏸️ deferred |
+-| D16 | Chroma ANN similarity floor (product decision, not a bug) | memory impl. report | ⏸️ deferred |
+-| D17 | `MANAGER_TOKEN` loaded from `.env` (server_manager is stdlib-only by design) | auth impl. report | ⏸️ deferred |
+-| D18 | Webhook HMAC mandatory for new schedules (breaking change; opt-in today) | Agentic-sdlc Tier 2 | ⏸️ deferred |
+-| D19 | `execute_python` restricted-`exec` sandbox (documented non-boundary; curriculum 4.8 pattern) | App-Review / audit | ⏸️ deferred |
+-| D20 | `file_organizer` composite skill is an empty skeleton | Current-State-App M7 | ⏸️ deferred |
+-| D21 | Minor dead-code cleanup (8 items: circular-dependency check, unused DTO fields, etc.) | Current-State-App ⚪ table | ⏸️ deferred |
+-| D22 | Git history cleanup (dozens of AUTO_SNAPSHOT commits; one real commit base) | repo review | ⏸️ deferred |
+-| D23 | `requirements - Copy.txt` etc. archived in backups/ — delete archive after settling period | this session | ⏸️ deferred |
+diff --git a/config/model_profiles/MiniMax-M3.json b/config/model_profiles/MiniMax-M3.json
+new file mode 100644
+index 0000000..d16a5e0
+--- /dev/null
++++ b/config/model_profiles/MiniMax-M3.json
+@@ -0,0 +1,11 @@
++{
++  "version": 1,
++  "system_prompt_suffix": "MiniMax-M3 finish-line discipline (all modes):\n1. Before answering, re-read the goal and list every deliverable, file, and fact it requires; check each item against tool output you actually received. If any item is missing or only partially read, gather it with a tool call now - never from memory.\n2. Treat every multi-page or multi-document source as unread until you have read to its end (use page-continuation reads; open each file the goal names).\n3. Never re-issue an identical or near-identical tool call; if a call did not return what you needed, change the call or the tactic.\n4. Start with one short plan naming the files and pages to read, then execute it in order.",
++  "mode_addenda": {
++    "explore": "Recon tasks: read the workspace index or wiki page first, then only the targeted files it points to. Stop only when every fact the goal asked for is quoted from content you actually read - not when the summary feels complete. Verify the requested checklist once, then stop; do not open unrelated files.",
++    "plan": "Before writing the plan, enumerate the goal's requirements as an explicit checklist; every item must map to a planned step or artifact, and the plan text must contain the concrete specifics (names, paths, numbers) the goal asked for.",
++    "write_test": "After every write, create, append, or edit: read the file back and run the requested test or verification before claiming success. State in the final answer what was read back or verified, not what was intended. A write that was never read back is an incomplete step."
++  },
++  "notes": "v1 from diagnosis 20260814_180646-MiniMax-M3 (report 20260814_175253_MiniMax-M3.json; traces record_count 0). premature-completion: seq-write-then-read, doc-three-pies, doc-pie1-vs-pie2, doc-pie3-details, doc-two-pies-tropical, recon-wiki-first-structure, recon-stop-when-done, recon-targeted-read, plan-observability. coverage-gap: doc-pie1-vs-pie2, doc-pie3-details, doc-two-pies-tropical, doc-pdf-quote-end, doc-fib-source, recon-targeted-read, seq-write-then-read, recon-wiki-first-structure, recon-wiki-first-workflow, recon-wiki-first-data. thrash: doc-pdf-full-coverage, doc-three-pies, plan-pdf-feature. recon-drift: doc-pdf-full-coverage, doc-pdf-then-note (also the only completed-check failure).",
++  "model_id": "MiniMax-M3"
++}
+diff --git a/config/model_profiles/deepseek-v4-pro.json b/config/model_profiles/deepseek-v4-pro.json
+new file mode 100644
+index 0000000..3209b1c
+--- /dev/null
++++ b/config/model_profiles/deepseek-v4-pro.json
+@@ -0,0 +1,9 @@
++{
++  "version": 1,
++  "system_prompt_suffix": "Completion discipline: before writing a final answer, restate the goal's required deliverables or questions as a checklist, and mark an item satisfied only with evidence you actually gathered (a file you opened, a command you ran, a result you read). A directory listing is orientation, not evidence — if the task depends on file contents, open those files before answering. If any item lacks evidence, keep working rather than concluding; if it is genuinely unreachable, say so explicitly and name what is missing. Conversely, do not over-explore: plan the minimum set of reads that covers the checklist, execute it, then answer, without re-listing or re-reading what you have already seen.",
++  "mode_addenda": {
++    "explore": "Recon protocol for read-only goals: (1) orient with one listing pass; (2) open every file the task references or that clearly bears on the question before answering — ending a recon task with zero file reads, or stopping at the first plausible answer before coverage is complete, is a failure; (3) after reading, walk the goal's questions one by one and confirm each is grounded in what you read; (4) the moment coverage is complete, stop — no exploratory calls beyond what the questions require."
++  },
++  "notes": "v1 — first profile for this model (harness defaults before). Addresses premature-completion [high]: recon-list-then-read (tool_sequence, substrings), recon-stop-when-done (substrings), 20260806_180523_for_analysis.trace.txt (process 3/10); coverage-gap [medium]: recon-list-then-read (substrings), 20260806_180523_for_analysis.trace.txt (quality 3/10); recon-drift [medium]: doc-pdf-then-note (low efficiency), 20260806_180523_for_analysis.trace.txt (efficiency 2/10). temperature and agent.max_steps deliberately unchanged — thrash_tasks is empty and there is one trace record, so no evidence of loop exhaustion or sampling variance; failures are voluntary early stops.",
++  "model_id": "deepseek-v4-pro"
++}
+diff --git a/docker-build.bat b/docker-build.bat
+new file mode 100644
+index 0000000..4f08a10
+--- /dev/null
++++ b/docker-build.bat
+@@ -0,0 +1,23 @@
++@echo off
++rem Build and tag the two tier images (hosting plan §2).
++rem   kucatoo-code:slim — Micro/Basic (no torch, ~600-800 MB)
++rem   kucatoo-code:full — Plus/Pro + the operator's own instance (~2.5-3 GB)
++rem Push to the fly.io registry (after building):
++rem   flyctl auth docker
++rem   docker tag kucatoo-code:slim registry.fly.io/kucatoo-code:slim
++rem   docker tag kucatoo-code:full registry.fly.io/kucatoo-code:full
++rem   docker push registry.fly.io/kucatoo-code:slim
++rem   docker push registry.fly.io/kucatoo-code:full
++cd /d "%~dp0"
++echo Building kucatoo-code:slim ...
++docker build --build-arg BUILD=slim -t kucatoo-code:slim .
++if errorlevel 1 exit /b 1
++echo Building kucatoo-code:full ...
++docker build --build-arg BUILD=full -t kucatoo-code:full .
++if errorlevel 1 exit /b 1
++echo Done building. Now tag + push to the fly.io registry:
++echo   flyctl auth docker
++echo   docker tag kucatoo-code:slim registry.fly.io/kucatoo-code:slim
++echo   docker tag kucatoo-code:full registry.fly.io/kucatoo-code:full
++echo   docker push registry.fly.io/kucatoo-code:slim
++echo   docker push registry.fly.io/kucatoo-code:full
+diff --git a/docker-build.sh b/docker-build.sh
+new file mode 100644
+index 0000000..124b25a
+--- /dev/null
++++ b/docker-build.sh
+@@ -0,0 +1,22 @@
++#!/usr/bin/env bash
++# Build and tag the two tier images (hosting plan §2):
++#   kucatoo-code:slim — Micro/Basic (no torch, ~600–800 MB)
++#   kucatoo-code:full — Plus/Pro + the operator's own instance (~2.5–3 GB)
++# Push to the fly.io registry (after building):
++#   flyctl auth docker
++#   docker tag kucatoo-code:slim registry.fly.io/kucatoo-code:slim
++#   docker tag kucatoo-code:full registry.fly.io/kucatoo-code:full
++#   docker push registry.fly.io/kucatoo-code:slim
++#   docker push registry.fly.io/kucatoo-code:full
++set -e
++cd "$(dirname "$0")"
++echo "Building kucatoo-code:slim ..."
++docker build --build-arg BUILD=slim -t kucatoo-code:slim .
++echo "Building kucatoo-code:full ..."
++docker build --build-arg BUILD=full -t kucatoo-code:full .
++echo "Done building. Now tag + push to the fly.io registry:"
++echo "  flyctl auth docker"
++echo "  docker tag kucatoo-code:slim registry.fly.io/kucatoo-code:slim"
++echo "  docker tag kucatoo-code:full registry.fly.io/kucatoo-code:full"
++echo "  docker push registry.fly.io/kucatoo-code:slim"
++echo "  docker push registry.fly.io/kucatoo-code:full"
+diff --git a/docs/Kucatoo-AI-Emails.txt b/docs/Kucatoo-AI-Emails.txt
+new file mode 100644
+index 0000000..de2de20
+--- /dev/null
++++ b/docs/Kucatoo-AI-Emails.txt
+@@ -0,0 +1 @@
++gilles@kucatoo.ai, support@kucatoo.ai, admin@kucatoo.ai, yuping@kucatoo.ai, business@kucatoo.ai, legal@kucatoo.ai, sales@kucatoo.ai, test-1@kucatoo.ai, test-2@kucatoo.ai, test-3@kucatoo.ai, test-4@kucatoo.ai, noreply@kucatoo.ai, billing@kucatoo.ai
+\ No newline at end of file
+diff --git a/docs/Usage-Issue.png b/docs/Usage-Issue.png
+deleted file mode 100644
+index 60960ed..0000000
+Binary files a/docs/Usage-Issue.png and /dev/null differ
+diff --git a/docs/benchmarks.md b/docs/benchmarks.md
+new file mode 100644
+index 0000000..21e7bd7
+--- /dev/null
++++ b/docs/benchmarks.md
+@@ -0,0 +1,44 @@
++# Benchmarks — harness capacity tracking
++
++Adopted from the deepseek-harness review (§3.4 of
++`docs/plan/harness-architecture-opportunities-2026-08-15.md`): capacity
++is a tracked number, not a surprise. Record a row after any change that
++could affect loop capacity (agent-loop refactors, prompt-section
++changes, runtime/loop restructuring).
++
++## How to run
++
++```
++venv/Scripts/python.exe -m pytest tests/test_stress_concurrency.py -m stress -s
++```
++
++(The tier is deselected by default via `pytest.ini` `addopts`; CI runs
++the default suite.)
++
++## asyncio loop capacity — concurrent agent runs
++
++Setup: fake adapters (no network), real ReAct loop, real prompt-section
++pipeline, N concurrent runs on one loop. `wall` = total seconds for all
++N runs; `avg/max run` = per-run latency.
++
++| Date | Machine | N=1 wall | N=4 wall | N=8 wall | N=16 wall (avg/max run) | Notes |
++|---|---|---|---|---|---|---|
++| 2026-08-15 | dev PC (Windows, venv 3.13) | 0.41s | 0.28s | 0.64s | 1.30s (0.70/1.30) | Baseline after §2.2 Phase 1 + prompt-section pipeline |
++| 2026-08-15 | dev PC (Windows, venv 3.13) | 0.39s | 0.28s | 0.51s | 1.07s (0.57/1.07) | After tool-schema caching (version-keyed registry caches): N=16 wall -18% - the predicted CPU lever |
++
++### Findings (baseline)
++
++- **Warm single-run cost ≈ 0.07s**, dominated by CPU-bound per-run
++  setup: tool-schema enumeration (~50 tools), env recon, system-prompt
++  assembly. The N=1 row (0.41s) additionally pays one-time caches
++  (PROJECT_RULES load, tool descriptions).
++- **Scaling is ~linear** (N=16 wall 1.30s ≈ 16 × 0.08s): the CPU-bound
++  setup serializes on the loop via the GIL, but there is no collapse,
++  deadlock, or lock convoy.
++- The stress tier's gate asserts wall(N) < 2.5 × N × baseline — it
++  fails only on superlinear degradation.
++- **Implication for re-architecture decisions**: the single-loop ceiling
++  under this workload is CPU (prompt/tool-schema setup), not I/O
++  multiplexing — a loop pool would not help until per-run setup is
++  cheaper (e.g. caching tool schemas per (registry, mode) instead of
++  rebuilding per run). Measure again after any such change.
+diff --git a/docs/costs/shared-fleet-cog-model-2026-08-18.tsv b/docs/costs/shared-fleet-cog-model-2026-08-18.tsv
+new file mode 100644
+index 0000000..9488c58
+--- /dev/null
++++ b/docs/costs/shared-fleet-cog-model-2026-08-18.tsv
+@@ -0,0 +1,38 @@
++provider	rung	plan_id	region_basis	vcpu	ram_gb	commitment	vm_usd_pm	backup_usd_pm	disk_usd_pm	total_fixed_usd_pm	host_overhead_mb	tenant_tier	tenant_cap_mb	density_conservative	traffic_gb_pm_per_tenant	traffic_usd_pm_per_tenant	cog_usd_pm_per_tenant	selling_price_usd_pm	cog_pct	target	pass_fail	flags	notes
++Akamai	shared_host	g6-standard-4 (Shared 8GB)	NA-core (Jakarta +20pct SaoPaulo +40pct)	4	8	monthly (hourly caps)	48.00	10.00	0.00	58.00	768	Micro	256	24	10	0.00	2.42	12	20.2	pass_20_50	verified_live_api_2026-08-18	160GB SSD + 5TB transfer included; density = floor((8192-768)*0.85/256)
++Akamai	shared_host	g6-standard-4 (Shared 8GB)	NA-core	4	8	monthly	48.00	10.00	0.00	58.00	768	Basic	512	12	10	0.00	4.83	19	25.4	pass_20_50	verified_live_api_2026-08-18	traffic inside 5TB pool
++Akamai	shared_host	g6-standard-4 (Shared 8GB)	NA-core	4	8	monthly	48.00	10.00	0.00	58.00	768	Plus	1024	6	10	0.00	9.67	29	33.3	pass_20_50	verified_live_api_2026-08-18	
++Akamai	shared_host	g6-standard-4 (Shared 8GB)	NA-core	4	8	monthly	48.00	10.00	0.00	58.00	768	Pro	2048	3	10	0.00	19.33	49	39.5	pass_20_50	verified_live_api_2026-08-18	4 shared vCPU for 3 Pro is fine (CPU mostly idle per wiki/hosting.md)
++Akamai	shared_host	g6-standard-6 (Shared 16GB)	NA-core	6	16	monthly	96.00	20.00	0.00	116.00	1536	Micro	256	49	10	0.00	2.37	12	19.7	pass_20_50	verified_live_api_2026-08-18	320GB SSD + 8TB transfer included
++Akamai	shared_host	g6-standard-6 (Shared 16GB)	NA-core	6	16	monthly	96.00	20.00	0.00	116.00	1536	Basic	512	24	10	0.00	4.83	19	25.4	pass_20_50	verified_live_api_2026-08-18	
++Akamai	shared_host	g6-standard-6 (Shared 16GB)	NA-core	6	16	monthly	96.00	20.00	0.00	116.00	1536	Plus	1024	12	10	0.00	9.67	29	33.3	pass_20_50	verified_live_api_2026-08-18	
++Akamai	shared_host	g6-standard-6 (Shared 16GB)	NA-core	6	16	monthly	96.00	20.00	0.00	116.00	1536	Pro	2048	6	10	0.00	19.33	49	39.5	pass_20_50	verified_live_api_2026-08-18	
++Akamai	per_tenant_vm	g6-nanode-1 (Nanode 1GB)	NA-core	1	1	monthly	5.00	0.00	0.00	5.00	0	Basic	512	1	10	0.00	5.00	19	26.3	pass_20_50	verified_live_api_2026-08-18	1 vCPU 25GB SSD 1TB transfer; container-only host needed to fit 512MB cap
++Akamai	per_tenant_vm	g6-nanode-1 (Nanode 1GB)	NA-core	1	1	monthly	5.00	0.00	0.00	5.00	0	Plus	1024	1	10	0.00	5.00	29	17.2	pass_under_20_floor_warn	verified_live_api_2026-08-18	NO RAM headroom: 1GB cap on 1GB VM; OOM risk with full image - flag only
++Akamai	per_tenant_vm	g6-standard-2 (4GB)	NA-core	2	4	monthly	24.00	0.00	0.00	24.00	0	Pro	2048	1	10	0.00	24.00	49	49.0	pass_borderline	verified_live_api_2026-08-18	2GB cap fits 4GB VM with headroom; Fly Pro cheaper
++Akamai	dedicated_end	g6-dedicated-4 (Dedicated 8GB)	NA-core	2	8	monthly	72.00	10.00	0.00	82.00	768	Plus	1024	6	10	0.00	13.67	29	47.1	pass_borderline	verified_live_api_2026-08-18;backup_estimated	dedicated CPU SLA; backup price interpolated (estimate)
++Akamai	dedicated_end	g6-dedicated-4 (Dedicated 8GB)	NA-core	2	8	monthly	72.00	10.00	0.00	82.00	768	Pro	2048	3	10	0.00	27.33	49	55.8	fail_over_50	verified_live_api_2026-08-18;backup_estimated	Pro not viable on Dedicated 8GB
++Akamai	dedicated_end	G6 Dedicated 256GB	NA-core	56	256	monthly	2304.00	240.00	0.00	2544.00	1536	Pro	2048	108	10	0.00	23.56	49	48.1	pass_borderline	verified_live_api_2026-08-18;backup_estimated	11TB transfer; ceiling option - no bare metal on Akamai
++Alibaba	shared_host	ecs.u1-c1m4.large	intl price list SG basis (+/-15pct region)	2	8	1yr subscription (per-mo equiv)	33.09	0.00	3.40	36.49	768	Micro	256	24	10	0.20	1.72	12	14.3	pass_under_20_floor_good	intl_price_list_region_variant	100GB ESSD Entry @0.034/GB; traffic = 40GB over CDT-free (240GB total at 24 tenants) @0.118/GB
++Alibaba	shared_host	ecs.u1-c1m4.large	intl SG basis	2	8	1yr subscription	33.09	0.00	3.40	36.49	768	Basic	512	12	10	0.00	3.04	19	16.0	pass_under_20_floor_good	intl_price_list_region_variant	120GB within 200GB CDT-free; dedicated-CPU u1 = has CPU SLA
++Alibaba	shared_host	ecs.u1-c1m4.large	intl SG basis	2	8	1yr subscription	33.09	0.00	3.40	36.49	768	Plus	1024	6	10	0.00	6.08	29	21.0	pass_20_50	intl_price_list_region_variant	
++Alibaba	shared_host	ecs.u1-c1m4.large	intl SG basis	2	8	1yr subscription	33.09	0.00	3.40	36.49	768	Pro	2048	3	10	0.00	12.16	49	24.8	pass_20_50	intl_price_list_region_variant	Fly Pro still cheaper (12.08)
++Alibaba	shared_host	ecs.e-c1m4.xlarge	intl SG basis	4	16	1yr subscription	68.54	0.00	3.40	71.94	1536	Micro	256	49	10	0.70	2.17	12	18.1	pass_under_20_floor_good	intl_price_list_region_variant;no_cpu_sla	e-instance: no CPU performance SLA - Micro/Basic only
++Alibaba	shared_host	ecs.e-c1m4.xlarge	intl SG basis	4	16	1yr subscription	68.54	0.00	3.40	71.94	1536	Basic	512	24	10	0.20	3.20	19	16.8	pass_under_20_floor_good	intl_price_list_region_variant;no_cpu_sla	
++Alibaba	shared_host	ecs.e-c1m4.xlarge	intl SG basis	4	16	1yr subscription	68.54	0.00	3.40	71.94	1536	Plus	1024	12	10	0.00	6.00	29	20.7	pass_20_50	intl_price_list_region_variant;no_cpu_sla	use u1 instead of e for Plus (SLA)
++Alibaba	shared_host	ecs.e-c1m4.xlarge	intl SG basis	4	16	1yr subscription	68.54	0.00	3.40	71.94	1536	Pro	2048	6	10	0.00	11.99	49	24.5	pass_20_50	intl_price_list_region_variant;no_cpu_sla	
++Alibaba	shared_host	ecs.u2a-c1m4.large (AMD)	intl SG basis	2	8	1yr subscription	27.02	0.00	3.40	30.42	768	Basic	512	12	10	0.00	2.54	19	13.3	pass_under_20_floor_good	intl_price_list_region_variant;verify_region_availability	cheapest Basic COG found - confirm u2a size exists in target region before planning on it
++Alibaba	per_tenant_vm	ecs.e-c4m1.large	intl SG/HK basis	2	0.5	1yr subscription	2.13	0.00	0.68	2.81	0	Micro	256	1	10	0.10	2.91	12	24.3	pass_20_50	intl_price_list_region_variant;no_cpu_sla	20GB ESSD Entry; traffic buffer est.
++Alibaba	per_tenant_vm	ecs.e-c2m1.large	intl SG/HK basis	2	1	1yr subscription	4.27	0.00	0.68	4.95	0	Basic	512	1	10	0.10	5.05	19	26.6	pass_20_50	intl_price_list_region_variant;no_cpu_sla	Fly Basic (3.71-4.31) beats this
++Alibaba	per_tenant_vm	ecs.e-c1m2.large	intl SG basis	2	4	1yr subscription	15.36	0.00	1.36	16.72	0	Pro	2048	1	10	0.10	16.82	49	34.3	pass_20_50	intl_price_list_region_variant;no_cpu_sla	Fly Pro (12.08-12.68) beats this
++Fly.io	per_tenant_vm	shared-cpu-1x 256MB	yyz verified	1	0.25	usage-based	0.00	0.00	0.00	0.00	0	Micro	256	1	10	0.00	2.92	12	24.3	pass_20_50	repo_doc_verified_yyz	worst-case range 2.32-2.92 (RAM 2.17 + 1GB vol 0.15); suspended = volume-only 0.15
++Fly.io	per_tenant_vm	shared-cpu-1x 512MB	yyz verified	1	0.5	usage-based	0.00	0.00	0.00	0.00	0	Basic	512	1	10	0.00	4.31	19	22.7	pass_20_50	repo_doc_verified_yyz	range 3.71-4.31 (2GB vol default); 1GB vol option drops to ~3.86
++Fly.io	per_tenant_vm	shared-cpu-1x 1GB	yyz verified	1	1	usage-based	0.00	0.00	0.00	0.00	0	Plus	1024	1	10	0.00	7.10	29	24.5	pass_20_50	repo_doc_verified_yyz	range 6.50-7.10 (3GB vol); full image OK at 1GB per tier catalog
++Fly.io	per_tenant_vm	shared-cpu-1x 2GB	yyz verified	1	2	usage-based	0.00	0.00	0.00	0.00	0	Pro	2048	1	10	0.00	12.68	49	25.9	pass_20_50	repo_doc_verified_yyz	range 12.08-12.68 (5GB vol); best Pro option of all providers
++Alibaba	trial_sandbox	ecs.u1-c1m4.large (shared host)	intl SG basis	2	8	1yr subscription	33.09	0.00	3.40	36.49	768	Trial (Micro-sized)	256	24	0.5	0.00	1.52	0		pass_trial_target_2usd	intl_price_list_region_variant	active trial slot; roadmap target <$2/client MET
++Alibaba	trial_sandbox	parked (docker stop on shared host)	intl SG basis	0	0	n/a	0.00	0.00	0.14	0.14	0	Trial parked	0	0	0	0.00	0.14	0		pass_trial_target_2usd	estimate	disk-only when container stopped (1GB tenant share of 100GB ESSD Entry)
++Akamai	trial_sandbox	g6-standard-4 (Shared 8GB)	NA-core	4	8	monthly	48.00	10.00	0.00	58.00	768	Trial (Micro-sized)	256	24	0.5	0.00	2.42	0		fail_trial_target_2usd	verified_live_api_2026-08-18	2.00 without backups - misses <$2 target
++Fly.io	trial_sandbox	active machine	yyz verified	1	0.25	usage-based	0.00	0.00	0.00	0.00	0	Trial (Micro-sized)	256	1	0.5	0.00	2.32	0		fail_trial_target_2usd	repo_doc_verified_yyz	above $2 target when active
++Fly.io	trial_sandbox	suspended machine (volume-only)	yyz verified	0	0	n/a	0.00	0.00	0.00	0.00	0	Trial parked	0	0	0	0.00	0.30	0		pass_trial_target_2usd	repo_doc_verified_yyz	range 0.15-0.30 by volume size; cheapest parked-trial option below ~15 concurrent
++Alibaba	dedicated_end	ecs.ebmc5s.24xlarge (EBM bare metal)	intl SG basis	96	192	1yr subscription	2081.28	0.00	0.00	2081.28	1536	Pro	2048	80	10	0.00	26.01	49	53.1	fail_over_50	verified_intl_price_list	bare metal = isolation/SLA only; $10.8/GB vs u1 $4.1/GB
++Alibaba	dedicated_end	DDH (dedicated host smallest)	intl SG basis	0	0	monthly	1250.00	0.00	0.00	1250.00	0					0		info_only_estimate	UNVERIFIED_ESTIMATE_1000_to_1500	console-only pricing; spec/price must be confirmed with Alibaba before any plan relies on it
+diff --git a/docs/plan/alibaba-subdomains-2026-08-25.md b/docs/plan/alibaba-subdomains-2026-08-25.md
+new file mode 100644
+index 0000000..3a26474
+--- /dev/null
++++ b/docs/plan/alibaba-subdomains-2026-08-25.md
+@@ -0,0 +1,92 @@
++# `*.kucatoo.ai` public subdomains via Alibaba DNS — implemented
++
++Date: 2026-08-27 · Status: **implemented + verified** (cert issued on test
++instances) · Product: Kucatoo-Code hosting.
++
++## 1. Goal
++
++Give every customer VM a public `<slug>.kucatoo.ai` hostname in addition to its
++`.fly.dev` one. The `.fly.dev` URL always works; the `.kucatoo.ai` one is the
++branded URL, with a fly-managed TLS cert (Let's Encrypt, RSA + ECDSA).
++
++## 2. Why per-record, not a wildcard
++
++Each VM is its own fly.io app, so a single `*.kucatoo.ai` CNAME can't point at
++them all. We create a small set of DNS records **per VM**.
++
++## 3. The actual flow (3 DNS records, not one)
++
++fly.io's custom-domain cert requires **three** records per instance, returned by
++the cert request as `dns_requirements`:
++
++| Record | RR | Type | Value |
++|---|---|---|---|
++| Routing CNAME | `<slug>` | CNAME | `<token>.<app>.fly.dev` (fly's per-app token) |
++| ACME challenge | `_acme-challenge.<slug>` | CNAME | `<slug>.kucatoo.ai.<token>.flydns.net` |
++| Ownership TXT | `_fly-ownership.<slug>` | TXT | `app-<token>` |
++
++These token values are **per-app** — fetched from fly, never hardcoded.
++
++## 4. Code
++
++- **`fly_client.add_certificate(app, hostname)`** — uses the **REST** Machines
++  API `POST /apps/{app}/certificates/acme` (not GraphQL), returns the full
++  response including `dns_requirements`. Fail-open (`{}`).
++- **`aliyun_dns.py`** — `add_record(domain, rr, type, value)` (CNAME/TXT/A),
++  `delete_record(id)`; RPC signature v1.0 (HMAC-SHA1), verified against the
++  official `aliyun-python-sdk-core` (golden test).
++- **Provision** (`routes_fly._provision_rest`) — after the app/machine/release,
++  request the cert, read `dns_requirements`, and create all three records; return
++  their record ids.
++- **`clients.dns_record_id`** — stores a JSON array of the record ids (so sweep
++  can delete all three).
++- **Sweep** (`routes_fly._sweep_terminations`) — on destroy, parse the JSON list
++  and delete every DNS record (`dns_cleanup` audit event).
++
++**Fail-open throughout:** no keys / failed call = no DNS record, but provision
++and destroy proceed unchanged (the `.fly.dev` URL always works).
++
++## 5. Alibaba AccessKey setup (operator)
++
++1. In the Alibaba console (the account that owns `kucatoo.ai` Cloud DNS), create
++   a **RAM user** with only **`AliyunDNSFullAccess`** attached, then create an
++   **AccessKey** for it.
++2. Copy the **ID and secret together as a pair** — the secret is shown only once
++   at creation.
++3. Set on the control plane:
++
++```
++flyctl secrets set -a kucatoo-code `
++  ALIBABA_ACCESS_KEY_ID=LTAI… `
++  ALIBABA_ACCESS_KEY_SECRET=…
++```
++
++`FLY_APP_DOMAIN=kucatoo.ai` is already set.
++
++> Leave the AccessKey's **Network Access Control off** — the control plane's
++> fly.io egress IP changes on every deploy, so IP allow-listing would break DNS
++> provisioning on the next deploy.
++
++## 6. Troubleshooting (the failure signatures we hit)
++
++| Symptom | Cause |
++|---|---|
++| `InvalidAccessKeyId.NotFound` ("access key is not found") | AccessKey ID invalid / wrong account / deleted RAM user |
++| `Specified signature is not matched` | valid ID but the **secret is the wrong one** for that ID (mixed up a pair) |
++| cert `Not verified` forever | missing the ownership TXT / ACME records (or DNS not yet propagated) |
++| `addCertificate` Gr
+... (truncated)
+
+## Working-tree changes (uncommitted, incl. this run)
+
+diff --git a/model_harness/fleet/push.py b/model_harness/fleet/push.py
+index beaacb8..47a297b 100644
+--- a/model_harness/fleet/push.py
++++ b/model_harness/fleet/push.py
+@@ -15,6 +15,7 @@ import time
+ 
+ import requests
+ 
++from model_harness import feature_flags
+ from model_harness.fleet.collector import collect
+ 
+ logger = logging.getLogger(__name__)
+@@ -24,8 +25,7 @@ _MIN_INTERVAL_SECONDS = 300  # never push more often than every 5 minutes
+ 
+ 
+ def _enabled() -> bool:
+-    return (os.environ.get("FLEET_TELEMETRY_OPT_IN") or "").lower() in (
+-        "1", "true", "yes", "on")
++    return feature_flags.fleet_telemetry_opt_in()
+ 
+ 
+ def _url() -> str:
+diff --git a/model_harness/web/agent_runs.py b/model_harness/web/agent_runs.py
+index 5f4fc38..12184c8 100644
+--- a/model_harness/web/agent_runs.py
++++ b/model_harness/web/agent_runs.py
+@@ -10,6 +10,7 @@ from typing import Any
+ 
+ from flask import Response, g, has_request_context, jsonify, request, stream_with_context
+ 
++from model_harness import feature_flags
+ from model_harness.agents.modes import AgentMode, parse_mode
+ from model_harness.core.interfaces import HarnessError
+ from model_harness.skilldag import enrich_with_skilldag, schedule_mining
+@@ -65,6 +66,9 @@ async def _maybe_run_review(harness, agent) -> dict | None:
+         return None
+     cfg = getattr(harness, "config", None)
+     enabled = bool(getattr(cfg, "review_pass_enabled", False))
++    flag = feature_flags.get_flag("review_pass_enabled")
++    if flag is not None:
++        enabled = flag
+     status = getattr(state, "status", None)
+     status_val = status.value if hasattr(status, "value") else str(status)
+     claimed_success = (
+diff --git a/model_harness/web/auth.py b/model_harness/web/auth.py
+index c6eeb52..1469c5e 100644
+--- a/model_harness/web/auth.py
++++ b/model_harness/web/auth.py
+@@ -165,8 +165,14 @@ def resolve_role(app: Flask) -> tuple[str | None, dict | None, dict | None]:
+         return ROLE_GUEST, record, None
+     # Optional Clerk auth (auth_clerk.py): a valid Clerk session JWT gets
+     # the same privileges as the API_TOKEN path. Never denies — any failure
+-    # falls through to the existing logic below unchanged.
+-    claims = auth_clerk.verify_token_claims(presented) if presented else None
++    # falls through to the existing logic below unchanged. The token comes
++    # from the Authorization header, ?token=, or the first-party
++    # __kucatoo_clerk cookie the frontend mirrors Clerk's cross-domain
++    # __session cookie into (so a fresh page load can resolve the session).
++    clerk_token = (presented
++                   or (request.cookies.get("__kucatoo_clerk") or "").strip()
++                   or None)
++    claims = auth_clerk.verify_token_claims(clerk_token) if clerk_token else None
+     if claims:
+         return ROLE_TOKEN, None, claims
+     if not any_auth_configured(app):
+@@ -179,6 +185,46 @@ def oauth_configured() -> bool:
+     return bool(os.environ.get("GOOGLE_CLIENT_ID"))
+ 
+ 
++def operator_emails() -> set:
++    """The operator allowlist (OPERATOR_ALLOWED_EMAILS, comma-separated, lowercase).
++
++    The same allowlist that gates Google owner sign-in. For Clerk it must be
++    explicitly non-empty before any Clerk user is treated as the operator.
++    Falls back to the legacy ALLOWED_EMAILS name for backward compatibility."""
++    return {
++        e.strip().lower()
++        for e in os.environ.get(
++            "OPERATOR_ALLOWED_EMAILS",
++            os.environ.get("ALLOWED_EMAILS", ""),
++        ).split(",")
++        if e.strip()
++    }
++
++
++def is_operator() -> bool:
++    """True for the operator: Google owner, API_TOKEN, or an allowlisted
++    Clerk user (their Clerk email is in OPERATOR_ALLOWED_EMAILS).
++
++    Safe outside a request context (returns False)."""
++    try:
++        role = getattr(g, "user_role", None)
++        via = getattr(g, "auth_via", None)
++        clerk_email = getattr(g, "clerk_email", None)
++    except RuntimeError:
++        return False
++    if role == ROLE_OWNER:
++        return True
++    if role == ROLE_TOKEN and via != "clerk":
++        return True
++    if via == "clerk":
++        emails = operator_emails()
++        if emails:
++            email = (clerk_email or "").strip().lower()
++            return bool(email and email in emails)
++        return False
++    return False
++
++
+ def any_auth_configured(app: Flask) -> bool:
+     return bool(app.config.get("API_TOKEN")) or oauth_configured() \
+         or auth_clerk.require_signin()
+diff --git a/model_harness/web/auth_google.py b/model_harness/web/auth_google.py
+index 521544c..41e2a72 100644
+--- a/model_harness/web/auth_google.py
++++ b/model_harness/web/auth_google.py
+@@ -88,7 +88,10 @@ def init_google_auth(app) -> None:
+ def _allowed_emails() -> list[str]:
+     return [
+         e.strip().lower()
+-        for e in os.environ.get("ALLOWED_EMAILS", "").split(",")
++        for e in os.environ.get(
++            "OPERATOR_ALLOWED_EMAILS",
++            os.environ.get("ALLOWED_EMAILS", ""),
++        ).split(",")
+         if e.strip()
+     ]
+ 
+diff --git a/model_harness/web/direct_chat.py b/model_harness/web/direct_chat.py
+index c9ef891..b8a96f0 100644
+--- a/model_harness/web/direct_chat.py
++++ b/model_harness/web/direct_chat.py
+@@ -10,6 +10,7 @@ from typing import Any
+ 
+ from flask import Response, g, has_request_context, jsonify, request, stream_with_context
+ 
++from model_harness import feature_flags
+ from model_harness.agents.modes import AgentMode, parse_mode
+ from model_harness.core.interfaces import HarnessError
+ from model_harness.skilldag import enrich_with_skilldag, schedule_mining
+@@ -143,11 +144,15 @@ async def _direct_stream_async(
+         memory_block = ""
+         recall_on = memory_recall
+         if recall_on is None:
+-            recall_on = getattr(
+-                getattr(harness, "config", None),
+-                "direct_chat_memory_recall",
+-                True,
+-            )
++            flag = feature_flags.get_flag("memory_recall_enabled")
++            if flag is not None:
++                recall_on = flag
++            else:
++                recall_on = getattr(
++                    getattr(harness, "config", None),
++                    "direct_chat_memory_recall",
++                    True,
++                )
+         if recall_on:
+             try:
+                 ms = getattr(harness, "memory_systems", None)
+diff --git a/model_harness/web/fly_client.py b/model_harness/web/fly_client.py
+index ec8a2d3..bf89618 100644
+--- a/model_harness/web/fly_client.py
++++ b/model_harness/web/fly_client.py
+@@ -359,7 +359,7 @@ class FlyClient:
+         caller can read issuance state; ``configured=True`` means issued/active.
+         """
+         query = """
+-        query($appId: ID!) {
++        query($appId: String!) {
+           app(id: $appId) {
+             certificates {
+               nodes { hostname configured clientStatus }
+diff --git a/model_harness/web/hosting_tiers.py b/model_harness/web/hosting_tiers.py
+index 09b1b95..0e7f17f 100644
+--- a/model_harness/web/hosting_tiers.py
++++ b/model_harness/web/hosting_tiers.py
+@@ -45,7 +45,7 @@ FULL_IMAGE = (
+     "@sha256:b58045700458749e9fa806bf212738d6406b5965057103d833bd8ae5c1d71238"
+ )
+ 
+-#: Catalog order for the UI. Pro ships disabled (hidden until defined);
++#: Catalog order for the UI. All four tiers ship enabled by default;
+ #: escape-hatch sizes (4/8 GB) are NOT tiers — operator-assigned only.
+ TIER_DEFAULTS = (
+     {
+@@ -98,7 +98,7 @@ TIER_DEFAULTS = (
+         "volumes_gb": (1, 2, 3, 5),
+         "image_tag": FULL_IMAGE,
+         "price_env": "STRIPE_PRICE_ID_PRO",
+-        "enabled": 0,
++        "enabled": 1,
+         "shared_models": ("deepseek-v4-flash", "deepseek-v4-pro"),
+         "cap_env": "SUBSCRIBER_CAP_PRO_USD",
+     },
+diff --git a/model_harness/web/routes_fleet.py b/model_harness/web/routes_fleet.py
+index b4d2274..3441ea7 100644
+--- a/model_harness/web/routes_fleet.py
++++ b/model_harness/web/routes_fleet.py
+@@ -20,6 +20,7 @@ from pathlib import Path
+ from flask import Blueprint, g, jsonify, request
+ 
+ from model_harness.fleet.collector import validate_payload
++from model_harness.web.auth import is_operator
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -48,9 +49,7 @@ def _fleet_file() -> Path:
+ 
+ 
+ def _is_operator() -> bool:
+-    role = getattr(g, "user_role", None)
+-    via = getattr(g, "auth_via", None)
+-    return role == "owner" or (role == "token" and via != "clerk")
++    return is_operator()
+ 
+ 
+ def _fleet_token_ok() -> bool:
+diff --git a/model_harness/web/routes_fly.py b/model_harness/web/routes_fly.py
+index edfccda..014c486 100644
+--- a/model_harness/web/routes_fly.py
++++ b/model_harness/web/routes_fly.py
+@@ -45,6 +45,7 @@ import logging
+ import os
+ import re
+ import secrets
++import socket
+ import subprocess
+ import time
+ from datetime import datetime, timedelta, timezone
+@@ -59,6 +60,7 @@ from model_harness.web import fly_client
+ from model_harness.web import hosting_tiers
+ from model_harness.web import pay_hub
+ from model_harness.web import routes_drive
++from model_harness.web.auth import is_operator
+ from model_harness.web.routes_billing import (
+     stripe_configured,
+     update_subscription_price,
+@@ -198,15 +200,13 @@ def _normalize_name(raw: str) -> str:
+ def _operator_only():
+     """403 response unless the caller is the operator.
+ 
+-    The operator authenticates as owner (Google session) or via the API_TOKEN
+-    (``auth_via == "token"``). A signed-in Clerk customer also gets role
+-    "token" but ``auth_via == "clerk"`` — and must NOT reach operator-only
+-    resources (their own Sites tab / fly VM list, the operator's local project
+-    registry, etc.).
++    The operator authenticates as owner (Google session), via the API_TOKEN,
++    or as an allowlisted Clerk user (OPERATOR_ALLOWED_EMAILS). A plain Clerk
++    customer (role "token", auth_via == "clerk", not allowlisted) must NOT
++    reach operator-only resources (their own Sites tab / fly VM list, the
++    operator's local project registry, etc.).
+     """
+-    role = getattr(g, "user_role", None)
+-    via = getattr(g, "auth_via", None)
+-    if role == "owner" or (role == "token" and via != "clerk"):
++    if is_operator():
+         return None
+     return jsonify({"ok": False, "error": "operator role required."}), 403
+ 
+@@ -291,7 +291,9 @@ def _resolve_tier_and_gate(body: dict):
+ def _persist_provision(name: str, params: dict, customer: str | None,
+                        gate_notes: list[str],
+                        operator: str | None = None,
+-                       dns_record_ids: list[str] | None = None) -> None:
++                       dns_record_ids: list[str] | None = None,
++                       custom_domain: str | None = None,
++                       subdomain: str | None = None) -> None:
+     """Persist the chosen shape on the client row + audit the deploy."""
+     clients_store.record_deployment_event(
+         "provision",
+@@ -308,7 +310,10 @@ def _persist_provision(name: str, params: dict, customer: str | None,
+             memory_mb=params["memory_mb"],
+             volume_gb=params["volume_gb"], fly_app=name,
+             dns_record_id=json.dumps(dns_record_ids) if dns_record_ids else None,
+-            region=params.get("region"))
++            region=params.get("region"),
++            custom_domain=custom_domain,
++            custom_domain_status="provisioning" if custom_domain else None,
++            subdomain=subdomain)
+ 
+ 
+ def _parse_apps_json(text: str) -> list[dict] | None:
+@@ -561,20 +566,29 @@ def run_provision(name: str, params: dict, body: dict,
+         return jsonify({"ok": False, "error": region_err}), 400
+     params["region"] = region
+ 
++    # Public URL for the customer: the branded subdomain when configured,
++    # else the fly.dev fallback (kept in case subdomain/DNS is still settling).
++    subdomain = (body.get("subdomain") or "").strip() or None
++    domain = (os.environ.get("FLY_APP_DOMAIN") or "").strip()
++    hostname = f"{subdomain}.{domain}" if subdomain and domain else None
++    url = f"https://{hostname}" if hostname else f"https://{name}.fly.dev"
++
+     client = _fly_client()
+     if client is not None:
+         error, notes, dns_record_ids = _provision_rest(client, name, params, body)
+         if error:
+             return error
+         _persist_provision(name, params, customer, gate_notes,
+-                           operator=operator, dns_record_ids=dns_record_ids)
++                           operator=operator, dns_record_ids=dns_record_ids,
++                           custom_domain=hostname, subdomain=subdomain)
+         # REST provisions complete synchronously: record a done entry so
+         # the status endpoint (and any polling client) sees a settled state.
+         _DEPLOYS[name] = {"status": "done", "tier": params["tier"],
+                           "memory_applied": True, "started_at": time.time()}
+         return jsonify({"ok": True, "name": name, "deploy": "done",
+                         "tier": params["tier"], "params": params,
+-                        "notes": notes})
++                        "url": url, "subdomain": subdomain,
++                        "hostname": hostname, "notes": notes})
+ 
+     # ── flyctl fallback (no FLY_API_TOKEN) ────────────────────────────
+     if not _cli_available():
+@@ -609,9 +623,12 @@ def run_provision(name: str, params: dict, body: dict,
+                       "tier": params["tier"], "memory_mb": params["memory_mb"],
+                       "memory_applied": False}
+     _persist_provision(name, params, customer, gate_notes,
+-                       operator=operator)
++                       operator=operator,
++                       custom_domain=hostname, subdomain=subdomain)
+     return jsonify({"ok": True, "name": name, "deploy": "started",
+-                    "tier": params["tier"], "params": params, "notes": notes})
++                    "tier": params["tier"], "params": params,
++                    "url": url, "subdomain": subdomain,
++                    "hostname": hostname, "notes": notes})
+ 
+ 
+ @bp.route("/api/fly/provision", methods=["POST"])
+@@ -700,6 +717,89 @@ def _health_check(app_name: str) -> tuple[bool, str]:
+         return False, str(exc)
+ 
+ 
++
++
++_READY_SINCE: dict[str, float] = {}
++_READY_SETTLE_SECONDS = 15
++
++
++def _machine_started(app_name: str) -> bool:
++    """True when the client app has at least one 'started' machine."""
++    client = _fly_client()
++    if client is None or not app_name:
++        return False
++    try:
++        machines = client.list_machines(app_name)
++        items = (machines if isinstance(machines, list)
++                 else (machines or {}).get("machines", []))
++        return any(m.get("state") == "started" for m in items if isinstance(m, dict))
++    except Exception:
++        return False
++
++
++def _cert_ready(app_name: str, hostname: str) -> bool:
++    """True when the managed TLS cert for hostname is issued (configured)."""
++    client = _fly_client()
++    if client is None or not app_name or not hostname:
++        return False
++    try:
++        node = client.get_certificate(app_name, hostname)
++        return bool(node.get("configured"))
++    except Exception:
++        return False
++
++
++def _dns_propagated(hostname: str) -> bool:
++    """True when the subdomain resolves (its CNAME has propagated)."""
++    if not hostname:
++        return False
++    try:
++        socket.getaddrinfo(hostname, 443)
++        return True
++    except (socket.gaierror, OSError):
++        return False
++
++
++def _instance_readiness(row: dict) -> dict:
++    """Readiness snapshot for one client instance (machine/cert/dns/health).
++
++    Once all conditions first become true we wait _READY_SETTLE_SECONDS
++    before reporting ready so a flaky first success does not flip the button
++    prematurely.
++    """
++    fly_app = row.get("fly_app") or ""
++    slug = row.get("slug") or ""
++    domain = (os.environ.get("FLY_APP_DOMAIN") or "").strip()
++    hostname = (row.get("custom_domain") or "").strip()
++    if not hostname and slug and domain:
++        hostname = f"{slug}.{domain}"
++    if not fly_app:
++        return {"ready": False, "stage": "provisioning", "machine": False,
++                "cert": False, "dns": False, "health": False,
++                "url": "", "hostname": hostname}
++    machine = _machine_started(fly_app)
++    cert = _cert_ready(fly_app, hostname) if hostname else False
++    dns = _dns_propagated(hostname) if hostname else False
++    health_ok, health_detail = _health_check(fly_app)
++    conditions = bool(machine and cert and dns and health_ok)
++    now = time.time()
++    if conditions:
++        first = _READY_SINCE.get(fly_app)
++        if first is None:
++            first = now
++            _READY_SINCE[fly_app] = first
++        ready = (now - first) >= _READY_SETTLE_SECONDS
++    else:
++        _READY_SINCE.pop(fly_app, None)
++        ready = False
++    url = f"https://{hostname}" if hostname else (f"https://{fly_app}.fly.dev" if fly_app else "")
++    return {"ready": ready,
++            "stage": "ready" if ready else "provisioning",
++            "machine": machine, "cert": cert, "dns": dns,
++            "health": health_ok, "health_detail": health_detail,
++            "url": url, "hostname": hostname}
++
++
+ @bp.route("/api/instances")
+ def api_instances():
+     """The signed-in customer's instances (multi-instance console).
+@@ -714,9 +814,7 @@ def api_instances():
+     instances = []
+     for row in clients_store.list_clients_for(email):
+         fly_app = row.get("fly_app") or ""
+-        health_ok, health_detail = False, ""
+-        if fly_app:
+-            health_ok, health_detail = _health_check(fly_app)
++        readiness = _instance_readiness(row)
+         instances.append({
+             "id": row.get("id"),
+             "name": fly_app,
+@@ -727,12 +825,14 @@ def api_instances():
+             "tier": row.get("tier") or "",
+             "region": row.get("region") or "",
+             "status": row.get("status") or "",
+-            "url": f"https://{fly_app}.fly.dev" if fly_app else "",
++            "url": readiness.get("url") or (f"https://{fly_app}.fly.dev" if fly_app else ""),
++            "hostname": readiness.get("hostname") or "",
+             "custom_domain": row.get("custom_domain") or "",
+             "custom_domain_status": row.get("custom_domain_status") or "",
+             "memory_mb": row.get("memory_mb"),
+             "volume_gb": row.get("volume_gb"),
+-            "health": {"ok": health_ok, "detail": health_detail},
++            "health": {"ok": readiness["health"], "detail": readiness.get("health_detail", "")},
++            "readiness": readiness,
+             "created_at": row.get("created_at"),
+         })
+     return jsonify({"ok": True, "instances": instances})
+diff --git a/model_harness/web/routes_pages.py b/model_harness/web/routes_pages.py
+index 44ae036..a7bf320 100644
+--- a/model_harness/web/routes_pages.py
++++ b/model_harness/web/routes_pages.py
+@@ -12,21 +12,31 @@ import re
+ from datetime import datetime, timedelta
+ from html import unescape as _html_unescape
+ 
++import requests
+ from flask import (
+     Blueprint,
+     abort,
+     current_app,
+     g,
+     jsonify,
++    redirect,
+     render_template,
+     request,
+     send_from_directory,
+     session,
+ )
+ 
+-from model_harness.web import pay_hub
+-from model_harness.web.auth import ROLE_OWNER, request_authenticated
+-from model_harness.web.auth_clerk import publishable_key as clerk_publishable_key
++from model_harness.core.config import DEFAULT_PROVIDERS
++from model_harness.web import clients, hosting_tiers, pay_hub, subscriber_limits
++from model_harness.web.auth import (
++    ROLE_TOKEN,
++    is_operator,
++    request_authenticated,
++)
++from model_harness.web.auth_clerk import (
++    publishable_key as clerk_publishable_key,
++    require_signin,
++)
+ from model_harness.web.routes_common import (
+     BASE_DIR,
+     _default_model_id,
+@@ -37,6 +47,9 @@ logger = logging.getLogger(__name__)
+ 
+ bp = Blueprint("pages", __name__)
+ 
++#: model_id → human label, for rendering each tier's shared-model list.
++_MODEL_LABELS = {c.model_id: c.label for c in DEFAULT_PROVIDERS}
++
+ 
+ def _static_version(filename: str) -> str:
+     """Cache-bust version for a static asset: the file's mtime, so any
+@@ -60,10 +73,111 @@ def _css_version() -> str:
+         return "1"
+ 
+ 
++def _landing_catalog() -> dict:
++    """The public landing page's catalog: live Stripe prices (from the hub)
++    merged with the control plane's tier specs (RAM/disk)."""
++    catalog: dict = {"tiers": [], "bandwidth": [], "storage_monthly": None,
++                     "disk_sizes": []}
++    hub = (pay_hub.hub_url() or "").rstrip("/")
++    data: dict = {}
++    try:
++        if hub:
++            resp = requests.get(f"{hub}/v1/catalog", timeout=10)
++            resp.raise_for_status()
++            data = resp.json() or {}
++    except requests.RequestException:
++        data = {}
++    plans = {(pl.get("key") or ""): pl for pl in data.get("plans", [])}
++    catalog["models"] = (
++        [{"label": c.label,
++          "vision": bool(getattr(c, "supports_vision", False)),
++          "video": False}
++         for c in DEFAULT_PROVIDERS]
++        + [{"label": "MiniMax H3", "vision": False, "video": True}]
++    )
++
++    for spec in hosting_tiers.TIER_DEFAULTS:
++        if not spec.get("enabled"):
++            continue
++        tier = spec["tier"]
++        amounts = {}
++        for interval in ("monthly", "quarterly", "annual"):
++            amounts[interval] = plans.get(f"{tier}_{interval}", {}).get("amount")
++        catalog["tiers"].append({
++            "tier": tier,
++            "label": spec.get("label", tier),
++            "memory_mb": spec.get("memory_mb"),
++            "volume_gb": spec.get("volume_gb"),
++            "amounts": amounts,
++            "shared_models": [_MODEL_LABELS.get(m, m)
++                              for m in spec.get("shared_models", ())],
++            "credits": int(round(subscriber_limits.cap_usd(tier) * 100)),
++        })
++
++    monthly_bw = (data.get("bandwidth") or {}).get("monthly", {})
++    for b in data.get("bandwidth_labels", []):
++        key = b.get("key") or ""
++        catalog["bandwidth"].append({
++            "key": key,
++            "label": b.get("label") or key,
++            "amount": monthly_bw.get(key, {}).get("amount") if key else None,
++        })
++
++    catalog["storage_monthly"] = (
++        (data.get("storage") or {}).get("monthly") or {}).get("amount")
++    catalog["disk_sizes"] = data.get("disk_sizes", [])
++    return catalog
++
++
++def _is_operator() -> bool:
++    """True for the operator: owner (Google session), API_TOKEN, or an
++    allowlisted Clerk user (their Clerk email is in OPERATOR_ALLOWED_EMAILS)."""
++    return is_operator()
++
++
++def _landing_response(subscribe: bool = False) -> str:
++    """Render the public landing page (unauth fallback / new-customer plans)."""
++    theme = session.get("theme", "dark")
++    return render_template(
++        "landing.html",
++        theme=theme,
++        css_version=_css_version(),
++        clerk_publishable_key=clerk_publishable_key(),
++        catalog=_landing_catalog(),
++        subscribe=subscribe,
++        pay_hub_url=pay_hub.hub_url(),
++    )
++
++
++def _signed_in_required():
++    """The landing page when the visitor isn't signed in AND this is a
++    customer-facing (Clerk-enabled) deployment, else None."""
++    if getattr(g, "user_role", None) is None and require_signin():
++        return _landing_response()
++    return None
++
++
+ @bp.route("/")
+ def index() -> str:
+     session.setdefault("theme", "dark")
+     theme = session.get("theme", "dark")
++
++    # Unauthenticated visitors see the public marketing/landing page (live
++    # catalog); signed-in users get the app.
++    landing = _signed_in_required()
++    if landing is not None:
++        return landing
++
++    # Onboarding: a signed-in Clerk customer with no active subscription is
++    # sent to the plans (subscribe mode) instead of the empty app shell.
++    if (request.args.get("app") != "1"
++            and not _is_operator()
++            and getattr(g, "user_role", None) == ROLE_TOKEN
++            and getattr(g, "auth_via", None) == "clerk"
++            and getattr(g, "clerk_user_id", None)
++            and not clients.has_active_subscription(g.clerk_user_id)):
++        return _landing_response(subscribe=True)
++
+     harness = get_harness()
+     # Cache-bust versions for static assets: each file's mtime, so any
+     # edit forces browsers to re-fetch (Flask dev server sends no
+@@ -114,6 +228,9 @@ def help_page() -> str:
+ @bp.route("/vision")
+ def vision_page() -> str:
+     """Vision page: Qwen text-to-image generation and image editing."""
++    landing = _signed_in_required()
++    if landing is not None:
++        return landing
+     theme = session.get("theme", "dark")
+     css_version = _css_version()
+     return render_template("vision.html", theme=theme, css_version=css_version)
+@@ -122,6 +239,9 @@ def vision_page() -> str:
+ @bp.route("/video")
+ def video_page() -> str:
+     """Video page: MiniMax-H3 text/image-to-video generation."""
++    landing = _signed_in_required()
++    if landing is not None:
++        return landing
+     theme = session.get("theme", "dark")
+     css_version = _css_version()
+     return render_template("video.html", theme=theme, css_version=css_version)
+@@ -432,7 +552,7 @@ def settings_page() -> str:
+     return render_template("settings.html", theme=theme,
+                            css_version=_css_version(),
+                            clerk_publishable_key=clerk_publishable_key(),
+-                           is_owner=getattr(g, "user_role", None) == ROLE_OWNER,
++                           is_operator=is_operator(),
+                            pay_hub_url=pay_hub.hub_url())
+ 
+ 
+@@ -440,14 +560,15 @@ def settings_page() -> str:
+ def billing_return() -> str:
+     """Post-checkout landing page (the hub's success/cancel return_url).
+ 
+-    Shows a neutral "your plan is activating…" note and a link to the hub;
+-    the entitlement webhook/provision hook (not this page) is the
+-    authoritative grant, so it deliberately says nothing about success or
+-    failure.
++    Polls the signed-in customer's newest instance for provisioning readiness
++    and flips a disabled "Provisioning…" button into an enabled "Your workspace
++    is ready" link once the machine is up, the subdomain resolves, the TLS cert
++    is issued and the health probe passes (with a settle grace).
+     """
+     theme = session.get("theme", "dark")
+     return render_template("billing_return.html", theme=theme,
+                            css_version=_css_version(),
++                           clerk_publishable_key=clerk_publishable_key(),
+                            pay_hub_url=pay_hub.hub_url())
+ 
+ 
+diff --git a/model_harness/web/routes_settings.py b/model_harness/web/routes_settings.py
+index d892288..87ef877 100644
+--- a/model_harness/web/routes_settings.py
++++ b/model_harness/web/routes_settings.py
+@@ -16,11 +16,12 @@ import re
+ 
+ from flask import Blueprint, g, jsonify, request
+ 
++from model_harness import feature_flags
+ from model_harness.core.config import DEFAULT_PROVIDERS, PROVIDER_BASE_URLS
+ from model_harness.web import clients as clients_store
+ from model_harness.web import hosting_tiers
+ from model_harness.web import subscriber_limits
+-from model_harness.web.auth import ROLE_OWNER
++from model_harness.web.auth import is_operator
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -164,7 +165,7 @@ def api_settings_keys_delete(provider: str):
+     })
+ 
+ 
+-# ── Hosting tier toggles (owner-only, hosting plan §6) ─────────────────
++# ── Hosting tier toggles (operator-only, hosting plan §6) ─────────────────
+ # The tier catalog + validation live in hosting_tiers.py; the enabled
+ # switch persists in clients.db `tier_config`. Toggle-off is SOFT: running
+ # deployments on a disabled tier keep running and billing — the tier only
+@@ -174,8 +175,8 @@ def api_settings_keys_delete(provider: str):
+ @bp.route("/api/settings/tiers")
+ def api_settings_tiers_list():
+     """Tier descriptors for the deploy picker and the Settings toggles."""
+-    if getattr(g, "user_role", None) != ROLE_OWNER:
+-        return jsonify({"ok": False, "error": "owner role required."}), 403
++    if not is_operator():
++        return jsonify({"ok": False, "error": "operator role required."}), 403
+     return jsonify({
+         "ok": True,
+         "tiers": hosting_tiers.picker_payload(
+@@ -186,8 +187,8 @@ def api_settings_tiers_list():
+ @bp.route("/api/settings/tiers", methods=["PATCH"])
+ def api_settings_tiers_patch():
+     """Toggle a tier on/off: body ``{"tier": "...", "enabled": bool}``."""
+-    if getattr(g, "user_role", None) != ROLE_OWNER:
+-        return jsonify({"ok": False, "error": "owner role required."}), 403
++    if not is_operator():
++        return jsonify({"ok": False, "error": "operator role required."}), 403
+     body = request.get_json(silent=True) or {}
+     tier = str(body.get("tier") or "").strip().lower()
+     if tier not in hosting_tiers.TIER_NAMES:
+@@ -219,6 +220,29 @@ def api_settings_tiers_patch():
+     })
+ 
+ 
++# ── Feature toggles (fleet telemetry / memory recall / review pass) ───
++# Persisted to <DATA_DIR>/feature_flags.json and read at runtime by the
++# relevant subsystems (fail-open, env/config as the fallback).
++
++@bp.route("/api/settings/flags")
++def api_settings_flags_list():
++    if not is_operator():
++        return jsonify({"ok": False, "error": "operator role required."}), 403
++    return jsonify({"ok": True, "flags": feature_flags.read_flags()})
++
++
++@bp.route("/api/settings/flags", methods=["PATCH"])
++def api_settings_flags_patch():
++    if not is_operator():
++        return jsonify({"ok": False, "error": "operator role required."}), 403
++    body = request.get_json(silent=True) or {}
++    allowed = set(feature_flags.DEFAULT_FLAGS)
++    for name, value in body.items():
++        if name in allowed:
++            feature_flags.set_flag(name, bool(value))
++    return jsonify({"ok": True, "flags": feature_flags.read_flags()})
++
++
+ # ── Custom (business) domain (Plus/Pro) ───────────────────────────────
+ # Bring-your-own-domain: the customer points a hostname at their VM. One
+ # CNAME record; fly auto-issues the managed cert once DNS resolves. Tier-gated
+diff --git a/model_harness/web/routes_sites.py b/model_harness/web/routes_sites.py
+index 65327b4..8f3291f 100644
+--- a/model_harness/web/routes_sites.py
++++ b/model_harness/web/routes_sites.py
+@@ -33,6 +33,7 @@ from flask import Blueprint, g, jsonify, request
+ 
+ import server_manager
+ from model_harness.core import projects as projects_mod
++from model_harness.web.auth import is_operator
+ from model_harness.web.routes_common import BASE_DIR
+ 
+ logger = logging.getLogger(__name__)
+@@ -45,13 +46,11 @@ def _operator_guard():
+     """The Sites registry (local Kucatoo projects, run control, staging,
+     backup) is the OPERATOR's view — never a signed-in customer's.
+ 
+-    A Clerk customer has role "token" but ``auth_via == "clerk"``; only owner
+-    (Google session) or the API_TOKEN path (``auth_via == "token"``) may touch
+-    this registry.
++    A Clerk customer has role "token" but ``auth_via == "clerk"``; only the
++    operator (Google owner, the API_TOKEN path, or an allowlisted Clerk user)
++    may touch this registry.
+     """
+-    role = getattr(g, "user_role", None)
+-    via = getattr(g, "auth_via", None)
+-    if role == "owner" or (role == "token" and via != "clerk"):
++    if is_operator():
+         return None
+     return jsonify({"ok": False, "error": "operator role required."}), 403
+ 
+diff --git a/model_harness/web/routes_status.py b/model_harness/web/routes_status.py
+index 28171b7..44d172d 100644
+--- a/model_harness/web/routes_status.py
++++ b/model_harness/web/routes_status.py
+@@ -140,7 +140,7 @@ def api_auth_me():
+     role = getattr(g, "user_role", None)
+     via = getattr(g, "auth_via", None)
+     payload = {"ok": True, "role": role, "auth_via": via,
+-               "is_operator": role == "owner" or (role == "token" and via != "clerk"),
++               "is_operator": web_auth.is_operator(),
+                "token_enabled": web_auth.token_auth_enabled(
+                    current_app.config.get("DATA_DIR_PATH"))}
+     payload["trial"] = None
+diff --git a/static/css/style.css b/static/css/style.css
+index 9d12c9b..5ab1c01 100644
+--- a/static/css/style.css
++++ b/static/css/style.css
+@@ -171,7 +171,8 @@ body {
+ }
+ .server-status-dot.running { background: #2ecc40; }
+ .server-status-dot.stopped { background: #ff4136; }
+-.server-status-dot.unmanaged { background: #ff851b; }
++.server-status-dot.unmanaged { background: #2ecc40; }
++.server-status-dot.booting { background: #ff851b; }
+ 
+ /* Footer */
+ .app-footer {
+@@ -1138,6 +1139,7 @@ body.theme-light .loader-timer {
+     white-space: nowrap;
+ }
+ .role-badge.owner { color: var(--accent); border-color: var(--accent); }
++.role-badge.operator { color: #2ecc40; border-color: #2ecc40; }
+ .quota-badge { color: var(--warning); }
+ .guests-card {
+     margin-top: 1rem;
+diff --git a/static/js/app.js b/static/js/app.js
+index 304d3f2..b89bacc 100644
+--- a/static/js/app.js
++++ b/static/js/app.js
+@@ -323,6 +323,7 @@
+         instancesEmpty:   $('instancesEmpty'),
+         // Auth / guests
+         roleBadge:      $('roleBadge'),
++        operatorBadge:  $('operatorBadge'),
+         quotaBadge:     $('quotaBadge'),
+         guestsCard:     $('guestsCard'),
+         guestLabelInput: $('guestLabelInput'),
+@@ -4116,6 +4117,9 @@
+         document.querySelectorAll('.operator-only').forEach((el) => {
+             el.hidden = !isOp;
+         });
++        if (els.operatorBadge) {
++            els.operatorBadge.hidden = !isOp;
++        }
+     }
+ 
+     async function loadSites() {
+@@ -5472,6 +5476,7 @@
+         els.serverStatusDot.classList.toggle('running', kind === 'running');
+         els.serverStatusDot.classList.toggle('stopped', kind === 'stopped');
+         els.serverStatusDot.classList.toggle('unmanaged', kind === 'unmanaged');
++        els.serverStatusDot.classList.toggle('booting', kind === 'booting');
+         els.serverStatusDot.title = tooltip;
+     }
+ 
+@@ -5483,8 +5488,14 @@
+             const resp = await apiFetch(MANAGER_BASE + '/server/status');
+             const data = await resp.json();
+             if (data.running && data.managed) {
+-                setServerDot('running',
+-                    `server running (pid ${data.pid}, port ${data.port})`);
++                const ageSecs = (Date.now() / 1000) - (data.started_at || 0);
++                if (ageSecs < 15) {
++                    setServerDot('booting',
++                        `server booting (pid ${data.pid}, port ${data.port})`);
++                } else {
++                    setServerDot('running',
++                        `server running (pid ${data.pid}, port ${data.port})`);
++                }
+             } else if (data.running) {
+                 setServerDot('unmanaged',
+                     `running (unmanaged, pid ${data.pid}) — click Restart to take ownership`);
+diff --git a/static/js/clerk-auth.js b/static/js/clerk-auth.js
+index 0462a3b..c46cd96 100644
+--- a/static/js/clerk-auth.js
++++ b/static/js/clerk-auth.js
+@@ -23,6 +23,11 @@
+         isSignedIn: function () { return Promise.resolve(false); },
+         getToken: function () { return Promise.resolve(null); },
+         mountUI: function () { return Promise.resolve(); },
++        renderHeader: function () { return Promise.resolve(); },
++        openSignIn: function () { return Promise.resolve(); },
++        openSignUp: function () { return Promise.resolve(); },
++        reloadIfSignedIn: function () { return Promise.resolve(); },
++        signOut: function () { return Promise.resolve(); },
+     };
+     window.KucatooClerk = api;
+ 
+@@ -84,8 +89,33 @@
+             if (!clerk || typeof clerk.load !== 'function') {
+                 throw new Error('clerk.browser.js did not expose a Clerk instance');
+             }
+-            await clerk.load({ ui: { ClerkUI: window.__internal_ClerkUICtor } });
++            await clerk.load({
++                ui: { ClerkUI: window.__internal_ClerkUICtor },
++                // After sign-out, land back on the public landing page
++                // (logged-out visitors get the marketing page, not the app).
++                afterSignOutUrl: '/',
++            });
+             api.enabled = true;
++            // Bridge cookie: Clerk's own __session cookie lives on the
++            // frontend domain (clerk.kucatoo.ai), invisible to this app's
++            // backend. Mirror the session token into a FIRST-PARTY cookie so
++            // server-rendered pages (the "/" landing-vs-app split) can detect
++            // auth on a fresh page load.
++            var syncSessionCookie = function () {
++                if (clerk && clerk.session) {
++                    clerk.session.getToken().then(function (token) {
++                        if (token) {
++                            document.cookie = '__kucatoo_clerk=' +
++                                encodeURIComponent(token) +
++                                '; path=/; samesite=lax; max-age=43200';
++                        }
++                    }).catch(function () {});
++                } else {
++                    document.cookie = '__kucatoo_clerk=; path=/; max-age=0';
++                }
++            };
++            clerk.addListener(syncSessionCookie);
++            syncSessionCookie();
+             // Universal token attachment: wrap window.fetch so EVERY
+             // same-origin /api/* call carries the session JWT when signed
+             // in — including the raw fetch() call sites that bypass
+@@ -122,6 +152,54 @@
+         return !!(api.enabled && clerk && clerk.session);
+     };
+ 
++    // Open Clerk's hosted sign-in/sign-up directly (used by the public
++    // landing page CTAs). Redirects back to '/' after auth.
++    api.openSignIn = async function () {
++        await ready;
++        if (!api.enabled || !clerk) return;
++        try {
++            clerk.openSignIn({
++                afterSignInUrl: '/',
++                afterSignUpUrl: '/',
++            });
++        } catch (e) {
++            console.warn('Clerk openSignIn failed:', e);
++        }
++    };
++
++    // Sign-up variant (landing "Get started" for new users).
++    api.openSignUp = async function () {
++        await ready;
++        if (!api.enabled || !clerk) return;
++        try {
++            clerk.openSignUp({
++                afterSignInUrl: '/',
++                afterSignUpUrl: '/',
++            });
++        } catch (e) {
++            console.warn('Clerk openSignUp failed:', e);
++        }
++    };
++
++    // Landing page boot: if the visitor is already signed in, ensure the
++    // bridge cookie is set and reload so the server renders the app (not the
++    // landing page). Guarded against a reload loop via the __rel=1 flag.
++    api.reloadIfSignedIn = async function () {
++        await ready;
++        if (!api.enabled || !clerk || !clerk.session) return;
++        if (/__rel=1/.test(window.location.search)) return;
++        try {
++            var token = await clerk.session.getToken();
++            if (token) {
++                document.cookie = '__kucatoo_clerk=' + encodeURIComponent(token) +
++                    '; path=/; samesite=lax; max-age=43200';
++            }
++        } catch (_) {}
++        var sep = window.location.search ? '&' : '?';
++        window.location.replace(
++            window.location.pathname + window.location.search + sep + '__rel=1');
++    };
++
+     // Clerk session JWTs live ~60s; getToken() handles refresh, so call
+     // it per request — no manual caching.
+     api.getToken = async function () {
+@@ -134,6 +212,18 @@
+         }
+     };
+ 
++    // Sign the current Clerk session out (landing "Sign out" button).
++    api.signOut = async function () {
++        await ready;
++        if (!api.enabled || !clerk) return;
++        try {
++            await clerk.signOut();
++        } catch (e) {
++            console.warn('Clerk signOut failed:', e);
++        }
++        window.location.reload();
++    };
++
+     // Header slot: UserButton when signed in; a small "Sign in" button
+     // when signed out — even in friction-free local setups, so there is
+     // always a visible way to authenticate. One session listener keeps
+@@ -158,11 +248,24 @@
+         btn.textContent = 'Sign in';
+         btn.title = 'Sign in (Clerk)';
+         btn.addEventListener('click', function () {
+-            try { clerk.openSignIn(); } catch (e) { console.warn('Clerk openSignIn failed:', e); }
++            try { clerk.openSignIn({ afterSignInUrl: '/', afterSignUpUrl: '/' }); } catch (e) { console.warn('Clerk openSignIn failed:', e); }
+         });
+         slot.appendChild(btn);
+     }
+ 
++    // Header-only mount (no full-screen gate) — used by the public landing
++    // page so its login/logout matches the app header without trapping a
++    // signed-out visitor behind the sign-in gate.
++    api.renderHeader = async function () {
++        await ready;
++        if (!api.enabled || !clerk) return;
++        if (!listenerRegistered) {
++            listenerRegistered = true;
++            clerk.addListener(function () { renderHeaderAuth(); });
++        }
++        renderHeaderAuth();
++    };
++
+     // Signed in -> UserButton in the header. Signed out -> probe whether
+     // the server actually requires auth (GET /api/models): only then show
+     // the full-screen sign-in gate; friction-free local setups skip it.
+diff --git a/templates/billing_return.html b/templates/billing_return.html
+index 5afb5e5..f4640cd 100644
+--- a/templates/billing_return.html
++++ b/templates/billing_return.html
+@@ -1,23 +1,54 @@
+ <!DOCTYPE html>
+-<html lang="en" data-theme="dark">
++<html lang="en" data-theme="{{ theme }}">
+ <head>
+     <meta charset="UTF-8">
+     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+-    <title>Kucatoo-Code — Subscription</title>
++    <title>Kucatoo-Code — Your workspace</title>
+     <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
++    <script>
++        window.CLERK_PUBLISHABLE_KEY = {{ clerk_publishable_key|tojson }};
++    </script>
++    <script src="{{ url_for('static', filename='js/clerk-auth.js') }}?v={{ css_version }}"></script>
+     <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css') }}">
+     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ css_version }}">
+     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile.css') }}?v={{ css_version }}">
+     <style>
+         body { overflow-y: auto; }
+-        .return-wrap { max-width: 34rem; margin: 4rem auto; padding: 0 1rem;
+-                       text-align: center; }
+-        .return-wrap h1 { font-size: 1.3rem; }
+-        .return-wrap p { color: var(--text-muted); font-size: 0.9rem; }
+-        .return-wrap .actions { margin-top: 1.5rem; }
+-        .return-wrap a { color: var(--accent, #4a9); text-decoration: none;
+-                         margin: 0 0.75rem; }
+-        .return-wrap a:hover { text-decoration: underline; }
++        .return-wrap { max-width: 40rem; margin: 3.5rem auto 4rem; padding: 0 1.25rem; text-align: center; }
++        .return-wrap h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
++        .return-wrap .sub { color: var(--text-muted, #94a3b8); font-size: 0.95rem; margin-bottom: 2rem; }
++
++        .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.75rem;
++                 margin: 0 auto 2rem; max-width: 36rem; }
++        .step { background: var(--card-bg, #1e293b); border: 1px solid var(--border, #334155);
++                border-radius: 12px; padding: 1rem 0.5rem; font-size: 0.82rem; color: #64748b;
++                display: flex; flex-direction: column; align-items: center; gap: 0.5rem;
++                transition: all .3s ease; }
++        .step .dot { width: 1.1rem; height: 1.1rem; border-radius: 50%;
++                     border: 2px solid #475569; background: transparent; flex: 0 0 auto; }
++        .step.done { color: var(--text, #e2e8f0); border-color: #22c55e; }
++        .step.done .dot { background: #22c55e; border-color: #22c55e; }
++        .step.active { color: var(--text, #e2e8f0); border-color: #7aa2ff; }
++        .step.active .dot { border-color: #7aa2ff; border-top-color: transparent;
++                            animation: spin .9s linear infinite; }
++        @keyframes spin { to { transform: rotate(360deg); } }
++
++        .instance-info { background: var(--card-bg, #1e293b); border: 1px solid var(--border, #334155);
++                         border-radius: 12px; padding: 1rem 1.25rem; margin: 0 auto 1.5rem;
++                         max-width: 32rem; text-align: left; }
++        .info-row { display: flex; justify-content: space-between; gap: 1rem;
++                    padding: 0.4rem 0; font-size: 0.9rem; }
++        .info-row span { color: var(--text-muted, #94a3b8); }
++        .info-row b { color: var(--text, #e2e8f0); font-weight: 600; word-break: break-all; text-align: right; }
++
++        .btn-ready { display: inline-block; width: 100%; max-width: 32rem; padding: 0.9rem 1rem;
++                     border-radius: 10px; font-size: 1rem; font-weight: 600; border: none;
++                     cursor: pointer; text-decoration: none; transition: all .25s ease; }
++        .btn-ready[disabled] { background: #334155; color: #94a3b8; cursor: not-allowed; }
++        .btn-ready:not([disabled]) { background: #22c55e; color: #052e16; }
++        .btn-ready:not([disabled]):hover { background: #16a34a; }
++
++        .foot-note { color: var(--text-muted, #64748b); font-size: 0.82rem; margin-top: 1.25rem; }
+     </style>
+ </head>
+ <body class="theme-{{ theme }}">
+@@ -32,23 +63,121 @@
+                     <img src="{{ url_for('static', filename='kucatoo_logo.png') }}"
+                          alt="Kucatoo-Code" class="header-logo">
+                 </span>
+-                <span class="header-title">Kucatoo-Code · Subscription</span>
++                <span class="header-title">Kucatoo-Code · Your workspace</span>
++                <span id="clerkUserButton"></span>
+             </div>
+         </div>
+     </header>
+ 
+     <div class="return-wrap">
+-        <h1>Your plan is activating…</h1>
+-        <p>
+-            It can take a minute or two for your subscription and any add-ons to
+-            take effect. Your access updates automatically once the payment is
+-            confirmed — no further action is needed.
+-        </p>
+-        <div class="actions">
+-            <a href="/">&larr; Back to the app</a>
+-            <a href="{{ pay_hub_url }}" target="_blank" rel="noopener">Manage plan &nearr;</a>
++        <h1>Your workspace is being created</h1>
++        <p class="sub" id="statusText">Thanks for your purchase — we're provisioning your private AI workspace now.</p>
++
++        <div class="steps">
++            <div class="step" id="stepMachine"><span class="dot"></span><span>Machine</span></div>
++            <div class="step" id="stepDns"><span class="dot"></span><span>Subdomain</span></div>
++            <div class="step" id="stepCert"><span class="dot"></span><span>Secure connection</span></div>
++            <div class="step" id="stepReady"><span class="dot"></span><span>Ready</span></div>
+         </div>
++
++        <div class="instance-info" id="instanceInfo" style="display:none">
++            <div class="info-row"><span>Instance</span><b id="instName">—</b></div>
++            <div class="info-row"><span>Plan</span><b id="instTier">—</b></div>
++            <div class="info-row"><span>Address</span><b id="instUrl">—</b></div>
++        </div>
++
++        <a class="btn-ready" id="readyBtn" disabled aria-disabled="true">Provisioning…</a>
++        <p class="foot-note" id="footNote">This usually takes a few minutes, and can take up to 10 in busy periods.
++        We'll email you the link as soon as it's ready — no need to refresh this page.</p>
+     </div>
+ 
++    <script>
++    (function () {
++        var POLL_MS = 15000;
++        var readyUrl = '';
++        var btn = document.getElementById('readyBtn');
++        var statusText = document.getElementById('statusText');
++        var infoBox = document.getElementById('instanceInfo');
++
++        function setStep(id, state) {
++            var el = document.getElementById(id);
++            if (!el) return;
++            el.classList.remove('done', 'active');
++            if (state === 'done') el.classList.add('done');
++            else if (state === 'active') el.classList.add('active');
++        }
++
++        function tierLabel(t) {
++            return t ? (t.charAt(0).toUpperCase() + t.slice(1)) : '—';
++        }
++
++        function showFinalizing() {
++            statusText.textContent = 'Your payment is being finalized — this page will update automatically.';
++            setStep('stepMachine', 'active');
++            setStep('stepDns', '');
++            setStep('stepCert', '');
++            setStep('stepReady', '');
++        }
++
++        function render(inst) {
++            var r = inst.readiness || {};
++            var name = inst.display_name || inst.name || inst.slug || 'your workspace';
++            document.getElementById('instName').textContent = name;
++            document.getElementById('instTier').textContent = tierLabel(inst.tier);
++            document.getElementById('instUrl').textContent = r.url || inst.url || '—';
++            infoBox.style.display = '';
++
++            // steps
++            setStep('stepMachine', r.machine ? 'done' : (r.machine === false ? 'active' : ''));
++            setStep('stepDns', r.dns ? 'done' : (r.machine && r.dns === false ? 'active' : ''));
++            setStep('stepCert', r.cert ? 'done' : (r.dns && r.cert === false ? 'active' : ''));
++            setStep('stepReady', r.ready ? 'done' : (r.cert ? 'active' : ''));
++
++            if (r.ready && r.url) {
++          
+... (truncated)

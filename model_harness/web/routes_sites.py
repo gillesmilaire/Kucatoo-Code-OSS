@@ -33,6 +33,7 @@ from flask import Blueprint, g, jsonify, request
 
 import server_manager
 from model_harness.core import projects as projects_mod
+from model_harness.web.auth import is_operator
 from model_harness.web.routes_common import BASE_DIR
 
 logger = logging.getLogger(__name__)
@@ -45,13 +46,11 @@ def _operator_guard():
     """The Sites registry (local Kucatoo projects, run control, staging,
     backup) is the OPERATOR's view — never a signed-in customer's.
 
-    A Clerk customer has role "token" but ``auth_via == "clerk"``; only owner
-    (Google session) or the API_TOKEN path (``auth_via == "token"``) may touch
-    this registry.
+    A Clerk customer has role "token" but ``auth_via == "clerk"``; only the
+    operator (Google owner, the API_TOKEN path, or an allowlisted Clerk user)
+    may touch this registry.
     """
-    role = getattr(g, "user_role", None)
-    via = getattr(g, "auth_via", None)
-    if role == "owner" or (role == "token" and via != "clerk"):
+    if is_operator():
         return None
     return jsonify({"ok": False, "error": "operator role required."}), 403
 

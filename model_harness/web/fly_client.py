@@ -359,7 +359,7 @@ class FlyClient:
         caller can read issuance state; ``configured=True`` means issued/active.
         """
         query = """
-        query($appId: ID!) {
+        query($appId: String!) {
           app(id: $appId) {
             certificates {
               nodes { hostname configured clientStatus }

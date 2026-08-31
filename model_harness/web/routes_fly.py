@@ -45,6 +45,7 @@ import logging
 import os
 import re
 import secrets
+import socket
 import subprocess
 import time
 from datetime import datetime, timedelta, timezone
@@ -59,6 +60,7 @@ from model_harness.web import fly_client
 from model_harness.web import hosting_tiers
 from model_harness.web import pay_hub
 from model_harness.web import routes_drive
+from model_harness.web.auth import is_operator
 from model_harness.web.routes_billing import (
     stripe_configured,
     update_subscription_price,
@@ -198,15 +200,13 @@ def _normalize_name(raw: str) -> str:
 def _operator_only():
     """403 response unless the caller is the operator.
 
-    The operator authenticates as owner (Google session) or via the API_TOKEN
-    (``auth_via == "token"``). A signed-in Clerk customer also gets role
-    "token" but ``auth_via == "clerk"`` — and must NOT reach operator-only
-    resources (their own Sites tab / fly VM list, the operator's local project
-    registry, etc.).
+    The operator authenticates as owner (Google session), via the API_TOKEN,
+    or as an allowlisted Clerk user (OPERATOR_ALLOWED_EMAILS). A plain Clerk
+    customer (role "token", auth_via == "clerk", not allowlisted) must NOT
+    reach operator-only resources (their own Sites tab / fly VM list, the
+    operator's local project registry, etc.).
     """
-    role = getattr(g, "user_role", None)
-    via = getattr(g, "auth_via", None)
-    if role == "owner" or (role == "token" and via != "clerk"):
+    if is_operator():
         return None
     return jsonify({"ok": False, "error": "operator role required."}), 403
 
@@ -291,7 +291,9 @@ def _resolve_tier_and_gate(body: dict):
 def _persist_provision(name: str, params: dict, customer: str | None,
                        gate_notes: list[str],
                        operator: str | None = None,
-                       dns_record_ids: list[str] | None = None) -> None:
+                       dns_record_ids: list[str] | None = None,
+                       custom_domain: str | None = None,
+                       subdomain: str | None = None) -> None:
     """Persist the chosen shape on the client row + audit the deploy."""
     clients_store.record_deployment_event(
         "provision",
@@ -308,7 +310,10 @@ def _persist_provision(name: str, params: dict, customer: str | None,
             memory_mb=params["memory_mb"],
             volume_gb=params["volume_gb"], fly_app=name,
             dns_record_id=json.dumps(dns_record_ids) if dns_record_ids else None,
-            region=params.get("region"))
+            region=params.get("region"),
+            custom_domain=custom_domain,
+            custom_domain_status="provisioning" if custom_domain else None,
+            subdomain=subdomain)
 
 
 def _parse_apps_json(text: str) -> list[dict] | None:
@@ -561,20 +566,29 @@ def run_provision(name: str, params: dict, body: dict,
         return jsonify({"ok": False, "error": region_err}), 400
     params["region"] = region
 
+    # Public URL for the customer: the branded subdomain when configured,
+    # else the fly.dev fallback (kept in case subdomain/DNS is still settling).
+    subdomain = (body.get("subdomain") or "").strip() or None
+    domain = (os.environ.get("FLY_APP_DOMAIN") or "").strip()
+    hostname = f"{subdomain}.{domain}" if subdomain and domain else None
+    url = f"https://{hostname}" if hostname else f"https://{name}.fly.dev"
+
     client = _fly_client()
     if client is not None:
         error, notes, dns_record_ids = _provision_rest(client, name, params, body)
         if error:
             return error
         _persist_provision(name, params, customer, gate_notes,
-                           operator=operator, dns_record_ids=dns_record_ids)
+                           operator=operator, dns_record_ids=dns_record_ids,
+                           custom_domain=hostname, subdomain=subdomain)
         # REST provisions complete synchronously: record a done entry so
         # the status endpoint (and any polling client) sees a settled state.
         _DEPLOYS[name] = {"status": "done", "tier": params["tier"],
                           "memory_applied": True, "started_at": time.time()}
         return jsonify({"ok": True, "name": name, "deploy": "done",
                         "tier": params["tier"], "params": params,
-                        "notes": notes})
+                        "url": url, "subdomain": subdomain,
+                        "hostname": hostname, "notes": notes})
 
     # ── flyctl fallback (no FLY_API_TOKEN) ────────────────────────────
     if not _cli_available():
@@ -609,9 +623,12 @@ def run_provision(name: str, params: dict, body: dict,
                       "tier": params["tier"], "memory_mb": params["memory_mb"],
                       "memory_applied": False}
     _persist_provision(name, params, customer, gate_notes,
-                       operator=operator)
+                       operator=operator,
+                       custom_domain=hostname, subdomain=subdomain)
     return jsonify({"ok": True, "name": name, "deploy": "started",
-                    "tier": params["tier"], "params": params, "notes": notes})
+                    "tier": params["tier"], "params": params,
+                    "url": url, "subdomain": subdomain,
+                    "hostname": hostname, "notes": notes})
 
 
 @bp.route("/api/fly/provision", methods=["POST"])
@@ -700,6 +717,89 @@ def _health_check(app_name: str) -> tuple[bool, str]:
         return False, str(exc)
 
 
+
+
+_READY_SINCE: dict[str, float] = {}
+_READY_SETTLE_SECONDS = 15
+
+
+def _machine_started(app_name: str) -> bool:
+    """True when the client app has at least one 'started' machine."""
+    client = _fly_client()
+    if client is None or not app_name:
+        return False
+    try:
+        machines = client.list_machines(app_name)
+        items = (machines if isinstance(machines, list)
+                 else (machines or {}).get("machines", []))
+        return any(m.get("state") == "started" for m in items if isinstance(m, dict))
+    except Exception:
+        return False
+
+
+def _cert_ready(app_name: str, hostname: str) -> bool:
+    """True when the managed TLS cert for hostname is issued (configured)."""
+    client = _fly_client()
+    if client is None or not app_name or not hostname:
+        return False
+    try:
+        node = client.get_certificate(app_name, hostname)
+        return bool(node.get("configured"))
+    except Exception:
+        return False
+
+
+def _dns_propagated(hostname: str) -> bool:
+    """True when the subdomain resolves (its CNAME has propagated)."""
+    if not hostname:
+        return False
+    try:
+        socket.getaddrinfo(hostname, 443)
+        return True
+    except (socket.gaierror, OSError):
+        return False
+
+
+def _instance_readiness(row: dict) -> dict:
+    """Readiness snapshot for one client instance (machine/cert/dns/health).
+
+    Once all conditions first become true we wait _READY_SETTLE_SECONDS
+    before reporting ready so a flaky first success does not flip the button
+    prematurely.
+    """
+    fly_app = row.get("fly_app") or ""
+    slug = row.get("slug") or ""
+    domain = (os.environ.get("FLY_APP_DOMAIN") or "").strip()
+    hostname = (row.get("custom_domain") or "").strip()
+    if not hostname and slug and domain:
+        hostname = f"{slug}.{domain}"
+    if not fly_app:
+        return {"ready": False, "stage": "provisioning", "machine": False,
+                "cert": False, "dns": False, "health": False,
+                "url": "", "hostname": hostname}
+    machine = _machine_started(fly_app)
+    cert = _cert_ready(fly_app, hostname) if hostname else False
+    dns = _dns_propagated(hostname) if hostname else False
+    health_ok, health_detail = _health_check(fly_app)
+    conditions = bool(machine and cert and dns and health_ok)
+    now = time.time()
+    if conditions:
+        first = _READY_SINCE.get(fly_app)
+        if first is None:
+            first = now
+            _READY_SINCE[fly_app] = first
+        ready = (now - first) >= _READY_SETTLE_SECONDS
+    else:
+        _READY_SINCE.pop(fly_app, None)
+        ready = False
+    url = f"https://{hostname}" if hostname else (f"https://{fly_app}.fly.dev" if fly_app else "")
+    return {"ready": ready,
+            "stage": "ready" if ready else "provisioning",
+            "machine": machine, "cert": cert, "dns": dns,
+            "health": health_ok, "health_detail": health_detail,
+            "url": url, "hostname": hostname}
+
+
 @bp.route("/api/instances")
 def api_instances():
     """The signed-in customer's instances (multi-instance console).
@@ -714,9 +814,7 @@ def api_instances():
     instances = []
     for row in clients_store.list_clients_for(email):
         fly_app = row.get("fly_app") or ""
-        health_ok, health_detail = False, ""
-        if fly_app:
-            health_ok, health_detail = _health_check(fly_app)
+        readiness = _instance_readiness(row)
         instances.append({
             "id": row.get("id"),
             "name": fly_app,
@@ -727,12 +825,14 @@ def api_instances():
             "tier": row.get("tier") or "",
             "region": row.get("region") or "",
             "status": row.get("status") or "",
-            "url": f"https://{fly_app}.fly.dev" if fly_app else "",
+            "url": readiness.get("url") or (f"https://{fly_app}.fly.dev" if fly_app else ""),
+            "hostname": readiness.get("hostname") or "",
             "custom_domain": row.get("custom_domain") or "",
             "custom_domain_status": row.get("custom_domain_status") or "",
             "memory_mb": row.get("memory_mb"),
             "volume_gb": row.get("volume_gb"),
-            "health": {"ok": health_ok, "detail": health_detail},
+            "health": {"ok": readiness["health"], "detail": readiness.get("health_detail", "")},
+            "readiness": readiness,
             "created_at": row.get("created_at"),
         })
     return jsonify({"ok": True, "instances": instances})

@@ -20,6 +20,7 @@ from pathlib import Path
 from flask import Blueprint, g, jsonify, request
 
 from model_harness.fleet.collector import validate_payload
+from model_harness.web.auth import is_operator
 
 logger = logging.getLogger(__name__)
 
@@ -48,9 +49,7 @@ def _fleet_file() -> Path:
 
 
 def _is_operator() -> bool:
-    role = getattr(g, "user_role", None)
-    via = getattr(g, "auth_via", None)
-    return role == "owner" or (role == "token" and via != "clerk")
+    return is_operator()
 
 
 def _fleet_token_ok() -> bool:

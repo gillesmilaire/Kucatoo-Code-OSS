@@ -323,6 +323,7 @@
         instancesEmpty:   $('instancesEmpty'),
         // Auth / guests
         roleBadge:      $('roleBadge'),
+        operatorBadge:  $('operatorBadge'),
         quotaBadge:     $('quotaBadge'),
         guestsCard:     $('guestsCard'),
         guestLabelInput: $('guestLabelInput'),
@@ -4116,6 +4117,9 @@
         document.querySelectorAll('.operator-only').forEach((el) => {
             el.hidden = !isOp;
         });
+        if (els.operatorBadge) {
+            els.operatorBadge.hidden = !isOp;
+        }
     }
 
     async function loadSites() {
@@ -5472,6 +5476,7 @@
         els.serverStatusDot.classList.toggle('running', kind === 'running');
         els.serverStatusDot.classList.toggle('stopped', kind === 'stopped');
         els.serverStatusDot.classList.toggle('unmanaged', kind === 'unmanaged');
+        els.serverStatusDot.classList.toggle('booting', kind === 'booting');
         els.serverStatusDot.title = tooltip;
     }
 
@@ -5483,8 +5488,14 @@
             const resp = await apiFetch(MANAGER_BASE + '/server/status');
             const data = await resp.json();
             if (data.running && data.managed) {
-                setServerDot('running',
-                    `server running (pid ${data.pid}, port ${data.port})`);
+                const ageSecs = (Date.now() / 1000) - (data.started_at || 0);
+                if (ageSecs < 15) {
+                    setServerDot('booting',
+                        `server booting (pid ${data.pid}, port ${data.port})`);
+                } else {
+                    setServerDot('running',
+                        `server running (pid ${data.pid}, port ${data.port})`);
+                }
             } else if (data.running) {
                 setServerDot('unmanaged',
                     `running (unmanaged, pid ${data.pid}) — click Restart to take ownership`);

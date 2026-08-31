@@ -10,6 +10,7 @@ from typing import Any
 
 from flask import Response, g, has_request_context, jsonify, request, stream_with_context
 
+from model_harness import feature_flags
 from model_harness.agents.modes import AgentMode, parse_mode
 from model_harness.core.interfaces import HarnessError
 from model_harness.skilldag import enrich_with_skilldag, schedule_mining
@@ -65,6 +66,9 @@ async def _maybe_run_review(harness, agent) -> dict | None:
         return None
     cfg = getattr(harness, "config", None)
     enabled = bool(getattr(cfg, "review_pass_enabled", False))
+    flag = feature_flags.get_flag("review_pass_enabled")
+    if flag is not None:
+        enabled = flag
     status = getattr(state, "status", None)
     status_val = status.value if hasattr(status, "value") else str(status)
     claimed_success = (

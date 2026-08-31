@@ -12,21 +12,31 @@ import re
 from datetime import datetime, timedelta
 from html import unescape as _html_unescape
 
+import requests
 from flask import (
     Blueprint,
     abort,
     current_app,
     g,
     jsonify,
+    redirect,
     render_template,
     request,
     send_from_directory,
     session,
 )
 
-from model_harness.web import pay_hub
-from model_harness.web.auth import ROLE_OWNER, request_authenticated
-from model_harness.web.auth_clerk import publishable_key as clerk_publishable_key
+from model_harness.core.config import DEFAULT_PROVIDERS
+from model_harness.web import clients, hosting_tiers, pay_hub, subscriber_limits
+from model_harness.web.auth import (
+    ROLE_TOKEN,
+    is_operator,
+    request_authenticated,
+)
+from model_harness.web.auth_clerk import (
+    publishable_key as clerk_publishable_key,
+    require_signin,
+)
 from model_harness.web.routes_common import (
     BASE_DIR,
     _default_model_id,
@@ -36,6 +46,9 @@ from model_harness.web.routes_common import (
 logger = logging.getLogger(__name__)
 
 bp = Blueprint("pages", __name__)
+
+#: model_id → human label, for rendering each tier's shared-model list.
+_MODEL_LABELS = {c.model_id: c.label for c in DEFAULT_PROVIDERS}
 
 
 def _static_version(filename: str) -> str:
@@ -60,10 +73,111 @@ def _css_version() -> str:
         return "1"
 
 
+def _landing_catalog() -> dict:
+    """The public landing page's catalog: live Stripe prices (from the hub)
+    merged with the control plane's tier specs (RAM/disk)."""
+    catalog: dict = {"tiers": [], "bandwidth": [], "storage_monthly": None,
+                     "disk_sizes": []}
+    hub = (pay_hub.hub_url() or "").rstrip("/")
+    data: dict = {}
+    try:
+        if hub:
+            resp = requests.get(f"{hub}/v1/catalog", timeout=10)
+            resp.raise_for_status()
+            data = resp.json() or {}
+    except requests.RequestException:
+        data = {}
+    plans = {(pl.get("key") or ""): pl for pl in data.get("plans", [])}
+    catalog["models"] = (
+        [{"label": c.label,
+          "vision": bool(getattr(c, "supports_vision", False)),
+          "video": False}
+         for c in DEFAULT_PROVIDERS]
+        + [{"label": "MiniMax H3", "vision": False, "video": True}]
+    )
+
+    for spec in hosting_tiers.TIER_DEFAULTS:
+        if not spec.get("enabled"):
+            continue
+        tier = spec["tier"]
+        amounts = {}
+        for interval in ("monthly", "quarterly", "annual"):
+            amounts[interval] = plans.get(f"{tier}_{interval}", {}).get("amount")
+        catalog["tiers"].append({
+            "tier": tier,
+            "label": spec.get("label", tier),
+            "memory_mb": spec.get("memory_mb"),
+            "volume_gb": spec.get("volume_gb"),
+            "amounts": amounts,
+            "shared_models": [_MODEL_LABELS.get(m, m)
+                              for m in spec.get("shared_models", ())],
+            "credits": int(round(subscriber_limits.cap_usd(tier) * 100)),
+        })
+
+    monthly_bw = (data.get("bandwidth") or {}).get("monthly", {})
+    for b in data.get("bandwidth_labels", []):
+        key = b.get("key") or ""
+        catalog["bandwidth"].append({
+            "key": key,
+            "label": b.get("label") or key,
+            "amount": monthly_bw.get(key, {}).get("amount") if key else None,
+        })
+
+    catalog["storage_monthly"] = (
+        (data.get("storage") or {}).get("monthly") or {}).get("amount")
+    catalog["disk_sizes"] = data.get("disk_sizes", [])
+    return catalog
+
+
+def _is_operator() -> bool:
+    """True for the operator: owner (Google session), API_TOKEN, or an
+    allowlisted Clerk user (their Clerk email is in OPERATOR_ALLOWED_EMAILS)."""
+    return is_operator()
+
+
+def _landing_response(subscribe: bool = False) -> str:
+    """Render the public landing page (unauth fallback / new-customer plans)."""
+    theme = session.get("theme", "dark")
+    return render_template(
+        "landing.html",
+        theme=theme,
+        css_version=_css_version(),
+        clerk_publishable_key=clerk_publishable_key(),
+        catalog=_landing_catalog(),
+        subscribe=subscribe,
+        pay_hub_url=pay_hub.hub_url(),
+    )
+
+
+def _signed_in_required():
+    """The landing page when the visitor isn't signed in AND this is a
+    customer-facing (Clerk-enabled) deployment, else None."""
+    if getattr(g, "user_role", None) is None and require_signin():
+        return _landing_response()
+    return None
+
+
 @bp.route("/")
 def index() -> str:
     session.setdefault("theme", "dark")
     theme = session.get("theme", "dark")
+
+    # Unauthenticated visitors see the public marketing/landing page (live
+    # catalog); signed-in users get the app.
+    landing = _signed_in_required()
+    if landing is not None:
+        return landing
+
+    # Onboarding: a signed-in Clerk customer with no active subscription is
+    # sent to the plans (subscribe mode) instead of the empty app shell.
+    if (request.args.get("app") != "1"
+            and not _is_operator()
+            and getattr(g, "user_role", None) == ROLE_TOKEN
+            and getattr(g, "auth_via", None) == "clerk"
+            and getattr(g, "clerk_user_id", None)
+            and not clients.has_active_subscription(g.clerk_user_id)):
+        return _landing_response(subscribe=True)
+
     harness = get_harness()
     # Cache-bust versions for static assets: each file's mtime, so any
     # edit forces browsers to re-fetch (Flask dev server sends no
@@ -114,6 +228,9 @@ def help_page() -> str:
 @bp.route("/vision")
 def vision_page() -> str:
     """Vision page: Qwen text-to-image generation and image editing."""
+    landing = _signed_in_required()
+    if landing is not None:
+        return landing
     theme = session.get("theme", "dark")
     css_version = _css_version()
     return render_template("vision.html", theme=theme, css_version=css_version)
@@ -122,6 +239,9 @@ def vision_page() -> str:
 @bp.route("/video")
 def video_page() -> str:
     """Video page: MiniMax-H3 text/image-to-video generation."""
+    landing = _signed_in_required()
+    if landing is not None:
+        return landing
     theme = session.get("theme", "dark")
     css_version = _css_version()
     return render_template("video.html", theme=theme, css_version=css_version)
@@ -432,7 +552,7 @@ def settings_page() -> str:
     return render_template("settings.html", theme=theme,
                            css_version=_css_version(),
                            clerk_publishable_key=clerk_publishable_key(),
-                           is_owner=getattr(g, "user_role", None) == ROLE_OWNER,
+                           is_operator=is_operator(),
                            pay_hub_url=pay_hub.hub_url())
 
 
@@ -440,14 +560,15 @@ def settings_page() -> str:
 def billing_return() -> str:
     """Post-checkout landing page (the hub's success/cancel return_url).
 
-    Shows a neutral "your plan is activating…" note and a link to the hub;
-    the entitlement webhook/provision hook (not this page) is the
-    authoritative grant, so it deliberately says nothing about success or
-    failure.
+    Polls the signed-in customer's newest instance for provisioning readiness
+    and flips a disabled "Provisioning…" button into an enabled "Your workspace
+    is ready" link once the machine is up, the subdomain resolves, the TLS cert
+    is issued and the health probe passes (with a settle grace).
     """
     theme = session.get("theme", "dark")
     return render_template("billing_return.html", theme=theme,
                            css_version=_css_version(),
+                           clerk_publishable_key=clerk_publishable_key(),
                            pay_hub_url=pay_hub.hub_url())
 
 

@@ -1,23 +1,54 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="{{ theme }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Kucatoo-Code — Subscription</title>
+    <title>Kucatoo-Code — Your workspace</title>
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+    <script>
+        window.CLERK_PUBLISHABLE_KEY = {{ clerk_publishable_key|tojson }};
+    </script>
+    <script src="{{ url_for('static', filename='js/clerk-auth.js') }}?v={{ css_version }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ css_version }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile.css') }}?v={{ css_version }}">
     <style>
         body { overflow-y: auto; }
-        .return-wrap { max-width: 34rem; margin: 4rem auto; padding: 0 1rem;
-                       text-align: center; }
-        .return-wrap h1 { font-size: 1.3rem; }
-        .return-wrap p { color: var(--text-muted); font-size: 0.9rem; }
-        .return-wrap .actions { margin-top: 1.5rem; }
-        .return-wrap a { color: var(--accent, #4a9); text-decoration: none;
-                         margin: 0 0.75rem; }
-        .return-wrap a:hover { text-decoration: underline; }
+        .return-wrap { max-width: 40rem; margin: 3.5rem auto 4rem; padding: 0 1.25rem; text-align: center; }
+        .return-wrap h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
+        .return-wrap .sub { color: var(--text-muted, #94a3b8); font-size: 0.95rem; margin-bottom: 2rem; }
+
+        .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.75rem;
+                 margin: 0 auto 2rem; max-width: 36rem; }
+        .step { background: var(--card-bg, #1e293b); border: 1px solid var(--border, #334155);
+                border-radius: 12px; padding: 1rem 0.5rem; font-size: 0.82rem; color: #64748b;
+                display: flex; flex-direction: column; align-items: center; gap: 0.5rem;
+                transition: all .3s ease; }
+        .step .dot { width: 1.1rem; height: 1.1rem; border-radius: 50%;
+                     border: 2px solid #475569; background: transparent; flex: 0 0 auto; }
+        .step.done { color: var(--text, #e2e8f0); border-color: #22c55e; }
+        .step.done .dot { background: #22c55e; border-color: #22c55e; }
+        .step.active { color: var(--text, #e2e8f0); border-color: #7aa2ff; }
+        .step.active .dot { border-color: #7aa2ff; border-top-color: transparent;
+                            animation: spin .9s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .instance-info { background: var(--card-bg, #1e293b); border: 1px solid var(--border, #334155);
+                         border-radius: 12px; padding: 1rem 1.25rem; margin: 0 auto 1.5rem;
+                         max-width: 32rem; text-align: left; }
+        .info-row { display: flex; justify-content: space-between; gap: 1rem;
+                    padding: 0.4rem 0; font-size: 0.9rem; }
+        .info-row span { color: var(--text-muted, #94a3b8); }
+        .info-row b { color: var(--text, #e2e8f0); font-weight: 600; word-break: break-all; text-align: right; }
+
+        .btn-ready { display: inline-block; width: 100%; max-width: 32rem; padding: 0.9rem 1rem;
+                     border-radius: 10px; font-size: 1rem; font-weight: 600; border: none;
+                     cursor: pointer; text-decoration: none; transition: all .25s ease; }
+        .btn-ready[disabled] { background: #334155; color: #94a3b8; cursor: not-allowed; }
+        .btn-ready:not([disabled]) { background: #22c55e; color: #052e16; }
+        .btn-ready:not([disabled]):hover { background: #16a34a; }
+
+        .foot-note { color: var(--text-muted, #64748b); font-size: 0.82rem; margin-top: 1.25rem; }
     </style>
 </head>
 <body class="theme-{{ theme }}">
@@ -32,23 +63,121 @@
                     <img src="{{ url_for('static', filename='kucatoo_logo.png') }}"
                          alt="Kucatoo-Code" class="header-logo">
                 </span>
-                <span class="header-title">Kucatoo-Code · Subscription</span>
+                <span class="header-title">Kucatoo-Code · Your workspace</span>
+                <span id="clerkUserButton"></span>
             </div>
         </div>
     </header>
 
     <div class="return-wrap">
-        <h1>Your plan is activating…</h1>
-        <p>
-            It can take a minute or two for your subscription and any add-ons to
-            take effect. Your access updates automatically once the payment is
-            confirmed — no further action is needed.
-        </p>
-        <div class="actions">
-            <a href="/">&larr; Back to the app</a>
-            <a href="{{ pay_hub_url }}" target="_blank" rel="noopener">Manage plan &nearr;</a>
+        <h1>Your workspace is being created</h1>
+        <p class="sub" id="statusText">Thanks for your purchase — we're provisioning your private AI workspace now.</p>
+
+        <div class="steps">
+            <div class="step" id="stepMachine"><span class="dot"></span><span>Machine</span></div>
+            <div class="step" id="stepDns"><span class="dot"></span><span>Subdomain</span></div>
+            <div class="step" id="stepCert"><span class="dot"></span><span>Secure connection</span></div>
+            <div class="step" id="stepReady"><span class="dot"></span><span>Ready</span></div>
         </div>
+
+        <div class="instance-info" id="instanceInfo" style="display:none">
+            <div class="info-row"><span>Instance</span><b id="instName">—</b></div>
+            <div class="info-row"><span>Plan</span><b id="instTier">—</b></div>
+            <div class="info-row"><span>Address</span><b id="instUrl">—</b></div>
+        </div>
+
+        <a class="btn-ready" id="readyBtn" disabled aria-disabled="true">Provisioning…</a>
+        <p class="foot-note" id="footNote">This usually takes a few minutes, and can take up to 10 in busy periods.
+        We'll email you the link as soon as it's ready — no need to refresh this page.</p>
     </div>
 
+    <script>
+    (function () {
+        var POLL_MS = 15000;
+        var readyUrl = '';
+        var btn = document.getElementById('readyBtn');
+        var statusText = document.getElementById('statusText');
+        var infoBox = document.getElementById('instanceInfo');
+
+        function setStep(id, state) {
+            var el = document.getElementById(id);
+            if (!el) return;
+            el.classList.remove('done', 'active');
+            if (state === 'done') el.classList.add('done');
+            else if (state === 'active') el.classList.add('active');
+        }
+
+        function tierLabel(t) {
+            return t ? (t.charAt(0).toUpperCase() + t.slice(1)) : '—';
+        }
+
+        function showFinalizing() {
+            statusText.textContent = 'Your payment is being finalized — this page will update automatically.';
+            setStep('stepMachine', 'active');
+            setStep('stepDns', '');
+            setStep('stepCert', '');
+            setStep('stepReady', '');
+        }
+
+        function render(inst) {
+            var r = inst.readiness || {};
+            var name = inst.display_name || inst.name || inst.slug || 'your workspace';
+            document.getElementById('instName').textContent = name;
+            document.getElementById('instTier').textContent = tierLabel(inst.tier);
+            document.getElementById('instUrl').textContent = r.url || inst.url || '—';
+            infoBox.style.display = '';
+
+            // steps
+            setStep('stepMachine', r.machine ? 'done' : (r.machine === false ? 'active' : ''));
+            setStep('stepDns', r.dns ? 'done' : (r.machine && r.dns === false ? 'active' : ''));
+            setStep('stepCert', r.cert ? 'done' : (r.dns && r.cert === false ? 'active' : ''));
+            setStep('stepReady', r.ready ? 'done' : (r.cert ? 'active' : ''));
+
+            if (r.ready && r.url) {
+                readyUrl = r.url;
+                btn.removeAttribute('disabled');
+                btn.removeAttribute('aria-disabled');
+                btn.textContent = 'Your workspace is ready →';
+                btn.setAttribute('href', r.url);
+                statusText.textContent = 'Your private AI workspace is live.';
+                document.getElementById('footNote').textContent = 'All set — click the button to enter your workspace.';
+            } else if (r.cert && !r.ready) {
+                statusText.textContent = 'Almost there — waiting a few seconds to confirm everything is stable.';
+            } else if (r.machine) {
+                statusText.textContent = 'Machine is up — finishing your secure address now.';
+            }
+        }
+
+        async function poll() {
+            try {
+                var resp = await fetch('/api/instances');
+                if (resp.status === 401) {
+                    statusText.textContent = 'Sign in to see your workspace.';
+                    return;
+                }
+                var data = await resp.json();
+                if (data && data.ok && data.instances && data.instances.length) {
+                    // list is created_at ASC — the newest is the last
+                    var inst = data.instances[data.instances.length - 1];
+                    render(inst);
+                } else {
+                    showFinalizing();
+                }
+            } catch (e) {
+                statusText.textContent = 'Checking your workspace…';
+            }
+            setTimeout(poll, POLL_MS);
+        }
+
+        btn.addEventListener('click', function (e) {
+            if (btn.hasAttribute('disabled')) { e.preventDefault(); return; }
+        });
+
+        if (window.KucatooClerk && window.KucatooClerk.renderHeader) {
+            window.KucatooClerk.renderHeader();
+        }
+        poll();
+    })();
+    </script>
 </body>
 </html>

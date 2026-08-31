@@ -23,6 +23,11 @@
         isSignedIn: function () { return Promise.resolve(false); },
         getToken: function () { return Promise.resolve(null); },
         mountUI: function () { return Promise.resolve(); },
+        renderHeader: function () { return Promise.resolve(); },
+        openSignIn: function () { return Promise.resolve(); },
+        openSignUp: function () { return Promise.resolve(); },
+        reloadIfSignedIn: function () { return Promise.resolve(); },
+        signOut: function () { return Promise.resolve(); },
     };
     window.KucatooClerk = api;
 
@@ -84,8 +89,33 @@
             if (!clerk || typeof clerk.load !== 'function') {
                 throw new Error('clerk.browser.js did not expose a Clerk instance');
             }
-            await clerk.load({ ui: { ClerkUI: window.__internal_ClerkUICtor } });
+            await clerk.load({
+                ui: { ClerkUI: window.__internal_ClerkUICtor },
+                // After sign-out, land back on the public landing page
+                // (logged-out visitors get the marketing page, not the app).
+                afterSignOutUrl: '/',
+            });
             api.enabled = true;
+            // Bridge cookie: Clerk's own __session cookie lives on the
+            // frontend domain (clerk.kucatoo.ai), invisible to this app's
+            // backend. Mirror the session token into a FIRST-PARTY cookie so
+            // server-rendered pages (the "/" landing-vs-app split) can detect
+            // auth on a fresh page load.
+            var syncSessionCookie = function () {
+                if (clerk && clerk.session) {
+                    clerk.session.getToken().then(function (token) {
+                        if (token) {
+                            document.cookie = '__kucatoo_clerk=' +
+                                encodeURIComponent(token) +
+                                '; path=/; samesite=lax; max-age=43200';
+                        }
+                    }).catch(function () {});
+                } else {
+                    document.cookie = '__kucatoo_clerk=; path=/; max-age=0';
+                }
+            };
+            clerk.addListener(syncSessionCookie);
+            syncSessionCookie();
             // Universal token attachment: wrap window.fetch so EVERY
             // same-origin /api/* call carries the session JWT when signed
             // in — including the raw fetch() call sites that bypass
@@ -122,6 +152,54 @@
         return !!(api.enabled && clerk && clerk.session);
     };
 
+    // Open Clerk's hosted sign-in/sign-up directly (used by the public
+    // landing page CTAs). Redirects back to '/' after auth.
+    api.openSignIn = async function () {
+        await ready;
+        if (!api.enabled || !clerk) return;
+        try {
+            clerk.openSignIn({
+                afterSignInUrl: '/',
+                afterSignUpUrl: '/',
+            });
+        } catch (e) {
+            console.warn('Clerk openSignIn failed:', e);
+        }
+    };
+
+    // Sign-up variant (landing "Get started" for new users).
+    api.openSignUp = async function () {
+        await ready;
+        if (!api.enabled || !clerk) return;
+        try {
+            clerk.openSignUp({
+                afterSignInUrl: '/',
+                afterSignUpUrl: '/',
+            });
+        } catch (e) {
+            console.warn('Clerk openSignUp failed:', e);
+        }
+    };
+
+    // Landing page boot: if the visitor is already signed in, ensure the
+    // bridge cookie is set and reload so the server renders the app (not the
+    // landing page). Guarded against a reload loop via the __rel=1 flag.
+    api.reloadIfSignedIn = async function () {
+        await ready;
+        if (!api.enabled || !clerk || !clerk.session) return;
+        if (/__rel=1/.test(window.location.search)) return;
+        try {
+            var token = await clerk.session.getToken();
+            if (token) {
+                document.cookie = '__kucatoo_clerk=' + encodeURIComponent(token) +
+                    '; path=/; samesite=lax; max-age=43200';
+            }
+        } catch (_) {}
+        var sep = window.location.search ? '&' : '?';
+        window.location.replace(
+            window.location.pathname + window.location.search + sep + '__rel=1');
+    };
+
     // Clerk session JWTs live ~60s; getToken() handles refresh, so call
     // it per request — no manual caching.
     api.getToken = async function () {
@@ -132,6 +210,18 @@
         } catch (_) {
             return null;
         }
+    };
+
+    // Sign the current Clerk session out (landing "Sign out" button).
+    api.signOut = async function () {
+        await ready;
+        if (!api.enabled || !clerk) return;
+        try {
+            await clerk.signOut();
+        } catch (e) {
+            console.warn('Clerk signOut failed:', e);
+        }
+        window.location.reload();
     };
 
     // Header slot: UserButton when signed in; a small "Sign in" button
@@ -158,10 +248,23 @@
         btn.textContent = 'Sign in';
         btn.title = 'Sign in (Clerk)';
         btn.addEventListener('click', function () {
-            try { clerk.openSignIn(); } catch (e) { console.warn('Clerk openSignIn failed:', e); }
+            try { clerk.openSignIn({ afterSignInUrl: '/', afterSignUpUrl: '/' }); } catch (e) { console.warn('Clerk openSignIn failed:', e); }
         });
         slot.appendChild(btn);
     }
+
+    // Header-only mount (no full-screen gate) — used by the public landing
+    // page so its login/logout matches the app header without trapping a
+    // signed-out visitor behind the sign-in gate.
+    api.renderHeader = async function () {
+        await ready;
+        if (!api.enabled || !clerk) return;
+        if (!listenerRegistered) {
+            listenerRegistered = true;
+            clerk.addListener(function () { renderHeaderAuth(); });
+        }
+        renderHeaderAuth();
+    };
 
     // Signed in -> UserButton in the header. Signed out -> probe whether
     // the server actually requires auth (GET /api/models): only then show

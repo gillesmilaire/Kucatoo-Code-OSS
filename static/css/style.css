@@ -171,7 +171,8 @@ body {
 }
 .server-status-dot.running { background: #2ecc40; }
 .server-status-dot.stopped { background: #ff4136; }
-.server-status-dot.unmanaged { background: #ff851b; }
+.server-status-dot.unmanaged { background: #2ecc40; }
+.server-status-dot.booting { background: #ff851b; }
 
 /* Footer */
 .app-footer {
@@ -1138,6 +1139,7 @@ body.theme-light .loader-timer {
     white-space: nowrap;
 }
 .role-badge.owner { color: var(--accent); border-color: var(--accent); }
+.role-badge.operator { color: #2ecc40; border-color: #2ecc40; }
 .quota-badge { color: var(--warning); }
 .guests-card {
     margin-top: 1rem;

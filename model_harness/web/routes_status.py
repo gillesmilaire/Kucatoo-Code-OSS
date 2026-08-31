@@ -140,7 +140,7 @@ def api_auth_me():
     role = getattr(g, "user_role", None)
     via = getattr(g, "auth_via", None)
     payload = {"ok": True, "role": role, "auth_via": via,
-               "is_operator": role == "owner" or (role == "token" and via != "clerk"),
+               "is_operator": web_auth.is_operator(),
                "token_enabled": web_auth.token_auth_enabled(
                    current_app.config.get("DATA_DIR_PATH"))}
     payload["trial"] = None

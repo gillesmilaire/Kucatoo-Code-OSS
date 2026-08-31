@@ -45,7 +45,7 @@ FULL_IMAGE = (
     "@sha256:b58045700458749e9fa806bf212738d6406b5965057103d833bd8ae5c1d71238"
 )
 
-#: Catalog order for the UI. Pro ships disabled (hidden until defined);
+#: Catalog order for the UI. All four tiers ship enabled by default;
 #: escape-hatch sizes (4/8 GB) are NOT tiers — operator-assigned only.
 TIER_DEFAULTS = (
     {
@@ -98,7 +98,7 @@ TIER_DEFAULTS = (
         "volumes_gb": (1, 2, 3, 5),
         "image_tag": FULL_IMAGE,
         "price_env": "STRIPE_PRICE_ID_PRO",
-        "enabled": 0,
+        "enabled": 1,
         "shared_models": ("deepseek-v4-flash", "deepseek-v4-pro"),
         "cap_env": "SUBSCRIBER_CAP_PRO_USD",
     },

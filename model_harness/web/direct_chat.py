@@ -10,6 +10,7 @@ from typing import Any
 
 from flask import Response, g, has_request_context, jsonify, request, stream_with_context
 
+from model_harness import feature_flags
 from model_harness.agents.modes import AgentMode, parse_mode
 from model_harness.core.interfaces import HarnessError
 from model_harness.skilldag import enrich_with_skilldag, schedule_mining
@@ -143,11 +144,15 @@ async def _direct_stream_async(
         memory_block = ""
         recall_on = memory_recall
         if recall_on is None:
-            recall_on = getattr(
-                getattr(harness, "config", None),
-                "direct_chat_memory_recall",
-                True,
-            )
+            flag = feature_flags.get_flag("memory_recall_enabled")
+            if flag is not None:
+                recall_on = flag
+            else:
+                recall_on = getattr(
+                    getattr(harness, "config", None),
+                    "direct_chat_memory_recall",
+                    True,
+                )
         if recall_on:
             try:
                 ms = getattr(harness, "memory_systems", None)

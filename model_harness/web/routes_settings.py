@@ -16,11 +16,12 @@ import re
 
 from flask import Blueprint, g, jsonify, request
 
+from model_harness import feature_flags
 from model_harness.core.config import DEFAULT_PROVIDERS, PROVIDER_BASE_URLS
 from model_harness.web import clients as clients_store
 from model_harness.web import hosting_tiers
 from model_harness.web import subscriber_limits
-from model_harness.web.auth import ROLE_OWNER
+from model_harness.web.auth import is_operator
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +165,7 @@ def api_settings_keys_delete(provider: str):
     })
 
 
-# ── Hosting tier toggles (owner-only, hosting plan §6) ─────────────────
+# ── Hosting tier toggles (operator-only, hosting plan §6) ─────────────────
 # The tier catalog + validation live in hosting_tiers.py; the enabled
 # switch persists in clients.db `tier_config`. Toggle-off is SOFT: running
 # deployments on a disabled tier keep running and billing — the tier only
@@ -174,8 +175,8 @@ def api_settings_keys_delete(provider: str):
 @bp.route("/api/settings/tiers")
 def api_settings_tiers_list():
     """Tier descriptors for the deploy picker and the Settings toggles."""
-    if getattr(g, "user_role", None) != ROLE_OWNER:
-        return jsonify({"ok": False, "error": "owner role required."}), 403
+    if not is_operator():
+        return jsonify({"ok": False, "error": "operator role required."}), 403
     return jsonify({
         "ok": True,
         "tiers": hosting_tiers.picker_payload(
@@ -186,8 +187,8 @@ def api_settings_tiers_list():
 @bp.route("/api/settings/tiers", methods=["PATCH"])
 def api_settings_tiers_patch():
     """Toggle a tier on/off: body ``{"tier": "...", "enabled": bool}``."""
-    if getattr(g, "user_role", None) != ROLE_OWNER:
-        return jsonify({"ok": False, "error": "owner role required."}), 403
+    if not is_operator():
+        return jsonify({"ok": False, "error": "operator role required."}), 403
     body = request.get_json(silent=True) or {}
     tier = str(body.get("tier") or "").strip().lower()
     if tier not in hosting_tiers.TIER_NAMES:
@@ -217,6 +218,29 @@ def api_settings_tiers_patch():
         "tiers": hosting_tiers.picker_payload(
             clients_store.list_tier_config()),
     })
+
+
+# ── Feature toggles (fleet telemetry / memory recall / review pass) ───
+# Persisted to <DATA_DIR>/feature_flags.json and read at runtime by the
+# relevant subsystems (fail-open, env/config as the fallback).
+
+@bp.route("/api/settings/flags")
+def api_settings_flags_list():
+    if not is_operator():
+        return jsonify({"ok": False, "error": "operator role required."}), 403
+    return jsonify({"ok": True, "flags": feature_flags.read_flags()})
+
+
+@bp.route("/api/settings/flags", methods=["PATCH"])
+def api_settings_flags_patch():
+    if not is_operator():
+        return jsonify({"ok": False, "error": "operator role required."}), 403
+    body = request.get_json(silent=True) or {}
+    allowed = set(feature_flags.DEFAULT_FLAGS)
+    for name, value in body.items():
+        if name in allowed:
+            feature_flags.set_flag(name, bool(value))
+    return jsonify({"ok": True, "flags": feature_flags.read_flags()})
 
 
 # ── Custom (business) domain (Plus/Pro) ───────────────────────────────

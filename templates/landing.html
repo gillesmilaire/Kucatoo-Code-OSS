@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en" data-theme="{{ theme }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kucatoo Coder — Private AI coding workspaces</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+  <script>
+    window.CLERK_PUBLISHABLE_KEY = {{ clerk_publishable_key|tojson }};
+  </script>
+  <script src="{{ url_for('static', filename='js/clerk-auth.js') }}?v={{ css_version }}"></script>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#e2e8f0;
+            --muted:#94a3b8; --accent:#7aa2ff; --green:#22c55e; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--text);
+           font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif; line-height:1.6; }
+    .wrap { max-width:1440px; margin:0 auto; padding:0 24px; }
+    .app-header { background:#0a0a0a; border-bottom:2px solid var(--border);
+                  padding:0.5rem 1rem; }
+    .header-row { display:flex; align-items:center; justify-content:space-between; gap:1rem; }
+    .header-section { display:flex; align-items:center; gap:0.75rem; }
+    .header-left  { justify-content:flex-start; }
+    .header-right { justify-content:flex-end; }
+    .header-logo { height:36px; width:auto; }
+    .logo-chip { display:inline-flex; align-items:center; justify-content:center;
+                 background:#ffffff; border-radius:8px; padding:4px 8px;
+                 min-width:38px; min-height:38px; line-height:0;
+                 box-shadow:0 0 0 1px var(--border), 0 1px 3px rgba(0,0,0,0.35); }
+    .logo-chip .header-logo { height:30px; width:auto; }
+    .logo-chip.logged-in { box-shadow: 0 0 0 1px rgba(255,70,70,0.85), 0 0 16px 5px rgba(255,70,70,0.6); }
+    .header-title { font-weight:700; font-size:1.05rem; letter-spacing:0.02em; white-space:nowrap; }
+    #clerkUserButton { display:inline-flex; align-items:center; align-self:center; }
+    .role-badge { margin-left:0.5rem; padding:0.1rem 0.5rem;
+                  border:1px solid var(--border); border-radius:10px;
+                  font-size:0.72rem; color:var(--muted); white-space:nowrap; }
+    .role-badge.operator { color:#2ecc40; border-color:#2ecc40; }
+
+    .hero { text-align:center; padding:56px 0 32px; }
+    .hero h1 { font-size:2.4rem; margin:0 0 12px; line-height:1.2; }
+    .hero p { font-size:1.1rem; color:var(--muted); max-width:640px; margin:0 auto; }
+    .plans { display:grid; grid-template-columns:1.5fr repeat({{ catalog.tiers|length }}, 1fr);
+             gap:16px; padding:16px 0 32px; }
+    @media (max-width:920px) {
+      .plans { grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); }
+    }
+    .plan { background:var(--card); border:1px solid var(--border); border-radius:12px;
+            padding:24px 20px; display:flex; flex-direction:column; }
+    .plan h3 { margin:0 0 4px; font-size:1.1rem; }
+    .price { font-size:1.8rem; font-weight:700; margin:8px 0; }
+    .price small { font-size:.85rem; color:var(--muted); font-weight:400; }
+    .bill { font-size:.8rem; color:var(--muted); min-height:1.2em; }
+    .plan ul { list-style:none; padding:0; margin:12px 0 20px; flex:1; }
+    .plan li { padding:5px 0; font-size:.92rem; color:var(--text); }
+    .plan li::before { content:"✓ "; color:var(--green); }
+    .models-card ul { list-style:none; padding:0; margin:10px 0 0; flex:1; columns:2; }
+    .models-card li { padding:3px 0; font-size:.86rem; color:var(--muted); break-inside:avoid; }
+    .models-card li::before { content:""; }
+    .models-note { font-size:.86rem; color:var(--text); margin:6px 0 0; }
+    .models-foot { font-size:.78rem; color:var(--muted); border-top:1px solid var(--border); margin-top:12px; padding-top:10px; }
+    .btn { display:inline-block; text-align:center; padding:11px 18px; border-radius:8px;
+           border:1px solid var(--accent); color:#fff; background:#2563eb;
+           font-weight:600; cursor:pointer; text-decoration:none; font-size:.95rem; }
+    .btn:hover { background:#1d4ed8; }
+    .btn-mode { background:transparent; color:var(--text); border:1px solid var(--border);
+                border-radius:6px; padding:0.35rem 0.75rem; font-size:0.85rem; font-weight:600;
+                cursor:pointer; }
+    .btn-mode:hover { background:#1e293b; }
+    .btn-mode.active { background:var(--accent); color:#0f172a; }
+    .addons { padding:16px 0 40px; }
+    .addons h2 { font-size:1.3rem; margin:0 0 12px; }
+    .addons-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; }
+    .addon { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px; }
+    .addon .lbl { font-weight:600; font-size:.95rem; }
+    .addon .amt { font-size:.85rem; color:var(--muted); margin-top:4px; }
+    .muted { color:var(--muted); }
+    footer { padding:24px 0 40px; color:var(--muted); font-size:.85rem;
+             border-top:1px solid var(--border); margin-top:16px; }
+    footer a { color:var(--accent); text-decoration:none; }
+  </style>
+</head>
+<body>
+  <header class="app-header help-head landing-head">
+    <div class="header-row">
+      <div class="header-section header-left">
+        {% if subscribe %}
+        <a href="/?app=1" class="btn btn-mode active" title="Back to the app">&larr; Back to app</a>
+        {% endif %}
+      </div>
+      <div class="header-section header-right">
+        <a href="/" class="logo-chip" id="logoLink" title="Go to the app">
+          <img src="{{ url_for('static', filename='kucatoo_logo.png') }}" alt="Kucatoo-Code" class="header-logo">
+        </a>
+        <span class="header-title">Kucatoo-Code</span>
+        <span id="clerkUserButton"></span>
+        <span id="operatorBadge" class="role-badge operator" hidden title="Operator access">OPERATOR</span>
+      </div>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <section class="hero">
+      <h1>Your own private AI coding workspace</h1>
+      <p>A dedicated machine for you — frontier coding models, a full tool
+         harness, and your files, isolated in your own environment. No shared
+         queues, no rate limits.</p>
+    </section>
+
+    <section class="plans">
+      <div class="plan models-card">
+        <h3>Models</h3>
+        <p class="models-note">Bring your own key (BYOK) — every model below is available on every plan.</p>
+        <ul>
+          {% for m in catalog.models %}
+          <li>{{ m.label }}{% if m.vision %} <span title="supports vision">👁</span>{% endif %}{% if m.video %} <span title="video generation">🎬</span>{% endif %}</li>
+          {% endfor %}
+        </ul>
+        <p class="models-foot">DeepSeek V4 Flash is included on Basic–Pro; DeepSeek V4 Pro is included on Plus–Pro — with monthly credits.</p>
+      </div>
+      {% for t in catalog.tiers %}
+      <div class="plan">
+        <h3>{{ t.label }}</h3>
+        <div class="price">
+          {% if t.amounts.monthly is not none %}
+            ${{ "%.2f"|format(t.amounts.monthly / 100) }}<small>/mo</small>
+          {% else %}
+            <span class="muted">—</span>
+          {% endif %}
+        </div>
+        <div class="bill">
+          {% if t.amounts.quarterly is not none %}
+            ${{ "%.2f"|format(t.amounts.quarterly / 100) }} billed quarterly
+            &nbsp;·&nbsp; ${{ "%.2f"|format(t.amounts.annual / 100) }} billed annually
+          {% endif %}
+        </div>
+        <ul>
+          <li>{% if t.memory_mb >= 1024 %}{{ (t.memory_mb / 1024)|round|int }} GB{% else %}{{ t.memory_mb }} MB{% endif %} RAM</li>
+          <li>{{ t.volume_gb }} GB disk</li>
+          <li>Your own isolated workspace</li>
+          {% if t.shared_models %}
+            <li>Includes {{ t.shared_models|join(', ') }}</li>
+            <li>{{ t.credits }} DeepSeek credits/mo included</li>
+            <li>BYOK — bring your own key for other models</li>
+          {% else %}
+            <li>BYOK only — bring your own API key</li>
+          {% endif %}
+        </ul>
+        <button class="btn" onclick="{% if subscribe %}subscribe('{{ t.tier }}'){% else %}getStarted(){% endif %}">{% if subscribe %}Subscribe — {% endif %}Start with {{ t.label }}</button>
+      </div>
+      {% endfor %}
+    </section>
+
+    <section class="addons">
+      <h2>Add-ons</h2>
+      <div class="addons-grid">
+        {% for b in catalog.bandwidth %}
+        <div class="addon">
+          <div class="lbl">Egress — {{ b.label }}</div>
+          <div class="amt">
+            {% if b.amount is not none %}
+              +${{ "%.2f"|format(b.amount / 100) }}/mo
+            {% else %}
+              Included with every plan
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+        <div class="addon">
+          <div class="lbl">Extra disk</div>
+          <div class="amt">
+            {% if catalog.storage_monthly is not none %}
+              +${{ "%.2f"|format(catalog.storage_monthly / 100) }}/mo per GB
+            {% else %}
+              Available at checkout
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <p>Billed securely by Kucatoo via Stripe. Cancel any time from your workspace's
+         Billing page. &nbsp;·&nbsp;
+         <a href="{{ pay_hub_url }}/legal/terms">Terms</a> ·
+         <a href="{{ pay_hub_url }}/legal/privacy">Privacy</a> ·
+         <a href="{{ pay_hub_url }}/legal/refund">Refund policy</a></p>
+    </footer>
+  </div>
+
+  <script>
+    window.KucatooClerk.reloadIfSignedIn();
+    window.KucatooClerk.renderHeader();
+
+    async function refreshOperatorBadge() {
+        var badge = document.getElementById('operatorBadge');
+        if (!badge) return;
+        try {
+            var opts = {};
+            if (window.KucatooClerk && window.KucatooClerk.enabled) {
+                try {
+                    if (await window.KucatooClerk.isSignedIn()) {
+                        var t = await window.KucatooClerk.getToken();
+                        if (t) opts = { headers: { Authorization: 'Bearer ' + t } };
+                    }
+                } catch (_) {}
+            }
+            var resp = await fetch('/api/auth/me', opts);
+            if (!resp.ok) { badge.hidden = true; return; }
+            var data = await resp.json();
+            badge.hidden = !data.is_operator;
+        } catch (_) {
+            badge.hidden = true;
+        }
+    }
+    refreshOperatorBadge();
+
+    if (window.KucatooClerk && window.KucatooClerk.isSignedIn) {
+        window.KucatooClerk.isSignedIn().then(function (signedIn) {
+            var logo = document.getElementById('logoLink');
+            if (logo && signedIn) logo.classList.add('logged-in');
+        }).catch(function () {});
+    }
+
+    function getStarted() {
+      if (window.KucatooClerk && window.KucatooClerk.enabled) {
+        window.KucatooClerk.openSignUp();
+      } else {
+        window.location.href = '/auth/login';
+      }
+    }
+    async function subscribe(tier) {
+      let storage = null, bandwidth = 'small';
+      try {
+        storage = prompt('Extra disk (GB) — 0 = none, 1–3 = extra:', '0');
+        if (storage === null) return;
+        bandwidth = prompt('Egress — small (10 GB) / medium (100 GB) / large (1 TB):', 'small');
+        if (bandwidth === null) return;
+      } catch (_) { storage = '0'; bandwidth = 'small'; }
+      try {
+        const token = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now());
+        const body = { tier: tier, idempotency_token: token };
+        if (storage && storage !== '0') body.storage_gb = storage;
+        if (bandwidth && bandwidth !== 'small') body.bandwidth = bandwidth;
+        const resp = await fetch('/api/instances/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+        window.location.href = data.checkout_url;
+      } catch (e) {
+        alert('Subscribe failed: ' + e.message);
+      }
+    }
+  </script>
+</body>
+</html>

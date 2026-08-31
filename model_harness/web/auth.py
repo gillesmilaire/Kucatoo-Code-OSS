@@ -165,8 +165,14 @@ def resolve_role(app: Flask) -> tuple[str | None, dict | None, dict | None]:
         return ROLE_GUEST, record, None
     # Optional Clerk auth (auth_clerk.py): a valid Clerk session JWT gets
     # the same privileges as the API_TOKEN path. Never denies — any failure
-    # falls through to the existing logic below unchanged.
-    claims = auth_clerk.verify_token_claims(presented) if presented else None
+    # falls through to the existing logic below unchanged. The token comes
+    # from the Authorization header, ?token=, or the first-party
+    # __kucatoo_clerk cookie the frontend mirrors Clerk's cross-domain
+    # __session cookie into (so a fresh page load can resolve the session).
+    clerk_token = (presented
+                   or (request.cookies.get("__kucatoo_clerk") or "").strip()
+                   or None)
+    claims = auth_clerk.verify_token_claims(clerk_token) if clerk_token else None
     if claims:
         return ROLE_TOKEN, None, claims
     if not any_auth_configured(app):
@@ -177,6 +183,46 @@ def resolve_role(app: Flask) -> tuple[str | None, dict | None, dict | None]:
 def oauth_configured() -> bool:
     """True when Google OAuth is set up (gate page + owner login available)."""
     return bool(os.environ.get("GOOGLE_CLIENT_ID"))
+
+
+def operator_emails() -> set:
+    """The operator allowlist (OPERATOR_ALLOWED_EMAILS, comma-separated, lowercase).
+
+    The same allowlist that gates Google owner sign-in. For Clerk it must be
+    explicitly non-empty before any Clerk user is treated as the operator.
+    Falls back to the legacy ALLOWED_EMAILS name for backward compatibility."""
+    return {
+        e.strip().lower()
+        for e in os.environ.get(
+            "OPERATOR_ALLOWED_EMAILS",
+            os.environ.get("ALLOWED_EMAILS", ""),
+        ).split(",")
+        if e.strip()
+    }
+
+
+def is_operator() -> bool:
+    """True for the operator: Google owner, API_TOKEN, or an allowlisted
+    Clerk user (their Clerk email is in OPERATOR_ALLOWED_EMAILS).
+
+    Safe outside a request context (returns False)."""
+    try:
+        role = getattr(g, "user_role", None)
+        via = getattr(g, "auth_via", None)
+        clerk_email = getattr(g, "clerk_email", None)
+    except RuntimeError:
+        return False
+    if role == ROLE_OWNER:
+        return True
+    if role == ROLE_TOKEN and via != "clerk":
+        return True
+    if via == "clerk":
+        emails = operator_emails()
+        if emails:
+            email = (clerk_email or "").strip().lower()
+            return bool(email and email in emails)
+        return False
+    return False
 
 
 def any_auth_configured(app: Flask) -> bool:
