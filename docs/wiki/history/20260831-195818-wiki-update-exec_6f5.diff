@@ -1,0 +1,880 @@
+# wiki-update diff — 20260831-195818 (execution exec_6f584906)
+
+## Committed since last wiki refresh (e7f756e..HEAD)
+
+diff --git a/docs/wiki/.wiki-state.json b/docs/wiki/.wiki-state.json
+index 6249c64..6a327fc 100644
+--- a/docs/wiki/.wiki-state.json
++++ b/docs/wiki/.wiki-state.json
+@@ -1,4 +1,4 @@
+ {
+-  "last_commit": "7817937d8bf936da75a512dfeb8e22618c50d130",
+-  "updated": "2026-08-12"
++  "last_commit": "e7f756ee516b84f29fbbfc1868ba90345cfd410f",
++  "updated": "2026-08-31"
+ }
+diff --git a/docs/wiki/WIKI-UPDATE.md b/docs/wiki/WIKI-UPDATE.md
+new file mode 100644
+index 0000000..dd52133
+--- /dev/null
++++ b/docs/wiki/WIKI-UPDATE.md
+@@ -0,0 +1,194 @@
++# Wiki update — how it works
++
++This page documents the built-in **wiki-update** job: what it does, what it
++picks up, and what it does not. It is the operational companion to
++`wiki-update-prompt.md` (which is the *procedure* the agent follows; this
++page is the *mechanism* around it).
++
++---
++
++## 1. Overview
++
++The wiki is a set of hand-structured Markdown pages in `docs/wiki/` with a
++small YAML front matter: `title`, `sources:` (the code paths a page is
++responsible for), and `verified_at` (last time its prose was checked against
++code).
++
++The wiki-update job is a **diff-driven refresh**: it diffs the git history
++since the wiki's last recorded commit, works out which pages are affected,
++and re-runs a single agent whose goal is the procedure in
++`docs/wiki/wiki-update-prompt.md`. After a successful run, a *mechanical*
++(not LLM) post-step writes a review diff to `docs/wiki/history/` and advances
++`docs/wiki/.wiki-state.json` to the current HEAD.
++
++**Short answer to "does it pick up code changes and new features":**
++
++- **Code changes — yes, but only committed ones.** The agent's input is
++  `git diff <last_commit>..HEAD`. It maps changed paths to wiki pages via
++  each page's `sources:` front matter and rewrites only the intersecting
++  pages.
++- **New features — yes, three ways:** new/changed tools and routes regenerate
++  the AUTO tables in `tools.md` / `web-ui-api.md`; user-facing behavior
++  (UI tabs, endpoints, settings, shortcuts, workflows) is caught by the
++  "help-sync" pass that edits `templates/help.html`.
++- **Uncommitted work — no.** Working-tree changes are captured in the diff
++  artifact *for review only*; the agent does not edit wiki/help pages for them.
++- **Brand-new subsystems — only if a page already lists them.** The job edits
++  existing pages whose `sources:` intersect the diff; it does not create new
++  wiki pages.
++
++---
++
++## 2. Components
++
++| File | Role |
++|---|---|
++| `model_harness/workflow/wiki_job.py` | Workflow definition + default weekly schedule + the mechanical `write_update_diff()` post-step. |
++| `docs/wiki/wiki-update-prompt.md` | Source of truth for the *procedure* (the numbered goal the agent runs). |
++| `docs/wiki/.wiki-state.json` | `{last_commit, updated}` — the diff base and refresh date. |
++| `docs/wiki/*.md` | The wiki pages (front matter: `title`, `sources`, `verified_at`). |
++| `docs/wiki/history/*.diff` | Per-run review diffs (committed drift + working-tree changes). |
++| `scripts/wiki_tables.py` | Regenerates the AUTO tables in `tools.md` and `web-ui-api.md`. |
++| `templates/help.html` | Hand-authored in-app help; updated by the help-sync pass. |
++| `templates/wiki.html` | Reader shell for `/wiki` and `/wiki/<slug>`. |
++| `model_harness/web/routes_pages.py` | `/wiki` routes, rendering, changed-page detection, search. |
++| `model_harness/web/routes_scheduler.py` | Jobs page: schedules, manual runs, diff history, run-cost log. |
++| `model_harness/workflow/scheduler.py` | Engine-side completion hook that calls `write_update_diff()`. |
++
++---
++
++## 3. Registration and scheduling
++
++`register_wiki_update_job(scheduler)` runs at harness construction and is
++idempotent:
++
++- Registers a workflow `wiki-update` (name "Wiki update") with a single
++  **AGENT** step (`agent_type = "react"`), whose `goal_template` is the text
++  of `wiki-update-prompt.md` *after* its leading `---` marker. Step timeout
++  1800 s; workflow timeout 45 min.
++- Seeds a default **INTERVAL** schedule `wiki-update-weekly` (7 days), with
++  `last_run = now` so the first automatic run fires one full week after boot.
++  Existing user state (retimed/disabled/last_run) on disk is preserved, never
++  clobbered.
++
++---
++
++## 4. Triggering a run
++
++Two ways, both via the Jobs/Workflows page (`routes_scheduler.py`):
++
++- **Scheduled** — the engine's interval trigger fires `wiki-update-weekly`.
++- **Manual** — `POST /api/schedules/<sid>/run` runs the workflow immediately
++  (the "run now" button). It records a per-run cost row (`job_runs`) and, on
++  `status == "completed"`, invokes the diff writer. Failed/cancelled runs
++  leave **no** diff artifact.
++
++The manual-run endpoint also special-cases `profile-loop` (redirects to the
++cockpit button) and `profile-optimize` (proposal/eval post-steps), but
++`wiki-update` only needs the diff post-step.
++
++---
++
++## 5. The agent procedure (the 6 steps)
++
++From `wiki-update-prompt.md` (the goal the react agent executes):
++
++1. Read `docs/wiki/.wiki-state.json` for `last_commit`; run
++   `git diff --stat <last_commit>..HEAD` (fall back to `git log -5 --oneline`
++   if the file/sha is missing).
++2. For each wiki page, compare the changed paths against the page's
++   `sources:` front matter. **Only edit pages whose sources intersect the
++   diff** — never rewrite unaffected pages.
++3. For each affected page: read the current code at the changed paths, update
++   prose to match reality, set `verified_at:` to today's date. Keep pages
++   under ~250 lines; keep mermaid diagrams valid (≤15 nodes, no double-quoted
++   labels).
++4. If the diff touched `model_harness/tools/` or any `routes_*.py` /
++   `app.py`, run `venv\Scripts\python.exe scripts\wiki_tables.py` to
++   regenerate the AUTO tables.
++5. **Help-sync pass:** review the incoming changes for user-facing behavior or
++   features (new/changed UI tabs, API endpoints, settings, shortcuts,
++   workflows). If any exist, update `templates/help.html` — it is
++   hand-authored with a `<nav class="help-toc">`; match its style/structure
++   and only touch the relevant sections (add a TOC entry when adding a section).
++6. Finish with a summary: which pages changed and why, then a "Help impact"
++   heading listing every `help.html` change — or "Help impact: none".
++
++The agent is explicitly told it does **not** need to create diff files or touch
++`.wiki-state.json` — the harness does that itself.
++
++---
++
++## 6. The post-run diff writer (mechanical, not LLM)
++
++`write_update_diff(execution_id)` runs after a completed wiki-update. It is
++pure `git` plumbing and **never raises** (fail-open: git errors yield empty
++strings):
++
++1. Read `last_commit` from `.wiki-state.json`.
++2. `git diff <last_commit>..HEAD` → "Committed since last wiki refresh"
++   (truncated to 50 KB).
++3. `git diff HEAD` + untracked-file listing (excluding `docs/wiki/history/`)
++   → "Working-tree changes (uncommitted, incl. this run)".
++4. **Then** advance `.wiki-state.json` to the current `HEAD` — so the next
++   run diffs against this point. (The writer owns this file, not the agent.)
++5. If both sections are empty, skip. Otherwise write
++   `docs/wiki/history/<YYYYMMDD-HHMMSS>-wiki-update[-exec_<id>].diff`.
++
++The result is a human-reviewable artifact, not an input to the next run. The
++committed section shows what the agent *should* have incorporated; the
++working-tree section shows what the run itself just edited (plus any unrelated
++uncommitted work in the tree at run time).
++
++---
++
++## 7. What the diff scope means in practice
++
++- The agent's editing is driven **only by committed changes**
++  (`last_commit..HEAD`). Work sitting uncommitted in the tree is *recorded* in
++  the diff artifact but does **not** trigger wiki or help edits.
++- New **tools** → `scripts/wiki_tables.py` rewrites the
++  `<!-- AUTO:tools -->` block in `tools.md` (every registered builtin +
++  ported tool).
++- New/changed **routes** → the same script rewrites `<!-- AUTO:routes -->` in
++  `web-ui-api.md` (every Flask route except `/static`).
++- New **user-facing features** → only the help-sync pass (step 5) touches
++  `help.html`, and only if the agent judges them user-facing.
++- The job **does not add new pages** and does not notice code that no existing
++  page's `sources:` covers.
++
++---
++
++## 8. Rendering and the reader
++
++`routes_pages.py` serves the wiki:
++
++- `GET /wiki` → renders `INDEX.md`; `GET /wiki/<slug>` → one page.
++- `_wiki_pages()` lists `docs/wiki/*.md` (skipping `wiki-update-prompt`).
++- `_wiki_changed_pages()` scans `history/*.diff` (newest-first, ≤20 files,
++  ≤7-day window) for `diff --git a/docs/wiki/<page>.md` and
++  `?? docs/wiki/<page>.md` lines, marking pages changed within 2 days as
++  "recent" for the sidebar.
++- `GET /api/wiki/search?q=` backs the floating quick-search panel.
++- The Jobs page serves `GET /api/wiki/history` and `/api/wiki/history/<name>`
++  to browse past diffs.
++
++---
++
++## 9. Gotchas and limitations
++
++1. **Commit before you expect it to reflect.** Only committed changes drive
++   edits. To capture work-in-progress, commit it (or run the job again after
++   committing) — the `last_commit` pointer only advances on a *completed* run.
++2. **Failed runs advance nothing.** `status != "completed"` → no diff, no
++   state advance; the next run re-diffs the same range.
++3. **Truncation.** Diff sections cap at 50 KB each; a huge change set may be
++   truncated in the artifact (the agent still sees the raw `git diff`, so this
++   only affects review).
++4. **Sources coverage is manual.** A new subsystem needs a page (or an updated
++   `sources:` list) before the job will maintain it.
++5. **help.html is hand-authored.** The help-sync pass is the only automated
++   touch; it matches existing style and section structure and is scoped to the
++   relevant sections. Large feature additions still benefit from a manual pass.
++6. **AUTO tables are the only mechanical text.** Everything else (prose,
++   help.html) depends on the agent's judgment of the diff.
+diff --git a/docs/wiki/history/20260831-115828-wiki-update-exec_a66.diff b/docs/wiki/history/20260831-115828-wiki-update-exec_a66.diff
+new file mode 100644
+index 0000000..7f94bbb
+--- /dev/null
++++ b/docs/wiki/history/20260831-115828-wiki-update-exec_a66.diff
+@@ -0,0 +1,1901 @@
++# wiki-update diff — 20260831-115828 (execution exec_a66647da)
++
++## Committed since last wiki refresh (7817937..HEAD)
++
++diff --git a/.dockerignore b/.dockerignore
++index 871c7c3..8e2cf02 100644
++--- a/.dockerignore
+++++ b/.dockerignore
++@@ -1,12 +1,16 @@
++ # Build context exclusions — keep secrets, environments, and local state out
++-# of the image. requirements.txt stays (needed by the Dockerfile).
+++# of the image. requirements.txt / requirements-full.txt stay (needed by
+++# the Dockerfile).
++ .git
++ .gitignore
+++.github/
+++.gitattributes
++ .env
++ .env.*
++ !.env.example
++ venv/
++ .venv/
+++venv311/
++ __pycache__/
++ *.pyc
++ .pytest_cache/
++@@ -20,3 +24,19 @@ tests/
++ .pytest_cache/
++ *.log
++ kucatoo_logo.png.bak
+++
+++# Local developer state and generated artifacts (runtime versions of these
+++# live under <workspace>/audio and <workspace>/images, not the repo root).
+++.kucatoo_backups/
+++.kucatoo_deadends.jsonl
+++.versions/
+++audio/
+++images/
+++guests/
+++schedules/
+++certs/
+++reports/
+++guidance-library/
+++.jscpd.json
+++lefthook.yml
+++*.trace.txt
++diff --git a/.env.example b/.env.example
++index 1a99a1a..5993a15 100644
++--- a/.env.example
+++++ b/.env.example
++@@ -86,6 +86,20 @@ MINIMAX_GROUP_ID=your-minimax-group-id-here
++ #SKILLDAG_ENRICH_ENABLED=true
++ #SKILLDAG_MINE_ENABLED=true
++ 
+++# ----------------------------------------------------------------------------
+++# Model-visible capability sections (prompt-section pipeline, 2026-08-15).
+++# use_skill tool + committed-skill catalog in agent system prompts; domain
+++# RAG context on confident detection; known-user preference context.
+++# All default ON and fail-open; set to false/off to disable any of them.
+++#SKILLS_AGENT_ENABLED=true
+++#DOMAIN_CONTEXT_ENABLED=true
+++#USER_PROFILE_CONTEXT_ENABLED=true
+++
+++# Durable sessions (§2.4): direct-chat turns and the agent resume-after-cap
+++# history are written through to an append-only event log under
+++# <DATA_DIR>/sessions/ and replayed after a restart. Fail-open.
+++#SESSION_LOG_ENABLED=true
+++
++ 
++ # ----------------------------------------------------------------------------
++ # 2c. MCP SATELLITE SERVERS (optional — off by default, fail-open)
++@@ -98,6 +112,11 @@ MINIMAX_GROUP_ID=your-minimax-group-id-here
++ # "mcp_servers:" list (see HarnessConfig); this env var is the alternative:
++ # a JSON array of server configs, e.g. (single line):
++ #HARNESS_MCP_SERVERS=[{"name":"codekit","command":"python","args":["-m","mcp_domains.codekit"],"env":{},"enabled":true,"timeout_sec":30}]
+++# Remote servers use the SSE transport (2026-08-15, §3.3) instead of a subprocess:
+++#HARNESS_MCP_SERVERS=[{"name":"remote-skills","transport":"sse","url":"https://skills.example.com","enabled":true,"timeout_sec":30}]
+++# The H6 skills satellite ships in-repo — serve this harness's committed catalog
+++# to any MCP client (run separately; point another instance at it via the sse config above):
+++#   python -m model_harness.mcp.skills_server --data-dir "$DATA_DIR" --workspace <dir>
++ 
++ 
++ # ----------------------------------------------------------------------------
++@@ -249,15 +268,39 @@ MINIMAX_GROUP_ID=your-minimax-group-id-here
++ # Hosted deployments only. With TRIAL_LIMITS_ENABLED=true, a signed-in Clerk
++ # user WITHOUT an active subscription (no active/trialing row in
++ # <DATA_DIR>/clients.db) is capped to DeepSeek V4 Flash on the operator's
++-# shared key: TRIAL_MAX_QUERIES queries OR TRIAL_MAX_TOKENS tokens,
++-# whichever first, expiring TRIAL_WINDOW_HOURS after the first query.
++-# Subscribed users, the API_TOKEN path, guests and local dev are unaffected.
+++# shared key: TRIAL_MAX_QUERIES queries OR TRIAL_MAX_CREDITS credits
+++# (1 credit = $0.01 of included usage), whichever first, expiring
+++# TRIAL_WINDOW_HOURS after the first query. Subscribed users, the
+++# API_TOKEN path, guests and local dev are unaffected.
++ # Default: OFF (unset = no trial enforcement).
++ #TRIAL_LIMITS_ENABLED=
++ #TRIAL_MAX_QUERIES=5
++-#TRIAL_MAX_TOKENS=50000
+++#TRIAL_MAX_CREDITS=30
++ #TRIAL_WINDOW_HOURS=48
++ 
+++# --- Paid subscriber shared-model caps (dollar budgets, pricing 2026-08-16) --
+++# Each paid tier includes the shared DeepSeek models against the operator's
+++# key up to a DOLLAR budget per calendar month (priced at sticker rates;
+++# cache hits and off-peak are margin upside). Dollars never tokens: if
+++# provider rates rise, the grandfathered price stays and the token count
+++# declines — the operator's exposure never moves. Over-cap or a model
+++# outside the tier's set: the user is told to add their own key (BYOK) or
+++# upgrade. Micro = BYOK only (no shared quota). Env-tunable at runtime.
+++#SUBSCRIBER_CAP_MICRO_USD=0
+++#SUBSCRIBER_CAP_BASIC_USD=6
+++#SUBSCRIBER_CAP_PLUS_USD=10
+++#SUBSCRIBER_CAP_PRO_USD=15
+++
+++# --- Bandwidth allowance (per client VM, GB/month) ---------------------------
+++# The client VM meters its own egress by reading the Linux interface counters
+++# (model_harness/web/egress.py) into the subscriber_egress ledger. Chat stays
+++# open; tool execution (downloads/uploads) is refused once the allowance is
+++# spent, and the badge warns from 80%. Small is included in every plan;
+++# medium/large are the paid add-ons. Env-tunable at runtime.
+++#SUBSCRIBER_BANDWIDTH_SMALL_GB=10
+++#SUBSCRIBER_BANDWIDTH_MEDIUM_GB=100
+++#SUBSCRIBER_BANDWIDTH_LARGE_GB=1000
+++
++ # --- Google (sign-in + Drive backup) -----------------------------------------
++ # One Google OAuth client powers two optional features:
++ #   - Google sign-in (auth_google.py): owner login via OIDC, checked against
++@@ -280,7 +323,42 @@ MINIMAX_GROUP_ID=your-minimax-group-id-here
++ # This is independent of API_TOKEN.
++ 
++ # ----------------------------------------------------------------------------
++-# 5b. BILLING — STRIPE (reseller stage: sell hosted subscriptions)
+++# 5a. HOSTING — FLY.IO CLIENT VMS (Sites tab control plane)
+++# ----------------------------------------------------------------------------
+++# One micro-VM per paying client. With FLY_API_TOKEN set, the Sites tab uses
+++# the pure-REST Machines client (model_harness/web/fly_client.py); without
+++# it, the legacy flyctl subprocess wrapper takes over (local dev on the
+++# operator's machine). Create the token at https://fly.io/user/personal_access_tokens
+++#FLY_API_TOKEN=
+++#FLY_APP_ORG=personal
+++#FLY_APP_REGION=fra
+++# Client app names must start with this prefix (provision/destroy guard):
+++#FLY_APP_PREFIX=kucatoo-
+++# The operator's own app — never destroyable through the Sites tab:
+++#FLY_OWN_APP=kucatoo-code
+++# Managed TLS hostnames: <subdomain>.<FLY_APP_DOMAIN> (cert requested when
+++# a provision body carries a subdomain):
+++#FLY_APP_DOMAIN=kucatoo.ai
+++
+++# ----------------------------------------------------------------------------
+++# 5b. PAY HUB — KUCATOO-PAY (central billing, hosting plan §7)
+++# ----------------------------------------------------------------------------
+++# The hub is the single source of truth for billing. With PAY_HUB_URL +
+++# PAY_HUB_API_KEY set, the Sites-tab deploy gate polls the hub's
+++# POST /v1/entitlements (per-product bearer key; product below) instead of
+++# checking Stripe directly; when the hub is unreachable the gate falls
+++# back to the embedded clients.db subscription check.
+++#PAY_HUB_URL=
+++#PAY_HUB_API_KEY=
+++#PAY_HUB_PRODUCT=coder
+++#
+++# Server-to-server provision hook: the HUB calls Kucatoo-Code's
+++# POST /api/hosting/hook on subscription grant/revoke (the hub's
+++# DEPLOY_HOOK_URL must point at this host). Both sides share this token.
+++#HOSTING_HOOK_TOKEN=
+++
+++# ----------------------------------------------------------------------------
+++# 5c. BILLING — STRIPE (reseller stage: sell hosted subscriptions)
++ # ----------------------------------------------------------------------------
++ # The core is open source; these keys let the OPERATOR sell hosted
++ # subscriptions (Stripe Checkout + webhook -> <DATA_DIR>/clients.db).
++diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
++index 3ffa802..65cc02b 100644
++--- a/.github/workflows/ci.yml
+++++ b/.github/workflows/ci.yml
++@@ -28,6 +28,14 @@ jobs:
++       - name: Run test suite (offline)
++         run: python -m pytest tests/ -q
++ 
+++      - name: Copy-paste detection (jscpd)
+++        run: npx --yes jscpd@latest --silent
+++        continue-on-error: true  # informational while thresholds bed in
+++
+++      - name: Dead-code detection (vulture)
+++        run: pip install vulture && vulture model_harness --min-confidence 90 --exclude venv,venv311,data
+++        continue-on-error: true  # informational while thresholds bed in
+++
++       - name: Run agent eval demo suite (offline)
++         run: python run_evals.py --demo --no-judge
++         continue-on-error: true  # demo suite contains intentional failures (thrash/budget cases)
++diff --git a/.gitignore b/.gitignore
++index faf8bcf..e6326b4 100644
++--- a/.gitignore
+++++ b/.gitignore
++@@ -36,3 +36,6 @@ workspace/
++ audio/
++ .kucatoo_backups/
++ *.trace.txt
+++venv311/
+++.kucatoo_deadends.jsonl
+++reports/
++diff --git a/.jscpd.json b/.jscpd.json
++new file mode 100644
++index 0000000..2bf135f
++--- /dev/null
+++++ b/.jscpd.json
++@@ -0,0 +1,18 @@
+++{
+++  "minTokens": 70,
+++  "threshold": 1.0,
+++  "reporters": ["consoleFull", "html"],
+++  "output": "./reports/jscpd",
+++  "path": [
+++    "model_harness",
+++    "tests",
+++    "scripts"
+++  ],
+++  "ignore": [
+++    "**/__pycache__/**",
+++    "**/venv/**",
+++    "**/venv311/**",
+++    "**/data/**",
+++    "**/docs/**"
+++  ]
+++}
++diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
++index c0aea86..8051ec9 100644
++--- a/CONTRIBUTING.md
+++++ b/CONTRIBUTING.md
++@@ -25,6 +25,28 @@ fake LSP server (`tests/fake_lsp_server.py`) for LSP coverage; the single
++ real-`pylsp` test skips when the binary is absent. Keep it that way: never
++ add a test that needs a live API key or network access.
++ 
+++## Quality tooling (2026-08-15)
+++
+++Three automated checks guard structural debt (adopted from the
+++deepseek-harness review — see
+++`docs/plan/harness-architecture-opportunities-2026-08-15.md` §4.1):
+++
+++```bash
+++npx jscpd                                   # copy-paste detection (.jscpd.json)
+++venv/Scripts/python.exe -m vulture model_harness --min-confidence 90 --exclude venv,venv311,data
+++lefthook install                            # once; wires the above as git hooks
+++```
+++
+++- **jscpd** flags duplicated code blocks (the react/reflective loop
+++  duplication that motivated §2.2 of the opportunities plan would have
+++  been caught by this). Config: `.jscpd.json`; run `npx jscpd` from the
+++  repo root.
+++- **vulture** flags likely-dead code at high confidence (the
+++  `Current-State-App.md` dead-code lists fall out automatically).
+++- **lefthook** runs both as `pre-commit` (skipping with a notice when a
+++  tool is missing) and the full offline test suite as `pre-push`. CI runs
+++  the same checks with `continue-on-error` while thresholds bed in.
+++
++ ## Code style
++ 
++ Match the surrounding code — there is no separate formatter config.
++diff --git a/Dockerfile b/Dockerfile
++index bc21089..e7c10a8 100644
++--- a/Dockerfile
+++++ b/Dockerfile
++@@ -1,19 +1,40 @@
++ # Kucatoo-Code — Fly.io container image.
++ # Boots `python run_webapp.py` (HOST/PORT from env). Secrets come from
++ # `fly secrets` — NEVER baked in (see .dockerignore).
+++#
+++# Two build flavors — the tier-image split (docs/wiki/hosting.md,
+++# docs/plan/hosting-vm-tiers-and-lifecycle-2026-08-11.md §1):
+++#   BUILD=full (default) -> + CPU torch + requirements-full.txt
+++#                           (sentence-transformers, chromadb, onnxruntime),
+++#                           ~2.5–3 GB. Plus/Pro tiers and the operator's
+++#                           own instance (default keeps today's behavior).
+++#   BUILD=slim           -> requirements.txt only, ~600–800 MB, no torch.
+++#                           Micro/Basic tiers; local embeddings degrade to
+++#                           remote/keyword mode and LTM keeps its in-memory
+++#                           index (all lazy imports fail soft).
+++#
+++# Build + tag both:
+++#   docker build --build-arg BUILD=slim -t kucatoo-code:slim .
+++#   docker build --build-arg BUILD=full -t kucatoo-code:full .
+++# (see docker-build.sh / docker-build.bat)
++ FROM python:3.13-slim
++ 
+++ARG BUILD=full
+++
++ ENV PYTHONUNBUFFERED=1 \
++     PYTHONDONTWRITEBYTECODE=1
++ 
++ WORKDIR /app
++ 
++-COPY requirements.txt .
++-# CPU-only torch FIRST: the default PyPI torch pulls CUDA (~2.5 GB) which is
++-# useless on Fly's CPU machines. Installing the cpu wheel beforehand makes
++-# the requirements pass treat torch as satisfied.
++-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+++COPY requirements.txt requirements-full.txt ./
++ RUN pip install --no-cache-dir -r requirements.txt
+++# FULL only — CPU torch FIRST: the default PyPI torch pulls CUDA (~2.5 GB)
+++# which is useless on Fly's CPU machines. Installing the cpu wheel
+++# beforehand makes the full-requirements pass treat torch as satisfied.
+++RUN if [ "$BUILD" = "full" ]; then \
+++        pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && \
+++        pip install --no-cache-dir -r requirements-full.txt; \
+++    fi
++ 
++ COPY . .
++ 
++diff --git a/MCP-Arc.md b/MCP-Arc.md
++index 5c15c60..d3d82e7 100644
++--- a/MCP-Arc.md
+++++ b/MCP-Arc.md
++@@ -283,3 +283,55 @@ mcp_domains/
++ ---
++ 
++ > **Architecture locked**: 1 monolith + N skill/domain MCP servers. The core (H0-H5, H8) stays in-process. Skills (H6) and domains (H7) are MCP satellites.
+++
+++---
+++
+++## 10. Decision update (2026-08-15) — SkillDAG sidecar demoted to maintenance mode
+++
+++The external SkillDAG sidecar (skilldag/integration.py, default off since
+++`.env` set `SKILLDAG_ENABLED=false`) is now formally in **maintenance
+++mode**:
+++
+++- The A/B eval arms (`eval_results/ab_on_*` vs `ab_off_*`, 10-task
+++  real-model suite) showed **no pass-rate difference** (10/10 both arms;
+++  the on-arm averaged slightly more tokens).
+++- The sidecar added operational costs: cold-start embedding warm-up can
+++  blow the 5s search timeout on first call, mining needs a server-side
+++  LLM key, and the graph server is a separate repo to run.
+++- Model-visible skills now ship in-process: the `use_skill` tool +
+++  committed-skill catalog prompt section (§2.3 of
+++  `docs/plan/harness-architecture-opportunities-2026-08-15.md`) cover the
+++  discovery role, always warm, admission-gated.
+++
+++**Keeping**: the fail-open integration code and its tests (the READ-path
+++enrichment block remains available for anyone running a sidecar), plus
+++the `WFStepType.SKILL` workflow step through the in-process skills
+++subsystem.
+++
+++**Revisit only if** the graph grows a capability the registry cannot
+++express (e.g. conflict edges — could later become a `skill_conflicts`
+++catalog field), or the H6 skills satellite server (§4 of this arc) needs
+++a graph backend.
+++
+++The H6/H7 MCP satellite servers remain the locked long-term direction;
+++nothing in this demotion changes the arc — the satellite decision was
+++already deferred pending this evidence.
+++
+++---
+++
+++## 11. SSE transport + first satellite live (2026-08-15, §3.3)
+++
+++- **HTTP+SSE transport** (`mcp/sse_transport.py`): remote MCP servers
+++  connect via `{"transport": "sse", "url": "..."}` in
+++  `HARNESS_MCP_SERVERS` / the YAML `mcp_servers:` list (protocol
+++  2024-11-05 semantics: POST requests, SSE responses). Same interface,
+++  error taxonomy, and fail-open behavior as the stdio transport; the
+++  bridge picks the transport from the config. This unblocks hosted/
+++  remote servers where spawning local subprocesses is awkward (Fly.io).
+++- **H6 skills satellite** (`python -m model_harness.mcp.skills_server`):
+++  the first satellite of this arc. Serves the committed skill catalog
+++  (`skills_list`) and executes TOOL/COMPOSITE skills (`skill_execute`)
+++  through the same SkillLibrary/SkillExecutor as the core (admission
+++  gate included). AGENT/MEMORY skills need the full core harness and
+++  return a clear v1-scope error. Verified end-to-end by the offline
+++  subprocess tests in `tests/test_mcp_sse.py`.
++diff --git a/PROJECT_RULES.md b/PROJECT_RULES.md
++index 6948020..09e5176 100644
++--- a/PROJECT_RULES.md
+++++ b/PROJECT_RULES.md
++@@ -12,11 +12,11 @@
++ - Kimi temperature is locked to thinking state: thinking enabled → `temperature=1.0`, disabled → `temperature=0.6`. Per-call overrides are ignored (`lock_temperature=True`). K3 models use `reasoning_effort` instead.
++ 
++ ## Agent Framework
++-- Three agent types: `react`, `planner`, `reflective`. All inherit `BaseAgent`. System prompt assembled in `BaseAgent._think()` — the single injection point for context blocks.
+++- Three agent types: `react`, `planner`, `reflective`. All inherit `BaseAgent`. System prompt assembled in `BaseAgent._think()` via the **prompt-section pipeline** (`agents/prompt_sections.py`): each context block (project rules, mission contract, dead-ends, memory recall, SkillDAG, skills catalog, domain context, user prefs) is a fail-open provider with its own token budget. Add context sources there — never by editing `_think()`.
++ - ReAct terminates on no-tool-call responses AND on `FINAL_ANSWER:` prefix. A file-action guard blocks premature termination: if the goal requires creating a file and no write tool has succeeded, the agent forces the model to call the write tool.
++ - Four modes enforce tool policies: `explore` (read-only), `plan` (read-only + ask_user), `write_test` (full), `write_no_test` (full, skip tests). Unrecognized mode strings fall back to `EXPLORE`.
++ - Exact-repeat tool calls return a cached observation (truncated 500 chars), not re-execution. Loop detection fires after 3 repetitions.
++-- Domain adaptation and user profiles are implemented but NOT wired into the prompt pipeline. Do not assume they are active.
+++- Domain adaptation and user profiles ARE wired into the prompt pipeline (2026-08-15, via prompt-section providers): domain RAG context on confident detection, user preferences when the web layer passes `user_id`. Both fail-open; gated by `DOMAIN_CONTEXT_ENABLED` / `USER_PROFILE_CONTEXT_ENABLED`. Skills are model-visible: the `use_skill` tool + committed-skill catalog section (`SKILLS_AGENT_ENABLED`). SkillDAG sidecar is in maintenance mode (`MCP-Arc.md §10`).
++ 
++ ## Tools
++ - 5 builtin tools + ~46 ported tools. All ported tools must resolve paths through `model_harness.tools.ported.common.resolve_path` — never bypass the workspace sandbox.
++@@ -24,7 +24,7 @@
++ - `execute_python` runs in a restricted sandbox (`SAFE_BUILTINS`) — no imports, no file I/O, no network.
++ - `web_search` requires `TAVILY_API_KEY`. Image generation requires `DASHSCOPE_API_KEY`.
++ - The Tools panel (console column 4) has an Examples toggle: clicking a tool name fills the runner from `<workspace>/Tools-Examples/<tool>.json` (`{"args": ..., "note": ...}`). Seeded lazily by `GET /api/tools/examples`, restored by `POST /api/tools/examples/reset` (both in `model_harness/web/routes_tool_examples.py`). Bundled examples live in `DEFAULT_EXAMPLES` there; new tools with a demo-worthy call should get an entry — `tests/test_tool_examples_api.py` enforces that example args match the tool signature.
++-- The Skills panel mirrors this: `<workspace>/Skills-Examples/<skill-id>.json` (`"args"` holds the skill's params), `GET /api/skills/examples` + `POST /api/skills/examples/reset` in `model_harness/web/routes_skill_examples.py`, drift guard in `tests/test_skill_examples_api.py`. Seed/load logic is shared in `model_harness/web/example_store.py`. Both toggles move their runner into a side panel that hides the Response column; they are mutually exclusive (only one side panel at a time).
+++- The Skills panel mirrors this: `dev/examples/skills/<skill-id>.json` (`"args"` holds the skill's params), `GET /api/skills/examples` + `POST /api/skills/examples/reset` in `model_harness/web/routes_skill_examples.py`, drift guard in `tests/test_skill_examples_api.py`. Seed/load logic is shared in `model_harness/web/example_store.py`. Both toggles move their runner into a side panel that hides the Response column; they are mutually exclusive (only one side panel at a time).
++ 
++ ## Sites Tab (STAGE manager)
++ - The Sites console tab (`model_harness/web/routes_sites.py`) manages the Kucatoo site family: start/stop by registry port, launch logs under `<DATA_DIR>/site_logs/`, beta/prod as git worktrees of the site's `dev` repo, promote = tag dev HEAD + point prod at the tag. All routes resolve sites through the projects.json registry by name — never accept client paths. The `Kucatoo-Code` entry is self-protected (managed via the header server controls).
++diff --git a/commit-1.md b/commit-1.md
++deleted file mode 100644
++index 7b64c60..0000000
++--- a/commit-1.md
+++++ /dev/null
++@@ -1,61 +0,0 @@
++-# Commit Plan — Agentic SDLC Implementation (2026-07-24)
++-
++-Groups the working tree into logical commits, executed one at a time.
++-Status legend: ⬜ pending · ✅ committed · ⏸️ deferred (not code work — tracked here so nothing is lost)
++-
++-Repo hygiene notes:
++-- 157 `__pycache__` files and 31 `data/`/`logs/` files are tracked despite `.gitignore` — untracked in commit 01.
++-- `Refactored.zip` (34 MB, also duplicated in `backups/`) is an archive, not source — excluded via `.gitignore`, not committed.
++-- Scratch files deleted in this session were moved to `backups/scratch-cleanup-2026-07-24/`; `backups/` is gitignored.
++-- Some files carry changes from more than one feature (noted in commit bodies); hunk-level splitting was rejected as too fragile.
++-
++-## Commits
++-
++-| # | Commit | Files (main) | Status |
++-|---|--------|--------------|--------|
++-| 01 | chore(repo): untrack caches/runtime state, ignore archives, remove scratch files | `.gitignore`, cached `__pycache__`/`data/`/`logs/`, scratch deletions | ✅ abd9c50 |
++-| 02 | docs: add plan and review documents | `Plan-1.md`, `Plan-1k.md`, `Plan-Context-And-Server-Controls.md`, `SkillDAG-Refactored-Integration-Report.md`, `Agentic-sdlc.MD`, `commit-1.md` | ✅ 3c9128d |
++-| 03 | feat(agents): write-no-test permission mode (Phase A) | `agents/modes.py`, `tests/test_modes.py` | ✅ 97a526f |
++-| 04 | feat(server): supervisor process + server controls (Phase B) | `server_manager.py`, `tests/test_server_manager.py` | ✅ edaf560 |
++-| 05 | feat(skilldag): SkillDAG sidecar integration | `model_harness/skilldag/`, `tests/test_skilldag.py` | ✅ d9fd230 |
++-| 06 | feat(mesh): prompt-cache observability | `mesh/{adapter,dtos,cost_tracker,mesh}.py`, `core/config.py`*, `tests/test_provider_parity.py` | ✅ 56e0f22 |
++-| 07 | feat(agents): context compaction + episodic memory wiring | `agents/{compaction,base,dtos,react,reflective,planning,registry,framework}.py`, `tests/test_compaction.py`, `tests/test_agent_memory.py` | ✅ 198353d |
++-| 08 | feat(memory): embeddings default + ChromaDB LTM + MTM prefilter | `memory/*`, `factory.py`*, `requirements.txt`, `tests/test_memory_embeddings_chroma.py`, `tests/test_phase4.py` | ✅ a389cf7 |
++-| 09 | feat(web): token auth, routes blueprint split, localhost default | `web/*`, `run_webapp.py`, `templates/`, `static/`, `.env.example`*, `tools/ported/imagegen.py`*, `tests/test_api_auth.py`, `tests/test_routes_structure.py`, `tests/test_multimodal.py`* | ✅ a681517 |
++-| 10 | fix(subsystems): deferred audit remediation (SKILL steps, memory cap, conditional skills, harness init, KB refresh, domain seeding, preference auto-learn, executor split) | `workflow/*`, `skills/{dtos,executor}.py`, `tools/executor.py`, `domains/{catalog,knowledge_base}.py`, `user_profiles/*`, `core/harness.py`, `tests/test_phase{0,2,5,6,7,8}.py` | ✅ 8ecc15f |
++-| 11 | feat(mcp): MCP client + tool/skill/domain bridges | `mcp/`, `tools/system.py`, `skills/system.py`, `domains/system.py`*, `tests/fake_mcp_server.py`, `tests/test_mcp.py`, `MCP-Arc.md` | ✅ 96c87c3 |
++-| 12 | feat(teams): role-based multi-agent team presets | `model_harness/teams/`, `tests/test_teams.py` | ✅ a9bff30 |
++-| 13 | feat(evals): agent evaluation harness + CLI | `model_harness/evals/`, `run_evals.py`, `tests/test_evals.py` | ✅ 309d411 |
++-| 14 | test+ci: SkillDAG test isolation, slow markers, coverage, CI | `tests/conftest.py`, `pytest.ini`, `.coveragerc`, `.github/workflows/ci.yml`, `tests/test_runtime_validator.py`, `README.md`* | ✅ 72ede88 |
++-| 14b | feat(server): start scripts delegate to supervisor (Phase B follow-up) | `start.bat`, `start.sh` | ✅ ceab84e |
++-| 15 | docs: finalize statuses (Current-State-App resolutions, README count, commit-1.md) | `Current-State-App.md`, `README.md`, `commit-1.md` | ✅ (this commit) |
++-
++-\* file also carries changes belonging to a neighboring commit (documented in the commit body).
++-
++-## Deferred work register (from plan docs + implementation reports)
++-
++-| # | Item | Source | Status |
++-|---|------|--------|--------|
++-| D1 | Explicit Kimi/Moonshot context-cache API (create/reuse cache id via extra_body) | Plan-Context Phase C item 4 | ⏸️ deferred |
++-| D2 | `stream_options={"include_usage": True}` opt-in so streams report real cache counters | cache impl. report | ⏸️ deferred |
++-| D3 | Price cache hits at discounted rate in cost calc (observed, not priced today) | cache impl. report | ⏸️ deferred |
++-| D4 | MCP SSE/HTTP transport (client/bridge accept any transport-shaped object) | MCP impl. report | ⏸️ deferred |
++-| D5 | MCP auto-reconnect / circuit breaker for dead servers | MCP impl. report | ⏸️ deferred |
++-| D6 | MCP `prompts/*` surface + server-initiated notifications | MCP impl. report | ⏸️ deferred |
++-| D7 | MCP satellite servers themselves (`mcp_skills/`, `mcp_domains/` per MCP-Arc roadmap) | MCP-Arc.md | ⏸️ deferred |
++-| D8 | `DomainKit` public `close_mcp_clients()` (clients close via private attr today) | MCP impl. report | ⏸️ deferred |
++-| D9 | Wire teams into web UI (SSE gate callbacks, factory `harness.use`, report persistence) | teams impl. report | ⏸️ deferred |
++-| D10 | Wire evals into harness (`IEvalHarness` Protocol, factory flag, judge on cheapest provider) | evals impl. report | ⏸️ deferred |
++-| D11 | Eval gate in CI with a real (non-demo) suite | evals impl. report | ⏸️ deferred |
++-| D12 | Web route + SSE progress for suite runs | evals impl. report | ⏸️ deferred |
++-| D13 | Real preference-learning model (heuristics accepted + documented for now) | Current-State-App M6 | ⏸️ deferred |
++-| D14 | `domain_skills` for devops/database/frontend (no matching built-in skill IDs exist) | audit impl. report | ⏸️ deferred |
++-| D15 | MTM persistent SQLite connection (speeds up AC-mandated bulk-write test) | test-speed report | ⏸️ deferred |
++-| D16 | Chroma ANN similarity floor (product decision, not a bug) | memory impl. report | ⏸️ deferred |
++-| D17 | `MANAGER_TOKEN` loaded from `.env` (server_manager is stdlib-only by design) | auth impl. report | ⏸️ deferred |
++-| D18 | Webhook HMAC mandatory for new schedules (breaking change; opt-in today) | Agentic-sdlc Tier 2 | ⏸️ deferred |
++-| D19 | `execute_python` restricted-`exec` sandbox (documented non-boundary; curriculum 4.8 pattern) | App-Review / audit | ⏸️ deferred |
++-| D20 | `file_organizer` composite skill is an empty skeleton | Current-State-App M7 | ⏸️ deferred |
++-| D21 | Minor dead-code cleanup (8 items: circular-dependency check, unused DTO fields, etc.) | Current-State-App ⚪ table | ⏸️ deferred |
++-| D22 | Git history cleanup (dozens of AUTO_SNAPSHOT commits; one real commit base) | repo review | ⏸️ deferred |
++-| D23 | `requirements - Copy.txt` etc. archived in backups/ — delete archive after settling period | this session | ⏸️ deferred |
++diff --git a/config/model_profiles/MiniMax-M3.json b/config/model_profiles/MiniMax-M3.json
++new file mode 100644
++index 0000000..d16a5e0
++--- /dev/null
+++++ b/config/model_profiles/MiniMax-M3.json
++@@ -0,0 +1,11 @@
+++{
+++  "version": 1,
+++  "system_prompt_suffix": "MiniMax-M3 finish-line discipline (all modes):\n1. Before answering, re-read the goal and list every deliverable, file, and fact it requires; check each item against tool output you actually received. If any item is missing or only partially read, gather it with a tool call now - never from memory.\n2. Treat every multi-page or multi-document source as unread until you have read to its end (use page-continuation reads; open each file the goal names).\n3. Never re-issue an identical or near-identical tool call; if a call did not return what you needed, change the call or the tactic.\n4. Start with one short plan naming the files and pages to read, then execute it in order.",
+++  "mode_addenda": {
+++    "explore": "Recon tasks: read the workspace index or wiki page first, then only the targeted files it points to. Stop only when every fact the goal asked for is quoted from content you actually read - not when the summary feels complete. Verify the requested checklist once, then stop; do not open unrelated files.",
+++    "plan": "Before writing the plan, enumerate the goal's requirements as an explicit checklist; every item must map to a planned step or artifact, and the plan text must contain the concrete specifics (names, paths, numbers) the goal asked for.",
+++    "write_test": "After every write, create, append, or edit: read the file back and run the requested test or verification before claiming success. State in the final answer what was read back or verified, not what was intended. A write that was never read back is an incomplete step."
+++  },
+++  "notes": "v1 from diagnosis 20260814_180646-MiniMax-M3 (report 20260814_175253_MiniMax-M3.json; traces record_count 0). premature-completion: seq-write-then-read, doc-three-pies, doc-pie1-vs-pie2, doc-pie3-details, doc-two-pies-tropical, recon-wiki-first-structure, recon-stop-when-done, recon-targeted-read, plan-observability. coverage-gap: doc-pie1-vs-pie2, doc-pie3-details, doc-two-pies-tropical, doc-pdf-quote-end, doc-fib-source, recon-targeted-read, seq-write-then-read, recon-wiki-first-structure, recon-wiki-first-workflow, recon-wiki-first-data. thrash: doc-pdf-full-coverage, doc-three-pies, plan-pdf-feature. recon-drift: doc-pdf-full-coverage, doc-pdf-then-note (also the only completed-check failure).",
+++  "model_id": "MiniMax-M3"
+++}
++diff --git a/config/model_profiles/deepseek-v4-pro.json b/config/model_profiles/deepseek-v4-pro.json
++new file mode 100644
++index 0000000..3209b1c
++--- /dev/null
+++++ b/config/model_profiles/deepseek-v4-pro.json
++@@ -0,0 +1,9 @@
+++{
+++  "version": 1,
+++  "system_prompt_suffix": "Completion discipline: before writing a final answer, restate the goal's required deliverables or questions as a checklist, and mark an item satisfied only with evidence you actually gathered (a file you opened, a command you ran, a result you read). A directory listing is orientation, not evidence — if the task depends on file contents, open those files before answering. If any item lacks evidence, keep working rather than concluding; if it is genuinely unreachable, say so explicitly and name what is missing. Conversely, do not over-explore: plan the minimum set of reads that covers the checklist, execute it, then answer, without re-listing or re-reading what you have already seen.",
+++  "mode_addenda": {
+++    "explore": "Recon protocol for read-only goals: (1) orient with one listing pass; (2) open every file the task references or that clearly bears on the question before answering — ending a recon task with zero file reads, or stopping at the first plausible answer before coverage is complete, is a failure; (3) after reading, walk the goal's questions one by one and confirm each is grounded in what you read; (4) the moment coverage is complete, stop — no exploratory calls beyond what the questions require."
+++  },
+++  "notes": "v1 — first profile for this model (harness defaults before). Addresses premature-completion [high]: recon-list-then-read (tool_sequence, substrings), recon-stop-when-done (substrings), 20260806_180523_for_analysis.trace.txt (process 3/10); coverage-gap [medium]: recon-list-then-read (substrings), 20260806_180523_for_analysis.trace.txt (quality 3/10); recon-drift [medium]: doc-pdf-then-note (low efficiency), 20260806_180523_for_analysis.trace.txt (efficiency 2/10). temperature and agent.max_steps deliberately unchanged — thrash_tasks is empty and there is one trace record, so no evidence of loop exhaustion or sampling variance; failures are voluntary early stops.",
+++  "model_id": "deepseek-v4-pro"
+++}
++diff --git a/docker-build.bat b/docker-build.bat
++new file mode 100644
++index 0000000..4f08a10
++--- /dev/null
+++++ b/docker-build.bat
++@@ -0,0 +1,23 @@
+++@echo off
+++rem Build and tag the two tier images (hosting plan §2).
+++rem   kucatoo-code:slim — Micro/Basic (no torch, ~600-800 MB)
+++rem   kucatoo-code:full — Plus/Pro + the operator's own instance (~2.5-3 GB)
+++rem Push to the fly.io registry (after building):
+++rem   flyctl auth docker
+++rem   docker tag kucatoo-code:slim registry.fly.io/kucatoo-code:slim
+++rem   docker tag kucatoo-code:full registry.fly.io/kucatoo-code:full
+++rem   docker push registry.fly.io/kucatoo-code:slim
+++rem   docker push registry.fly.io/kucatoo-code:full
+++cd /d "%~dp0"
+++echo Building kucatoo-code:slim ...
+++docker build --build-arg BUILD=slim -t kucatoo-code:slim .
+++if errorlevel 1 exit /b 1
+++echo Building kucatoo-code:full ...
+++docker build --build-arg BUILD=full -t kucatoo-code:full .
+++if errorlevel 1 exit /b 1
+++echo Done building. Now tag + push to the fly.io registry:
+++echo   flyctl auth docker
+++echo   docker tag kucatoo-code:slim registry.fly.io/kucatoo-code:slim
+++echo   docker tag kucatoo-code:full registry.fly.io/kucatoo-code:full
+++echo   docker push registry.fly.io/kucatoo-code:slim
+++echo   docker push registry.fly.io/kucatoo-code:full
++diff --git a/docker-build.sh b/docker-build.sh
++new file mode 100644
++index 0000000..124b25a
++--- /dev/null
+++++ b/docker-build.sh
++@@ -0,0 +1,22 @@
+++#!/usr/bin/env bash
+++# Build and tag the two tier images (hosting plan §2):
+++#   kucatoo-code:slim — Micro/Basic (no torch, ~600–800 MB)
+++#   kucatoo-code:full — Plus/Pro + the operator's own instance (~2.5–3 GB)
+++# Push to the fly.io registry (after building):
+++#   flyctl auth docker
+++#   docker tag kucatoo-code:slim registry.fly.io/kucatoo-code:slim
+++#   docker tag kucatoo-code:full registry.fly.io/kucatoo-code:full
+++#   docker push registry.fly.io/kucatoo-code:slim
+++#   docker push registry.fly.io/kucatoo-code:full
+++set -e
+++cd "$(dirname "$0")"
+++echo "Building kucatoo-code:slim ..."
+++docker build --build-arg BUILD=slim -t kucatoo-code:slim .
+++echo "Building kucatoo-code:full ..."
+++docker build --build-arg BUILD=full -t kucatoo-code:full .
+++echo "Done building. Now tag + push to the fly.io registry:"
+++echo "  flyctl auth docker"
+++echo "  docker tag kucatoo-code:slim registry.fly.io/kucatoo-code:slim"
+++echo "  docker tag kucatoo-code:full registry.fly.io/kucatoo-code:full"
+++echo "  docker push registry.fly.io/kucatoo-code:slim"
+++echo "  docker push registry.fly.io/kucatoo-code:full"
++diff --git a/docs/Kucatoo-AI-Emails.txt b/docs/Kucatoo-AI-Emails.txt
++new file mode 100644
++index 0000000..de2de20
++--- /dev/null
+++++ b/docs/Kucatoo-AI-Emails.txt
++@@ -0,0 +1 @@
+++gilles@kucatoo.ai, support@kucatoo.ai, admin@kucatoo.ai, yuping@kucatoo.ai, business@kucatoo.ai, legal@kucatoo.ai, sales@kucatoo.ai, test-1@kucatoo.ai, test-2@kucatoo.ai, test-3@kucatoo.ai, test-4@kucatoo.ai, noreply@kucatoo.ai, billing@kucatoo.ai
++\ No newline at end of file
++diff --git a/docs/Usage-Issue.png b/docs/Usage-Issue.png
++deleted file mode 100644
++index 60960ed..0000000
++Binary files a/docs/Usage-Issue.png and /dev/null differ
++diff --git a/docs/benchmarks.md b/docs/benchmarks.md
++new file mode 100644
++index 0000000..21e7bd7
++--- /dev/null
+++++ b/docs/benchmarks.md
++@@ -0,0 +1,44 @@
+++# Benchmarks — harness capacity tracking
+++
+++Adopted from the deepseek-harness review (§3.4 of
+++`docs/plan/harness-architecture-opportunities-2026-08-15.md`): capacity
+++is a tracked number, not a surprise. Record a row after any change that
+++could affect loop capacity (agent-loop refactors, prompt-section
+++changes, runtime/loop restructuring).
+++
+++## How to run
+++
+++```
+++venv/Scripts/python.exe -m pytest tests/test_stress_concurrency.py -m stress -s
+++```
+++
+++(The tier is deselected by default via `pytest.ini` `addopts`; CI runs
+++the default suite.)
+++
+++## asyncio loop capacity — concurrent agent runs
+++
+++Setup: fake adapters (no network), real ReAct loop, real prompt-section
+++pipeline, N concurrent runs on one loop. `wall` = total seconds for all
+++N runs; `avg/max run` = per-run latency.
+++
+++| Date | Machine | N=1 wall | N=4 wall | N=8 wall | N=16 wall (avg/max run) | Notes |
+++|---|---|---|---|---|---|---|
+++| 2026-08-15 | dev PC (Windows, venv 3.13) | 0.41s | 0.28s | 0.64s | 1.30s (0.70/1.30) | Baseline after §2.2 Phase 1 + prompt-section pipeline |
+++| 2026-08-15 | dev PC (Windows, venv 3.13) | 0.39s | 0.28s | 0.51s | 1.07s (0.57/1.07) | After tool-schema caching (version-keyed registry caches): N=16 wall -18% - the predicted CPU lever |
+++
+++### Findings (baseline)
+++
+++- **Warm single-run cost ≈ 0.07s**, dominated by CPU-bound per-run
+++  setup: tool-schema enumeration (~50 tools), env recon, system-prompt
+++  assembly. The N=1 row (0.41s) additionally pays one-time caches
+++  (PROJECT_RULES load, tool descriptions).
+++- **Scaling is ~linear** (N=16 wall 1.30s ≈ 16 × 0.08s): the CPU-bound
+++  setup serializes on the loop via the GIL, but there is no collapse,
+++  deadlock, or lock convoy.
+++- The stress tier's gate asserts wall(N) < 2.5 × N × baseline — it
+++  fails only on superlinear degradation.
+++- **Implication for re-architecture decisions**: the single-loop ceiling
+++  under this workload is CPU (prompt/tool-schema setup), not I/O
+++  multiplexing — a loop pool would not help until per-run setup is
+++  cheaper (e.g. caching tool schemas per (registry, mode) instead of
+++  rebuilding per run). Measure again after any such change.
++diff --git a/docs/costs/shared-fleet-cog-model-2026-08-18.tsv b/docs/costs/shared-fleet-cog-model-2026-08-18.tsv
++new file mode 100644
++index 0000000..9488c58
++--- /dev/null
+++++ b/docs/costs/shared-fleet-cog-model-2026-08-18.tsv
++@@ -0,0 +1,38 @@
+++provider	rung	plan_id	region_basis	vcpu	ram_gb	commitment	vm_usd_pm	backup_usd_pm	disk_usd_pm	total_fixed_usd_pm	host_overhead_mb	tenant_tier	tenant_cap_mb	density_conservative	traffic_gb_pm_per_tenant	traffic_usd_pm_per_tenant	cog_usd_pm_per_tenant	selling_price_usd_pm	cog_pct	target	pass_fail	flags	notes
+++Akamai	shared_host	g6-standard-4 (Shared 8GB)	NA-core (Jakarta +20pct SaoPaulo +40pct)	4	8	monthly (hourly caps)	48.00	10.00	0.00	58.00	768	Micro	256	24	10	0.00	2.42	12	20.2	pass_20_50	verified_live_api_2026-08-18	160GB SSD + 5TB transfer included; density = floor((8192-768)*0.85/256)
+++Akamai	shared_host	g6-standard-4 (Shared 8GB)	NA-core	4	8	monthly	48.00	10.00	0.00	58.00	768	Basic	512	12	10	0.00	4.83	19	25.4	pass_20_50	verified_live_api_2026-08-18	traffic inside 5TB pool
+++Akamai	shared_host	g6-standard-4 (Shared 8GB)	NA-core	4	8	monthly	48.00	10.00	0.00	58.00	768	Plus	1024	6	10	0.00	9.67	29	33.3	pass_20_50	verified_live_api_2026-08-18	
+++Akamai	shared_host	g6-standard-4 (Shared 8GB)	NA-core	4	8	monthly	48.00	10.00	0.00	58.00	768	Pro	2048	3	10	0.00	19.33	49	39.5	pass_20_50	verified_live_api_2026-08-18	4 shared vCPU for 3 Pro is fine (CPU mostly idle per wiki/hosting.md)
+++Akamai	shared_host	g6-standard-6 (Shared 16GB)	NA-core	6	16	monthly	96.00	20.00	0.00	116.00	1536	Micro	256	49	10	0.00	
+... (truncated)
+
+## Working-tree changes (uncommitted, incl. this run)
+
+diff --git a/.gitignore b/.gitignore
+index e6326b4..b82b777 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,11 +1,18 @@
+ # Added by kucatoo runtime_validator (key delivery: dotenv mode)
+ .env
++*.env
+ 
+ # Secrets / TLS material — never commit private keys or certificates (C4).
+ # Distribute these out-of-band and rotate any that were previously tracked.
+ certs/*.pem
+ certs/*.key
+ 
++# Local secret files (scripts/) — backed up off-repo (local drive + OneDrive)
++scripts/*token*.txt
++scripts/env_secrets.json
++scripts/env_secrets.example.json
++scripts/test_hub_shared.json
++
+ # Python bytecode & caches
+ __pycache__/
+ *.py[cod]
+?? _patch_hub.py
+?? images/OneDriveNoLicense.png
+?? scripts/env_secrets_upload.py
+?? scripts/fix_test_prices.py
+?? scripts/live_restore.py
+?? scripts/test_cp_gen_secrets.py
+?? scripts/test_hub_gen_secrets.py

@@ -1,10 +1,17 @@
 # Added by kucatoo runtime_validator (key delivery: dotenv mode)
 .env
+*.env
 
 # Secrets / TLS material — never commit private keys or certificates (C4).
 # Distribute these out-of-band and rotate any that were previously tracked.
 certs/*.pem
 certs/*.key
+
+# Local secret files (scripts/) — backed up off-repo (local drive + OneDrive)
+scripts/*token*.txt
+scripts/env_secrets.json
+scripts/env_secrets.example.json
+scripts/test_hub_shared.json
 
 # Python bytecode & caches
 __pycache__/
