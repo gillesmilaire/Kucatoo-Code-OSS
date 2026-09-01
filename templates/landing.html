@@ -82,13 +82,9 @@
 <body>
   <header class="app-header help-head landing-head">
     <div class="header-row">
-      <div class="header-section header-left">
-        {% if subscribe %}
-        <a href="/?app=1" class="btn btn-mode active" title="Back to the app">&larr; Back to app</a>
-        {% endif %}
-      </div>
+      <div class="header-section header-left"></div>
       <div class="header-section header-right">
-        <a href="/" class="logo-chip" id="logoLink" title="Go to the app">
+        <a href="/?app=1" class="logo-chip" id="logoLink" title="Go to the app">
           <img src="{{ url_for('static', filename='kucatoo_logo.png') }}" alt="Kucatoo-Code" class="header-logo">
         </a>
         <span class="header-title">Kucatoo-Code</span>
