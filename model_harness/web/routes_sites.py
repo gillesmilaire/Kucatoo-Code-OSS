@@ -47,7 +47,7 @@ def _operator_guard():
     backup) is the OPERATOR's view — never a signed-in customer's.
 
     A Clerk customer has role "token" but ``auth_via == "clerk"``; only the
-    operator (Google owner, the API_TOKEN path, or an allowlisted Clerk user)
+    operator (Google owner, the KUCATOO_API_TOKEN path, or an allowlisted Clerk user)
     may touch this registry.
     """
     if is_operator():

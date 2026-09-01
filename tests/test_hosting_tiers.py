@@ -304,7 +304,7 @@ def test_tier_config_seeded_with_defaults():
     rows = {r["tier"]: r for r in clients_store.list_tier_config()}
     assert set(rows) == {"micro", "basic", "plus", "pro"}
     assert rows["micro"]["enabled"] == 1
-    assert rows["pro"]["enabled"] == 0  # hidden until defined
+    assert rows["pro"]["enabled"] == 1  # Pro tier is enabled
     assert rows["micro"]["memory_mb"] == 256
     assert rows["basic"]["memory_mb"] == 512
     assert rows["basic"]["image_tag"] == hosting_tiers.SLIM_IMAGE
@@ -343,7 +343,7 @@ def test_picker_payload_flags_and_price_gate(monkeypatch):
     monkeypatch.delenv("STRIPE_PRICE_ID_PLUS", raising=False)
     payload = {t["tier"]: t for t in hosting_tiers.picker_payload()}
     assert payload["basic"]["enabled"] is True
-    assert payload["pro"]["enabled"] is False
+    assert payload["pro"]["enabled"] is True
     assert payload["micro"]["price_gated"] is True  # env unset
     assert payload["basic"]["volumes_gb"] == [1, 2, 3, 5]
     monkeypatch.setenv("STRIPE_PRICE_ID_PLUS", "price_plus")

@@ -83,7 +83,7 @@ All configuration is via environment variables (`.env` is gitignored;
 | `OPENAI_API_KEY` | Remote embeddings for memory (optional) |
 | `DATA_DIR` / `WORKSPACE_DIR` | Where generated data / agent files live |
 | `HOST` / `PORT` | Web server bind (default `127.0.0.1:5000`) |
-| `API_TOKEN` | Optional bearer token for all `/api/*` routes (see below) |
+| `KUCATOO_API_TOKEN` | Optional bearer token for all `/api/*` routes (see below) |
 | `MANAGER_TOKEN` | Optional token for the :5001 server manager (env only, no .env) |
 | `HARNESS_LSP_*` | LSP server command/args overrides, idle timeout |
 
@@ -96,7 +96,7 @@ auto-install.
 ### Authentication (optional)
 
 The app has **no authentication by default** — the intended setup is a
-local single user on `127.0.0.1`. Set `API_TOKEN` in `.env` to require a
+local single user on `127.0.0.1`. Set `KUCATOO_API_TOKEN` in `.env` to require a
 bearer token on **every `/api/*` route** (including `/api/query`,
 `/api/tools/execute` and `/api/server/stop`):
 
@@ -114,18 +114,18 @@ field shown in the page header. Pages and static assets stay open; only
 (`hmac.compare_digest`).
 
 If you bind `HOST` to anything other than localhost **without** setting
-`API_TOKEN`, startup logs a prominent warning (it never hard-fails —
+`KUCATOO_API_TOKEN`, startup logs a prominent warning (it never hard-fails —
 trusted-network use is legitimate).
 
 The standalone server manager (`server_manager.py`, :5001) has its own
 opt-in `MANAGER_TOKEN` (environment variable only — it does not read
 `.env`). It binds `127.0.0.1`, so unset = open is usually fine; if you set
-it, use the same value as `API_TOKEN` so the header Start/Stop/Restart
+it, use the same value as `KUCATOO_API_TOKEN` so the header Start/Stop/Restart
 buttons keep working.
 
 Separately, webhook-triggered workflow schedules accept unauthenticated
 triggers unless the schedule sets a `webhook_secret` (HMAC-SHA256); that
-opt-in predates `API_TOKEN` and is unchanged so existing schedules keep
+opt-in predates `KUCATOO_API_TOKEN` and is unchanged so existing schedules keep
 working.
 
 ### SkillDAG integration (optional)

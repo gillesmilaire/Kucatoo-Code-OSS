@@ -151,7 +151,7 @@ def _client_env(tier: str) -> dict:
     spec = hosting_tiers.default_by_tier((tier or "").strip().lower()) or {}
     if (spec.get("shared_models") or ()) and os.environ.get("DEEPSEEK_API_KEY"):
         env["DEEPSEEK_API_KEY"] = os.environ["DEEPSEEK_API_KEY"]
-    env["API_TOKEN"] = secrets.token_hex(24)
+    env["KUCATOO_API_TOKEN"] = secrets.token_hex(24)
     return env
 
 
@@ -200,7 +200,7 @@ def _normalize_name(raw: str) -> str:
 def _operator_only():
     """403 response unless the caller is the operator.
 
-    The operator authenticates as owner (Google session), via the API_TOKEN,
+    The operator authenticates as owner (Google session), via the KUCATOO_API_TOKEN,
     or as an allowlisted Clerk user (OPERATOR_ALLOWED_EMAILS). A plain Clerk
     customer (role "token", auth_via == "clerk", not allowlisted) must NOT
     reach operator-only resources (their own Sites tab / fly VM list, the

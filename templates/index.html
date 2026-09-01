@@ -105,11 +105,11 @@
             <div class="header-section header-right">
                 {% if auth_required %}
                 <!-- API token entry — shown only because this server has
-                     API_TOKEN set. Persisted in localStorage by app.js and
+                     KUCATOO_API_TOKEN set. Persisted in localStorage by app.js and
                      appended to every /api/* call as ?token=. -->
                 <input type="password" id="apiTokenInput" class="api-token-input"
                        placeholder="API token" autocomplete="off"
-                       title="This server requires an API token (API_TOKEN is set). Enter it here — it is stored in this browser's localStorage and sent with every API call.">
+                       title="This server requires an API token (KUCATOO_API_TOKEN is set). Enter it here — it is stored in this browser's localStorage and sent with every API call.">
                 {% endif %}
                 <!-- Server controls: talk to server_manager.py on :5001,
                      so they keep working (from a stale page) even when
@@ -1212,7 +1212,7 @@
     <!-- Token auth bootstrap: __API_TOKEN__ is set ONLY when this page
          request already carried a valid token (e.g. /?token=...); app.js
          persists it to localStorage. __AUTH_REQUIRED__ tells the JS the
-         server has API_TOKEN set. -->
+         server has KUCATOO_API_TOKEN set. -->
     <script>
         window.__AUTH_REQUIRED__ = {{ (auth_required | default(false)) | tojson }};
         window.__API_TOKEN__ = {{ (api_token | default(none)) | tojson }};

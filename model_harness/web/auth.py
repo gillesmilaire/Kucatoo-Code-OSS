@@ -3,13 +3,13 @@ Role-based access control for the web app.
 
 Roles:
   owner  — a signed-in Google account from ALLOWED_EMAILS (auth_google.py)
-  token  — the convenience bearer token (``API_TOKEN`` env), toggleable;
+  token  — the convenience bearer token (``KUCATOO_API_TOKEN`` env), toggleable;
            also a verified Clerk session JWT (auth_clerk.py, optional)
   guest  — a guest token from the guests store (guests.py): sandboxed,
            rate-limited, expiring trial access
   none   — anything else (only possible once auth is configured)
 
-**Local default stays friction-free**: with ``API_TOKEN`` unset and OAuth
+**Local default stays friction-free**: with ``KUCATOO_API_TOKEN`` unset and OAuth
 unconfigured, everything behaves as before (no authentication) — requests
 resolve as ``owner`` so owner-only routes and UI stay usable locally. When either
 is configured, ``/api/*`` requires a valid role; pages render a gate only
@@ -55,8 +55,9 @@ _SETTINGS_NAME = "auth_settings.json"
 # ── token (convenience) configuration ──────────────────────────────────
 
 def configured_token() -> Optional[str]:
-    """The token from the ``API_TOKEN`` env var, or None when unset/blank."""
-    raw = os.environ.get("API_TOKEN")
+    """The token from the ``KUCATOO_API_TOKEN`` env var (``API_TOKEN`` is a
+    deprecated fallback), or None when unset/blank."""
+    raw = os.environ.get("KUCATOO_API_TOKEN", os.environ.get("API_TOKEN"))
     if raw and raw.strip():
         return raw.strip()
     return None
@@ -87,7 +88,7 @@ def _write_settings(data_dir, data: dict) -> None:
 
 
 def token_auth_enabled(data_dir=None) -> bool:
-    """Whether the convenience API_TOKEN path is active.
+    """Whether the convenience KUCATOO_API_TOKEN path is active.
 
     Boot default: ``AUTH_TOKEN_ENABLED`` env (default true). Runtime override:
     ``token_enabled`` in the auth settings file (owner-toggleable).
@@ -148,7 +149,7 @@ def resolve_role(app: Flask) -> tuple[str | None, dict | None, dict | None]:
     guest_record is the guests-table row when role == "guest".
     clerk_claims is the decoded Clerk JWT claims (incl. ``sub``) when the
     presented credential was a Clerk session JWT — distinguishes a hosted
-    Clerk user (trial-limitable) from the API_TOKEN path.
+    Clerk user (trial-limitable) from the KUCATOO_API_TOKEN path.
     """
     if session.get("user"):
         return ROLE_OWNER, None, None
@@ -156,7 +157,7 @@ def resolve_role(app: Flask) -> tuple[str | None, dict | None, dict | None]:
         request.headers.get("Authorization"),
         request.args.get("token"),
     )
-    expected = app.config.get("API_TOKEN")
+    expected = app.config.get("KUCATOO_API_TOKEN")
     if expected and token_auth_enabled(app.config.get("DATA_DIR_PATH")) \
             and presented and token_matches(presented, expected):
         return ROLE_TOKEN, None, None
@@ -164,7 +165,7 @@ def resolve_role(app: Flask) -> tuple[str | None, dict | None, dict | None]:
     if record is not None:
         return ROLE_GUEST, record, None
     # Optional Clerk auth (auth_clerk.py): a valid Clerk session JWT gets
-    # the same privileges as the API_TOKEN path. Never denies — any failure
+    # the same privileges as the KUCATOO_API_TOKEN path. Never denies — any failure
     # falls through to the existing logic below unchanged. The token comes
     # from the Authorization header, ?token=, or the first-party
     # __kucatoo_clerk cookie the frontend mirrors Clerk's cross-domain
@@ -202,7 +203,7 @@ def operator_emails() -> set:
 
 
 def is_operator() -> bool:
-    """True for the operator: Google owner, API_TOKEN, or an allowlisted
+    """True for the operator: Google owner, KUCATOO_API_TOKEN, or an allowlisted
     Clerk user (their Clerk email is in OPERATOR_ALLOWED_EMAILS).
 
     Safe outside a request context (returns False)."""
@@ -226,7 +227,7 @@ def is_operator() -> bool:
 
 
 def any_auth_configured(app: Flask) -> bool:
-    return bool(app.config.get("API_TOKEN")) or oauth_configured() \
+    return bool(app.config.get("KUCATOO_API_TOKEN")) or oauth_configured() \
         or auth_clerk.require_signin()
 
 
@@ -245,7 +246,7 @@ def guest_scoped_root(app: Flask, record: dict) -> None:
 
 def init_auth(app: Flask) -> None:
     """Configure role-based auth on ``app`` and register the guards."""
-    app.config["API_TOKEN"] = configured_token()
+    app.config["KUCATOO_API_TOKEN"] = configured_token()
 
     @app.before_request
     def _require_role():  # type: ignore[return-value]
@@ -253,7 +254,7 @@ def init_auth(app: Flask) -> None:
         g.user_role = role
         g.guest_record = record
         # How the request authenticated, for downstream policy (trial
-        # limits apply to hosted Clerk users, not the API_TOKEN path).
+        # limits apply to hosted Clerk users, not the KUCATOO_API_TOKEN path).
         g.auth_via = "clerk" if clerk_claims else role
         g.clerk_user_id = (clerk_claims or {}).get("sub")
         g.clerk_email = (clerk_claims or {}).get("email")
@@ -292,7 +293,7 @@ def init_auth(app: Flask) -> None:
             # Page gating: with Google OAuth configured, unauthenticated page
             # requests go to the gate (/auth/login) instead of the app —
             # except auth/static/favicon, which must stay reachable. With
-            # only API_TOKEN set (local convenience), pages stay open so the
+            # only KUCATOO_API_TOKEN set (local convenience), pages stay open so the
             # in-app token field works — the historical behavior.
             # When Clerk enforces sign-in (CLERK_REQUIRE_SIGNIN), the in-app
             # Clerk gate owns the sign-in UX — never redirect to the Google
@@ -358,15 +359,15 @@ def init_auth(app: Flask) -> None:
         from model_harness.core import user_keys
         user_keys.clear_user_key_overrides()
 
-    if app.config["API_TOKEN"]:
+    if app.config["KUCATOO_API_TOKEN"]:
         logger.info(
-            "Auth configured: API_TOKEN %s, Google OAuth %s — /api/* requires a role",
+            "Auth configured: KUCATOO_API_TOKEN %s, Google OAuth %s — /api/* requires a role",
             "enabled" if token_auth_enabled() else "DISABLED",
             "configured" if oauth_configured() else "not configured",
         )
     else:
         logger.info(
-            "API token authentication disabled (API_TOKEN unset) — "
+            "API token authentication disabled (KUCATOO_API_TOKEN unset) — "
             "/api/* routes are open unless OAuth is configured"
         )
 
@@ -383,8 +384,8 @@ def warn_if_exposed(host: str, token: Optional[str]) -> Optional[str]:
     if host in LOCAL_HOSTS:
         return None
     return (
-        f"SECURITY WARNING: binding to {host} with API_TOKEN unset — every "
+        f"SECURITY WARNING: binding to {host} with KUCATOO_API_TOKEN unset — every "
         f"/api/* route (including /api/query, /api/tools/execute and "
         f"/api/server/stop) is reachable WITHOUT authentication from the "
-        f"network. Set API_TOKEN in .env, or bind HOST=127.0.0.1."
+        f"network. Set KUCATOO_API_TOKEN in .env, or bind HOST=127.0.0.1."
     )

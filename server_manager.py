@@ -60,7 +60,7 @@ SERVER_PORT = int(os.environ.get("PORT", "5000"))
 MANAGER_PORT = int(os.environ.get("MANAGER_PORT", "5001"))
 # Optional bearer token for the control endpoints. Unset (default) = open,
 # which is acceptable because the manager binds 127.0.0.1 only; set it (to
-# the same value as the web app's API_TOKEN, so the UI buttons keep
+# the same value as the web app's KUCATOO_API_TOKEN, so the UI buttons keep
 # working) when you want the endpoints authenticated. NOTE: this process
 # does not read .env — export MANAGER_TOKEN in the environment.
 MANAGER_TOKEN = os.environ.get("MANAGER_TOKEN") or None

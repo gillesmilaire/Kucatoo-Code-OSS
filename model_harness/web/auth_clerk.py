@@ -7,10 +7,10 @@ The frontend (static/js/clerk-auth.js) loads Clerk's browser SDK, signs the
 user in, and sends the Clerk session JWT as ``Authorization: Bearer <jwt>``.
 Here we verify that JWT against the instance's JWKS endpoint
 (``https://<frontend-api>/.well-known/jwks.json``, RS256). A valid Clerk JWT
-authenticates the request with the same privileges as the API_TOKEN path.
+authenticates the request with the same privileges as the KUCATOO_API_TOKEN path.
 
 Coexistence: Clerk never *denies* anything. When the presented bearer token
-is not the API_TOKEN and not a guest token, we try Clerk verification; on
+is not the KUCATOO_API_TOKEN and not a guest token, we try Clerk verification; on
 any failure the request falls through to the existing logic (guest / deny /
 friction-free local) unchanged. ``CLERK_SECRET_KEY`` is NOT needed — JWKS
 verification only.

@@ -10,7 +10,7 @@ Then open http://localhost:5000 in a browser.
 
 Environment (read from .env at the project root):
     PORT, HOST        — bind address (default 127.0.0.1:5000)
-    API_TOKEN         — optional bearer token; when set, ALL /api/* routes
+    KUCATOO_API_TOKEN — optional bearer token; when set, ALL /api/* routes
                         require it (Authorization: Bearer <token> or
                         ?token=<token>). Unset = no auth (local default).
                         Strongly recommended when HOST is not 127.0.0.1.
@@ -52,13 +52,13 @@ def main() -> None:
     from model_harness.web.app import app
 
     # Default to localhost-only. When binding beyond localhost, set
-    # API_TOKEN — the startup warning below fires if you don't (the check
+    # KUCATOO_API_TOKEN — the startup warning below fires if you don't (the check
     # never hard-fails; trusted-network setups are legitimate).
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "5000"))
 
     from model_harness.web.auth import warn_if_exposed
-    warning = warn_if_exposed(host, app.config.get("API_TOKEN"))
+    warning = warn_if_exposed(host, app.config.get("KUCATOO_API_TOKEN"))
     if warning:
         logging.getLogger("run_webapp").warning(warning)
         print(f" *** {warning}")

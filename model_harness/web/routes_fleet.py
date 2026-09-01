@@ -4,7 +4,7 @@ POST /api/fleet/telemetry — store an opt-in instance's aggregate payload.
 GET  /api/fleet/telemetry — list stored payloads (operator read).
 
 The POST is authenticated by a dedicated shared secret
-(``FLEET_TELEMETRY_TOKEN``), NOT the API_TOKEN (which grants operator powers
+(``FLEET_TELEMETRY_TOKEN``), NOT the KUCATOO_API_TOKEN (which grants operator powers
 and must never be shared with customer instances). When no token is configured
 the endpoint refuses every push, so telemetry is never accepted by accident.
 """

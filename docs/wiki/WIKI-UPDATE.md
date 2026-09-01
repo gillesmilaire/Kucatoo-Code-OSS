@@ -1,3 +1,9 @@
+---
+title: Wiki update mechanism
+sources: []
+verified_at: 2026-09-01
+---
+
 # Wiki update — how it works
 
 This page documents the built-in **wiki-update** job: what it does, what it

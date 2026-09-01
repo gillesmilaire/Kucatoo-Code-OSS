@@ -130,7 +130,7 @@ def _landing_catalog() -> dict:
 
 
 def _is_operator() -> bool:
-    """True for the operator: owner (Google session), API_TOKEN, or an
+    """True for the operator: owner (Google session), KUCATOO_API_TOKEN, or an
     allowlisted Clerk user (their Clerk email is in OPERATOR_ALLOWED_EMAILS)."""
     return is_operator()
 
@@ -192,7 +192,7 @@ def index() -> str:
     # into the page when this request already presented a valid one
     # (e.g. the user opened http://host:5000/?token=...); otherwise the
     # page renders a token input and the JS keeps it in localStorage.
-    api_token = current_app.config.get("API_TOKEN")
+    api_token = current_app.config.get("KUCATOO_API_TOKEN")
     token_for_page = None
     if api_token and request_authenticated(api_token):
         token_for_page = api_token

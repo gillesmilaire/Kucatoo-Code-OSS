@@ -38,7 +38,7 @@ def _ws_auth_required() -> bool:
     """True when any auth is configured.
 
     Mirrors ``auth.any_auth_configured(app)`` without needing the Flask app
-    object: API_TOKEN set, Google OAuth configured, or Clerk sign-in
+    object: KUCATOO_API_TOKEN set, Google OAuth configured, or Clerk sign-in
     enforced. When nothing is configured (fully local dev) the proxy stays
     open, matching the HTTP side's behavior.
     """
@@ -48,7 +48,7 @@ def _ws_auth_required() -> bool:
 
 
 def _ws_credential_ok(token: str | None) -> bool:
-    """Accept the configured API_TOKEN or a valid Clerk session JWT."""
+    """Accept the configured KUCATOO_API_TOKEN or a valid Clerk session JWT."""
     from model_harness.web import auth, auth_clerk
     expected = auth.configured_token()
     if expected and auth.token_matches(token, expected):

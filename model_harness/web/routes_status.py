@@ -186,7 +186,7 @@ def api_auth_settings():
 def api_guests():
     from flask import g
 
-    # The API_TOKEN role already carries full API power (incl. tool execution
+    # The KUCATOO_API_TOKEN role already carries full API power (incl. tool execution
     # and server controls), so guest management is owner OR token.
     if getattr(g, "user_role", None) not in ("owner", "token"):
         return jsonify({"ok": False, "error": "owner or token role required."}), 403

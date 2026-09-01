@@ -161,7 +161,7 @@ def create_app() -> Flask:
         paths["responses_dir"], paths["log_dir"],
     )
 
-    # Role-based auth: owner (Google OAuth, when configured), API_TOKEN
+    # Role-based auth: owner (Google OAuth, when configured), KUCATOO_API_TOKEN
     # bearer (toggleable convenience path), guest tokens (sandboxed trial).
     from model_harness.web.auth_google import init_google_auth
     init_google_auth(app)
@@ -170,7 +170,7 @@ def create_app() -> Flask:
     # Warn loudly when the bind address exposes an unauthenticated API.
     # Not a hard failure — the user may be on a trusted network.
     warning = warn_if_exposed(
-        app.config["HOST"], app.config.get("API_TOKEN")
+        app.config["HOST"], app.config.get("KUCATOO_API_TOKEN")
     )
     if warning:
         logger.warning(warning)

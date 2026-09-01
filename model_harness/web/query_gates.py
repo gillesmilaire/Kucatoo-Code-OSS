@@ -62,7 +62,7 @@ def _trial_user_id() -> str | None:
     """The Clerk user id when this request is a capped hosted trial user.
 
     Active only when TRIAL_LIMITS_ENABLED is truthy AND the request
-    authenticated via a Clerk session JWT (not the API_TOKEN path) AND the
+    authenticated via a Clerk session JWT (not the KUCATOO_API_TOKEN path) AND the
     user has no active/trialing subscription row. None means uncapped.
     """
     if not clients_store.trial_limits_enabled():

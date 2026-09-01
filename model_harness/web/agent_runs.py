@@ -177,7 +177,7 @@ async def _agent_run_async(
     )
     # H8 wiring (2026-08-15): identified callers get their preference
     # context injected by the user-profile prompt section. Fail-open —
-    # anonymous / API_TOKEN runs simply skip the section.
+    # anonymous / KUCATOO_API_TOKEN runs simply skip the section.
     if has_request_context():
         agent.user_id = getattr(g, "clerk_user_id", "") or ""
 
