@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "system_prompt_suffix": "Reconnaissance discipline (all modes): (1) Read the goal once and identify the single deliverable it requires plus the minimum set of files/pages needed to produce it. (2) Limit exploration to that set: read each named file once to its end, do not open unrelated files, and do not re-read material you have already captured. (3) As soon as you have the necessary input (e.g., the source document), stop exploring and produce the deliverable now.",
+  "mode_addenda": {
+    "write_test": "When the goal is to read a source then write an output (e.g., read a PDF then write a note): read the source once, then create the output file immediately. Do not loop back into further exploration once you hold the content you need.",
+    "write_no_test": "When the goal is to read a source then write an output (e.g., read a PDF then write a note): read the source once, then create the output file immediately. Do not loop back into further exploration once you hold the content you need."
+  },
+  "notes": "v1: address recon-drift (evidence: eval task doc-pdf-then-note - failed `completed` check, also listed in low_efficiency_tasks). Added bounded-recon prompt suffix and write-mode completion addenda. No temperature or agent.max_steps change: no supporting evidence in the window."
+}
