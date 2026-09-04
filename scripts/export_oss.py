@@ -37,27 +37,143 @@ from pathlib import Path
 # ─────────────────────────────────────────────────────────────────────────────
 
 #: Omitted entirely from the public export (no stub needed).
+#: Frozen 2026-09-01 — see docs/plan/open-core-split-2026-08-27.md §5 and
+#: docs/plan/integration-boundary-2026-09-01.md. "REVIEW:" items default private
+#: pending a per-file open-on-review decision.
 PRIVATE_PATHS: list[str] = [
     # Recuris / memory evolution (proprietary moat).
     "model_harness/memory_evolution/",
     "model_harness/recuris/",
     "skill_memories/",
+    # Commercial control-plane module (run-control + worktree promotion). Pairs
+    # with the BEGIN/END-COMMERCIAL markers in model_harness/web/routes.py that
+    # drop its import + blueprint registration; tests/test_sites_routes.py stays
+    # private too.
+    "model_harness/web/routes_sites.py",
+    # Option A (2026-09-01): the whole web/ app is commercial end-to-end — the
+    # request lifecycle (auth → query → streaming → status → pages → settings)
+    # imports billing/client/subscriber/guest stores at module load. It is
+    # omitted wholesale rather than stubbed; the generic harness primitives
+    # below web/ are the public MIT surface. Refactor-to-public-seam is the
+    # later roadmap (see docs/plan/open-core-split-2026-08-27.md §5, revised).
+    "model_harness/web/",
+    # Fleet telemetry (collector/push phones home) — commercial data, not a
+    # generic harness primitive. REVIEW: confirm before opening.
+    "model_harness/fleet/",
+    # Web-app assets (Option A): templates/static serve the commercial web app
+    # and include billing/pricing copy. Omitted wholesale; they return only
+    # when the web seam reopens publicly.
+    "templates/",
+    "static/",
+    # Commercial data / research dumps (default private; explore/ is a REVIEW
+    # candidate).
+    "docs/analysis/",
+    "docs/costs/",
+    "docs/explore/",
+    # tests/ — the OSS subset (Option A): every test with a top-level
+    # `model_harness.web` import would fail to import once web/ is omitted, so
+    # they stay private. The remaining tests are the public subset.
+    "tests/test_admission_gate.py",
+    "tests/test_agent_auto_approve.py",
+    "tests/test_aliyun_dns.py",
+    "tests/test_analysis_save.py",
+    "tests/test_api_auth.py",
+    "tests/test_audio.py",
+    "tests/test_auth_roles.py",
+    "tests/test_balance.py",
+    "tests/test_billing.py",
+    "tests/test_clerk_auth.py",
+    "tests/test_console_reader.py",
+    "tests/test_context_files.py",
+    "tests/test_custom_domain.py",
+    "tests/test_display_name.py",
+    "tests/test_drive_backup.py",
+    "tests/test_egress.py",
+    "tests/test_eval_runs_api.py",
+    "tests/test_feedback.py",
+    "tests/test_files_routes.py",
+    "tests/test_fly_change_tier.py",
+    "tests/test_fly_client.py",
+    "tests/test_fly_provision.py",
+    "tests/test_fly_terminate.py",
+    "tests/test_guards.py",
+    "tests/test_guest_tokens.py",
+    "tests/test_hardening.py",
+    "tests/test_hosting_hook.py",
+    "tests/test_hosting_tiers.py",
+    "tests/test_job_runs.py",
+    "tests/test_loop_policy.py",
+    "tests/test_modes.py",
+    "tests/test_multimodal.py",
+    "tests/test_pay_hub.py",
+    "tests/test_profile_adoption.py",
+    "tests/test_profile_loop_status.py",
+    "tests/test_profile_proposal_write.py",
+    "tests/test_prompt_tighten.py",
+    "tests/test_response_analysis.py",
+    "tests/test_review_pass.py",
+    "tests/test_routes_structure.py",
+    "tests/test_run_caps.py",
+    "tests/test_schedules_api.py",
+    "tests/test_self_reflection.py",
+    "tests/test_session_log.py",
+    "tests/test_sites_routes.py",
+    "tests/test_skill_examples_api.py",
+    "tests/test_stt_segment.py",
+    "tests/test_subscriber_keys.py",
+    "tests/test_subscriber_limits.py",
+    "tests/test_tool_examples_api.py",
+    "tests/test_trace_analysis.py",
+    "tests/test_trial_limits.py",
+    "tests/test_usage_projects.py",
+    "tests/test_videogen_tools.py",
+    "tests/test_wiki_pages.py",
+    "tests/test_workspaces.py",
     # Deployment + ops (fly.io, client-VM image builds, Stripe cutover).
     "fly.toml",
     "docker-build.bat",
     "docker-build.sh",
-    "scripts/stripe_cutover.py",
-    "scripts/export_oss.py",  # the exporter itself stays private
-    # Commercial strategy / roadmap docs (review remaining root .md per file).
+    "Dockerfile",                        # Fly.io image boots run_webapp.py (web app)
+    # Web app entry points + supervisor (the web app is commercial under
+    # Option A; these launch/import it).
+    "run_webapp.py",
+    "start.bat",
+    "start.sh",
+    "console.bat",
+    "server_manager.py",
+    # Kucatoo-Pay patch script (hardcodes the private hub path).
+    "_patch_hub.py",
+    # Runtime state (agent dead-ends ledger).
+    ".kucatoo_deadends.jsonl",
+    # scripts/ carries live + test secrets (env_secrets.json, test_*_secrets.env,
+    # *_token.txt) and commercial DNS/billing glue; nothing in it is OSS.
+    "scripts/",
+    # Commercial strategy / roadmap docs (default private, open on review).
     "docs/plan/",
-    "docs/wiki/history/",                  # wiki diff churn captured commercial internals
-    "docs/wiki/hosting.md",
-    "docs/wiki/control-plane-architecture.md",
+    "docs/wiki/",                            # whole wiki = commercial-flavored env docs
+    "docs/benchmarks.md",                    # REVIEW: candidate to open (OSS benchmark signal)
+    "docs/Kucatoo-AI-Emails.txt",
+    "docs/voice-commands-design-prompt.md",
+    "docs/voice-commands-mockup.html",
     "Plan-1.md",
     "Plan-1k.md",
     "Plan-Context-And-Server-Controls.md",
     "Current-State-App.md",
     "App-Review-v1.md",
+    "Agentic-sdlc.MD",
+    "AGENTS.md",                             # REVIEW: sanitize local paths, then open
+    "MCP-Arc.md",                            # REVIEW: candidate to open
+    "PROJECT_RULES.md",
+    "SkillDAG-Refactored-Integration-Report.md",
+    "Kucatoo-History.png",                   # app screenshot
+    # Commercial runtime state.
+    "guests/",
+    "reports/",
+    "schedules/",
+    "eval_results/",
+    "guidance-library/",
+    "audio/",
+    "images/",                               # REVIEW: may hold public-usable assets
     # Runtime state + secrets (already gitignored; belt-and-braces).
     ".env",
     "certs/",
