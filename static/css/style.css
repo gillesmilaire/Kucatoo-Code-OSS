@@ -2328,6 +2328,37 @@ body.theme-light .loader-timer {
     margin-bottom: 0.5rem;
     background: var(--bg-secondary, #2a2a3a);
 }
+
+/* Pre-flight suggestion banner (mode/model corrections) */
+.preflight-banner {
+    border: 1px solid var(--accent, #7aa2f7);
+    border-radius: 8px;
+    padding: 0.5rem;
+    margin-bottom: 0.5rem;
+    background: var(--bg-secondary, #2a2a3a);
+}
+.preflight-banner-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.4rem;
+}
+.preflight-banner-title { font-size: 0.8rem; font-weight: 600; }
+.preflight-banner-actions { display: flex; gap: 0.35rem; flex-shrink: 0; }
+.preflight-banner-lines {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    margin-bottom: 0.4rem;
+}
+.preflight-banner-lines ul { margin: 0.25rem 0 0; padding-left: 1.1rem; }
+.preflight-ignore {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+}
 .tighten-review-head {
     display: flex;
     justify-content: space-between;

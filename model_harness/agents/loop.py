@@ -180,6 +180,34 @@ class AgentLoopEngine:
                 if think_result.get("memory_notice"):
                     step.notices.append(think_result["memory_notice"])
 
+                # ── degeneracy guard (2026-09-04, 18:39 live run) ──
+                # Abort at the end of the FIRST degenerate think round
+                # instead of letting the model echo one line until the
+                # wall-clock cap: FAILED terminal step, truncated thought,
+                # stop_reason="degenerate_loop" (not resumable — resuming
+                # would re-seed the loop from the stored history). Checked
+                # on the RAW content: think_postprocess collapses repeats,
+                # which would hide the loop from the guard.
+                raw_content = think_result.get("content", "") or ""
+                if a._looks_degenerate(raw_content):
+                    step.thought = (
+                        thought[:3000] + "\n...[repetition loop truncated]"
+                    )
+                    step.output = (
+                        "Run aborted: the model entered a repetition loop "
+                        "in its reasoning and made no real tool calls "
+                        "during the loop. Nothing was written. Re-run with "
+                        "a different model or reasoning setting."
+                    )
+                    step.duration_ms = (time.time() - step_start) * 1000
+                    a.state.stop_reason = "degenerate_loop"
+                    a.state.add_step(step)
+                    a.state.status = AgentStatus.FAILED
+                    run.collected_steps.append(step)
+                    yield step
+                    await a._finalize_run_memory()
+                    return
+
                 # ── token-budget offer-flow (AC-3.17) ──
                 if a._check_budget(token_usage):
                     stop = await self._token_budget_stop(

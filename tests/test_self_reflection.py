@@ -1,14 +1,16 @@
 """
-Offline tests for self-reflection read-only mode.
+Offline tests for the self-workspace moat (role-gated, 2026-09-03).
 
 When the active workspace root is the app's own source tree (the registered
-Kucatoo-Code project in projects.json), the app must stay read-only:
+Kucatoo-Code project in projects.json):
 
 - ``self_workspace_active()`` detects the self workspace.
-- ``GET /api/projects`` flags the self entry so the UI can lock agent mode.
-- ``/api/query`` clamps the agent mode to EXPLORE (covered indirectly: the
-  clamp is one ``if`` on ``self_workspace_active()``; the EXPLORE tool
-  policy itself is tested in the executor/modes tests).
+- ``GET /api/projects`` flags the self entry so the UI can lock agent mode
+  for non-operators.
+- ``self_workspace_denied()`` is True for non-operators (the request gates
+  refuse query/tools/instruct with 403) and False for the operator (full
+  self-maintenance preserved). With no auth configured at all, every
+  request resolves as owner — the local operator's machine is exempt.
 
 Everything runs against throwaway tmp_path dirs.
 """
@@ -25,7 +27,11 @@ from flask import Flask
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from model_harness.tools.ported import common as ported_common
-from model_harness.web.routes_common import BASE_DIR, self_workspace_active
+from model_harness.web.routes_common import (
+    BASE_DIR,
+    self_workspace_active,
+    self_workspace_denied,
+)
 from model_harness.web.routes import register_routes
 
 
@@ -50,6 +56,48 @@ class TestSelfWorkspaceActive:
         # A subdirectory of the app tree is not the tree itself.
         ported_common.set_workspace_root(BASE_DIR / "model_harness")
         assert self_workspace_active() is False
+
+
+class TestSelfWorkspaceDenied:
+    def test_not_denied_when_workspace_elsewhere(self, root_guard, tmp_path):
+        ported_common.set_workspace_root(tmp_path)
+        assert self_workspace_denied() is False
+
+    def test_denied_for_anonymous_request_on_self_workspace(
+            self, root_guard, monkeypatch, tmp_path):
+        # Auth configured (token set) + no presented credential → role None
+        # → non-operator → denied. Drive through a request context so
+        # is_operator() can resolve the role.
+        ported_common.set_workspace_root(BASE_DIR)
+        monkeypatch.setenv("KUCATOO_API_TOKEN", "secret-token")
+        monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+        app = Flask("test_moat")
+        app.secret_key = "test"
+        app.config["KUCATOO_API_TOKEN"] = "secret-token"
+        app.config["STORAGE_PATHS"] = {
+            "data_dir": tmp_path / "data",
+            "prompts_dir": tmp_path / "prompts",
+            "responses_dir": tmp_path / "responses",
+            "log_dir": tmp_path / "logs",
+        }
+        app.config["DATA_DIR_PATH"] = tmp_path / "data"
+        from model_harness.web import auth as web_auth
+
+        web_auth.init_auth(app)
+        with app.test_client() as c:
+            resp = c.get("/api/models")
+            assert resp.status_code in (200, 401, 403)  # route itself is open
+            with app.test_request_context("/api/query", method="POST"):
+                from flask import g
+
+                assert getattr(g, "user_role", None) in (None,)
+                # is_operator False → denied True on the self workspace.
+                assert self_workspace_denied() is True
+
+    def test_denied_without_request_context_fails_closed(self, root_guard):
+        ported_common.set_workspace_root(BASE_DIR)
+        # No request context: is_operator() returns False → denied (fail-closed).
+        assert self_workspace_denied() is True
 
 
 @pytest.fixture

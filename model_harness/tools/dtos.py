@@ -177,6 +177,13 @@ class ToolExecutionResult:
     error: Optional[str] = None
     duration_ms: int = 0
     confirmed: bool = True
+    # Mode-gate escalation signal (Phase 2, 2026-09-03): set when the call
+    # was vetoed by the active agent mode's read-only policy. ``blocked_by_mode``
+    # is the mode value that blocked it; ``escalation_target`` is the minimal
+    # mode that would allow the call (e.g. "plan" when the write would fit in
+    # docs/plan, else "write_test"). None/None = no mode gate involved.
+    blocked_by_mode: Optional[str] = None
+    escalation_target: Optional[str] = None
 
     def to_dict(self) -> dict:
         """Serialize to JSON-compatible dict."""
@@ -187,6 +194,8 @@ class ToolExecutionResult:
             "error": self.error,
             "duration_ms": self.duration_ms,
             "confirmed": self.confirmed,
+            "blocked_by_mode": self.blocked_by_mode,
+            "escalation_target": self.escalation_target,
         }
 
 

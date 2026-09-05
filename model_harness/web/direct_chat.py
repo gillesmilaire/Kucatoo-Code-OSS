@@ -30,7 +30,6 @@ from model_harness.web.routes_common import (
     _record_history,
     _record_trace,
     get_harness,
-    self_workspace_active,
 )
 from model_harness.web.routes_workspaces import record_workspace_stats
 from model_harness.web.streaming import (
@@ -44,6 +43,12 @@ from model_harness.web.query_gates import (  # noqa: E402
     _history_workspace,
     _stats_model_settings,
 )
+
+# Fix 8 (2026-09-04): internal-protocol leakage in direct-mode answers
+# (leaked <｜tool_calls｜> markup, "[TOOL RESULT]" narration) must never
+# reach the customer's screen or the persisted history.
+from model_harness.agents.base import BaseAgent  # noqa: E402
+from model_harness.web.agent_runs import _sanitize_output  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -235,7 +240,6 @@ async def _direct_stream_async(
                     **extra,
                 ):
                     if chunk:
-                        collected.append(chunk)
                         queue.put_nowait(("content", chunk))
             except HarnessError as exc:
                 queue.put_nowait(("__error__", exc.message))
@@ -246,14 +250,38 @@ async def _direct_stream_async(
 
         pump_task = asyncio.ensure_future(pump())
         try:
+            # Fix 8: line-buffered, sanitized content emission. Chunks are
+            # token-sized, so internal-protocol leakage must be caught at
+            # line granularity — a full line is held until its newline
+            # arrives, sanitized, then emitted (the UI just sees content
+            # events, so the buffering is invisible).
+            line_buf = ""
             while True:
                 item = await queue.get()
                 if item is None:
+                    if line_buf.strip():
+                        clean = _sanitize_output(
+                            line_buf, BaseAgent._strip_leaked_markup
+                        )
+                        if clean:
+                            collected.append(clean)
+                            yield sse_event("content", clean)
                     break
                 kind, payload = item
                 if kind == "__error__":
                     yield sse_event("error", payload)
                     return
+                if kind == "content":
+                    line_buf += payload
+                    while "\n" in line_buf:
+                        line, line_buf = line_buf.split("\n", 1)
+                        clean = _sanitize_output(
+                            line, BaseAgent._strip_leaked_markup
+                        )
+                        if clean:
+                            collected.append(clean + "\n")
+                            yield sse_event("content", clean + "\n")
+                    continue
                 yield sse_event(kind, payload)
         finally:
             if not pump_task.done():

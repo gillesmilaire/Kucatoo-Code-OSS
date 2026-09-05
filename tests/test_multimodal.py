@@ -484,13 +484,26 @@ class StubWebHarness:
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
+    """Flask test client. The workspace root is pointed at a temp dir so
+    the self-workspace moat stays OFF (root != the app's own source) —
+    these tests exercise request VALIDATION, which is what real customers
+    hit in their own workspaces. The moat's deny path is covered by
+    tests/test_self_reflection.py. The global root is restored afterwards.
+    """
+    from model_harness.tools.ported import common as ported_common
+
+    old_root = ported_common.WORKSPACE_ROOT
+    ported_common.set_workspace_root(tmp_path)
     app = Flask(__name__)
     app.secret_key = "test"
     register_routes(app)
     harness = StubWebHarness()
     monkeypatch.setattr(routes_module, "get_harness", lambda: harness)
-    return app.test_client()
+    try:
+        yield app.test_client()
+    finally:
+        ported_common.set_workspace_root(old_root)
 
 
 class TestModelsEndpoint:
@@ -596,6 +609,77 @@ class TestDirectStreamPassthrough:
         assert call["images"] == [PNG_DATA_URL]
         assert call["reasoning_effort"] == "max"
         assert any('"content"' in e for e in events)
+        assert any('"done"' in e for e in events)
+
+
+class TestDirectStreamSanitization:
+    """Fix 8: internal-protocol leakage never reaches the direct-mode
+    stream or the persisted history."""
+
+    @staticmethod
+    def _content_text(events):
+        import json
+
+        parts = []
+        for e in events:
+            if '"event": "content"' not in e:
+                continue
+            payload = json.loads(e[len("data: "):])
+            parts.append(payload["data"])
+        return "".join(parts)
+
+    async def test_leaked_protocol_lines_never_reach_the_stream(self):
+        class LeakyHarness(StubStreamHarness):
+            async def query_stream(self, prompt, *, model_id=None, **kwargs):
+                self.calls.append(
+                    {"prompt": prompt, "model_id": model_id, **kwargs}
+                )
+                yield "Hello there.\n[TOOL RESULT]: wrote 3718 bytes\n"
+                yield "World.\n"
+                yield "Next time: plan something else."
+
+        harness = LeakyHarness()
+        events = [
+            evt
+            async for evt in routes_module._direct_stream_async(
+                harness, "hi", model_id="k3", temperature=None,
+                session_id=None,
+            )
+        ]
+        content = self._content_text(events)
+        assert "[TOOL RESULT]" not in content
+        assert "Hello there." in content
+        assert "World." in content
+        assert "Next time:" not in content
+        assert any('"done"' in e for e in events)
+
+    async def test_leaked_pipe_markup_stripped(self):
+        class LeakyHarness(StubStreamHarness):
+            async def query_stream(self, prompt, *, model_id=None, **kwargs):
+                self.calls.append(
+                    {"prompt": prompt, "model_id": model_id, **kwargs}
+                )
+                yield (
+                    "Here you go.\n"
+                    "<\uFF5Ctool_calls\uFF5C>\n"
+                    "<\uFF5Cinvoke name=\"read_file\"\uFF5C>\n"
+                    "</\uFF5Cinvoke\uFF5C>\n"
+                    "</\uFF5Ctool_calls\uFF5C>\n"
+                    "That is the file.\n"
+                )
+
+        harness = LeakyHarness()
+        events = [
+            evt
+            async for evt in routes_module._direct_stream_async(
+                harness, "hi", model_id="k3", temperature=None,
+                session_id=None,
+            )
+        ]
+        content = self._content_text(events)
+        assert "\uFF5C" not in content
+        assert "Here you go." in content
+        assert "That is the file." in content
         assert any('"done"' in e for e in events)
 
 

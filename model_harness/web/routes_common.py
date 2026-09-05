@@ -239,9 +239,9 @@ def self_workspace_active() -> bool:
     """True when the workspace root is the app's own source tree.
 
     That is the registered Kucatoo-Code project (projects.json points at
-    BASE_DIR). Self-reflection sessions stay read-only: /api/query clamps
-    the agent mode to EXPLORE and /api/tools/execute applies the same
-    read-only policy while this is active.
+    BASE_DIR). The self-workspace moat (2026-09-03) is role-gated: the
+    operator keeps full self-maintenance in any mode; everyone else gets
+    total denial (see :func:`self_workspace_denied`).
     """
     from model_harness.tools.ported import common as ported_common
 
@@ -252,11 +252,33 @@ def self_workspace_active() -> bool:
         return False
 
 
+def self_workspace_denied() -> bool:
+    """True when the workspace is the app's own source AND the requester is
+    not the operator.
+
+    The moat (plan: docs/plan/ux-mode-model-injection-plan-2026-09-03.md,
+    decision 2): the operator may work on the app's own source through the
+    app (self-maintenance preserved); customers/guests/unauthenticated
+    users get total denial — no run, tool call, or injection that could
+    read or modify the app tree. Fail-closed: outside a request context
+    (no resolvable role) the answer is deny.
+    """
+    if not self_workspace_active():
+        return False
+    try:
+        from model_harness.web.auth import is_operator
+
+        return not is_operator()
+    except (ImportError, RuntimeError):
+        return True
+
+
 __all__ = [
     "BASE_DIR",
     "get_harness",
     "public_base_url",
     "self_workspace_active",
+    "self_workspace_denied",
     "set_history_dir",
     "set_traces_dir",
     "_record_trace",

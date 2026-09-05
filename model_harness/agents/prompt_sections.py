@@ -279,7 +279,78 @@ class ProjectRulesSection:
 
 
 # ---------------------------------------------------------------------------
-# Mission contract (migrated verbatim from BaseAgent._mission_contract_block)
+# ---------------------------------------------------------------------------
+# Workspace census (fix 6, 2026-09-04 — false-premise grounding)
+# ---------------------------------------------------------------------------
+
+class WorkspaceCensusSection:
+    """Deterministic workspace census (top level only, fail-open): root,
+    entries, package manifests, and web-framework markers in root-level
+    .py files — grounded facts so the agent cannot invent an app the
+    workspace does not contain. The 2026-09-04 Test 3 runs each fabricated
+    a write to docs/plan/ because the query ("add a health check
+    endpoint") presupposed an app that does not exist; the census makes the
+    absence visible in the system prompt itself."""
+
+    name = "census"
+    order = 35
+    token_budget = 300
+
+    _MANIFEST_NAMES = (
+        "requirements.txt", "pyproject.toml", "setup.py", "package.json",
+    )
+    _FRAMEWORK_MARKERS = (
+        "flask", "fastapi", "django", "uvicorn", "http.server", "aiohttp",
+    )
+
+    async def build_section(self, ctx: RunContext) -> Optional[str]:
+        from model_harness.tools.ported import common as ported_common
+
+        try:
+            root = Path(ported_common.get_workspace_root())
+            entries = sorted(
+                e.name for e in root.iterdir() if not e.name.startswith(".")
+            )
+            if not entries:
+                entries = ["(workspace is empty)"]
+            top = ", ".join(entries[:20])
+            if len(entries) > 20:
+                top += f", ... (+{len(entries) - 20} more)"
+            manifests = [
+                m for m in self._MANIFEST_NAMES if (root / m).exists()
+            ]
+            py_files = sorted(root.glob("*.py"))
+            markers: list[str] = []
+            for e in py_files[:60]:
+                try:
+                    if e.stat().st_size > 200_000:
+                        continue
+                    text = e.read_text(
+                        encoding="utf-8", errors="ignore"
+                    ).lower()
+                except OSError:
+                    continue
+                for m in self._FRAMEWORK_MARKERS:
+                    if m in text and m not in markers:
+                        markers.append(m)
+        except OSError:
+            return None
+        return "\n".join([
+            "=== Workspace census (verified by the harness, not the model) ===",
+            f"Root: {root}",
+            f"Top-level entries: {top}",
+            f"Package manifests: {', '.join(manifests) or 'none'}",
+            f"Python files at root: {len(py_files)}",
+            "Web-framework markers in root .py files: "
+            + (", ".join(sorted(markers)) or "none"),
+        ])
+
+
+# ---------------------------------------------------------------------------
+# Mission contract (migrated from BaseAgent._mission_contract_block; the
+# Open-questions line was reworded 2026-09-04 after a run misread
+# "Open questions: none" as a ban on asking the user — see
+# docs/plan/ux-mode-model-injection-plan-2026-09-03.md, fix 6)
 # ---------------------------------------------------------------------------
 
 class MissionContractSection:
@@ -293,13 +364,17 @@ class MissionContractSection:
         mission = getattr(ctx.state, "mission", None) if ctx.state else None
         if mission is None:
             return None
+        open_q = "; ".join(mission.open_questions) or "none"
         return "\n".join([
             "=== Mission contract ===",
             f"Objective: {mission.objective}",
             "Constraints: " + ("; ".join(mission.constraints) or "none"),
             "Verification: "
             + ("; ".join(mission.verification_criteria) or "none"),
-            "Open questions: " + ("; ".join(mission.open_questions) or "none"),
+            f"Open questions (pre-registered): {open_q}",
+            "Clarification policy: asking the user via the ask_user tool is "
+            "always permitted and preferred over guessing when scope, "
+            "target files, or requirements are ambiguous.",
         ])
 
 
@@ -617,6 +692,7 @@ def build_default_assembler() -> PromptSectionAssembler:
     """
     return PromptSectionAssembler([
         ProjectRulesSection(),
+        WorkspaceCensusSection(),
         MissionContractSection(),
         DeadEndRecallSection(),
         MemoryRecallSection(),

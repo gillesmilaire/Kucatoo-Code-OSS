@@ -155,7 +155,8 @@ class TestMissionContract:
         assert "=== Mission contract ===" in content
         assert "Objective: Explain the routing table" in content
         assert "Verification:" in content
-        assert "Open questions: none" in content
+        assert "Open questions (pre-registered): none" in content
+        assert "Clarification policy" in content
 
     async def test_state_dict_round_trip(self):
         agent, _ = _react(["FINAL_ANSWER: done"], mode="explore")

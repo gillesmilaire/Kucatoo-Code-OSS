@@ -30,7 +30,6 @@ from model_harness.web.routes_common import (
     _record_history,
     _record_trace,
     get_harness,
-    self_workspace_active,
 )
 from model_harness.web.routes_workspaces import record_workspace_stats
 from model_harness.web.streaming import (
@@ -102,6 +101,62 @@ async def _maybe_run_review(harness, agent) -> dict | None:
 
 
 
+# Plan mode output files: Plan-N.md in the workspace root, where N is
+# one greater than the highest existing plan number (first file is
+# Plan-0.md). Lives here beside _write_plan_file (it was orphaned in
+# query_gates.py by an earlier split — 2026-09-04 fix).
+_PLAN_FILE_RE = re.compile(r"^Plan-(\d+)\.md$")
+
+# Final-answer wrapper markers stripped from the Plan-N.md fallback text
+# (fix 3, 2026-09-04): the auto-persist captures the model's whole final
+# answer, which wraps the summary in a FINAL_ANSWER block and a harness
+# "Next time:" trailer. The fallback saves the best available summary.
+# Bold variant first: the plain "FINAL_ANSWER:" is a substring of the
+# bold form, so checking the plain one first would leave the "**" behind.
+_FINAL_ANSWER_MARKERS = ("**FINAL_ANSWER:**", "FINAL_ANSWER:")
+
+
+def _clean_plan_fallback(text: str) -> str:
+    """Best-available summary from a plan-mode final output.
+
+    The auto-persist is a FALLBACK (only when the agent wrote no
+    docs/plan/ document itself). The final text may be narration with an
+    embedded FINAL_ANSWER section — cut to that section when present, drop
+    the harness "Next time:" trailer, and return the stripped remainder.
+    """
+    for marker in _FINAL_ANSWER_MARKERS:
+        idx = text.find(marker)
+        if idx != -1:
+            text = text[idx + len(marker):]
+            break
+    trailer = text.rfind("Next time:")
+    if trailer != -1:
+        text = text[:trailer]
+    return text.strip()
+
+
+def _plan_doc_path_from_step(step: Any) -> str | None:
+    """The docs/plan path a step's tool call writes, or None.
+
+    Used to detect the agent writing its own plan document during the run
+    (fix 2, 2026-09-04): when it did, the Plan-N.md auto-persist is skipped
+    so the run produces ONE plan artifact in the documented location.
+    """
+    from model_harness.tools.executor import _PATH_ARG_NAMES, _SCOPED_WRITE_TOOLS
+
+    action = getattr(step, "action", None)
+    if action not in _SCOPED_WRITE_TOOLS:
+        return None
+    action_input = getattr(step, "action_input", None)
+    if not isinstance(action_input, dict):
+        return None
+    for key in _PATH_ARG_NAMES:
+        raw = action_input.get(key)
+        if isinstance(raw, str) and "docs/plan" in raw.replace("\\", "/"):
+            return raw
+    return None
+
+
 def _write_plan_file(content: str) -> str | None:
     """Write plan-mode output to the next ``Plan-N.md`` in the workspace
     root. Returns the file name written, or None on any filesystem error
@@ -121,6 +176,160 @@ def _write_plan_file(content: str) -> str | None:
     except OSError as e:
         logger.warning("Could not write plan file: %s", e)
         return None
+
+
+# docs/plan paths named anywhere in the final answer (fix 4, 2026-09-04):
+# the model may CLAIM it saved a plan document while never calling a write
+# tool (the run's real steps prove otherwise). The fallback then labels
+# itself a transcript and corrects the missing-file claims instead of
+# re-persisting them as fact.
+_PLAN_DOC_CLAIM_RE = re.compile(r"docs[\\/]plan[\\/]([^\s`\"'\)]+)")
+
+
+def _claimed_plan_doc_paths(text: str) -> list[str]:
+    """``docs/plan/...`` paths named in the final answer, if any
+    (de-duplicated, order preserved)."""
+    paths: list[str] = []
+    for raw in _PLAN_DOC_CLAIM_RE.findall(text):
+        name = raw.rstrip(".,;:")
+        if not name:
+            continue
+        p = "docs/plan/" + name
+        if p not in paths:
+            paths.append(p)
+    return paths
+
+
+def _missing_claimed_plan_docs(text: str) -> list[str]:
+    """Claimed docs/plan paths that do NOT exist in the workspace root."""
+    from model_harness.tools.ported import common as ported_common
+
+    try:
+        root = ported_common.get_workspace_root()
+    except OSError:
+        return []
+    return [
+        p for p in _claimed_plan_doc_paths(text)
+        if not (root / p).exists()
+    ]
+
+
+# Internal-protocol leakage (fix 8, 2026-09-04): trace-format tokens the
+# model echoes into customer-facing output, removed line-wise at the
+# presentation boundary. The model was fine-tuned on traces containing
+# this format, so it reproduces "[TOOL RESULT]: …" narration and friends
+# as if they were real content — customers must never see them.
+_INTERNAL_PROTOCOL_LINE_RE = re.compile(
+    r"^\s*(\[TOOL RESULT\]|\[ASSIGNMENT\]|\[tool\]|\[completed\]|"
+    r"\[thinking\]|\[reflecting\]|\[STEER FROM USER\b|"
+    r"FINAL_ANSWER\b|\*\*FINAL_ANSWER:?\*\*)",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_output(text: str, strip_markup=None) -> str:
+    """Best-effort removal of internal-protocol leakage from output the
+    customer sees: trace-marker lines, leaked tool-call markup (via the
+    agent's ``_strip_leaked_markup``), and the trailing "Next time:"
+    mission-format echo."""
+    if not text:
+        return text
+    kept = [
+        ln for ln in text.split("\n")
+        if not _INTERNAL_PROTOCOL_LINE_RE.match(ln)
+    ]
+    cleaned = "\n".join(kept)
+    if strip_markup is not None:
+        cleaned = strip_markup(cleaned)
+    trailer = cleaned.rfind("Next time:")
+    if trailer != -1:
+        cleaned = cleaned[:trailer]
+    return cleaned.strip()
+
+
+_PLAN_CORRECTION_MARKER = "Correction (harness)"
+
+
+# Confabulation signature (fix 5b, 2026-09-04): real tool results reach the
+# model only through the harness's observation channel, so "[TOOL RESULT]"
+# text inside a streamed thought is the model narrating results that were
+# never returned — the exact failure pattern of the 15:30 and 16:16 runs.
+_CONFABULATION_SIGNATURE = "[TOOL RESULT]"
+
+
+def _plan_claim_correction(
+    final_text: str, confabulated: bool = False
+) -> str:
+    """A visible correction for a PLAN final answer that claims docs/plan
+    files which do not exist in the workspace (fix 5a), or empty. When
+    ``confabulated``, also flags fabricated '[TOOL RESULT]' narration."""
+    missing = _missing_claimed_plan_docs(final_text)
+    parts: list[str] = []
+    if missing:
+        listed = ", ".join(f"`{p}`" for p in missing)
+        parts.append(
+            f"this final answer claims a plan was saved to {listed}, but no "
+            "such file exists in the workspace — it was never written during "
+            "this run."
+        )
+    if confabulated:
+        parts.append(
+            "the run's final reasoning contained fabricated '[TOOL RESULT]' "
+            "narration for actions whose results the harness never returned."
+        )
+    if not parts:
+        return ""
+    return "\n\n**Correction (harness):** " + " Also: ".join(parts)
+
+
+def _confabulation_nudge(thought: str, last_real: str = "") -> str | None:
+    """A corrective instruction when a thought narrates fake tool results
+    (fix 5b), or None when the thought is clean."""
+    if _CONFABULATION_SIGNATURE not in thought:
+        return None
+    last = (last_real or "").strip()
+    if len(last) > 300:
+        last = last[:300] + "..."
+    nudge = (
+        "HARNESS CORRECTION (not from the user): your recent thinking "
+        "contains '[TOOL RESULT]' text, but the harness did not return "
+        "those results — tool results arrive only through the harness's "
+        "real tool-result channel, never from your own narration. Stop "
+        "narrating tool output and treat every '[TOOL RESULT]' you wrote "
+        "as unverified."
+    )
+    if last:
+        nudge += f" Your last REAL tool result was: {last}"
+    nudge += (
+        " Re-check the actual workspace with real tool calls before "
+        "claiming anything."
+    )
+    return nudge
+
+
+def _fallback_plan_content(final_text: str) -> str:
+    """Content for the Plan-N.md fallback: a clearly-labeled transcript of
+    the cleaned final answer, plus a correction note when the answer claims
+    docs/plan files that were never actually written (skipped when the text
+    already carries the fix-5a correction)."""
+    header = (
+        "> Auto-saved fallback (harness): the agent did not write a plan "
+        "document under docs/plan/ during this run. The text below is a "
+        "transcript of its final answer and its claims are UNVERIFIED.\n"
+    )
+    cleaned = _clean_plan_fallback(final_text)
+    note = ""
+    if _PLAN_CORRECTION_MARKER not in cleaned:
+        missing = _missing_claimed_plan_docs(final_text)
+        if missing:
+            note = (
+                "\n> **Correction (harness):** the final answer claims a plan "
+                "was saved to:\n"
+                + "".join(f"> - `{p}`\n" for p in missing)
+                + "> but no such file exists in the workspace — it was never "
+                "written during this run.\n"
+            )
+    return header + cleaned + note
 
 
 
@@ -214,6 +423,33 @@ async def _agent_run_async(
 
         agent.confirmation_handler = _confirmation_handler
 
+        # Mode escalation (Phase 2, 2026-09-03): when the agent's mode
+        # blocks a tool and a minimal escalation exists, ask the user once
+        # per transition. Always prompted — never auto-approved, regardless
+        # of the auto-confirm checkbox. Approval switches the agent's mode;
+        # denial keeps the block reason as the observation.
+        async def _mode_escalation_handler(from_mode, to_mode, tool_name, reason):
+            request_id = permission_manager.create(
+                kind="mode_escalation", action=tool_name,
+                detail={"from": from_mode.value, "to": to_mode,
+                        "reason": reason},
+            )
+            q.put_nowait(("sse", sse_event("mode_escalation", {
+                "request_id": request_id,
+                "from_mode": from_mode.value,
+                "to_mode": to_mode,
+                "action": tool_name,
+                "detail": reason,
+            })))
+            response = await asyncio.to_thread(
+                permission_manager.wait, request_id, DEFAULT_TIMEOUT_SEC
+            )
+            if response and response.get("approved"):
+                return parse_mode(to_mode)
+            return None
+
+        agent.mode_escalation_handler = _mode_escalation_handler
+
         # Install the question handler in ALL modes (not just PLAN) so
         # agents can ask clarifying questions during write runs too.
         async def _question_handler(question, choices, multi):
@@ -288,6 +524,17 @@ async def _agent_run_async(
 
         final_output_parts: list[str] = []
         last_step: Any = None
+        # Fix 2 (2026-09-04): set of docs/plan paths the agent wrote itself
+        # during the run — when non-empty, the Plan-N.md auto-persist is
+        # skipped (one plan artifact, in the documented location).
+        plan_doc_paths: set[str] = set()
+        # Fix 5b (2026-09-04): confabulation interrupt — first streamed
+        # thought containing fabricated "[TOOL RESULT]" narration queues one
+        # corrective steer; last_real_observation supplies the real result
+        # so the steer can point at the truth. Defined outside the loop's
+        # try so the fix-5a correction can read confab_warned afterwards.
+        confab_warned = False
+        last_real_observation = ""
         # Per-run token usage accumulated from the steps' token_usage dicts
         # (keyed by step_number — the react agent re-yields the same step on
         # the ACTING -> OBSERVING transition, so last write wins). Using the
@@ -315,6 +562,9 @@ async def _agent_run_async(
                     continue
                 step = payload
                 last_step = step
+                plan_path = _plan_doc_path_from_step(step)
+                if plan_path:
+                    plan_doc_paths.add(plan_path)
                 tu = getattr(step, "token_usage", None)
                 if tu:
                     step_tokens[getattr(step, "step_number", id(step))] = tu
@@ -336,13 +586,29 @@ async def _agent_run_async(
                 thought_text = getattr(step, "thought", None)
                 if thought_text and emitted_thoughts.get(step_n) != thought_text:
                     prev_thought = emitted_thoughts.get(step_n)
+                    # Fix 8: sanitize what the customer sees; the raw text
+                    # still feeds the confabulation detector below.
+                    strip_markup = getattr(
+                        agent, "_strip_leaked_markup", None
+                    )
                     if prev_thought and thought_text.startswith(prev_thought):
-                        delta = thought_text[len(prev_thought):].strip()
+                        delta = _sanitize_output(
+                            thought_text[len(prev_thought):], strip_markup
+                        )
                         if delta:
                             yield sse_event("thought", delta)
                     else:
-                        yield sse_event("thought", thought_text)
+                        clean = _sanitize_output(thought_text, strip_markup)
+                        if clean:
+                            yield sse_event("thought", clean)
                     emitted_thoughts[step_n] = thought_text
+                    if not confab_warned and thought_text:
+                        nudge = _confabulation_nudge(
+                            thought_text, last_real_observation
+                        )
+                        if nudge:
+                            confab_warned = True
+                            agent.pending_instructions.append(nudge)
                 # Only emit tool_call on the ACTING transition (first time we see
                 # this step+action), never on the OBSERVING re-yield.
                 if getattr(step, "action", None):
@@ -356,12 +622,18 @@ async def _agent_run_async(
                 # Observation only surfaces on the OBSERVING transition (when it's
                 # actually been populated).
                 if getattr(step, "observation", None) and status_val == "observing":
+                    last_real_observation = step.observation
                     yield sse_event("observation", step.observation)
-                # Accumulate any output chunks.
+                # Accumulate any output chunks (sanitized — fix 8: the
+                # customer never sees internal-protocol leakage).
                 out = getattr(step, "output", None)
                 if isinstance(out, str) and out:
-                    final_output_parts.append(out)
-                    yield sse_event("content", out)
+                    out = _sanitize_output(
+                        out, getattr(agent, "_strip_leaked_markup", None)
+                    )
+                    if out:
+                        final_output_parts.append(out)
+                        yield sse_event("content", out)
                 # Drain any cap warnings the loop queued (time/step/token
                 # thresholds crossed) → cap_warning SSE events so the UI
                 # can beep + speak + toast before a hard cap lands.
@@ -383,6 +655,20 @@ async def _agent_run_async(
         finally:
             if not pump_task.done():
                 pump_task.cancel()
+
+        # Fix 5a (2026-09-04): amend the streamed final answer when it
+        # claims docs/plan files that were never written. The correction is
+        # appended as a content event (the user sees it in the chat), and
+        # every downstream record — history, trace, stats, Plan-N.md
+        # fallback — carries the honest text instead of the bare claim.
+        final_text = "".join(final_output_parts).strip()
+        if mode == AgentMode.PLAN and not plan_doc_paths:
+            correction = _plan_claim_correction(
+                final_text, confabulated=confab_warned
+            )
+            if correction:
+                final_text = final_text + correction
+                yield sse_event("content", correction)
 
         # Build the aggregate result for stats (cost/tokens/model).
         elapsed = time.time() - started
@@ -435,7 +721,7 @@ async def _agent_run_async(
         # SkillDAG mining (optional sidecar, fail-open, fire-and-forget):
         # mine reusable skills from the finished agent run.
         try:
-            schedule_mining(prompt, "".join(final_output_parts))
+            schedule_mining(prompt, final_text)
         except Exception:
             pass
 
@@ -453,7 +739,7 @@ async def _agent_run_async(
             "model": model_used,
             "workspace": _history_workspace(),
             "prompt": prompt,
-            "response": "".join(final_output_parts),
+            "response": final_text,
             "elapsed": round(elapsed, 3),
             "tokens": {"prompt": run_prompt_tokens,
                        "completion": run_completion_tokens,
@@ -467,7 +753,7 @@ async def _agent_run_async(
                 "agent_type": agent_type or getattr(af, "default_agent_type", "reflective"),
                 "model": model_used,
                 "goal": prompt,
-                "response": "".join(final_output_parts),
+                "response": final_text,
                 "elapsed": round(elapsed, 3),
                 "tokens": {"prompt": run_prompt_tokens,
                            "completion": run_completion_tokens,
@@ -499,7 +785,7 @@ async def _agent_run_async(
             "thinking": thinking,
             "reasoning_effort": reasoning_effort,
             "prompt": (prompt or "")[:1000],
-            "response": "".join(final_output_parts)[:2000],
+            "response": final_text[:2000],
             "tokens": {"prompt": run_prompt_tokens,
                        "completion": run_completion_tokens,
                        "total": total_tokens,
@@ -524,17 +810,22 @@ async def _agent_run_async(
             ),
         })
 
-        # Plan mode: persist the plan as Plan-N.md in the workspace root
-        # (N = highest existing plan number + 1, starting at Plan-0.md).
-        # Only on a successfully completed run with non-empty output.
+        # Plan mode: persist the plan. Fix 2 (2026-09-04): when the agent
+        # wrote its own document under docs/plan/, that IS the plan — do not
+        # also auto-persist a Plan-N.md. The auto-persist remains as a
+        # fallback (headless runs, agents that only narrated the plan),
+        # saving a CLEANED best-available summary (fix 3) instead of the raw
+        # final-answer narration.
         plan_file = None
-        final_text = "".join(final_output_parts).strip()
         last_status = getattr(last_step, "status", None)
         last_status_val = (
             last_status.value if hasattr(last_status, "value") else str(last_status)
         )
         if mode == AgentMode.PLAN and last_status_val == "completed" and final_text:
-            plan_file = _write_plan_file(final_text)
+            if plan_doc_paths:
+                plan_file = sorted(plan_doc_paths)[0]
+            else:
+                plan_file = _write_plan_file(_fallback_plan_content(final_text))
 
         # Derive the structured stop reason + resumability for the UI. A
         # cap-hit (step/token/time) leaves the run resumable so the
@@ -583,6 +874,11 @@ async def _agent_run_async(
             "stop_reason": stop_reason,
             "resumable": resumable,
             "max_time_sec": getattr(agent, "max_time_sec", 0.0),
+            # The run's agent mode (Phase 2 follow-up, 2026-09-03): the UI
+            # uses it to offer "re-run in write & test" when a read-only run
+            # ends blocked (the disciplined-agent case — no tool was
+            # attempted, so no escalation card fired).
+            "mode": mode.value,
         })
     finally:
         if session_id:

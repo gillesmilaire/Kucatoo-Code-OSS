@@ -42,6 +42,7 @@ from model_harness.agents.prompt_sections import (
     SkillsCatalogSection,
     SkillDagSection,
     UserProfileSection,
+    WorkspaceCensusSection,
     build_default_assembler,
     format_skill_catalog,
     reset_project_rules_cache,
@@ -317,9 +318,89 @@ class TestMissionContractSection:
         assert "Objective: ship the feature" in text
         assert "read-only mode: no file writes" in text
         assert "findings cite file:line evidence" in text
+        assert "Open questions (pre-registered): none" in text
+        assert "Clarification policy" in text
+        assert "ask_user" in text
 
     async def test_no_state_yields_none(self):
         assert await MissionContractSection().build_section(_ctx()) is None
+
+
+class TestWorkspaceCensusSection:
+    @staticmethod
+    def _restore_root():
+        from model_harness.tools.ported import common as ported_common
+
+        ported_common.set_workspace_root(None)
+
+    async def test_census_lists_grounded_facts(self, tmp_path):
+        from model_harness.tools.ported import common as ported_common
+
+        ported_common.set_workspace_root(tmp_path)
+        (tmp_path / "hello.py").write_text(
+            'print("hello world")', encoding="utf-8"
+        )
+        (tmp_path / "login_handler.py").write_text(
+            "def login(u, p):\n    return False\n", encoding="utf-8"
+        )
+        try:
+            text = await WorkspaceCensusSection().build_section(_ctx())
+        finally:
+            self._restore_root()
+        assert text is not None
+        assert "=== Workspace census" in text
+        assert f"Root: {tmp_path}" in text
+        assert "Top-level entries: hello.py, login_handler.py" in text
+        assert "Package manifests: none" in text
+        assert "Python files at root: 2" in text
+        assert "Web-framework markers in root .py files: none" in text
+
+    async def test_census_detects_framework_markers(self, tmp_path):
+        from model_harness.tools.ported import common as ported_common
+
+        ported_common.set_workspace_root(tmp_path)
+        (tmp_path / "app.py").write_text(
+            "from flask import Flask\napp = Flask(__name__)\n",
+            encoding="utf-8",
+        )
+        try:
+            text = await WorkspaceCensusSection().build_section(_ctx())
+        finally:
+            self._restore_root()
+        assert "Web-framework markers in root .py files: flask" in text
+
+    async def test_census_notes_manifests(self, tmp_path):
+        from model_harness.tools.ported import common as ported_common
+
+        ported_common.set_workspace_root(tmp_path)
+        (tmp_path / "requirements.txt").write_text("flask==3.0\n")
+        (tmp_path / "package.json").write_text("{}")
+        try:
+            text = await WorkspaceCensusSection().build_section(_ctx())
+        finally:
+            self._restore_root()
+        assert (
+            "Package manifests: requirements.txt, package.json" in text
+        )
+
+    async def test_census_empty_workspace(self, tmp_path):
+        from model_harness.tools.ported import common as ported_common
+
+        ported_common.set_workspace_root(tmp_path)
+        try:
+            text = await WorkspaceCensusSection().build_section(_ctx())
+        finally:
+            self._restore_root()
+        assert "Top-level entries: (workspace is empty)" in text
+
+    async def test_census_fails_open_on_os_error(self, monkeypatch):
+        def _boom():
+            raise OSError("no root")
+
+        monkeypatch.setattr(
+            "model_harness.tools.ported.common.get_workspace_root", _boom
+        )
+        assert await WorkspaceCensusSection().build_section(_ctx()) is None
 
 
 class TestDeadEndRecallSection:
@@ -607,7 +688,7 @@ class TestDefaultAssembler:
     def test_composition_order_preserves_legacy_sequence(self):
         asm = build_default_assembler()
         assert asm.names() == [
-            "project_rules", "mission", "deadends", "memory",
+            "project_rules", "census", "mission", "deadends", "memory",
             "skilldag", "skills_catalog", "domain_context",
             "user_profile",
         ]

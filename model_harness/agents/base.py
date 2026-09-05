@@ -187,6 +187,23 @@ class BaseAgent(ABC):
         self.confirmation_handler: Any = None
         self.question_handler: Any = None
         self.tool_gate_handler: Any = None
+        # Optional async callback installed by the caller (the web layer):
+        #   mode_escalation_handler(from_mode, to_mode, tool_name, reason)
+        #       -> AgentMode | None
+        #       Invoked when a tool call is blocked by the active mode's
+        #       read-only policy AND the executor computed a minimal mode
+        #       that would allow it (Phase 2, 2026-09-03). Returns the
+        #       approved new mode, or None for denial/timeout (the block
+        #       reason is then fed to the model as the observation).
+        self.mode_escalation_handler: Any = None
+        # Escalation asks already made this run: {(from_mode, to_mode)}.
+        # One ask per transition per run — a denied escalation is not
+        # re-asked.
+        self._escalation_asked: set[tuple[str, str]] = set()
+        # Set True when the mode escalates mid-run: the next _think() then
+        # rebuilds the system message so the model learns the new mode's
+        # policy addendum (the system message is otherwise built once).
+        self._system_stale = False
         # Mid-run instruction injection: the web layer (or any caller
         # holding a reference to the live agent) appends user text here;
         # the loop drains it into the message history at the start of
@@ -410,6 +427,66 @@ class BaseAgent(ABC):
 
     # Cap reasons surfaced to the user and to AgentState.stop_reason.
     _CAP_REASONS = ("max_steps", "max_tokens", "max_time")
+
+    # Degeneracy guard (2026-09-04, 18:39 live run): the run collapsed into
+    # a repetition echo loop inside ONE think round — a single
+    # "[TOOL RESULT]: Let me read the remaining files…" line repeated
+    # hundreds of times, 291KB of thought, 63K completion tokens, until the
+    # wall-clock cap killed it. The guard detects the pattern at the end of
+    # the first degenerate round and aborts with stop_reason="degenerate_loop".
+    _DEGENERATE_THOUGHT_MAX_CHARS = 100_000
+    # Consecutive-run trigger: 3 identical lines in a row is already
+    # degenerate (reflective._dedup_lines keeps at most 2 copies — the
+    # harness's own precedent). Legit thoughts never repeat a line twice
+    # in a row, so the low trigger costs no false positives.
+    _DEGENERATE_RUN_LINES = 3
+    # Fallback for INTERLEAVED loops (A/B/A/B…), which consecutive-run
+    # detection cannot see: the most common normalized line must repeat
+    # this many times AND make up >=50% of the round's lines.
+    _DEGENERATE_REPEAT_LINES = 10
+    _DEGENERATE_REPEAT_MIN_LEN = 15
+
+    @staticmethod
+    def _looks_degenerate(thought: str) -> bool:
+        """True when a think round collapsed into a repetition loop.
+
+        Checked on the RAW think content (before any postprocessing that
+        collapses repeats), so the guard also fires when the loop would
+        otherwise be neutralized and stored silently.
+        """
+        if len(thought) > BaseAgent._DEGENERATE_THOUGHT_MAX_CHARS:
+            return True
+        lines = [ln.strip() for ln in thought.splitlines() if ln.strip()]
+        if not lines:
+            return False
+        norm = [" ".join(ln.lower().split()) for ln in lines]
+
+        # Consecutive run (fast path — catches the straight echo loop).
+        run = 0
+        prev = None
+        for ln in norm:
+            if ln == prev:
+                run += 1
+                if (
+                    run >= BaseAgent._DEGENERATE_RUN_LINES
+                    and len(ln) >= BaseAgent._DEGENERATE_REPEAT_MIN_LEN
+                ):
+                    return True
+            else:
+                prev = ln
+                run = 1
+
+        # Interleaved-loop fallback (dominance over the whole round).
+        if len(norm) < BaseAgent._DEGENERATE_REPEAT_LINES:
+            return False
+        from collections import Counter
+
+        top, count = Counter(norm).most_common(1)[0]
+        return (
+            count >= BaseAgent._DEGENERATE_REPEAT_LINES
+            and len(top) >= BaseAgent._DEGENERATE_REPEAT_MIN_LEN
+            and count * 2 >= len(norm)
+        )
 
     async def _offer_continue(
         self,
@@ -739,11 +816,14 @@ class BaseAgent(ABC):
     # final answer. The run loops detect this and nudge the model to
     # re-issue a proper tool call instead of terminating.
 
+    # Fix 8 (2026-09-04): also the bare pipe-form variants without the
+    # DSML prefix (observed leaking into customer-facing answers:
+    # <｜tool_calls｜> … <｜invoke name="read_file"｜> …) and ASCII-pipe forms.
     _LEAKED_MARKUP_RE = re.compile(
-        r"<\uFF5CDSML\uFF5C"      # DeepSeek DSML: <｜DSML｜tool_calls>…
-        r"|<\s*thought\s*>"       # leaked reasoning tags
-        r"|<\s*/?\s*tool_calls\s*>"
-        r"|<\s*invoke\b"
+        r"<[\uFF5C\s|]*DSML[\uFF5C\s|]*"   # DeepSeek DSML: <｜DSML｜tool_calls>…
+        r"|<[\uFF5C\s|]*tool_calls[\uFF5C\s|]*/?>"
+        r"|<\s*thought\s*>"
+        r"|<[\uFF5C\s|]*invoke\b"
         r"|<\s*antml:",           # Anthropic-style markup
         re.IGNORECASE,
     )
@@ -753,10 +833,25 @@ class BaseAgent(ABC):
         emission rather than a genuine final answer."""
         return bool(self._LEAKED_MARKUP_RE.search(text or ""))
 
-    def _strip_leaked_markup(self, text: str) -> str:
+    @staticmethod
+    def _strip_leaked_markup(text: str) -> str:
         """Best-effort removal of leaked markup blocks from a final answer
-        so a terminated run doesn't surface raw DSML/XML as its output."""
-        cleaned = self._LEAKED_MARKUP_RE.sub("", text or "")
+        so a terminated run doesn't surface raw DSML/XML as its output.
+
+        Static so the web layer (direct chat) can reuse it without an
+        agent instance (fix 8)."""
+        cleaned = text or ""
+        # Full pipe/ASCII tags FIRST — the main RE eats the opening '<'
+        # of these fragments, so it must not run before them. The optional
+        # slash may be followed by a full-width pipe (</｜parameter｜>).
+        cleaned = re.sub(
+            r"<[\uFF5C\s|]*(?:/[\uFF5C\s|]*)?"
+            r"(parameter|invoke|tool_calls|thought)"
+            r"[\uFF5C\s|]*[^>]*>",
+            "",
+            cleaned,
+        )
+        cleaned = BaseAgent._LEAKED_MARKUP_RE.sub("", cleaned)
         # Drop dangling DSML/XML closing tags and parameter fragments.
         cleaned = re.sub(r"</?(parameter|invoke|antml:[^>]+)>", "", cleaned)
         return cleaned.strip()
@@ -1199,7 +1294,10 @@ class BaseAgent(ABC):
         # each a fail-open provider with its own token budget
         # (agents/prompt_sections.py).
         memory_notice: Optional[str] = None
-        if messages and messages[0].get("role") != "system":
+        if messages and (
+            messages[0].get("role") != "system" or self._system_stale
+        ):
+            self._system_stale = False
             ctx = RunContext(
                 goal=self.state.goal if self.state else "",
                 model_id=active_model,
@@ -1219,9 +1317,14 @@ class BaseAgent(ABC):
                 )
             )
             memory_notice = ctx.notices.get("memory")
-            messages = [
-                {"role": "system", "content": system_content}
-            ] + messages
+            if messages and messages[0].get("role") == "system":
+                # Mode escalated mid-run: replace the stale system message
+                # in place so the rest of the history is preserved.
+                messages[0]["content"] = system_content
+            else:
+                messages = [
+                    {"role": "system", "content": system_content}
+                ] + messages
 
         # Try to use the mesh's adapter directly for tool-calling support
         try:
@@ -1557,7 +1660,7 @@ class BaseAgent(ABC):
     # (blocked runs complete cleanly but decline completion). max_steps is
     # resumable via Continue — still recorded; the verdict field carries
     # the nuance.
-    _DEAD_END_STOP_REASONS = {"blocked", "failed", "max_steps"}
+    _DEAD_END_STOP_REASONS = {"blocked", "failed", "max_steps", "degenerate_loop"}
 
     def _record_dead_end(self) -> None:
         """Append the run to the per-workspace dead-end log (fail-open).
@@ -1745,6 +1848,40 @@ class BaseAgent(ABC):
                     )
                 else:
                     return False, None, f"User denied '{tool_name}'"
+            # Mode-gate escalation (Phase 2, 2026-09-03): the tool was
+            # blocked by the active mode's read-only policy and the executor
+            # computed a minimal mode that would allow it. When an escalation
+            # handler is installed (interactive contexts), ask the user once
+            # per (from, to) transition per run. Approval switches the mode
+            # and re-executes the tool under it; denial/timeout keeps the
+            # block reason as the observation so the model adapts.
+            if (
+                not result.success
+                and getattr(result, "blocked_by_mode", None)
+                and getattr(result, "escalation_target", None)
+                and self.mode_escalation_handler is not None
+            ):
+                from_mode = getattr(result, "blocked_by_mode")
+                to_mode = getattr(result, "escalation_target")
+                transition = (from_mode, to_mode)
+                if transition not in self._escalation_asked:
+                    self._escalation_asked.add(transition)
+                    new_mode = await self.mode_escalation_handler(
+                        self.mode, to_mode, tool_name, result.error,
+                    )
+                    if new_mode is not None and new_mode != self.mode:
+                        self.mode = new_mode
+                        # The next THINK call must rebuild the system message
+                        # so the new mode's policy addendum replaces the old.
+                        self._system_stale = True
+                        retry_kwargs = dict(arguments)
+                        if self.auto_confirm_tools and self._execute_tool_accepts("confirm"):
+                            retry_kwargs["confirm"] = True
+                        if self._execute_tool_accepts("mode"):
+                            retry_kwargs["mode"] = self.mode
+                        result = await self.tool_system.execute_tool(
+                            tool_name, **retry_kwargs
+                        )
             if result.success:
                 return True, result.output, None
             else:

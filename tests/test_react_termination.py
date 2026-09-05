@@ -401,6 +401,24 @@ class TestLeakedMarkupNudge:
         # The raw DSML tags are stripped from the final output.
         assert "<\uFF5CDSML\uFF5C" not in steps[-1].output
 
+    def test_bare_pipe_markup_is_flagged_and_stripped(self, harness, tool_system):
+        """Fix 8: the bare pipe-form leak (<｜tool_calls｜> without the DSML
+        prefix) is detected by the nudge path and fully removed by the
+        stripper (only inline content survives)."""
+        leak = (
+            "<\uFF5Ctool_calls\uFF5C>\n"
+            "<\uFF5Cinvoke name=\"read_file\"\uFF5C>\n"
+            "<\uFF5Cparameter name=\"filepath\"\uFF5C>hello.py"
+            "</\uFF5Cparameter\uFF5C>\n"
+            "</\uFF5Cinvoke\uFF5C>\n"
+            "</\uFF5Ctool_calls\uFF5C>"
+        )
+        agent = ReActAgent(harness, tool_system, model_id="test-model", max_steps=10)
+        assert agent._looks_like_leaked_markup(leak)
+        cleaned = agent._strip_leaked_markup(leak)
+        assert "\uFF5C" not in cleaned
+        assert "hello.py" in cleaned  # inline content survives (best-effort)
+
 
 # ================================================================
 # 4. File-action guard + repeat-call cache invalidation

@@ -10,7 +10,6 @@ import logging
 
 from flask import Blueprint, Response, current_app, jsonify, request
 
-from model_harness.agents.modes import AgentMode
 from model_harness.web import auth as web_auth
 from model_harness.web import clients as clients_store
 from model_harness.web import guests
@@ -18,7 +17,7 @@ from model_harness.web.routes_common import (
     _default_model_id,
     _error_response,
     get_harness,
-    self_workspace_active,
+    self_workspace_denied,
 )
 from model_harness.web.runtime import run
 from model_harness.web.streaming import json_dumps, jsonify_safe
@@ -115,11 +114,16 @@ def api_tools_execute():
             if not allowed:
                 return _error_response(RuntimeError(message), status=402)
 
+    # Self-workspace moat (role-gated, 2026-09-03): the operator keeps full
+    # tool access on the app's own source; everyone else is denied outright
+    # (checked before the async block so it surfaces as a clean 403).
+    if self_workspace_denied():
+        return _error_response(
+            RuntimeError("This workspace is the application's own source code, "
+                         "which is read-protected."), status=403)
+
     async def _do():
-        # Self-reflection: while the app's own source tree is the workspace,
-        # manual tool execution gets the same read-only policy as EXPLORE mode.
-        mode = AgentMode.EXPLORE if self_workspace_active() else None
-        result = await ts.execute_tool(name, confirm=confirmed, mode=mode, **args)
+        result = await ts.execute_tool(name, confirm=confirmed, **args)
         # ToolExecutionResult.to_dict(); output is Any → sanitize.
         return result.to_dict()
 

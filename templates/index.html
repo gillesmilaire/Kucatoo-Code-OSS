@@ -384,6 +384,16 @@
                             <span class="run-label">Run</span>
                             <span class="run-spinner" aria-hidden="true">&#9696;</span>
                         </button>
+                        <button type="button"
+                                class="btn btn-deny"
+                                id="stopQueryBtn"
+                                title="Stop the running query"
+                                hidden>Stop</button>
+                        <button type="button"
+                                class="btn"
+                                id="restartQueryBtn"
+                                title="Stop and run the current prompt fresh"
+                                hidden>Restart</button>
                     </div>
                 </div>
                 <div class="card-body panel-body prompt-drop-zone" id="promptDropZone">
@@ -412,6 +422,26 @@
                         <div class="tighten-questions" id="tightenQuestions" hidden></div>
                         <textarea id="tightenText" class="form-control panel-textarea" rows="6"
                                   aria-label="Tightened prompt (editable)"></textarea>
+                    </div>
+
+                    <!-- Pre-flight suggestion banner (mode/model corrections
+                         before tokens are spent; shown by app.js) -->
+                    <div class="preflight-banner" id="preflightBanner" hidden>
+                        <div class="preflight-banner-head">
+                            <span class="preflight-banner-title" id="preflightTitle">Before you run…</span>
+                            <span class="preflight-banner-actions">
+                                <button type="button" class="btn btn-primary" id="preflightSwitchBtn"
+                                        title="Apply the suggested settings and run">Switch &amp; run</button>
+                                <button type="button" class="btn" id="preflightAsIsBtn"
+                                        title="Ignore the suggestion and run with current settings">Run as-is</button>
+                                <button type="button" class="btn" id="preflightDismissBtn"
+                                        title="Dismiss this suggestion">Dismiss</button>
+                            </span>
+                        </div>
+                        <div class="preflight-banner-lines" id="preflightLines"></div>
+                        <label class="preflight-ignore" id="preflightIgnoreLabel" title="Stop showing suggestions this session">
+                            <input type="checkbox" id="preflightIgnoreCb"> Don't suggest again this session
+                        </label>
                     </div>
 
                     <!-- Assisted dictation (shown while the mic is active or

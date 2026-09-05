@@ -17,7 +17,7 @@ from typing import Any
 
 from flask import Blueprint, Response, g, has_request_context, jsonify, request, stream_with_context
 
-from model_harness.agents.modes import AgentMode, parse_mode
+from model_harness.agents.modes import parse_mode
 from model_harness.core.interfaces import HarnessError
 from model_harness.skilldag import enrich_with_skilldag, schedule_mining
 from model_harness.web import clients as clients_store
@@ -36,7 +36,7 @@ from model_harness.web.routes_common import (
     _record_history,
     _record_trace,
     get_harness,
-    self_workspace_active,
+    self_workspace_denied,
 )
 from model_harness.web.routes_workspaces import record_workspace_stats
 from model_harness.web.streaming import (
@@ -77,6 +77,209 @@ from model_harness.web.agent_runs import (  # noqa: E402
 bp = Blueprint("query", __name__)
 
 
+#: Max seconds the preflight classifier may spend in the cheap-model call.
+PREFLIGHT_MODEL_TIMEOUT = 5.0
+
+
+def _preflight_model_id() -> str | None:
+    """The model id the preflight fallback may call (cheap + configured)."""
+    from os import environ
+
+    override = environ.get("PREFLIGHT_CLASSIFIER_MODEL")
+    if override:
+        return override.strip() or None
+    harness = get_harness()
+    if harness is None:
+        return None
+    # Prefer the explicit cheap default when the registry knows it,
+    # otherwise the harness default, otherwise the first registered model.
+    registry = getattr(harness, "registry", None) or {}
+    for candidate in ("deepseek-v4-flash", "glm-5.2"):
+        if candidate in registry:
+            return candidate
+    if getattr(harness, "config", None) is not None:
+        default = getattr(harness.config, "default_model", None)
+        if default and default in registry:
+            return default
+    return next(iter(registry), None)
+
+
+@bp.route("/api/query/preflight", methods=["POST"])
+def api_query_preflight():
+    """Suggest mode/model corrections before a run spends tokens.
+
+    Body: ``{"prompt": str, "model": str|null}`` — the text to classify and
+    the currently selected model (used to suppress "switch to the model you
+    already have" suggestions). Returns:
+
+        {"ok": true,
+         "suggest": {
+            "use_agent": bool|null, "mode": str|null,
+            "model_id": str|null, "confidence": float,
+            "reason_use_agent": str|null, "reason_mode": str|null,
+            "reason_model": str|null},
+         "classifier": "heuristic"|"model"|"heuristic+model"}
+
+    Never blocks: on any internal failure returns ``ok`` with all-None
+    suggestions (the caller simply shows nothing).
+    """
+    from model_harness.web import query_intent
+    from model_harness.core import profiles
+
+    body = request.get_json(silent=True) or {}
+    prompt = (body.get("prompt") or "").strip()
+    current_model = body.get("model")
+    if not prompt:
+        return jsonify({"ok": True, "suggest": {}, "classifier": "heuristic"})
+    heuristic = query_intent.heuristic_suggest(prompt)
+    used_model = False
+
+    async def _classify_with_model() -> dict:
+        """Fallback: one cheap completion. Fails open to the heuristic."""
+        model_id = _preflight_model_id()
+        if model_id is None:
+            return heuristic
+        harness = get_harness()
+        if harness is None:
+            return heuristic
+        try:
+            resp = await harness.query(
+                query_intent.classify_prompt(prompt),
+                model_id=model_id,
+                max_tokens=120,
+            )
+            parsed = query_intent.parse_model_suggestion(resp.message.content)
+        except Exception:
+            return heuristic
+        merged = dict(heuristic)
+        if parsed.get("use_agent") is not None and merged.get("use_agent") is None:
+            merged["use_agent"] = parsed["use_agent"]
+        if parsed.get("mode") and merged.get("mode") is None:
+            merged["mode"] = parsed["mode"]
+        if parsed.get("model_id") and merged.get("model_id") is None:
+            merged["model_id"] = parsed["model_id"]
+        conf = parsed.get("confidence")
+        if isinstance(conf, float):
+            merged["confidence"] = max(merged.get("confidence") or 0.0,
+                                       min(conf, 0.95))
+        return merged
+
+    result = heuristic
+    if heuristic["confidence"] < query_intent.SUGGEST_THRESHOLD:
+        try:
+            import asyncio
+
+            result = asyncio.run(
+                asyncio.wait_for(_classify_with_model(),
+                                 timeout=PREFLIGHT_MODEL_TIMEOUT)
+            )
+            used_model = True
+        except Exception:
+            result = heuristic
+
+    # Suggest only above the threshold.
+    if (result.get("confidence") or 0.0) < query_intent.SUGGEST_THRESHOLD:
+        return jsonify({"ok": True, "suggest": {},
+                        "classifier": "heuristic" + ("+model" if used_model else "")})
+
+    suggest = {
+        "use_agent": result.get("use_agent"),
+        "mode": result.get("mode"),
+        "model_id": result.get("model_id"),
+        "confidence": result.get("confidence"),
+        "reason_use_agent": None,
+        "reason_mode": None,
+        "reason_model": None,
+    }
+
+    # Model tier → registry via per-model profile task_affinity (plan §1:
+    # suggestions respect profile data). When the heuristic detected a task
+    # tier but no explicit model was suggested, prefer the first registered
+    # model whose profile declares affinity for that tier.
+    if not suggest["model_id"] and result.get("model_tier"):
+        harness = get_harness()
+        registry = getattr(harness, "registry", None) or {}
+        tier = result["model_tier"]
+        candidates = [
+            mid for mid in registry
+            if tier in profiles.get_task_affinity(mid)
+        ]
+        if candidates:
+            suggest["model_id"] = candidates[0]
+
+    # Reasons for the UI banner. Suppress model suggestions for the model
+    # that is already selected.
+    if suggest["use_agent"] is not None:
+        suggest["reason_use_agent"] = (
+            "This prompt looks like a multi-step agent task."
+            if suggest["use_agent"]
+            else "This prompt looks like a single direct question."
+        )
+    if suggest["mode"]:
+        labels = {"explore": "Explore", "plan": "Plan",
+                  "write_test": "Write & Test", "write_no_test": "Write (no test)"}
+        suggest["reason_mode"] = "Suggested agent mode: %s." % labels.get(
+            suggest["mode"], suggest["mode"])
+    if suggest["model_id"] and suggest["model_id"] != current_model:
+        harness = get_harness()
+        registry = getattr(harness, "registry", None) or {}
+        if suggest["model_id"] in registry:
+            suggest["reason_model"] = (
+                "A profile suggests %s for this kind of task."
+                % suggest["model_id"])
+        else:
+            suggest["model_id"] = None
+            suggest["reason_model"] = None
+    elif suggest["model_id"]:
+        suggest["model_id"] = None
+
+    # Record the suggestion for outcome tuning (see plan: outcome logging).
+    _record_preflight(prompt, current_model, result, used_model)
+
+    return jsonify({"ok": True, "suggest": suggest,
+                    "classifier": "heuristic" + ("+model" if used_model else "")})
+
+
+def _record_preflight(prompt: str, current_model, result: dict, used_model: bool) -> None:
+    """Append one JSONL line to <DATA_DIR>/preflight_log.jsonl (tuning data).
+
+    Fail-open: logging problems never affect the response. Cap file growth
+    by rotating at ~10k lines (oldest dropped, best-effort).
+    """
+    import json as _json
+    import os as _os
+    from pathlib import Path as _Path
+
+    try:
+        data_dir = _os.environ.get("DATA_DIR") or _os.environ.get("HARNESS_DATA_DIR")
+        if not data_dir:
+            return
+        path = _Path(data_dir) / "preflight_log.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        entry = _json.dumps({
+            "ts": datetime.utcnow().isoformat() + "Z",
+            "prompt": prompt[:500],
+            "current_model": current_model,
+            "suggested": {
+                "use_agent": result.get("use_agent"),
+                "mode": result.get("mode"),
+                "model_id": result.get("model_id"),
+                "confidence": result.get("confidence"),
+            },
+            "classifier": "heuristic" + ("+model" if used_model else ""),
+        }, ensure_ascii=False)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(entry + "\n")
+        # Rotate at 10k lines (keep the newest 9k, best-effort).
+        if path.stat().st_size > 4_000_000:
+            lines = path.read_text(encoding="utf-8").splitlines()
+            if len(lines) > 10_000:
+                path.write_text("\n".join(lines[-9_000:]) + "\n",
+                                encoding="utf-8")
+    except OSError:
+        return
+
+
 
 @bp.route("/api/query", methods=["POST"])
 def api_query():
@@ -92,12 +295,16 @@ def api_query():
     # Absent/invalid values fall back to EXPLORE (safest, read-only) via
     # parse_mode.
     mode = parse_mode(body.get("mode"))
-    # Self-reflection: when the workspace root is the app's own source tree
-    # (the registered Kucatoo-Code project), every run is clamped to
-    # EXPLORE (read-only) regardless of the requested mode, so an agent can
-    # never modify the running app.
-    if self_workspace_active():
-        mode = AgentMode.EXPLORE
+    # Self-workspace moat (role-gated, 2026-09-03): the operator may work on
+    # the app's own source in any mode (self-maintenance); everyone else is
+    # denied entirely — no run that could read or modify the app tree.
+    if self_workspace_denied():
+        return Response(
+            json_dumps({"event": "error", "data":
+                "This workspace is the application's own source code, which is "
+                "read-protected. Ask the operator, or work in your own workspace."}),
+            status=403, mimetype="application/json",
+        )
     # Per-request auto-confirm for write/execute tools. Default False:
     # confirmation-gated tools pause the run and ask the user via SSE
     # permission_request events.
@@ -307,6 +514,10 @@ def api_agent_instruct():
         return _error_response(ValueError("'session_id' is required."), status=400)
     if not text:
         return _error_response(ValueError("'text' is required."), status=400)
+    if self_workspace_denied():
+        return _error_response(
+            RuntimeError("This workspace is the application's own source code, "
+                         "which is read-protected."), status=403)
     agent = live_agent_runs.get(session_id)
     if agent is None:
         return jsonify({"ok": False, "error": "no live agent run for session"}), 404
@@ -351,8 +562,13 @@ def api_agent_continue():
     agent_type = body.get("agent_type")
     tools = body.get("tools") or None
     mode = parse_mode(body.get("mode"))
-    if self_workspace_active():
-        mode = AgentMode.EXPLORE
+    if self_workspace_denied():
+        return Response(
+            json_dumps({"event": "error", "data":
+                "This workspace is the application's own source code, which is "
+                "read-protected. Ask the operator, or work in your own workspace."}),
+            status=403, mimetype="application/json",
+        )
     auto_confirm = bool(body.get("auto_confirm", False))
     try:
         max_steps = int(body.get("max_steps", 60))

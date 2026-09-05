@@ -151,6 +151,57 @@ class TestModePolicyMatrix:
         assert scoped in result.error  # names the confinement directory
         assert "outside those directories" in result.error
 
+    # ── Phase 2 escalation signal (blocked_by_mode / escalation_target) ──
+    @pytest.mark.parametrize("mode", [AgentMode.EXPLORE, AgentMode.PLAN])
+    async def test_mode_block_sets_escalation_target_write_test(self, tool_system, mode):
+        result = await tool_system.execute_tool(
+            "write_file", filepath="x.txt", content="nope",
+            confirm=True, mode=mode,
+        )
+        assert result.success is False
+        assert result.blocked_by_mode == mode.value
+        assert result.escalation_target == "write_test"
+
+    async def test_explore_block_of_plan_doc_sets_target_plan(self, tool_system):
+        # A write into docs/plan is blocked in EXPLORE but would be allowed
+        # in PLAN — the minimal escalation is "plan", not "write_test".
+        result = await tool_system.execute_tool(
+            "write_file", filepath="docs/plan/draft.md", content="# plan",
+            confirm=True, mode=AgentMode.EXPLORE,
+        )
+        assert result.success is False
+        assert result.blocked_by_mode == "explore"
+        assert result.escalation_target == "plan"
+
+    async def test_explore_markdown_outside_docs_plan_targets_plan(self, tool_system):
+        # A markdown document written OUTSIDE docs/plan (e.g. the workspace
+        # root) is still a plan document by intent: escalate to PLAN, whose
+        # addendum steers the file into docs/plan (real-use Test 3 case).
+        result = await tool_system.execute_tool(
+            "write_file", filepath="health-plan.md", content="# plan",
+            confirm=True, mode=AgentMode.EXPLORE,
+        )
+        assert result.success is False
+        assert result.blocked_by_mode == "explore"
+        assert result.escalation_target == "plan"
+
+    async def test_explore_non_markdown_write_targets_write_test(self, tool_system):
+        result = await tool_system.execute_tool(
+            "write_file", filepath="hello.py", content="print('hi')",
+            confirm=True, mode=AgentMode.EXPLORE,
+        )
+        assert result.success is False
+        assert result.escalation_target == "write_test"
+
+    async def test_success_result_has_no_escalation_fields(self, tool_system, tmp_path):
+        (tmp_path / "note.txt").write_text("hi", encoding="utf-8")
+        result = await tool_system.execute_tool(
+            "read_file", filepath="note.txt", mode=AgentMode.EXPLORE,
+        )
+        assert result.success is True
+        assert result.blocked_by_mode is None
+        assert result.escalation_target is None
+
     @pytest.mark.parametrize("mode", [AgentMode.EXPLORE, AgentMode.PLAN])
     async def test_execute_python_rejected_in_read_only_modes(self, tool_system, mode):
         result = await tool_system.execute_tool(

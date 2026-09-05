@@ -150,6 +150,10 @@ class ToolExecutor:
             )
             if scoped_veto is not None:
                 result.error = scoped_veto
+                result.blocked_by_mode = mode.value
+                result.escalation_target = self._minimal_escalation(
+                    tool, arguments, mode
+                )
                 logger.info(
                     "Tool '%s' blocked by %s mode (read-only).",
                     tool.spec.name, mode.value,
@@ -333,6 +337,58 @@ class ToolExecutor:
     # ───────────────────────────────────────────────────────────
     # Mode gate (read-only modes with optional scoped writes)
     # ───────────────────────────────────────────────────────────
+
+    def _minimal_escalation(
+        self,
+        tool: Tool,
+        arguments: dict,
+        mode: AgentMode,
+    ) -> Optional[str]:
+        """The minimal mode that would allow this mode-blocked call.
+
+        Ladder (plan: docs/plan/ux-mode-model-injection-plan-2026-09-03.md,
+        Phase 2):
+
+        - EXPLORE + a write that fits in PLAN's scoped dir (docs/plan)
+          → "plan" (the agent is drafting a plan document).
+        - EXPLORE + a blocked MARKDOWN write outside docs/plan → "plan"
+          too: the intent is a plan document; PLAN's prompt addendum
+          declares the docs/plan confinement, so the retry (and its
+          confinement error, if the path is still wrong) steers the file
+          into place.
+        - EXPLORE + anything else blocked → "write_test".
+        - PLAN + anything blocked → "write_test" (plan approved, implement).
+        - WRITE_NO_TEST / WRITE_TEST never reach the mode gate (their
+          policies enforce nothing here) → None.
+
+        The decision uses the same scoped-write check as the gate itself, so
+        the suggestion is always mechanically accurate.
+        """
+        plan_policy = POLICIES.get(AgentMode.PLAN)
+        if mode == AgentMode.EXPLORE and plan_policy is not None:
+            if tool.spec.name in _SCOPED_WRITE_TOOLS and plan_policy.scoped_write_dirs:
+                violation = self._scoped_write_violation(
+                    tool.spec.name, arguments,
+                    plan_policy.scoped_write_dirs, AgentMode.PLAN,
+                )
+                if violation is None:
+                    return "plan"
+                if self._looks_like_plan_document(arguments):
+                    return "plan"
+            return "write_test"
+        if mode == AgentMode.PLAN:
+            return "write_test"
+        return None
+
+    @staticmethod
+    def _looks_like_plan_document(arguments: dict) -> bool:
+        """True when a write's path argument names a markdown document."""
+        for key, value in arguments.items():
+            if key not in _PATH_ARG_NAMES or not isinstance(value, str):
+                continue
+            if value.lower().endswith((".md", ".markdown")):
+                return True
+        return False
 
     def _readonly_mode_blocker(
         self,

@@ -19,6 +19,8 @@ Schema::
       "mode_addenda": {"explore": "...",      # appended after the mode policy
                        "plan": "...", "write_test": "...",
                        "write_no_test": "..."},
+      "task_affinity": ["code", "plan"],      # biases pre-flight model
+                                               # suggestions (query_intent.py)
       "tool_hints": {"<tool_name>": "..."},   # RESERVED — parsed but not
                                               # applied (no clean seam yet)
       "notes": "provenance / rationale"
@@ -145,6 +147,20 @@ def get_mode_addendum(model_id: Optional[str], mode: Optional[str]) -> str:
         if isinstance(text, str):
             return text
     return ""
+
+
+def get_task_affinity(model_id: Optional[str]) -> list[str]:
+    """``task_affinity`` list (e.g. ``["code", "plan"]``), or [] when unset.
+
+    Optional add-only field used by the pre-flight intent classifier
+    (docs/plan/ux-mode-model-injection-plan-2026-09-03.md, Phase 1) to bias
+    model suggestions toward models whose profile declares affinity for the
+    detected task tier. Lenient by design: non-list values yield [].
+    """
+    affinity = load_profile(model_id).get("task_affinity")
+    if isinstance(affinity, list):
+        return [str(a) for a in affinity if isinstance(a, str)]
+    return []
 
 
 def compose_system_prompt(

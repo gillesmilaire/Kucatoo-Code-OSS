@@ -29,7 +29,6 @@ from model_harness.web.routes_common import (
     _record_history,
     _record_trace,
     get_harness,
-    self_workspace_active,
 )
 from model_harness.web.routes_workspaces import record_workspace_stats
 from model_harness.web.streaming import (

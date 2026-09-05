@@ -128,6 +128,19 @@
         projects: [],          // Kucatoo-Sites projects [{name, path, active, ...}]
         instances: [],         // Customer's fly VMs [{name, tier, url, custom_domain, health, status}]
         isOperator: false,     // true when authenticated as owner/API-token (not Clerk customer)
+        // Pre-flight suggestion state: the pending suggestion awaiting a
+        // user decision ("Switch & run" / "Run as-is" / "Dismiss"), and the
+        // session-level opt-out.
+        preflightPending: null,
+        preflightIgnore: false,
+        // Direct-mode mid-run injection (Phase 4, 2026-09-03): instructions
+        // queued while a direct completion streams. When the run finishes
+        // (or is stopped), they run as an automatic follow-up turn in the
+        // same session.
+        pendingDirectInject: [],
+        // The prompt text of the running query — "Inject & continue" only
+        // queues the box content when the user typed something NEW.
+        lastSentPrompt: '',
         // Usage tab: show zero-query projects in the projects table.
         showEmptyProjects: false,
         activeConsoleTab: 'tools', // currently selected console tab
@@ -177,6 +190,15 @@
         tightenQuestions: $('tightenQuestions'),
         tightenApplyBtn: $('tightenApplyBtn'),
         tightenDismissBtn: $('tightenDismissBtn'),
+        preflightBanner: $('preflightBanner'),
+        preflightTitle: $('preflightTitle'),
+        preflightLines: $('preflightLines'),
+        preflightSwitchBtn: $('preflightSwitchBtn'),
+        preflightAsIsBtn: $('preflightAsIsBtn'),
+        preflightDismissBtn: $('preflightDismissBtn'),
+        preflightIgnoreCb: $('preflightIgnoreCb'),
+        stopQueryBtn: $('stopQueryBtn'),
+        restartQueryBtn: $('restartQueryBtn'),
         pauseBtn:       $('pauseQueryBtn'),
         newSessionBtn:  $('newSessionBtn'),
         copyPromptBtn:  $('copyPromptBtn'),
@@ -584,13 +606,13 @@
 
     function setAgentMode(m) {
         if (AGENT_MODES.indexOf(m) === -1) m = 'explore';
-        // Self-reflection reminder: the locked modes are disabled, but
-        // clicks on aria-disabled buttons still land here — say WHY
-        // instead of failing silently (2026-08-15).
-        if (state.selfReflection && m !== 'explore') {
-            toast('Self-reflection: the active project is Kucatoo-Code '
-                + 'itself, so agent runs are read-only (explore only). '
-                + 'Switch the project in the header to unlock write modes.', 'error');
+        // Self-workspace moat (2026-09-03): locked modes are disabled for
+        // non-operators when the app's own source is the workspace — say WHY
+        // instead of failing silently. The operator is exempt.
+        if (state.selfReflection && !state.isOperator && m !== 'explore') {
+            toast('This workspace is the application\'s own source code, '
+                + 'which is read-protected — agent runs are locked to explore. '
+                + 'Ask the operator, or switch the project in the header.', 'error');
             return;
         }
         state.agentMode = m;
@@ -606,10 +628,11 @@
 
     function updateAgentModeAvailability() {
         // Modes only affect Agent runs; grey the selector out in Direct mode.
-        // Self-reflection (Kucatoo-Code as the active project) locks the
-        // selector to explore — querying the app's own codebase is read-only.
+        // Self-workspace moat (2026-09-03): non-operators are locked to
+        // explore when the app's own source is the active project; the
+        // operator is exempt (full self-maintenance).
         const direct = state.mode !== 'agent';
-        const selfLock = !!state.selfReflection;
+        const selfLock = !!state.selfReflection && !state.isOperator;
         [els.agentModeExplore, els.agentModePlan, els.agentModeWrite, els.agentModeWriteNoTest].forEach((btn) => {
             if (!btn) return;
             const isExplore = btn.dataset.agentMode === 'explore';
@@ -1172,16 +1195,18 @@
             opt.textContent = p.name +
                 (p.category ? ' — ' + p.category : '') +
                 (p.exists ? '' : ' (missing)') +
-                (p.self ? ' (this app — read-only)' : '');
+                (p.self ? (state.isOperator ? ' (this app)' : ' (this app — read-protected)') : '');
             opt.selected = !!p.active;
             opt.disabled = !p.exists;
             sel.appendChild(opt);
         });
-        // Self-reflection: Kucatoo-Code itself as the active project is
-        // read-only — lock the agent mode to explore (the backend clamps
-        // to EXPLORE as well).
+        // Self-workspace moat (role-gated, 2026-09-03): when the app's own
+        // source tree is the active project, only the operator may run in
+        // any mode; everyone else is locked to explore client-side AND
+        // denied server-side (403) on any run. The operator's own
+        // self-maintenance is unchanged.
         state.selfReflection = state.projects.some((p) => p.self && p.active);
-        if (state.selfReflection && state.agentMode !== 'explore') {
+        if (state.selfReflection && !state.isOperator && state.agentMode !== 'explore') {
             setAgentMode('explore');
         }
         updateAgentModeAvailability();
@@ -1209,7 +1234,9 @@
             if (state.activeConsoleTab === 'usage') refreshUsage();
             refreshFilesPanel();
             toast('Project root set to ' + name +
-                  (state.selfReflection ? ' — self-reflection: read-only (explore mode)' : ''), 'ok');
+                  (state.selfReflection
+                      ? (state.isOperator ? '' : ' — read-protected (non-operator)')
+                      : ''), 'ok');
         } catch (err) {
             toast('Switch failed: ' + err.message, 'error');
             renderProjectSelect();  // snap the dropdown back to reality
@@ -2756,9 +2783,12 @@
         setPaused(false);
         state.sessionId = (window.crypto && crypto.randomUUID)
             ? crypto.randomUUID() : String(Date.now());
-        // New session invalidates any pending interaction handlers.
+        // New session invalidates any pending interaction handlers and any
+        // queued direct-mode injections (a fresh session must not auto-run
+        // instructions queued against the old one).
         state.pendingPermission = null;
         state.pendingQuestion = null;
+        state.pendingDirectInject.splice(0);
         clearVoiceConfirm();
         els.responseOutput.value = '';
         streamSpeaker.cancel();   // drop any speech still queued from the last run
@@ -2894,12 +2924,142 @@
         }
     }
 
+    // ── Pre-flight suggestion gate (mode/model corrections) ────────────
+    // runQuery() first consults POST /api/query/preflight. When the server
+    // returns a confident suggestion that differs from the current
+    // selection, the run is deferred and the banner asks the user:
+    // [Switch & run] applies the suggestion, [Run as-is] ignores it,
+    // [Dismiss] hides the banner without running. "Don't suggest again"
+    // opts out for the session. The preflight call is non-blocking for the
+    // user's next click: a second Run click while it is in flight runs
+    // directly.
+
+    function hidePreflightBanner() {
+        if (els.preflightBanner) els.preflightBanner.hidden = true;
+        state.preflightPending = null;
+    }
+
+    function showPreflightBanner(suggest) {
+        if (!els.preflightBanner) return;
+        const lines = [];
+        if (suggest.reason_use_agent) lines.push(suggest.reason_use_agent);
+        if (suggest.reason_mode) lines.push(suggest.reason_mode);
+        if (suggest.reason_model) lines.push(suggest.reason_model);
+        els.preflightLines.innerHTML = lines.length
+            ? '<ul>' + lines.map((l) => '<li>' + escapeHtml(l) + '</li>').join('') + '</ul>'
+            : '';
+        els.preflightBanner.hidden = false;
+    }
+
+    function applyPreflightSuggestion(suggest) {
+        // Apply suggested mode/agent-mode/model changes to the UI state.
+        if (suggest.use_agent === true && state.mode !== 'agent') setMode('agent');
+        if (suggest.use_agent === false && state.mode !== 'direct') setMode('direct');
+        if (suggest.mode && state.mode === 'agent' && suggest.mode !== state.agentMode) {
+            setAgentMode(suggest.mode);
+        }
+        if (suggest.model_id && state.models[suggest.model_id]) {
+            selectModel(suggest.model_id);
+        }
+    }
+
+    async function preflightGate() {
+        // Returns true when the run may proceed; false when the banner is
+        // showing and the run is deferred. Fail-open on any error.
+        if (state.preflightIgnore) return true;
+        if (state.preflightPending) return false;  // already awaiting a choice
+        const prompt = els.promptInput.value.trim();
+        if (!prompt) return true;
+        try {
+            const resp = await apiFetch('/api/query/preflight', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ prompt: prompt, model: state.activeModel }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            const suggest = (data && data.suggest) || {};
+            const hasSuggestion = suggest.use_agent != null || suggest.mode || suggest.model_id;
+            if (!hasSuggestion) return true;
+            // Only gate when the suggestion actually differs from the
+            // current selection.
+            const differs =
+                (suggest.use_agent === true && state.mode !== 'agent') ||
+                (suggest.use_agent === false && state.mode !== 'direct') ||
+                (suggest.mode && state.mode === 'agent' && suggest.mode !== state.agentMode) ||
+                (suggest.model_id && suggest.model_id !== state.activeModel);
+            if (!differs) return true;
+            state.preflightPending = suggest;
+            showPreflightBanner(suggest);
+            return false;
+        } catch (_) {
+            return true;  // fail-open: run without suggestion
+        }
+    }
+
     async function runQuery() {
+        // Phase 4 (2026-09-03): while a run is active, Run means
+        // "Inject & continue" — the typed text queues as an instruction and
+        // the current run continues (agent: /api/agent/instruct; direct:
+        // automatic follow-up turn). Stop and Restart are explicit buttons.
         if (state.isStreaming) {
-            if (state.abortController) state.abortController.abort();
+            injectOrQueue();
             return;
         }
-        const prompt = els.promptInput.value.trim();
+        const gateOk = await preflightGate();
+        if (!gateOk) return;
+        doRunQuery();
+    }
+
+    // Inject & continue: route the prompt text as a mid-run instruction.
+    function injectOrQueue() {
+        const text = els.promptInput.value.trim();
+        if (!text) { toast('Type an instruction first (or press Stop)', 'error'); return; }
+        if (text === state.lastSentPrompt) {
+            toast('Type a NEW instruction first (or press Stop)', 'error');
+            return;
+        }
+        els.promptInput.value = '';
+        state.lastSentPrompt = '';
+        if (state.mode === 'agent') {
+            postInjectText(text);
+        } else {
+            queueDirectInject(text);
+        }
+    }
+
+    // Direct mode: queue an instruction; it becomes a follow-up turn when
+    // the current stream finishes (or is stopped).
+    function queueDirectInject(text) {
+        state.pendingDirectInject.push(text);
+        const card = document.createElement('div');
+        card.className = 'interaction-card inject-card';
+        const note = document.createElement('div');
+        note.className = 'interaction-text';
+        note.textContent = 'Instruction queued — it will run as a follow-up turn when the current response finishes: ' + text;
+        card.appendChild(note);
+        if (els.interactionArea) {
+            els.interactionArea.appendChild(card);
+            els.interactionArea.scrollIntoView({ block: 'nearest' });
+        }
+    }
+
+    // After a direct run ends: if instructions were queued mid-run, run them
+    // as one follow-up turn in the same session (history carries context).
+    function runPendingDirectInjectFollowUp() {
+        if (state.mode !== 'direct') return;
+        const queued = state.pendingDirectInject.splice(0);
+        if (!queued.length) return;
+        const joined = queued.join(' ');
+        const prompt = 'Before continuing, apply this instruction: ' + joined;
+        doRunQuery(prompt, { isFollowUp: true });
+    }
+
+    async function doRunQuery(promptOverride, opts) {
+        const isFollowUp = !!(opts && opts.isFollowUp);
+        hidePreflightBanner();
+        const prompt = promptOverride !== undefined
+            ? promptOverride
+            : els.promptInput.value.trim();
         if (!prompt) { toast('Enter a prompt first', 'error'); return; }
         if (!state.activeModel) { toast('Select a model first', 'error'); return; }
         const cfg = state.models[state.activeModel];
@@ -2908,21 +3068,31 @@
             return;
         }
 
-        els.responseOutput.value = '';
-        resetThinking();
-        hideReviewBadge();
-        resetFeedbackButtons();
-        if (els.interactionArea) els.interactionArea.innerHTML = '';
-        // Agent runs switch column 2 to the trace view until the user toggles back.
-        if (state.mode === 'agent') { clearTrace(); setPromptTraceView(true); }
-        els.footerTokens.textContent = '—';
-        els.footerElapsed.textContent = '—';
+        if (!isFollowUp) {
+            els.responseOutput.value = '';
+            resetThinking();
+            hideReviewBadge();
+            resetFeedbackButtons();
+            if (els.interactionArea) els.interactionArea.innerHTML = '';
+            // Agent runs switch column 2 to the trace view until the user toggles back.
+            if (state.mode === 'agent') { clearTrace(); setPromptTraceView(true); }
+            els.footerTokens.textContent = '—';
+            els.footerElapsed.textContent = '—';
+        } else {
+            // Follow-up turn: keep the prior response visible and mark the
+            // seam so the two answers read as one conversation.
+            if (els.responseOutput.value.trim()) {
+                els.responseOutput.value += '\n\n───\n\n';
+            }
+        }
         setStatus(state.mode === 'agent' ? 'agent running…' : 'streaming…');
         setRunning(true);
         showLoader();
 
         state.abortController = new AbortController();
         state.isStreaming = true;
+        const runController = state.abortController;
+        state.lastSentPrompt = isFollowUp ? '' : prompt;
         cancelSpeech();  // a new response stops any playback in progress
 
         // Build the request body. Temperature is now sent (was UI-only in
@@ -3021,12 +3191,24 @@
             }
             setStatus('error');
         } finally {
-            hideLoader();
-            setRunning(false);
-            state.isStreaming = false;
-            state.abortController = null;
-            // Guests / trial users: refresh the quota badge after each run.
-            if (state.userRole === 'guest' || state.trial) loadAuthMe();
+            // Only tear down the run state if THIS run is still the active
+            // one — a Restart aborts this run and starts a new one, and the
+            // old run's finally must not clobber the new run's controller.
+            if (state.abortController === runController) {
+                hideLoader();
+                setRunning(false);
+                state.isStreaming = false;
+                state.abortController = null;
+                // Guests / trial users: refresh the quota badge after each run.
+                if (state.userRole === 'guest' || state.trial) loadAuthMe();
+                // Phase 4: instructions queued during a direct run become a
+                // follow-up turn now that the stream has ended (or was stopped).
+                if (state.pendingDirectInject.length) {
+                    setTimeout(() => runPendingDirectInjectFollowUp(), 0);
+                }
+            } else {
+                hideLoader();
+            }
         }
     }
 
@@ -3068,6 +3250,9 @@
                 break;
             case 'permission_request':
                 renderPermissionCard(payload.data || {});
+                break;
+            case 'mode_escalation':
+                renderModeEscalationCard(payload.data || {});
                 break;
             case 'question':
                 renderQuestionForm(payload.data || {});
@@ -3132,6 +3317,13 @@
                     toast('Run blocked — the agent declined to claim completion. See the response for what was and was not verified.', 'error');
                     speakAlert('Run blocked.');
                     alertBeep([[330, 0.18], [330, 0.18]]);
+                    // Disciplined-agent case (Phase 2 follow-up): the model
+                    // stopped because a read-only mode forbade the work, so
+                    // no escalation card ever fired. Offer the re-run path
+                    // directly.
+                    if (t.mode === 'explore' || t.mode === 'plan') {
+                        renderModeRerunCard(t.mode);
+                    }
                 } else if (t.resumable && t.stop_reason) {
                     const label = ({
                         max_steps: 'step cap',
@@ -3279,19 +3471,45 @@
     function setRunning(running) {
         if (running) {
             els.runBtn.classList.add('running');
-            els.runBtn.querySelector('.run-label').textContent = 'Stop';
-            els.runBtn.title = 'Stop query';
+            // Phase 4: while running, the primary action is "Inject &
+            // continue" (type in the prompt box, then Run/Enter queues it).
+            els.runBtn.querySelector('.run-label').textContent = 'Inject & continue';
+            els.runBtn.title = 'Queue the prompt text as a mid-run instruction and keep the run going';
             setPaused(false);
             els.pauseBtn.disabled = false;
+            if (els.stopQueryBtn) els.stopQueryBtn.hidden = false;
+            if (els.restartQueryBtn) els.restartQueryBtn.hidden = false;
         } else {
             els.runBtn.classList.remove('running');
             els.runBtn.querySelector('.run-label').textContent = 'Run';
             els.runBtn.title = 'Run query (Ctrl/Cmd+Enter)';
             setPaused(false);
             els.pauseBtn.disabled = true;
+            if (els.stopQueryBtn) els.stopQueryBtn.hidden = true;
+            if (els.restartQueryBtn) els.restartQueryBtn.hidden = true;
         }
         // Mid-run instruction injection is only meaningful during a run.
         if (els.injectBar) els.injectBar.hidden = !running;
+    }
+
+    // Stop the running query (the explicit stop — Run no longer aborts).
+    function stopQuery() {
+        if (state.isStreaming && state.abortController) {
+            state.abortController.abort();
+        }
+    }
+
+    // Restart: stop the current run, then run the typed prompt fresh.
+    function restartQuery() {
+        stopQuery();
+        // Queued injections belong to the interrupted run — a fresh run
+        // starts clean.
+        state.pendingDirectInject.splice(0);
+        const text = els.promptInput.value.trim();
+        if (!text) { toast('Type a prompt first', 'error'); return; }
+        // The old run's finally block races the new run's start: defer by a
+        // tick so isStreaming is cleared before the fresh run begins.
+        setTimeout(() => { doRunQuery(); }, 0);
     }
 
     // Queue a user instruction into the live agent (POST /api/agent/instruct).
@@ -3330,7 +3548,11 @@
         const text = els.injectInput.value.trim();
         if (!text) return;
         els.injectInput.value = '';
-        postInjectText(text);
+        if (state.mode === 'agent') {
+            postInjectText(text);
+        } else {
+            queueDirectInject(text);
+        }
     }
 
     function setStatus(s) { els.footerStatus.textContent = s; }
@@ -3721,6 +3943,139 @@
         setStatus('waiting for approval…');
         scrollInteractionIntoView(card);
         alertNeedsAttention('approval');
+    }
+
+    // ------------------------------------------------------------- Mode escalation
+    // Phase 2 (2026-09-03): the agent's mode blocked a tool; the server asks
+    // the user to switch modes. Same approve/deny semantics as the
+    // permission card; approval also updates the header mode badge so the UI
+    // reflects the agent's new mode.
+    function renderModeEscalationCard(data) {
+        if (!els.interactionArea || !data.request_id) return;
+        const card = document.createElement('div');
+        card.className = 'interaction-card escalation-card';
+
+        const title = document.createElement('div');
+        title.className = 'interaction-title';
+        title.textContent = 'Mode upgrade requested';
+        card.appendChild(title);
+
+        const text = document.createElement('div');
+        text.className = 'interaction-text';
+        const fromLabel = AGENT_MODE_LABELS[data.from_mode] || data.from_mode || 'unknown';
+        const toLabel = AGENT_MODE_LABELS[data.to_mode] || data.to_mode || 'unknown';
+        text.textContent = 'The agent wants to switch from ' + fromLabel +
+            ' to ' + toLabel + ' to run: ' + (data.action || 'unknown tool');
+        card.appendChild(text);
+
+        if (data.detail) {
+            const detail = document.createElement('pre');
+            detail.className = 'interaction-detail';
+            detail.textContent = data.detail;
+            card.appendChild(detail);
+        }
+
+        const waiting = document.createElement('div');
+        waiting.className = 'interaction-waiting';
+        waiting.textContent = 'stream paused — waiting for your decision…';
+        card.appendChild(waiting);
+
+        const actions = document.createElement('div');
+        actions.className = 'interaction-actions';
+        const approveBtn = document.createElement('button');
+        approveBtn.type = 'button';
+        approveBtn.className = 'btn btn-primary';
+        approveBtn.textContent = 'Allow';
+        const denyBtn = document.createElement('button');
+        denyBtn.type = 'button';
+        denyBtn.className = 'btn btn-deny';
+        denyBtn.textContent = 'Deny';
+        actions.appendChild(approveBtn);
+        actions.appendChild(denyBtn);
+        card.appendChild(actions);
+
+        function answer(approved, opts) {
+            approveBtn.disabled = true;
+            denyBtn.disabled = true;
+            card.classList.add(approved ? 'answered-approved' : 'answered-denied');
+            const viaVoice = opts && opts.viaVoice;
+            waiting.textContent = approved ? 'approved — resuming…' : 'denied — resuming…';
+            if (viaVoice) {
+                const mark = document.createElement('span');
+                mark.className = 'vc-via-voice';
+                mark.textContent = ' (via voice)';
+                waiting.appendChild(mark);
+            }
+            if (state.pendingPermission && state.pendingPermission.card === card) {
+                state.pendingPermission = null;
+            }
+            if (approved && data.to_mode) {
+                // Mirror the agent's new mode in the header UI.
+                setAgentMode(data.to_mode);
+            }
+            respondToRequest(data.request_id, { approved: approved });
+        }
+        approveBtn.addEventListener('click', () => answer(true));
+        denyBtn.addEventListener('click', () => answer(false));
+
+        state.pendingPermission = { card: card, answer: answer };
+        if (voiceSupported()) {
+            const hint = document.createElement('div');
+            hint.className = 'vc-card-hint';
+            hint.textContent = '\u{1F3A4} or say "computer approve" / "computer deny"';
+            card.appendChild(hint);
+        }
+
+        els.interactionArea.appendChild(card);
+        setStatus('waiting for mode approval…');
+        scrollInteractionIntoView(card);
+        alertNeedsAttention('approval');
+    }
+
+    // ------------------------------------------------------------- Mode rerun card
+    // Phase 2 follow-up: a read-only run ended "blocked" without ever
+    // attempting a write (the disciplined-agent case). Offer to re-run the
+    // same prompt in write & test with one click.
+    function renderModeRerunCard(fromMode) {
+        if (!els.interactionArea) return;
+        const card = document.createElement('div');
+        card.className = 'interaction-card escalation-card';
+
+        const title = document.createElement('div');
+        title.className = 'interaction-title';
+        title.textContent = 'Re-run with write access?';
+        card.appendChild(title);
+
+        const text = document.createElement('div');
+        text.className = 'interaction-text';
+        const fromLabel = AGENT_MODE_LABELS[fromMode] || fromMode || 'unknown';
+        text.textContent = 'The agent stopped because ' + fromLabel +
+            ' mode forbids writes. Re-run the same prompt in write & test?';
+        card.appendChild(text);
+
+        const actions = document.createElement('div');
+        actions.className = 'interaction-actions';
+        const rerunBtn = document.createElement('button');
+        rerunBtn.type = 'button';
+        rerunBtn.className = 'btn btn-primary';
+        rerunBtn.textContent = 'Re-run in write & test';
+        const dismissBtn = document.createElement('button');
+        dismissBtn.type = 'button';
+        dismissBtn.className = 'btn';
+        dismissBtn.textContent = 'Dismiss';
+        actions.appendChild(rerunBtn);
+        actions.appendChild(dismissBtn);
+        card.appendChild(actions);
+
+        rerunBtn.addEventListener('click', () => {
+            card.remove();
+            setAgentMode('write_test');
+            doRunQuery(state.lastSentPrompt || els.promptInput.value.trim());
+        });
+        dismissBtn.addEventListener('click', () => card.remove());
+
+        els.interactionArea.appendChild(card);
+        scrollInteractionIntoView(card);
     }
 
     // ------------------------------------------------------------- Memory proposals
@@ -5691,6 +6046,39 @@
         }
 
         els.runBtn.addEventListener('click', runQuery);
+
+        // Phase 4: explicit Stop and Restart actions while running.
+        if (els.stopQueryBtn) {
+            els.stopQueryBtn.addEventListener('click', stopQuery);
+        }
+        if (els.restartQueryBtn) {
+            els.restartQueryBtn.addEventListener('click', restartQuery);
+        }
+
+        // Pre-flight banner actions.
+        if (els.preflightSwitchBtn) {
+            els.preflightSwitchBtn.addEventListener('click', () => {
+                const suggest = state.preflightPending;
+                if (suggest) applyPreflightSuggestion(suggest);
+                hidePreflightBanner();
+                doRunQuery();
+            });
+        }
+        if (els.preflightAsIsBtn) {
+            els.preflightAsIsBtn.addEventListener('click', () => {
+                hidePreflightBanner();
+                doRunQuery();
+            });
+        }
+        if (els.preflightDismissBtn) {
+            els.preflightDismissBtn.addEventListener('click', hidePreflightBanner);
+        }
+        if (els.preflightIgnoreCb) {
+            els.preflightIgnoreCb.addEventListener('change', () => {
+                state.preflightIgnore = els.preflightIgnoreCb.checked;
+                if (state.preflightIgnore) hidePreflightBanner();
+            });
+        }
         if (els.tightenPromptBtn) {
             els.tightenPromptBtn.addEventListener('click', tightenPrompt);
         }
@@ -6727,7 +7115,11 @@
             }
             case 'inject':
                 voiceAck(ack || 'Instruction queued.');
-                postInjectText(payload);
+                if (state.mode === 'agent') {
+                    postInjectText(payload);
+                } else {
+                    queueDirectInject(payload);
+                }
                 break;
             case 'read_response': {
                 const text = els.responseOutput.value;

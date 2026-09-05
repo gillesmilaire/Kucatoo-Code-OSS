@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import re
 import time
 from datetime import datetime
 from typing import Any
@@ -30,7 +29,6 @@ from model_harness.web.routes_common import (
     _record_history,
     _record_trace,
     get_harness,
-    self_workspace_active,
 )
 from model_harness.web.routes_workspaces import record_workspace_stats
 from model_harness.web.streaming import (
@@ -116,12 +114,6 @@ def subscriber_gate_error(model_id: str | None) -> str | None:
         g.subscriber_shared = True
         g.subscriber_tier = row.get("tier") or "basic"
     return None
-
-
-# Plan mode output files: Plan-N.md in the workspace root, where N is
-# one greater than the highest existing plan number (first file is
-# Plan-0.md).
-_PLAN_FILE_RE = re.compile(r"^Plan-(\d+)\.md$")
 
 
 def _history_workspace() -> str:

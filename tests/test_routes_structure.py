@@ -86,6 +86,7 @@ EXPECTED_RULES = {
     ("/api/projects", frozenset({"GET"})),
     ("/api/projects/activate", frozenset({"POST"})),
     ("/api/query", frozenset({"POST"})),
+    ("/api/query/preflight", frozenset({"POST"})),
     ("/api/save/prompt", frozenset({"POST"})),
     ("/api/save/response", frozenset({"POST"})),
     ("/api/server/stop", frozenset({"POST"})),

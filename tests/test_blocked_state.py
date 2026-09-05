@@ -145,3 +145,87 @@ class TestReflectiveBlocked:
         assert agent.state.stop_reason == "blocked"
         assert agent.state.status == AgentStatus.COMPLETED
         assert "Not verified" in (steps[-1].output or "")
+
+
+REPEAT_LINE = (
+    "[TOOL RESULT]: Let me read the remaining files to complete my "
+    "understanding."
+)
+
+
+class TestLooksDegenerate:
+    def test_three_consecutive_lines_is_degenerate(self):
+        assert ReActAgent._looks_degenerate("\n".join([REPEAT_LINE] * 3))
+
+    def test_two_copies_is_not(self):
+        assert not ReActAgent._looks_degenerate(
+            "\n".join([REPEAT_LINE] * 2)
+        )
+
+    def test_normal_thought_is_not(self):
+        assert not ReActAgent._looks_degenerate(
+            "Let me read the files.\n\nThen I will check the tests."
+        )
+
+    def test_short_repeated_lines_do_not_trigger(self):
+        # Short artifacts (divider lines, "ok", bullet markers) repeat
+        # legitimately; the >=15-char floor protects them.
+        assert not ReActAgent._looks_degenerate("ok\n" * 100)
+
+    def test_interleaved_repeats_must_dominate(self):
+        # 10 repeats scattered through 30 lines with never 3 in a row is
+        # quoting, not a loop — the dominance fallback must reject it.
+        filler = [f"Line {i} of the analysis." for i in range(20)]
+        lines = []
+        fi = 0
+        for _ in range(10):
+            lines.append(filler[fi]); lines.append(filler[fi + 1])
+            fi += 2
+            lines.append(REPEAT_LINE)
+        assert not ReActAgent._looks_degenerate("\n".join(lines))
+
+    def test_interleaved_loop_still_detected(self):
+        # A/B/A/B alternation defeats consecutive detection; the dominance
+        # fallback must catch it.
+        lines = []
+        for _ in range(10):
+            lines.append(REPEAT_LINE)
+            lines.append("Then I will read the next file in the list.")
+        assert ReActAgent._looks_degenerate("\n".join(lines))
+
+    def test_huge_thought_is_degenerate(self):
+        thought = ("a" * 2000 + "\n") * 60  # 120k chars
+        assert ReActAgent._looks_degenerate(thought)
+
+    def test_normalized_variants_still_detected(self):
+        # Whitespace/case drift defeats exact-equality dedup; the
+        # normalized consecutive run must still catch the loop.
+        lines = []
+        for i in range(12):
+            line = REPEAT_LINE if i % 2 == 0 else REPEAT_LINE.lower()
+            lines.append(line if i % 3 else "  " + line + "  ")
+        assert ReActAgent._looks_degenerate("\n".join(lines))
+
+
+class TestReflectiveDegeneracyGuard:
+    async def test_repetition_loop_aborts_with_reason(self):
+        # 2026-09-04 18:39 live run: one line echoed hundreds of times in a
+        # single think round until the wall-clock cap. The guard must abort
+        # at the first degenerate round with an honest, non-resumable stop.
+        agent, _ = _reflective([
+            # Engine think #1: a real tool call so the loop continues.
+            {"content": "Let me check the files.",
+             "tool_calls": [{"name": "list_files",
+                             "arguments": {"pattern": "*"}}]},
+            # Reflect think (post_observe): non-JSON → falls back to
+            # "continue", so the engine reaches think #2.
+            "reflection in progress",
+            # Engine think #2: the think collapses into a repetition loop.
+            {"content": "\n".join([REPEAT_LINE] * 12), "tool_calls": []},
+        ])
+        steps = await _run(agent, "Check the code")
+        assert agent.state.stop_reason == "degenerate_loop"
+        assert agent.state.status == AgentStatus.FAILED
+        assert "repetition loop" in (steps[-1].output or "")
+        assert "repetition loop truncated" in (steps[-1].thought or "")
+        assert len(steps[-1].thought or "") < 5000
