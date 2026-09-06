@@ -67,9 +67,13 @@ def _resolve_workspace_root(workspace_root: Optional[Path], base: str) -> Path:
                     except ValueError:
                         pass
                     # Outside the workspaces root: only honor registered
-                    # Kucatoo-Sites project roots.
-                    from model_harness.core.projects import is_project_path
-                    if is_project_path(active):
+                    # Kucatoo-Sites project roots or native projects under
+                    # the PROJECTS_ROOT directory.
+                    from model_harness.core.projects import (
+                        is_project_path,
+                        is_native_project_path,
+                    )
+                    if is_project_path(active) or is_native_project_path(active):
                         return active
     except Exception:
         pass  # a stale/corrupt active-workspace file just falls back

@@ -95,6 +95,11 @@ def _usage_rel_for(path: Path) -> str | None:
     project = projects_mod.find_project(path)
     if project is not None:
         return "project:" + project["name"]
+    if projects_mod.is_native_project_path(path):
+        try:
+            return "project:" + Path(path).resolve().name
+        except OSError:
+            pass
     return None
 
 
@@ -285,6 +290,11 @@ def _resolve_usage_rel(raw: str) -> str | None:
         project = projects_mod.find_project(Path(raw))
         if project is not None:
             return "project:" + project["name"]
+        if projects_mod.is_native_project_path(Path(raw)):
+            try:
+                return "project:" + Path(raw).resolve().name
+            except OSError:
+                pass
     return None
 
 
@@ -528,13 +538,28 @@ def api_workspaces_usage_export():
 
 @bp.route("/api/projects")
 def api_projects_list():
-    """List the Kucatoo-Sites projects registry (projects.json)."""
+    """List projects: native folders under the projects root (PROJECTS_ROOT)
+    plus the optional Kucatoo-Sites registry entries (``registered`` flag)."""
     from model_harness.core import projects as projects_mod
     from model_harness.web.routes_common import BASE_DIR
 
     active = ported_common.get_workspace_root().resolve()
     self_root = os.path.normcase(str(BASE_DIR))
     entries = []
+    for project in projects_mod.native_projects():
+        path = Path(project["path"]).expanduser()
+        entries.append({
+            "name": project["name"],
+            "path": str(path),
+            "category": "",
+            "description": "",
+            "exists": path.is_dir(),
+            "active": path.resolve() == active,
+            # The app's own source tree: the UI locks agent mode to
+            # explore (read-only) while this project is active.
+            "self": os.path.normcase(str(path.resolve())) == self_root,
+            "registered": False,
+        })
     for project in projects_mod.load_projects():
         path = Path(project["path"]).expanduser()
         entries.append({
@@ -544,23 +569,57 @@ def api_projects_list():
             "description": project["description"],
             "exists": path.is_dir(),
             "active": path.resolve() == active,
-            # The app's own source tree: the UI locks agent mode to
-            # explore (read-only) while this project is active.
             "self": os.path.normcase(str(path.resolve())) == self_root,
+            "registered": True,
         })
+    root = projects_mod.projects_root()
     return jsonify({
         "ok": True,
         "projects_file": str(projects_mod.projects_file()),
+        "projects_root": str(root) if root is not None else None,
         "projects": entries,
+    })
+
+
+@bp.route("/api/projects/create", methods=["POST"])
+def api_projects_create():
+    """Create a new project: a folder directly under the projects root."""
+    from model_harness.core import projects as projects_mod
+
+    body = request.get_json(silent=True) or {}
+    name = (body.get("name") or "").strip()
+    if not name:
+        return jsonify({"ok": False, "error": "name is required."}), 400
+    if name.startswith(".") or ".." in Path(name).parts:
+        return jsonify({"ok": False, "error": "Invalid project name."}), 400
+    root = projects_mod.projects_root()
+    if root is None:
+        return jsonify({
+            "ok": False,
+            "error": "Projects root not configured (set PROJECTS_ROOT).",
+        }), 400
+    try:
+        path = (root / name).resolve()
+        path.relative_to(root.resolve())
+    except (OSError, ValueError):
+        return jsonify({"ok": False, "error": "Invalid project name."}), 400
+    if path.exists():
+        return jsonify({"ok": False, "error": "Project already exists."}), 400
+    path.mkdir(parents=True)
+    return jsonify({
+        "ok": True,
+        "name": name,
+        "path": str(path),
     })
 
 
 @bp.route("/api/projects/activate", methods=["POST"])
 def api_projects_activate():
-    """Scope the app to a Kucatoo-Sites project root.
+    """Scope the app to a project root.
 
-    The path must be one of the registered projects.json entries — this
-    is deliberately NOT a general "set any directory" endpoint.
+    The path must be a registered projects.json entry OR a folder directly
+    under the projects root (PROJECTS_ROOT) — deliberately NOT a general
+    "set any directory" endpoint.
     """
     from model_harness.core import projects as projects_mod
 
@@ -569,13 +628,20 @@ def api_projects_activate():
     if not raw:
         return jsonify({"ok": False, "error": "path is required."}), 400
     project = projects_mod.find_project(Path(raw))
-    if project is None:
+    path = None
+    name = None
+    if project is not None:
+        path = Path(project["path"]).expanduser().resolve()
+        name = project["name"]
+    elif projects_mod.is_native_project_path(Path(raw)):
+        path = Path(raw).expanduser().resolve()
+        name = path.name
+    if path is None:
         return jsonify({
             "ok": False,
-            "error": "Not a registered project (must be listed in "
-                     "projects.json).",
+            "error": "Not a project (must be a registered projects.json "
+                     "entry or a folder under PROJECTS_ROOT).",
         }), 400
-    path = Path(project["path"]).expanduser().resolve()
     if not path.is_dir():
         return jsonify({
             "ok": False,
@@ -593,7 +659,7 @@ def api_projects_activate():
         logger.warning("Failed to persist active workspace", exc_info=True)
     return jsonify({
         "ok": True,
-        "name": project["name"],
+        "name": name,
         "path": str(path),
     })
 

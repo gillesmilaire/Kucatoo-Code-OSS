@@ -679,6 +679,9 @@ class TestProjectsRoutes:
                                                monkeypatch, tmp_path):
         monkeypatch.setenv("KUCATOO_PROJECTS_JSON",
                            str(tmp_path / "nope.json"))
+        # Native projects are a separate list under PROJECTS_ROOT — isolate
+        # it too so a missing registry really means an empty projects list.
+        monkeypatch.setenv("PROJECTS_ROOT", str(tmp_path / "projects"))
         resp = client.get("/api/projects")
         assert resp.status_code == 200
         assert resp.get_json()["projects"] == []

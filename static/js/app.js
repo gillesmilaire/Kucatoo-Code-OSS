@@ -1072,7 +1072,7 @@
                 state.workspaces.push(active);
             }
             state.activeWorkspace = active ? active.name : null;
-            renderWorkspaceSelect();
+            renderCurrentSelect();
             refreshWorkspaceStats();
         } catch (err) {
             console.error('Failed to load workspaces:', err);
@@ -1087,6 +1087,14 @@
             (w.active ? ' selected' : '') + '>' +
             escapeHtml(w.name) + '</option>').join('');
         syncWorkspaceTreeLabel();
+    }
+
+    function renderCurrentSelect() {
+        // Mode-aware: Projects mode renders the merged dropdown (native
+        // root folders + registered Kucatoo-Sites entries); Workspaces
+        // mode renders the flat workspace list.
+        if (state.wsMode === 'projects') renderProjectSelect();
+        else renderWorkspaceSelect();
     }
 
     async function activateWorkspace(path, name) {
@@ -1105,7 +1113,8 @@
             }
             state.activeWorkspace = name;
             state.workspaces.forEach((w) => { w.active = (w.name === name); });
-            renderWorkspaceSelect();
+            state.projects.forEach((p) => { p.active = false; });
+            renderCurrentSelect();
             // Follow the newly active project in the Usage tab.
             usageState.workspace = null;
             // New workspace context: reset the file browser and clear
@@ -1120,7 +1129,7 @@
             toast('Workspace switched to ' + name, 'ok');
         } catch (err) {
             toast('Switch failed: ' + err.message, 'error');
-            renderWorkspaceSelect();  // snap the dropdown back to reality
+            renderCurrentSelect();  // snap the dropdown back to reality
         }
     }
 
@@ -1136,8 +1145,13 @@
         els.wsModeProjectsBtn.classList.toggle('active', projects);
         els.workspaceSelect.hidden = !projects;
         if (els.workspaceTreeWrap) els.workspaceTreeWrap.hidden = projects;
-        els.workspaceNewBtn.hidden = projects;
+        // The New button stays visible in BOTH modes (2026-09-05), with a
+        // mode-appropriate label: projects and workspaces are separate lists.
         els.workspaceSubdirBtn.hidden = projects;
+        els.workspaceNewBtn.textContent = projects ? 'New project' : 'New';
+        els.workspaceNewBtn.title = projects
+            ? 'Create a new project under the projects root'
+            : 'Create a new workspace under the workspace root';
         if (projects) loadProjects().then(syncFilesToWsMode);
         else loadWorkspaces().then(syncFilesToWsMode);
     }
@@ -1185,17 +1199,23 @@
         if (!state.projects.length) {
             const opt = document.createElement('option');
             opt.value = '';
-            opt.textContent = '(no projects in projects.json)';
+            opt.textContent = '(no projects yet — click New project)';
             sel.appendChild(opt);
             return;
         }
+        // Native projects (folders under the projects root) and registered
+        // Kucatoo-Sites roots both come from /api/projects; registered ones
+        // are tagged so the two kinds are easy to tell apart.
         state.projects.forEach((p) => {
             const opt = document.createElement('option');
             opt.value = p.path;
             opt.textContent = p.name +
-                (p.category ? ' — ' + p.category : '') +
-                (p.exists ? '' : ' (missing)') +
-                (p.self ? (state.isOperator ? ' (this app)' : ' (this app — read-protected)') : '');
+                (p.registered
+                    ? (p.category ? ' — ' + p.category : '') +
+                      (p.exists ? '' : ' (missing)') +
+                      (p.self ? (state.isOperator ? ' (this app)' : ' (this app — read-protected)') : '') +
+                      ' (registered)'
+                    : '');
             opt.selected = !!p.active;
             opt.disabled = !p.exists;
             sel.appendChild(opt);
@@ -1210,6 +1230,7 @@
             setAgentMode('explore');
         }
         updateAgentModeAvailability();
+        syncWorkspaceTreeLabel();
     }
 
     async function activateProject(path, name) {
@@ -1222,6 +1243,7 @@
             const data = await resp.json().catch(() => ({}));
             if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
             state.projects.forEach((p) => { p.active = (p.path === path); });
+            state.workspaces.forEach((w) => { w.active = false; });
             renderProjectSelect();
             // Same post-switch reset as activateWorkspace: new root, so
             // drop the file browser state and old-workspace attachments.
@@ -1254,11 +1276,34 @@
             });
             const data = await resp.json().catch(() => ({}));
             if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
-            toast('Workspace "' + name.trim() + '" created', 'ok');
             await loadWorkspaces();
             // Activate the freshly created workspace.
             const ws = state.workspaces.find((w) => w.name === name.trim());
             if (ws) await activateWorkspace(ws.path, ws.name);
+            toast('Workspace "' + name.trim() + '" created', 'ok');
+        } catch (err) {
+            toast('Create failed: ' + err.message, 'error');
+        }
+    }
+
+    async function createProject() {
+        // A new project is a folder under the projects root (PROJECTS_ROOT),
+        // listed in the Projects dropdown — a separate list from workspaces.
+        const name = window.prompt('New project name:');
+        if (!name || !name.trim()) return;
+        try {
+            const resp = await apiFetch('/api/projects/create', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: name.trim() }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+            await loadProjects();
+            const p = state.projects.find(
+                (x) => x.name === name.trim() && !x.registered);
+            if (p) await activateProject(p.path, p.name);
+            toast('Project "' + name.trim() + '" created', 'ok');
         } catch (err) {
             toast('Create failed: ' + err.message, 'error');
         }
@@ -6248,7 +6293,10 @@
                 setWsMode('workspaces'));
             els.wsModeProjectsBtn.addEventListener('click', () =>
                 setWsMode('projects'));
-            els.workspaceNewBtn.addEventListener('click', createWorkspace);
+            els.workspaceNewBtn.addEventListener('click', () => {
+                if (state.wsMode === 'projects') createProject();
+                else createWorkspace();
+            });
             els.workspaceSubdirBtn.addEventListener('click', activateSubdir);
             if (els.workspaceTreeBtn) {
                 els.workspaceTreeBtn.addEventListener('click', (e) => {

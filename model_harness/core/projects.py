@@ -88,3 +88,45 @@ def find_project(path: Path) -> Optional[dict]:
         except OSError:
             continue
     return None
+
+
+def projects_root() -> Optional[Path]:
+    """Root that native projects live under (``PROJECTS_ROOT`` env), or None.
+
+    Native projects are plain directories the app itself creates and lists
+    under this root — no Kucatoo-Sites registry involved. Unset on OSS and
+    sold instances until the operator configures it, so nothing changes
+    without the variable.
+    """
+    env = os.environ.get("PROJECTS_ROOT")
+    if not env:
+        return None
+    return Path(env).expanduser()
+
+
+def native_projects() -> list[dict]:
+    """Direct child folders of the projects root as registry-style entries."""
+    root = projects_root()
+    if root is None:
+        return []
+    try:
+        children = sorted(
+            (p for p in root.iterdir()
+             if p.is_dir() and not p.name.startswith(".")),
+            key=lambda p: p.name.lower(),
+        )
+    except OSError:
+        return []
+    return [{"name": p.name, "path": str(p)} for p in children]
+
+
+def is_native_project_path(path: Path) -> bool:
+    """True when ``path`` is an existing direct child of the projects root."""
+    root = projects_root()
+    if root is None:
+        return False
+    try:
+        target = Path(path).expanduser().resolve()
+        return target.parent.resolve() == root.resolve() and target.is_dir()
+    except OSError:
+        return False
