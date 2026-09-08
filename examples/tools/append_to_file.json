@@ -1,0 +1,7 @@
+{
+  "args": {
+    "filepath": "Tools-Examples/scratchpad.txt",
+    "content": "Appended by the append_to_file example.\n"
+  },
+  "note": "Appends one line to the scratchpad fixture."
+}

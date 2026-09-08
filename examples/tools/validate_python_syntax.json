@@ -1,0 +1,6 @@
+{
+  "args": {
+    "filepath": "Tools-Examples/sample.py"
+  },
+  "note": "Syntax-check the sample.py fixture."
+}

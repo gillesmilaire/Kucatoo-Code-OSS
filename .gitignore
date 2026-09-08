@@ -1,0 +1,79 @@
+# Added by kucatoo runtime_validator (key delivery: dotenv mode)
+.env
+*.env
+
+# Secrets / TLS material — never commit private keys or certificates (C4).
+# Distribute these out-of-band and rotate any that were previously tracked.
+certs/*.pem
+certs/*.key
+
+# Local secret files (scripts/) — backed up off-repo (local drive + OneDrive)
+scripts/*token*.txt
+scripts/env_secrets.json
+scripts/env_secrets.example.json
+scripts/test_hub_shared.json
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Runtime data / state
+data/
+logs/
+uploads/
+schedules/
+.versions/
+.file_state_tracker.json
+
+# Virtual environments
+venv/
+.venv/
+
+# Archives / local backups (not source)
+Refactored.zip
+backups/
+
+# Guest sandboxes / pinned workspace (runtime data)
+guests/
+workspace/
+
+# Generated media / runtime artifacts
+audio/
+.kucatoo_backups/
+*.trace.txt
+venv311/
+.kucatoo_deadends.jsonl
+reports/
+
+# Ad-hoc screenshots / generated images (2026-09-08 cleanup).
+# Intentional docs assets stay tracked by name (AppSnap*, C1/C2/C3_*,
+# Kucatoo-History.png, phrase-review.png) — new one-off screenshots must
+# match one of these patterns instead of being committed.
+images/Clerk-*.png
+images/clerk-users.png
+images/DevConsole-*.png
+images/A-Popup-*.png
+images/TradeMarkError-*.png
+images/Kucatoo-Sites-*.png
+images/kucatoo-code-*.png
+images/Screen-*.png
+images/Tables*.png
+images/Usage-Issue.png
+images/Jobs-Page*.png
+images/Kucatoo-Coder-Sites.png
+images/Micro.png
+images/OneDriveNoLicense.png
+images/_trademark-*.png
+images/edited_*.png
+images/generated_*.png
+images/qwen_edit_*.png
+images/kucatoo-ai-emails.png
+images/mock-shot.png
+images/fly-io-price-tables-vm.png
+images/repo-badges-crop.png
+images/repo-rows-crop.png
+images/voice-col-shot.png
+images/voice-col-wide.png
+images/1550489c-*.jpg

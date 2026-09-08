@@ -1,0 +1,18 @@
+{
+  "minTokens": 70,
+  "threshold": 1.0,
+  "reporters": ["consoleFull", "html"],
+  "output": "./reports/jscpd",
+  "path": [
+    "model_harness",
+    "tests",
+    "scripts"
+  ],
+  "ignore": [
+    "**/__pycache__/**",
+    "**/venv/**",
+    "**/venv311/**",
+    "**/data/**",
+    "**/docs/**"
+  ]
+}

@@ -1,0 +1,28 @@
+# lefthook git hooks (https://github.com/evilmartians/lefthook)
+#
+# Install once:  lefthook install
+# Requires:      npm i -g jscpd  /  pip install vulture pytest
+#
+# The copy-detection and dead-code hooks skip with a notice when their
+# tool is not installed, so a bare clone stays usable — but CI runs the
+# same checks (see .github/workflows/ci.yml), so install them before
+# pushing.
+pre-commit:
+  commands:
+    jscpd:
+      run: >
+        sh -c 'command -v jscpd >/dev/null 2>&1
+        && jscpd --silent
+        || echo "[hook] jscpd not installed — copy-paste check skipped"'
+    vulture:
+      run: >
+        sh -c 'command -v vulture >/dev/null 2>&1
+        && vulture model_harness --min-confidence 90 --exclude venv,venv311,data
+        || echo "[hook] vulture not installed — dead-code check skipped"'
+
+pre-push:
+  commands:
+    tests:
+      # Full offline suite (~4 min). Skip with --no-verify in a hurry;
+      # CI runs the same suite on push.
+      run: python -m pytest tests/ -q

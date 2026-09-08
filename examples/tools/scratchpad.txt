@@ -1,0 +1,2 @@
+Scratchpad for the write-tool examples (append_to_file, insert_lines, ...).
+Safe to modify — Reset examples restores it.

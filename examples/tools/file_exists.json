@@ -1,0 +1,6 @@
+{
+  "args": {
+    "filepath": "Tools-Examples/sample.txt"
+  },
+  "note": "Check a fixture exists."
+}

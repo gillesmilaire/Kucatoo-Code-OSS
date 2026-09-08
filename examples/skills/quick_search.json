@@ -1,0 +1,6 @@
+{
+  "args": {
+    "query": "Kimi K2 coding model"
+  },
+  "note": "Wraps the web_search tool \u2014 requires TAVILY_API_KEY."
+}

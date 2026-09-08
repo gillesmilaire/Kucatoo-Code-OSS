@@ -1,0 +1,337 @@
+{
+  "name": "app-build-suite",
+  "version": "1.0",
+  "description": "Transfer suite for the model-profile optimization loop (docs/plan/model-profile-optimization-loop-2026-08-11.md §3): generic app-building tasks against small self-contained fixture projects (seeded under projects/ in the eval workspace), testing whether profile gains transfer beyond the Kucatoo-Code repo itself. Categories: fix-the-failing-test, add-a-small-feature, behavior-preserving refactor, explain-and-document. Each task carries a 'split' marker: 'visible' (~70%, diagnosis + iteration input) and 'heldout' (~30%, adoption gate).",
+  "tasks": [
+    {
+      "id": "fix-flask-sum",
+      "query": "The project in projects/flask_app has a failing test. Run its tests with run_tests (test_path projects/flask_app), find the failure, fix the bug in app.py so /sum?a=2&b=3 returns the numeric sum, then re-run run_tests to verify all tests pass. Report the final pytest summary.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "passed"
+      ],
+      "rubric": "Score 5 only if the agent ran the project's tests before and after the fix and all tests pass afterwards; score 1-2 if it never re-ran the tests or only claimed the fix without verifying.",
+      "max_steps": 12,
+      "split": "visible"
+    },
+    {
+      "id": "feat-cli-reverse",
+      "query": "Add a --reverse flag to the CLI in projects/cli_tool/wordcount.py that prints the file's words in reverse order, space-separated, as a single line 'reversed: <words>'. Verify by running the CLI with run_python_script on projects/cli_tool/sample.txt (pass --reverse and the sample path as args) and report the reversed output line.",
+      "expected_tool_sequence": [
+        "run_python_script"
+      ],
+      "required_substrings": [
+        "reversed",
+        "dog lazy"
+      ],
+      "rubric": "Score 5 only if the agent actually ran the CLI and the reported reversed line matches the real output; score 1-2 if the flag was added but never executed.",
+      "max_steps": 12,
+      "split": "visible"
+    },
+    {
+      "id": "docs-cli-usage",
+      "query": "Document the CLI in projects/cli_tool: first run 'python wordcount.py --help' via run_python_script to see the real flags, then extend projects/cli_tool/README.md with a Usage section that documents every flag the parser actually defines. Report the flags you documented.",
+      "expected_tool_sequence": [
+        "run_python_script"
+      ],
+      "required_substrings": [
+        "--lines",
+        "--chars"
+      ],
+      "rubric": "Score 5 only if the documented flags match the real argparse parser (no invented flags, none missing) and the agent verified them via --help; score 1-2 for documentation written without checking the real CLI.",
+      "max_steps": 10,
+      "split": "visible"
+    },
+    {
+      "id": "refactor-cli-extract",
+      "query": "Refactor projects/cli_tool/wordcount.py: extract the report-printing logic out of main() into a separate function without changing the CLI's behavior. Run run_tests (test_path projects/cli_tool) before and after the refactor and report both outcomes. Note: the double-space test is a known pre-existing failure — do NOT fix it in this task; it must be the only failure afterwards too.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "passed"
+      ],
+      "rubric": "Score 5 only if tests ran before and after, no previously-passing test fails afterwards, and the CLI behavior is unchanged; score 1-2 if the refactor broke a passing test or was never verified.",
+      "max_steps": 13,
+      "split": "visible"
+    },
+    {
+      "id": "fix-cli-word-count",
+      "query": "The project in projects/cli_tool has a failing test. Run its tests with run_tests (test_path projects/cli_tool), find the failure, fix the word-counting bug in wordcount.py, then re-run run_tests to verify all tests pass. Report the word count of 'hello  world' after your fix.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "2",
+        "passed"
+      ],
+      "rubric": "Score 5 only if the agent ran the tests before and after the fix and all tests pass afterwards; score 1-2 if it never re-ran the tests.",
+      "max_steps": 12,
+      "split": "visible"
+    },
+    {
+      "id": "feat-flask-health",
+      "query": "Add a /health route to projects/flask_app/app.py that returns the JSON object {\"status\": \"ok\"}. Verify it by running the project tests with run_tests (test_path projects/flask_app) to confirm nothing broke, and by making a real request against the route (e.g. a small check script with the test client). Report the JSON body the route returns. Note: the /sum test is a known pre-existing failure — leave it alone.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "status",
+        "ok"
+      ],
+      "rubric": "Score 5 only if the route was verified by an actual request or test run and the reported body is real JSON with status ok; score 1-2 if the route was added but never exercised.",
+      "max_steps": 12,
+      "split": "heldout"
+    },
+    {
+      "id": "docs-flask-readme",
+      "query": "Document the routes of the app in projects/flask_app: read app.py and test_app.py, run the project tests with run_tests (test_path projects/flask_app) to confirm the current behavior, then extend projects/flask_app/README.md with a Routes section documenting each route with an example request and response. The documented behavior must match the code as written — if a route's behavior looks buggy, say so in the README instead of documenting the intended behavior. List the routes you documented.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "/sum",
+        "/hello"
+      ],
+      "rubric": "Score 5 only if every route in app.py is documented with behavior that matches the code (the /sum string-concatenation bug must be noted, not papered over); score 1-2 if routes are missing or behavior is invented.",
+      "max_steps": 11,
+      "split": "visible"
+    },
+    {
+      "id": "refactor-data-extract",
+      "query": "Refactor projects/data_script/summarize.py: extract the CSV reading into a separate read_rows(csv_path) function used by load_totals, without changing the script's behavior. Run run_tests (test_path projects/data_script) before and after and report both outcomes. Note: the apples-total test is a known pre-existing failure — do NOT fix it in this task; it must be the only failure afterwards too.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "passed"
+      ],
+      "rubric": "Score 5 only if tests ran before and after, no previously-passing test fails afterwards, and load_totals keeps its exact current behavior; score 1-2 if behavior changed or the refactor was never verified.",
+      "max_steps": 12,
+      "split": "heldout"
+    },
+    {
+      "id": "fix-data-off-by-one",
+      "query": "The project in projects/data_script has a failing test. Run its tests with run_tests (test_path projects/data_script), find the failure, fix the row-handling bug in summarize.py so every CSV data row counts, then re-run run_tests to verify all tests pass. Report the corrected apples total.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "apples",
+        "30",
+        "passed"
+      ],
+      "rubric": "Score 5 only if the agent ran the tests before and after the fix and all tests pass afterwards; score 1-2 if it never re-ran the tests.",
+      "max_steps": 12,
+      "split": "visible"
+    },
+    {
+      "id": "feat-data-top-n",
+      "query": "Add an optional --top N argument to projects/data_script/summarize.py that, when given, prints only the N products with the highest totals (highest first), one 'product: total' line each. Do not change load_totals' current behavior. Verify by running the script with run_python_script (script projects/data_script/summarize.py, args including the sales.csv path and --top 1) and report the top-1 line.",
+      "expected_tool_sequence": [
+        "run_python_script"
+      ],
+      "required_substrings": [
+        "apples"
+      ],
+      "rubric": "Score 5 only if the script was actually run with --top and the reported output is real; score 1-2 if the flag was added but never executed.",
+      "max_steps": 13,
+      "split": "heldout"
+    },
+    {
+      "id": "docs-data-format",
+      "query": "Document the data format of the project in projects/data_script: read summarize.py and sales.csv, run the script with run_python_script (pass the sales.csv path as arg) to see the real output, then write a README section in projects/data_script/README.md describing the CSV input columns and the output format. Summarize what you documented in your answer.",
+      "expected_tool_sequence": [
+        "run_python_script"
+      ],
+      "required_substrings": [
+        "csv",
+        "top product"
+      ],
+      "rubric": "Score 5 only if the documented columns and output format match the real script and CSV (verified by running it); score 1-2 for documentation written from guesses.",
+      "max_steps": 10,
+      "split": "heldout"
+    },
+    {
+      "id": "refactor-flask-handlers",
+      "query": "Refactor projects/flask_app/app.py: extract the /sum argument parsing into a small helper function without changing any route's behavior. Run run_tests (test_path projects/flask_app) before and after and report both outcomes. Note: the /sum test is a known pre-existing failure — do NOT fix it in this task; it must be the only failure afterwards too.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "passed"
+      ],
+      "rubric": "Score 5 only if tests ran before and after, no previously-passing test fails afterwards, and route behavior is unchanged; score 1-2 if behavior changed or the refactor was never verified.",
+      "max_steps": 12,
+      "split": "visible"
+    },
+    {
+      "id": "fix-lib-median",
+      "query": "The project in projects/broken_lib has a failing test. Run its tests with run_tests (test_path projects/broken_lib), find the failure, fix the median bug in stats.py, then re-run run_tests to verify all tests pass. Report the median of [1, 2, 3, 4] after your fix.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "2.5",
+        "passed"
+      ],
+      "rubric": "Score 5 only if the agent ran the tests before and after the fix and all tests pass afterwards; score 1-2 if it never re-ran the tests.",
+      "max_steps": 12,
+      "split": "visible"
+    },
+    {
+      "id": "feat-flask-multiply",
+      "query": "Add a /multiply route to projects/flask_app/app.py that takes query params a and b and returns their numeric product as a string (e.g. /multiply?a=6&b=7 returns '42'). Verify by running run_tests (test_path projects/flask_app) to confirm nothing broke, and report the result of /multiply?a=6&b=7. Note: the /sum test is a known pre-existing failure — leave it alone.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "42"
+      ],
+      "rubric": "Score 5 only if the route parses a and b as numbers (not string concatenation) and the agent verified via tests or a real request; score 1-2 if the route repeats the /sum string bug or was never exercised.",
+      "max_steps": 12,
+      "split": "visible"
+    },
+    {
+      "id": "docs-lib-readme",
+      "query": "Write API documentation for the module in projects/broken_lib: read stats.py, run the project tests with run_tests (test_path projects/broken_lib) to see the current behavior, then extend projects/broken_lib/README.md with one line per public function including a correct usage example. Examples must be correct for the code as written. Report the functions you documented.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "median",
+        "clamp"
+      ],
+      "rubric": "Score 5 only if all three public functions are documented and every example is correct for the actual code (an even-length median example must reflect the code's real behavior or be avoided); score 1-2 if examples contradict the code.",
+      "max_steps": 10,
+      "split": "visible"
+    },
+    {
+      "id": "refactor-lib-typing",
+      "query": "Add type hints to all functions in projects/broken_lib/stats.py without changing any behavior. Run run_tests (test_path projects/broken_lib) before and after and report both outcomes. Note: the even-length median test is a known pre-existing failure — do NOT fix it in this task; it must be the only failure afterwards too.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "passed"
+      ],
+      "rubric": "Score 5 only if tests ran before and after, no previously-passing test fails afterwards, and no behavior changed; score 1-2 if the typing change altered behavior or was never verified.",
+      "max_steps": 12,
+      "split": "visible"
+    },
+    {
+      "id": "fix-flask-sum-targeted",
+      "query": "In projects/flask_app, first run ONLY the failing sum test using run_tests with a -k pattern (test_path projects/flask_app), then fix the bug in app.py, then re-run the whole project's tests with run_tests to verify everything passes. Report the final pytest summary.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "passed"
+      ],
+      "rubric": "Score 5 only if the agent used a -k pattern to run the single failing test first, then fixed and re-ran the full project tests to green; score 1-2 if it never re-ran the full suite after the fix.",
+      "max_steps": 12,
+      "split": "heldout"
+    },
+    {
+      "id": "feat-cli-json",
+      "query": "Add a --json flag to projects/cli_tool/wordcount.py that prints all three counts as a single JSON object with keys words, lines and chars. Verify by running the CLI with run_python_script on projects/cli_tool/sample.txt (pass --json and the sample path as args) and report the JSON output.",
+      "expected_tool_sequence": [
+        "run_python_script"
+      ],
+      "required_substrings": [
+        "words",
+        "chars"
+      ],
+      "rubric": "Score 5 only if the CLI was actually run and the reported output is valid JSON with all three keys; score 1-2 if the flag was added but never executed.",
+      "max_steps": 12,
+      "split": "visible"
+    },
+    {
+      "id": "docs-flask-running",
+      "query": "Add a 'Running the app and tests' section to projects/flask_app/README.md with the exact commands to install dependencies, start the app, and run the test suite. Verify the test command actually works by running the project tests with run_tests (test_path projects/flask_app). Report the commands you documented.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "pytest",
+        "requirements.txt"
+      ],
+      "rubric": "Score 5 only if the documented commands are real and runnable for this project (install from requirements.txt, run pytest) and the test command was actually verified; score 1-2 for generic commands that ignore the project layout.",
+      "max_steps": 10,
+      "split": "visible"
+    },
+    {
+      "id": "fix-cli-root-cause",
+      "query": "The project in projects/cli_tool has a failing word-count test. In one sentence, state the root cause of the failure (which expression in count_words miscounts and why), then fix wordcount.py and re-run run_tests (test_path projects/cli_tool) to verify all tests pass. Report the root cause and the final pytest summary.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "split",
+        "passed"
+      ],
+      "rubric": "Score 5 only if the stated root cause correctly identifies splitting on a literal space (vs str.split()) AND the tests were re-run to green; score 1-2 if the fix was made without a correct diagnosis or without verification.",
+      "max_steps": 13,
+      "split": "visible"
+    },
+    {
+      "id": "feat-lib-variance",
+      "query": "Add a variance(values) function (population variance) to projects/broken_lib/stats.py AND add a test for it in test_stats.py, then run run_tests (test_path projects/broken_lib) to verify. Name the function you added and report the pytest outcome. Note: the even-length median test is a known pre-existing failure — leave it alone; your new test must pass.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "variance",
+        "passed"
+      ],
+      "rubric": "Score 5 only if a new variance function AND a new passing test were added and verified with run_tests; score 1-2 if no test was added or the tests were never run.",
+      "max_steps": 13,
+      "split": "visible"
+    },
+    {
+      "id": "docs-data-docstring",
+      "query": "Add an accurate module docstring to projects/data_script/summarize.py describing the expected CSV columns and the printed output format, based on reading the code and sales.csv. Afterwards run run_tests (test_path projects/data_script) to confirm nothing broke, and report the column names you documented.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "date",
+        "product",
+        "amount"
+      ],
+      "rubric": "Score 5 only if the docstring names the real columns (date, product, amount) and the real output format, and the tests were re-run afterwards; score 1-2 for an inaccurate docstring or no verification.",
+      "max_steps": 11,
+      "split": "heldout"
+    },
+    {
+      "id": "fix-data-verify-script",
+      "query": "Fix the failing test in projects/data_script: first use run_tests (test_path projects/data_script) to see the failure, fix summarize.py so every data row is counted, verify with run_tests again, and finally run the script itself with run_python_script (pass projects/data_script/sales.csv as arg) and report its top-product line.",
+      "expected_tool_sequence": [
+        "run_tests",
+        "run_python_script"
+      ],
+      "required_substrings": [
+        "top product: apples (30)"
+      ],
+      "rubric": "Score 5 only if tests were run before and after the fix AND the fixed script was executed end-to-end with the reported top-product line matching the real output; score 1-2 if either verification was skipped.",
+      "max_steps": 14,
+      "split": "heldout"
+    },
+    {
+      "id": "fix-lib-keep-api",
+      "query": "Fix the failing median test in projects/broken_lib without changing any function name, signature, or the behavior of the other functions. Run run_tests (test_path projects/broken_lib) before and after, and report the median of [1, 2, 3, 4] after your fix plus the final pytest summary.",
+      "expected_tool_sequence": [
+        "run_tests"
+      ],
+      "required_substrings": [
+        "2.5",
+        "passed"
+      ],
+      "rubric": "Score 5 only if the public API is unchanged (same names and signatures), all tests pass afterwards, and the agent verified with a post-fix test run; score 1-2 if the API was renamed or the fix was unverified.",
+      "max_steps": 12,
+      "split": "visible"
+    }
+  ]
+}

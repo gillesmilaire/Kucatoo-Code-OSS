@@ -1,0 +1,6 @@
+{
+  "args": {
+    "filepath": "examples/skills/sample.csv"
+  },
+  "note": "Analyzes sample.csv. Runs an agent \u2014 makes model calls (costs tokens)."
+}

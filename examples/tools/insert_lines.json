@@ -1,0 +1,8 @@
+{
+  "args": {
+    "filepath": "Tools-Examples/scratchpad.txt",
+    "line_number": 1,
+    "content": "Inserted at the top by the insert_lines example."
+  },
+  "note": "Insert before line 1 of the scratchpad."
+}

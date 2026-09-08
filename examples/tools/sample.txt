@@ -1,0 +1,7 @@
+Tools-Examples sample file
+--------------------------
+This file exists so the tool examples have something safe to read.
+The word MARKER on this line gives grep_search and replace_in_file a target.
+Feel free to edit or delete anything in Tools-Examples — the Reset examples
+button restores the originals.
+Last line of the sample.

@@ -1,0 +1,42 @@
+# Build context exclusions — keep secrets, environments, and local state out
+# of the image. requirements.txt / requirements-full.txt stay (needed by
+# the Dockerfile).
+.git
+.gitignore
+.github/
+.gitattributes
+.env
+.env.*
+!.env.example
+venv/
+.venv/
+venv311/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/
+logs/
+uploads/
+backups/
+eval_results/
+workspace/
+tests/
+.pytest_cache/
+*.log
+kucatoo_logo.png.bak
+
+# Local developer state and generated artifacts (runtime versions of these
+# live under <workspace>/audio and <workspace>/images, not the repo root).
+.kucatoo_backups/
+.kucatoo_deadends.jsonl
+.versions/
+audio/
+images/
+guests/
+schedules/
+certs/
+reports/
+guidance-library/
+.jscpd.json
+lefthook.yml
+*.trace.txt

@@ -1,0 +1,7 @@
+{
+  "args": {
+    "symbol": "greet",
+    "path": "Tools-Examples"
+  },
+  "note": "Locate greet() in sample.py."
+}

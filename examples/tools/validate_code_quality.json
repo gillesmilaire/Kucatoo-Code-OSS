@@ -1,0 +1,7 @@
+{
+  "args": {
+    "code": "def add(a, b):\n    return a + b\n",
+    "filepath": "example.py"
+  },
+  "note": "Heuristic quality checks on an inline snippet."
+}
