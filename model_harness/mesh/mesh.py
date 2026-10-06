@@ -51,6 +51,37 @@ from model_harness.mesh.strategies import (
 
 logger = logging.getLogger(__name__)
 
+# HTTP statuses that can never heal by retrying the same model with the
+# same credentials — skip the backoff loop and fall through immediately.
+_NON_RETRYABLE_STATUSES = frozenset({401, 403})
+
+
+def _is_non_retryable(exc: BaseException) -> bool:
+    """Whether retrying ``exc`` with the same model can never succeed.
+
+    Currently: authentication/permission failures (HTTP 401/403). Walks the
+    cause/context chain because adapters may wrap provider errors (e.g. the
+    RuntimeError raised by the capability-strip retry).
+    """
+    cur: Optional[BaseException] = exc
+    for _ in range(5):  # bounded walk; chains can in principle cycle
+        if cur is None:
+            return False
+        status = getattr(cur, "status_code", None)
+        if status is None:
+            status = getattr(getattr(cur, "response", None), "status_code", None)
+        if status in _NON_RETRYABLE_STATUSES:
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+def _cfg_key_is_placeholder(cfg: Any) -> bool:
+    """True when the config's resolved API key is a template placeholder.
+    Tolerant of foreign registry entries that lack the method."""
+    fn = getattr(cfg, "key_is_placeholder", None)
+    return bool(fn and fn())
+
 
 class AllProvidersExhaustedError(Exception):
     """Raised when all models in the fallback chain fail.
@@ -326,6 +357,25 @@ class ProviderMesh:
         if fallback_models:
             candidates = [m for m in candidates if m.model_id in fallback_models]
 
+        # 4a. Drop candidates whose configured key is an obvious template
+        # placeholder ("sk-your-...", "your-zhipu-...") — they can never
+        # authenticate, so routing to them guarantees a 401 cascade. Models
+        # with NO key configured are kept: the key may still arrive
+        # per-request via a BYOK override.
+        placeholder_keyed = [m for m in candidates if _cfg_key_is_placeholder(m)]
+        if placeholder_keyed:
+            logger.info(
+                "Skipping models with placeholder API keys: %s",
+                ", ".join(m.model_id for m in placeholder_keyed),
+            )
+            candidates = [m for m in candidates if not _cfg_key_is_placeholder(m)]
+            if not candidates:
+                raise ValueError(
+                    "All candidate models have placeholder API keys. Replace "
+                    "the template values in your environment/.env with real "
+                    "keys (python app.py doctor lists their status)."
+                )
+
         # 4b. Restrict candidates to models that can satisfy the request's
         # capability requirements (image input / reasoning effort).
         if images:
@@ -543,6 +593,17 @@ class ProviderMesh:
                         "Model %s failed (attempt %d/%d): %s",
                         model_id, attempt + 1, max_retries, e,
                     )
+
+                    # Auth/permission failures (401/403) cannot heal by
+                    # retrying the same model with the same key — skip the
+                    # remaining retries and fall through to the next model.
+                    if _is_non_retryable(e):
+                        logger.info(
+                            "Model %s: non-retryable error; skipping "
+                            "remaining retries",
+                            model_id,
+                        )
+                        break
 
                     # Exponential backoff before retry (AC-1.10)
                     if attempt < max_retries - 1:

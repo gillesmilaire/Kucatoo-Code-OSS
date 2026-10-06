@@ -32,6 +32,35 @@ PROVIDER_BASE_URLS: dict[str, str] = {
 }
 
 
+# Substrings that mark a template/placeholder credential rather than a real
+# one (e.g. "sk-your-kimi-key-here", "your-zhipu-key"). Matched case-
+# insensitively against the whole value.
+_PLACEHOLDER_KEY_MARKERS = (
+    "your",
+    "placeholder",
+    "changeme",
+    "change_me",
+    "change-me",
+    "xxx",
+    "...",
+    "…",
+)
+
+
+def is_placeholder_api_key(value: Optional[str]) -> bool:
+    """True when ``value`` looks like a template placeholder, not a real key.
+
+    Setup flows typically only test "non-empty", so template values like
+    ``sk-your-kimi-key`` pass as "set" and then fail every call with 401s.
+    Treating them as unset keeps diagnostics honest and routing away from
+    providers that can never authenticate.
+    """
+    if not value:
+        return False
+    v = value.strip().lower()
+    return any(marker in v for marker in _PLACEHOLDER_KEY_MARKERS)
+
+
 # ==================================================================
 # Data Models
 # ==================================================================
@@ -175,9 +204,10 @@ class ProviderConfig:
             supports_prompt_cache=self.supports_prompt_cache,
         )
 
-    def get_api_key(self) -> Optional[str]:
-        """Resolve the API key -- request-scoped user override (BYOK), then
-        direct key, then primary env var, then fallback."""
+    def _resolve_api_key(self) -> Optional[str]:
+        """Raw key resolution -- request-scoped user override (BYOK), then
+        direct key, then primary env var, then fallback. No placeholder
+        filtering; use :meth:`get_api_key` for the usable key."""
         from model_harness.core import user_keys
 
         override = user_keys.get_user_key_override(self.provider)
@@ -192,6 +222,21 @@ class ProviderConfig:
         if self.api_key_env_fallback:
             return os.environ.get(self.api_key_env_fallback)
         return None
+
+    def get_api_key(self) -> Optional[str]:
+        """Resolve the API key. Template placeholder values (e.g.
+        "sk-your-kimi-key") are treated as unset so callers never send a
+        guaranteed-to-fail credential."""
+        key = self._resolve_api_key()
+        if key is not None and is_placeholder_api_key(key):
+            return None
+        return key
+
+    def key_is_placeholder(self) -> bool:
+        """True when a key is configured but is an obvious template
+        placeholder (distinguishable from "no key configured", which may
+        still be satisfied per-request via a BYOK override)."""
+        return is_placeholder_api_key(self._resolve_api_key())
 
     def get_api_base(self) -> str:
         """Resolve the base URL -- request-scoped user override (BYOK custom
