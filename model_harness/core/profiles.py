@@ -35,10 +35,8 @@ Application rules (documented here because they are policy, not mechanics):
   did not pass an explicit temperature. ``lock_temperature`` models ignore
   it (their mandated value always wins); ``omit_temperature`` models never
   send any temperature, profile or otherwise.
-- ``agent.max_steps``: overrides the caller's value only when the caller
-  left it at the harness default (``BaseAgent`` default 10; the web query
-  route's default 60). An explicitly chosen budget always wins over the
-  profile.
+- ``agent.max_steps``: legacy profile data only; it has no runtime effect.
+  Step budgets come exclusively from the caller or its persisted session.
 - ``mode_addenda``: appended after ``POLICIES[mode].system_prompt_addendum``
   in ``BaseAgent._system_prompt_with_mode()``.
 

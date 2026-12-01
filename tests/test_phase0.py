@@ -66,7 +66,7 @@ def test_provider_presets_exist():
     assert KIMI_K27_CODE.model_id == "kimi-for-coding"
     assert KIMI_K27_HIGHSPEED.model_id == "kimi-for-coding-highspeed"
     assert DEEPSEEK_V4_PRO.model_id == "deepseek-v4-pro"
-    assert DEEPSEEK_V4_FLASH.model_id == "deepseek-v4-flash"
+    assert DEEPSEEK_V4_FLASH.model_id == "deepseek-flash"
     assert GLM_52_CODE.model_id == "glm-5.2"
     assert MINIMAX_M3.model_id == "MiniMax-M3"
     assert QWEN_37_MAX.model_id == "qwen3.7-max"

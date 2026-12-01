@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 from io import StringIO
 from pathlib import Path
 from typing import Optional
@@ -34,16 +35,27 @@ WORKSPACE_ROOT: Optional[Path] = None
 def _get_workspace_root() -> Path:
     """Get the current workspace root.
 
-    Request-scoped override (guest sandbox) first, then the explicit
-    WORKSPACE_ROOT global (via register_builtin_tools), otherwise the
-    current working directory dynamically — this allows test fixtures to
-    chdir for isolation.
+    Single source of truth: the LIVE root the Files tab and the ported
+    tools resolve against (request-scoped override, then the
+    activation-pinned workspace/project root). The module WORKSPACE_ROOT
+    global — pinned once at ToolSystem creation — is only a fallback for
+    standalone use where nothing ever pinned the live root.
+
+    Why not trust the global: it used to be authoritative, and a
+    re-registration after a workspace switch (or a silently-failed sync in
+    ``ported.common.set_workspace_root``) left it stale while every other
+    tool followed the activation — a run whose ``write_file`` landed in the
+    DEFAULT workspace while its reads and tests ran in the active project
+    (live 2026-09-28: fib.py orphaned in /data/workspace mid-run).
     """
     from model_harness.tools.ported import common as _ported_common
 
     scoped = _ported_common._SCOPED_ROOT.get()
     if scoped is not None:
         return scoped
+    live = _ported_common.get_explicit_workspace_root()
+    if live is not None:
+        return live.resolve()
     if WORKSPACE_ROOT is not None:
         return WORKSPACE_ROOT.resolve()
     return Path.cwd().resolve()
@@ -194,6 +206,53 @@ def get_ask_user_openai_tool() -> dict:
 
 
 # ================================================================
+# OCR fallback for documents with no text layer
+# ================================================================
+
+def _ocr_pdf_fallback(
+    path: Path, filepath: str, start: int, total_pages: int,
+    max_pages: int, max_chars: int,
+) -> str:
+    """Try text OCR, then layout OCR only when the first found no text."""
+    from model_harness.media import ocr as ocr_mod
+
+    if total_pages > ocr_mod.MAX_PROVIDER_PAGES:
+        return (
+            f"PDF '{filepath}' has {total_pages} pages and no extractable "
+            f"text; DeepSeek OCR accepts at most {ocr_mod.MAX_PROVIDER_PAGES} "
+            "pages per request. Split the document first."
+        )
+    errors: list[str] = []
+    for purpose in (ocr_mod.PURPOSE_TEXT, ocr_mod.PURPOSE_LAYOUT):
+        result = ocr_mod.recognize(path, purpose=purpose)
+        if not result.get("ok"):
+            errors.append(str(result.get("error") or "OCR failed"))
+            if result.get("credential_error") or result.get("missing_key"):
+                break
+            continue
+        if not ocr_mod.has_text(result):
+            errors.append(f"{purpose}: no text recognised")
+            continue
+        body, first, last, total, truncated = ocr_mod.pages_to_text(
+            result, start_page=start, max_pages=max_pages, max_chars=max_chars
+        )
+        note = f"[OCR {result.get('purpose')}: pages {first}-{last} of {total}"
+        if truncated:
+            note += (
+                " — page(s) " + ", ".join(str(n + 1) for n in truncated)
+                + " truncated by OCR, text may be incomplete"
+            )
+        if last is not None and total and last < total:
+            note += f"; call read_pdf again with start_page={last + 1} for the rest"
+        return note + "]\n" + body
+    detail = errors[-1] if errors else "nothing recognised"
+    return (
+        f"PDF '{filepath}' has {total_pages} page(s) but no extractable text "
+        f"— it is probably scanned images. OCR could not recover it either: {detail}"
+    )
+
+
+# ================================================================
 # Tool Implementations
 # ================================================================
 
@@ -212,32 +271,50 @@ def register_builtin_tools(
     global WORKSPACE_ROOT
     if workspace_root is not None:
         WORKSPACE_ROOT = workspace_root.resolve()
+        # Built-in-only ToolSystems must honor their explicit root too; the
+        # live root otherwise wins and leaks a previously active workspace.
+        from model_harness.tools.ported import common as _ported_common
+        _ported_common.set_workspace_root(WORKSPACE_ROOT)
 
     # ── read_file ────────────────────────────────────────────────────
     @registry.register(
         name="read_file",
         description=(
-            "Read the contents of a file from the workspace. "
-            "If max_lines is set, returns only the first N lines."
+            "Read a bounded excerpt from a workspace file. Defaults to 400 "
+            "lines; when truncated, the result names the next "
+            "read_file_lines(start_line,end_line) range for context."
         ),
         tags=["filesystem", "core"],
+        timeout_sec=10.0,
         requires_confirmation=False,
         read_only=True,
     )
     def read_file(filepath: str, max_lines: Optional[int] = None) -> str:
-        """Read a file from the workspace."""
+        """Read a bounded number of lines without loading the whole file."""
         path = _resolve_path(filepath, "read_file")
         if not path.exists():
             return f"Error: File '{filepath}' not found"
         if not path.is_file():
             return f"Error: '{filepath}' is not a file"
 
-        content = path.read_text(encoding="utf-8")
-        if max_lines:
-            lines = content.splitlines()
-            content = "\n".join(lines[:max_lines])
-            if len(lines) > max_lines:
-                content += f"\n... ({len(lines) - max_lines} more lines)"
+        if max_lines is not None and max_lines <= 0:
+            return "Error: max_lines must be a positive integer"
+        limit = max_lines or 400
+        lines: list[str] = []
+        truncated = False
+        with path.open("r", encoding="utf-8") as stream:
+            for index, line in enumerate(stream, start=1):
+                if index > limit:
+                    truncated = True
+                    break
+                lines.append(line.rstrip("\r\n"))
+        content = "\n".join(lines)
+        if truncated:
+            content += (
+                f"\n... (truncated at {limit} lines; continue with "
+                f"read_file_lines(start_line={limit + 1}, "
+                f"end_line={limit + 400}))"
+            )
         return content
 
     # ── read_pdf ─────────────────────────────────────────────────────
@@ -250,17 +327,15 @@ def register_builtin_tools(
             "characters — call again with a later start_page for the rest."
         ),
         tags=["filesystem", "knowledge"],
-        timeout_sec=30.0,
+        timeout_sec=240.0,
         read_only=True,
     )
     def read_pdf(filepath: str, start_page: int = 1,
                  max_pages: int = 40, max_chars: int = 20000) -> str:
         """Extract text from a PDF, page by page, with truncation notes.
 
-        ``start_page`` (1-based) allows multi-pass reads of long documents:
-        the truncation note names the exact start_page for the next pass.
-        Scanned (image-only) PDFs yield no text — there is no OCR here;
-        say so plainly so the agent can relay that instead of guessing.
+        ``start_page`` (1-based) allows multi-pass reads of long documents.
+        Scanned PDFs fall back to bounded DeepSeek OCR when configured.
         """
         try:
             from pypdf import PdfReader
@@ -309,9 +384,9 @@ def register_builtin_tools(
 
         body = "\n\n".join(parts)
         if not body.replace("--- page", "").strip("0123456789 -\n"):
-            return (f"PDF '{filepath}' has {total_pages} page(s) but no "
-                    "extractable text — it is probably scanned images, and "
-                    "this tool does no OCR.")
+            return _ocr_pdf_fallback(
+                path, filepath, start, total_pages, max_pages, max_chars
+            )
         if end == start and end == total_pages:
             note = f"[page {start} of {total_pages}]"
         elif end >= total_pages:
@@ -320,6 +395,54 @@ def register_builtin_tools(
             note = (f"[pages {start}-{end} of {total_pages} — truncated; "
                     f"call read_pdf again with start_page={end + 1} for the rest]")
         return note + "\n" + body
+
+    # ── ocr_file ─────────────────────────────────────────────────────
+    @registry.register(
+        name="ocr_file",
+        description=(
+            "Extract text from a workspace image, PDF, Word or PowerPoint "
+            "document with DeepSeek OCR. Page truncation is explicit; use "
+            "start_page for later excerpts of a long document."
+        ),
+        tags=["filesystem", "knowledge"],
+        timeout_sec=240.0,
+        read_only=True,
+    )
+    def ocr_file(
+        filepath: str, purpose: str = "text_recognition", start_page: int = 1,
+        max_pages: int = 40, max_chars: int = 20000,
+    ) -> str:
+        from model_harness.media import ocr as ocr_mod
+
+        path = _resolve_path(filepath, "ocr_file")
+        if not path.exists():
+            return f"Error: File '{filepath}' not found"
+        if not path.is_file():
+            return f"Error: '{filepath}' is not a file"
+        result = ocr_mod.recognize(path, purpose=purpose)
+        if not result.get("ok"):
+            return f"Error: {result.get('error')}"
+        total = int(result.get("page_count") or 0)
+        if int(start_page or 1) > total:
+            return (
+                f"Error: start_page {start_page} is past the end of "
+                f"'{filepath}' ({total} pages)."
+            )
+        body, first, last, total, truncated = ocr_mod.pages_to_text(
+            result, start_page=start_page, max_pages=max_pages,
+            max_chars=max_chars,
+        )
+        if not ocr_mod.has_text(result):
+            return f"OCR found no text in '{filepath}' ({total} page(s))."
+        note = f"[OCR {result.get('purpose')}: pages {first}-{last} of {total}"
+        if truncated:
+            note += (
+                " — page(s) " + ", ".join(str(n + 1) for n in truncated)
+                + " truncated by OCR, text may be incomplete"
+            )
+        if last is not None and total and last < total:
+            note += f"; call ocr_file again with start_page={last + 1} for the rest"
+        return note + "]\n" + body
 
     # ── write_file ───────────────────────────────────────────────────
     @registry.register(
@@ -385,28 +508,76 @@ def register_builtin_tools(
         name="web_search",
         description=(
             "Search the web for current information. "
-            "Returns top_k results with title, url, and a content snippet."
+            "Uses DeepSeek's Search API when a DeepSeek key is configured "
+            "(returns model-oriented summaries and relevance scores), else "
+            "Tavily. Returns top_k results with title, url, and summary."
         ),
         tags=["search", "knowledge"],
         timeout_sec=20.0,
         read_only=True,
     )
-    def web_search(query: str, top_k: int = 5) -> str:
-        """Search the web via the Tavily API and return formatted results.
-
-        Requires TAVILY_API_KEY in the environment. Each result includes a
-        title, URL, and a relevance-scored content snippet, formatted as
-        text the agent can read and cite.
-        """
+    def web_search(
+        query: str, top_k: int = 5, ori_question: Optional[str] = None,
+    ) -> str:
+        """Search via DeepSeek or Tavily, retaining the original question."""
         import json as _json
-        import os as _os
         import urllib.request as _urlreq
 
-        api_key = _os.environ.get("TAVILY_API_KEY", "")
+        from model_harness.core.provider_keys import resolve_provider_key
+        from model_harness.core.request_context import get_current_question
+
+        deepseek_key = resolve_provider_key("deepseek")
+        if deepseek_key:
+            request_body = {
+                "query": query,
+                "count": max(1, min(top_k, 50)),
+            }
+            question = (ori_question or "").strip() or get_current_question()
+            if question:
+                request_body["ori_question"] = question[:128]
+            body = _json.dumps(request_body).encode("utf-8")
+            req = _urlreq.Request(
+                "https://api.deepseek.com/v1/tools/search",
+                data=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer " + deepseek_key,
+                },
+                method="POST",
+            )
+            try:
+                with _urlreq.urlopen(req, timeout=15) as resp:
+                    data = _json.loads(resp.read().decode("utf-8"))
+            except Exception as exc:
+                return f"web_search failed (DeepSeek): {type(exc).__name__}: {exc}"
+            results = data.get("results") or []
+            if not results:
+                return f"No results found for '{query}'."
+            lines = [
+                f"Web search results for '{query}' "
+                f"({len(results)} results, DeepSeek):"]
+            for i, r in enumerate(results, 1):
+                title = r.get("title", "(untitled)")
+                url = r.get("url", "")
+                # The model-oriented summary is the payload; fall back to
+                # the snippet for results that only have one.
+                snippet = (r.get("summary") or r.get("snippet") or "").strip()
+                if len(snippet) > 800:
+                    snippet = snippet[:797] + "..."
+                score = r.get("rerank_score")
+                quality = ""
+                if isinstance(score, (int, float)) and score >= 1.5:
+                    quality = " ★"       # the docs' own quality bar
+                lines.append(
+                    f"\n[{i}]{quality} {title}\n    {url}\n    {snippet}")
+            return "\n".join(lines)
+
+        api_key = resolve_provider_key("tavily")
         if not api_key:
             return (
-                "web_search is unavailable: TAVILY_API_KEY is not set. "
-                "Add it to .env to enable web search."
+                "web_search is unavailable: no search provider is configured. "
+                "Add a DeepSeek key in Settings → API keys, or ask the "
+                "operator to configure Tavily on the server."
             )
 
         max_results = max(1, min(top_k, 10))  # Tavily caps at 10
@@ -445,6 +616,202 @@ def register_builtin_tools(
                 snippet = snippet[:397] + "..."
             lines.append(f"\n[{i}] {title}\n    {url}\n    {snippet}")
         return "\n".join(lines)
+
+    # ── web_fetch ────────────────────────────────────────────────────
+    @registry.register(
+        name="web_fetch",
+        description=(
+            "Fetch a web page as readable Markdown text. "
+            "Uses DeepSeek's Fetch API when a DeepSeek key is configured, "
+            "else Tavily Extract (requires TAVILY_API_KEY). Returns the "
+            "page title and content."
+        ),
+        tags=["search", "knowledge"],
+        timeout_sec=30.0,
+        read_only=True,
+    )
+    def web_fetch(url: str) -> str:
+        """Fetch one credential-free HTTP(S) URL via DeepSeek or Tavily."""
+        import json as _json
+        import urllib.request as _urlreq
+        from urllib.parse import urlsplit
+
+        from model_harness.core.provider_keys import resolve_provider_key
+
+        url = (url or "").strip()
+        try:
+            parsed = urlsplit(url)
+            valid = (
+                parsed.scheme.lower() in ("http", "https")
+                and bool(parsed.hostname)
+                and parsed.username is None and parsed.password is None
+                and not any(ord(char) < 32 for char in url)
+            )
+        except ValueError:
+            valid = False
+        if not valid:
+            return (
+                "web_fetch failed: url must be an HTTP(S) URL without "
+                "embedded credentials."
+            )
+
+        def _post(endpoint: str, body: dict, key: str) -> dict:
+            req = _urlreq.Request(
+                endpoint, data=_json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json",
+                         "Authorization": "Bearer " + key},
+                method="POST")
+            with _urlreq.urlopen(req, timeout=25) as resp:
+                return _json.loads(resp.read().decode("utf-8"))
+
+        deepseek_key = resolve_provider_key("deepseek")
+        if deepseek_key:
+            try:
+                data = _post("https://api.deepseek.com/v1/tools/fetch",
+                             {"url": url}, deepseek_key)
+                content = (data.get("content") or "").strip()
+                if not content:
+                    return (f"web_fetch: no usable content for {url} "
+                            "(blocked or unsupported page type).")
+                title = (data.get("title") or "").strip()
+                header = f"[{title}]\n{url}\n\n" if title else url + "\n\n"
+                return header + content
+            except Exception as exc:
+                return f"web_fetch failed (DeepSeek): {type(exc).__name__}: {exc}"
+
+        tavily_key = resolve_provider_key("tavily")
+        if tavily_key:
+            try:
+                data = _post("https://api.tavily.com/extract",
+                             {"urls": [url]}, tavily_key)
+                results = data.get("results") or []
+                if results:
+                    r = results[0]
+                    content = (r.get("raw_content") or "").strip()
+                    if content:
+                        title = (r.get("title") or "").strip()
+                        header = (f"[{title}]\n{url}\n\n" if title
+                                  else url + "\n\n")
+                        return header + content
+                failed = (data.get("failed_results") or [])
+                if failed:
+                    return (f"web_fetch: could not extract {url} "
+                            f"({failed[0].get('error', 'unknown error')}).")
+                return f"web_fetch: no usable content for {url}."
+            except Exception as exc:
+                return f"web_fetch failed (Tavily): {type(exc).__name__}: {exc}"
+
+        return (
+            "web_fetch is unavailable: no fetch provider is configured. Add "
+            "a DeepSeek key in Settings → API keys, or ask the operator to "
+            "configure Tavily on the server."
+        )
+
+
+    # ── live_login_and_fetch ─────────────────────────────────────────
+    @registry.register(
+        name="live_login_and_fetch",
+        description=(
+            "Authenticate with a username/password or a workspace JSON/"
+            "key=value credentials file, then fetch a protected page. "
+            "Submits hidden login fields (including CSRF) and returns the "
+            "login and target status codes and page content. Use tail_lines "
+            "for log tails and errors_only to preserve complete tracebacks. "
+            "Credentials are never included in the result."
+        ),
+        tags=["diagnostics", "web"],
+        timeout_sec=30.0,
+        read_only=True,
+    )
+    def live_login_and_fetch(
+        login_url: str,
+        target_url: str,
+        username: str = "",
+        password: str = "",
+        credentials_file: str = "",
+        username_field: str = "username",
+        password_field: str = "password",
+        tail_lines: int = 0,
+        errors_only: bool = False,
+    ) -> str:
+        """Log in and fetch a protected page without exposing credentials."""
+        import json as _json
+        from html.parser import HTMLParser
+        from urllib.parse import urljoin
+        import requests
+
+        if not login_url.startswith(("http://", "https://")) or not target_url.startswith(("http://", "https://")):
+            return "live_login_and_fetch failed: URLs must start with http:// or https://"
+        if credentials_file:
+            try:
+                path = _resolve_path(credentials_file, "live_login_and_fetch")
+                raw = path.read_text(encoding="utf-8")[:65536]
+                if raw.lstrip().startswith("{"):
+                    credentials = _json.loads(raw)
+                else:
+                    credentials = dict(
+                        line.split("=", 1) for line in raw.splitlines()
+                        if "=" in line and not line.lstrip().startswith("#")
+                    )
+                username = username or str(credentials.get("username", ""))
+                password = password or str(credentials.get("password", ""))
+            except (OSError, ValueError, TypeError) as exc:
+                return f"live_login_and_fetch credentials error: {type(exc).__name__}: {exc}"
+        if not username or not password:
+            return (
+                "live_login_and_fetch requires credentials. Ask the user for "
+                "them, or provide a workspace JSON/key=value credentials file."
+            )
+
+        class HiddenFields(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.fields = {}
+                self.action = ""
+
+            def handle_starttag(self, tag, attrs):
+                values = dict(attrs)
+                if tag == "form" and not self.action:
+                    self.action = values.get("action", "")
+                if tag == "input" and values.get("type", "").lower() == "hidden":
+                    self.fields[values.get("name", "")] = values.get("value", "")
+
+        try:
+            session = requests.Session()
+            session.headers["User-Agent"] = "Kucatoo-Code-Diagnostics/1.0"
+            login_page = session.get(login_url, timeout=15)
+            parser = HiddenFields()
+            parser.feed(login_page.text)
+            form = dict(parser.fields)
+            form[username_field] = username
+            form[password_field] = password
+            login_response = session.post(
+                urljoin(login_url, parser.action), data=form, timeout=15)
+            target_response = session.get(target_url, timeout=15)
+            if target_response.status_code in (401, 403):
+                return f"Authentication failed: HTTP {target_response.status_code}"
+            text = target_response.text
+            if errors_only:
+                lowered = text.lower()
+                traceback_at = lowered.rfind("traceback")
+                if traceback_at >= 0:
+                    text = text[traceback_at:]
+                else:
+                    text = "\n".join(
+                        line for line in text.splitlines()
+                        if re.search(r"(?i)error|exception|500|failed", line)
+                    )
+            if tail_lines > 0:
+                text = "\n".join(text.splitlines()[-tail_lines:])
+            if len(text) > 12000:
+                text = text[:12000] + "\n... (truncated)"
+            return (
+                f"Login: HTTP {login_response.status_code}\n"
+                f"Target: HTTP {target_response.status_code} — {target_response.url}\n\n"
+                + text
+            )
+        except (requests.RequestException, ValueError, TypeError) as exc:
+            return f"live_login_and_fetch failed: {type(exc).__name__}: {exc}"
 
 
     # ── execute_python ───────────────────────────────────────────────

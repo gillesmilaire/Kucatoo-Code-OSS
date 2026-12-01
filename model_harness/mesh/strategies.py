@@ -188,6 +188,82 @@ class LeastCostStrategy:
         )
 
 
+class CostAwareStrategy:
+    """Cost-aware default routing (O1 Track A, 2026-09-09).
+
+    The pilot's Gate A data showed capability_match routing everything
+    to the priority-1 flagship (k3 — the priciest model). This strategy
+    is the fix: complexity-tiered, cost-first routing.
+
+    - simple / medium profiles → cheapest capable model (flash-class
+      economics; the owner's "cost as ceiling" reframe).
+    - complex profiles → the capable model with the largest context
+      window, tie-broken by cost (flagships for big tasks only).
+    - alternatives → remaining capable models, cheapest first (the
+      fallback chain buys cost even on failures).
+    """
+
+    def __init__(self, blend_in: float = 0.7, blend_out: float = 0.3):
+        self.blend_in = blend_in
+        self.blend_out = blend_out
+
+    def _blended(self, model: ModelConfig) -> float:
+        return (
+            self.blend_in * model.cost_per_1k_input
+            + self.blend_out * model.cost_per_1k_output
+        )
+
+    async def select(
+        self, profile: QueryProfile, candidates: list[ModelConfig]
+    ) -> RoutingDecision:
+        if not candidates:
+            return RoutingDecision(
+                selected_model="",
+                strategy_used="cost_aware",
+                reason="No candidates available",
+            )
+
+        capable = filter_capable(candidates, profile)
+        if not capable:
+            return RoutingDecision(
+                selected_model=candidates[0].model_id,
+                strategy_used="cost_aware",
+                reason="No capable model found; using default",
+            )
+
+        if profile.complexity == "complex":
+            best = max(
+                capable,
+                key=lambda m: (m.max_context_window, -self._blended(m)),
+            )
+            reason = (
+                f"Cost-aware: complex → largest context "
+                f"({best.max_context_window // 1000}k), "
+                f"${self._blended(best):.4f} blended/1k"
+            )
+        else:
+            best = min(capable, key=self._blended)
+            reason = (
+                f"Cost-aware: {profile.complexity} → cheapest capable, "
+                f"${self._blended(best):.4f} blended/1k"
+            )
+
+        alternatives = [
+            m.model_id
+            for m in sorted(
+                (m for m in capable if m.model_id != best.model_id),
+                key=self._blended,
+            )
+        ]
+        return RoutingDecision(
+            selected_model=best.model_id,
+            strategy_used="cost_aware",
+            alternatives=alternatives,
+            reason=reason,
+            estimated_cost=estimate_cost(profile, best),
+        )
+
+
 class LeastLatencyStrategy:
     """Route to the model with best recent P50 latency.
 

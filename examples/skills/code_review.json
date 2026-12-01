@@ -1,6 +1,6 @@
 {
   "args": {
-    "filepath": "examples/skills/sample.py",
+    "filepath": "example-payloads/sample.py",
     "focus": "all"
   },
   "note": "Reviews sample.py. Runs an agent \u2014 makes model calls (costs tokens)."

@@ -126,10 +126,20 @@ def run_subprocess(
     returned text so the agent can read it. Only genuine launch failures
     (missing binary, timeout) produce an ``Error:`` string.
     """
+    workspace = get_workspace_root().resolve()
+    workdir = Path(cwd).resolve() if cwd is not None else workspace
+    try:
+        workdir.relative_to(workspace)
+    except ValueError:
+        return (
+            f"Error: outside_workspace: {tool_name} working directory "
+            f"'{workdir}' is outside active workspace '{workspace}'"
+        )
+
     try:
         proc = subprocess.run(
             list(cmd),
-            cwd=str(cwd) if cwd else None,
+            cwd=str(workdir),
             capture_output=True,
             text=True,
             timeout=timeout,

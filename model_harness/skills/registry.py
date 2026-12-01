@@ -20,7 +20,7 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from model_harness.skills.dtos import (
     CompositionDepthExceededError,
@@ -178,7 +178,14 @@ class SkillRegistry:
             return None
 
         if version is not None:
-            return versions.get(version)
+            skill = versions.get(version)
+            if (
+                skill is not None
+                and not include_candidates
+                and skill.admission != "committed"
+            ):
+                return None
+            return skill
 
         # Latest resolution: non-deprecated versions first (AC-6.2);
         # fall back to deprecated ones only when nothing else exists.
@@ -348,16 +355,35 @@ class SkillRegistry:
     # Verification-gated admission
     # ------------------------------------------------------------------
 
-    def commit(self, skill_id: str, version: Optional[str] = None) -> bool:
-        """Promote a candidate skill to committed (re-persisting the YAML).
+    @staticmethod
+    def is_production_skill(skill: SkillDefinition) -> bool:
+        """Identify content requiring the separate production proof flow."""
+        names = {
+            skill.tool_name, skill.agent_type, *list(skill.required_tools or [])
+        }
+        return (
+            skill.admission == "production"
+            or bool({"production", "production_ops"}.intersection(skill.tags))
+            or any(
+                name == "production_ops" or name.startswith("production_")
+                for name in names if name
+            )
+        )
 
-        Args:
-            skill_id: The skill ID to commit.
-            version: Specific version to commit. If None, commits the
-                latest candidate version (falls back to latest overall).
+    def commit(
+        self,
+        skill_id: str,
+        version: Optional[str] = None,
+        *,
+        reviewer: str = "",
+        production_proof: Any = None,
+        provenance_hook: Any = None,
+    ) -> bool:
+        """Promote reviewed content without changing its content signature.
 
-        Returns:
-            True if the skill was found and marked committed.
+        Production content is never promoted by the ordinary commit flow. A
+        future parent/server proof endpoint may supply ``production_proof``;
+        it is deliberately not accepted from skill YAML or request bodies.
         """
         versions = self._skills.get(skill_id)
         if not versions:
@@ -368,18 +394,31 @@ class SkillRegistry:
             if skill is None:
                 return False
         else:
-            # Prefer the latest candidate; if none, the latest version
-            # (re-committing an already-committed skill is a no-op success).
             pool = [
                 s for s in versions.values() if s.admission != "committed"
             ] or list(versions.values())
             skill = max(pool, key=lambda s: _semver_key(s.version))
 
-        skill.admission = "committed"
+        production = self.is_production_skill(skill)
+        if production and not production_proof:
+            raise PermissionError(
+                "Production skill promotion requires separate verified proof"
+            )
+        skill.reviewer = reviewer
+        skill.review_digest = skill.compute_signature()
+        skill.admission = "production" if production else "committed"
         self._persist(skill)
+        if provenance_hook is not None:
+            provenance_hook("skill_commit", {
+                "skill_id": skill.id,
+                "version": skill.version,
+                "reviewer": reviewer,
+                "digest": skill.review_digest,
+                "admission": skill.admission,
+            })
         logger.info(
-            "Committed skill '%s' v%s (admission=committed)",
-            skill_id, skill.version,
+            "Committed skill '%s' v%s (admission=%s, reviewer=%s)",
+            skill_id, skill.version, skill.admission, reviewer,
         )
         return True
 
@@ -389,7 +428,7 @@ class SkillRegistry:
             s
             for versions in self._skills.values()
             for s in versions.values()
-            if s.admission != "committed"
+            if s.admission not in {"committed", "production"}
         ]
 
     # ------------------------------------------------------------------
@@ -538,9 +577,29 @@ class SkillRegistry:
             return True  # No signature - unsigned, skip verification
 
         computed = skill.compute_signature()
-        if computed != skill.signature:
-            raise SkillSignatureError(skill.id, skill.signature, computed)
-        return True
+        if computed == skill.signature:
+            return True
+
+        # Older signatures included lifecycle fields. Try only the known
+        # lifecycle transitions while keeping every content field exact; a
+        # promote/withdraw therefore cannot invalidate otherwise valid content.
+        admissions = tuple(dict.fromkeys((
+            skill.admission, "candidate", "committed", "production",
+        )))
+        deprecated_states = tuple(dict.fromkeys((
+            skill.deprecated, False, True,
+        )))
+        for include_admission in (True, False):
+            for admission in admissions:
+                for deprecated in deprecated_states:
+                    legacy = skill.compute_legacy_signature(
+                        admission=admission,
+                        deprecated=deprecated,
+                        include_admission=include_admission,
+                    )
+                    if legacy == skill.signature:
+                        return True
+        raise SkillSignatureError(skill.id, skill.signature, computed)
 
     # ------------------------------------------------------------------
     # YAML Persistence (AC-6.1)

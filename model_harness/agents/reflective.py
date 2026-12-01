@@ -21,6 +21,7 @@ import time
 from typing import Any, AsyncIterator, Optional
 
 from model_harness.agents.base import BaseAgent
+from model_harness.agents.modes import AgentMode
 from model_harness.agents.dtos import (
     AgentStatus,
     AgentStep,
@@ -80,14 +81,11 @@ Current step: {step_number}
 Action taken: {action}
 Result: {observation}
 
-Reflect on:
-1. Did the action succeed? If not, why?
-2. Are we making progress toward the goal?
-3. Should we continue with the current plan or change approach? If you
-   change it, say WHY: name the trigger (what failed, or what new
-   information appeared) and state the new plan explicitly, so the run
-   log shows why the original plan was abandoned.
-4. Is there a simpler or more direct path?
+Reflect briefly (under 120 words total):
+1. Did the action succeed and produce NEW evidence?
+2. What is the most direct next action? Avoid broad reconnaissance and
+   repeat work unless new evidence justifies it.
+3. If changing approach, name the concrete trigger and the new path.
 
 Output your analysis as JSON:
 {{
@@ -152,7 +150,7 @@ class ReflectiveAgent(BaseAgent):
     Usage:
         agent = ReflectiveAgent(
             harness, tool_system,
-            model_id="deepseek-v4-pro",
+            model_id="deepseek-flash",
             max_steps=10,
             max_retries=3,
         )
@@ -304,6 +302,30 @@ class ReflectiveAgent(BaseAgent):
 
     # -- REFLECT phase (ported verbatim from the pre-engine loop) --
 
+    def _skip_model_reflection(self, step) -> bool:
+        """Avoid a second provider call for successful writes-mode reads."""
+        if self.mode not in (AgentMode.WRITE_TEST, AgentMode.WRITE_NO_TEST):
+            return False
+        return step.action in self._READ_TOOL_ACTIONS and not step.error
+
+    @staticmethod
+    def _append_truncation_continuation(run, observation: str) -> None:
+        """Turn the existing range hint into an explicit next action."""
+        match = re.search(
+            r"read_file_lines\(start_line=\d+, end_line=\d+\)", observation
+        )
+        continuation = match.group(0) if match else (
+            "grep_search and a bounded read_file_lines range"
+        )
+        run.messages.append({
+            "role": "user",
+            "content": (
+                f"The previous read was truncated. Continue with {continuation}. "
+                "Do not restart with another broad read; use the existing "
+                "evidence and narrow to the implicated code."
+            ),
+        })
+
     async def post_observe(
         self, step, run, thought, reasoning_content, step_start, *,
         engine=None,
@@ -318,12 +340,26 @@ class ReflectiveAgent(BaseAgent):
         """
         step.status = AgentStatus.REFLECTING
 
-        reflection = await self._reflect(
-            goal=run.goal,
-            step_num=run.step_num,
-            action=step.action,
-            observation=step.observation or "",
-        )
+        if self._skip_model_reflection(step):
+            reflection = {
+                "assessment": "success",
+                "reasoning": (
+                    "Read-only inspection recorded; no additional model "
+                    "reflection is required before continuing."
+                ),
+                "next_action": "continue",
+                "revised_approach": "",
+            }
+            if "(truncated" in (step.observation or ""):
+                self._append_truncation_continuation(
+                    run, step.observation or "")
+        else:
+            reflection = await self._reflect(
+                goal=run.goal,
+                step_num=step.step_number,
+                action=step.action,
+                observation=step.observation or "",
+            )
 
         assessment = reflection.get("assessment", "unknown")
         reasoning = reflection.get("reasoning", "")
@@ -342,8 +378,14 @@ class ReflectiveAgent(BaseAgent):
             "[Reasoning: {reasoning}]"
         ).format(assessment=assessment, reasoning=reasoning)
 
-        # Handle failure with retry (AC-3.11)
+        # Handle failure with retry (AC-3.11). A different call is a new
+        # approach, not another retry of the previous failed diagnostic.
         if assessment == "failure":
+            retry_key = json.dumps(
+                (step.action, step.action_input), sort_keys=True, default=str)
+            if retry_key != run.retry_key:
+                run.retry_count = 0
+                run.retry_key = retry_key
             run.retry_count += 1
             if run.retry_count >= self.max_retries:
                 step.status = AgentStatus.FAILED
@@ -388,10 +430,13 @@ class ReflectiveAgent(BaseAgent):
             }
             if reasoning_content:
                 assistant_msg["reasoning_content"] = reasoning_content
+            if run.encrypted_content:
+                assistant_msg["encrypted_content"] = run.encrypted_content
             run.messages.append(assistant_msg)
             run.messages.append({
                 "role": "tool",
-                "tool_call_id": f"call_{run.step_num}",
+                "tool_call_id": (getattr(step, "tool_call_id", None)
+                                  or f"call_{run.tool_call_offset + run.step_num}"),
                 "content": step.observation or "",
             })
             run.messages.append({
@@ -420,27 +465,6 @@ class ReflectiveAgent(BaseAgent):
             )
             return "terminal"
 
-        # Handle complete
-        if next_action == "complete":
-            # Output fidelity (2026-08-15 live finding): when the
-            # reflection says complete but the step carries no output,
-            # the model's answer lives in the clean (pre-reflection)
-            # thought - e.g. "SUBAGENT SAID: ..." - relay THAT, not the
-            # bare "Goal achieved" default.
-            self._complete_terminal_step(
-                step,
-                step.output
-                or (clean_thought or "").strip()
-                # A tool-calling step often has empty model content;
-                # when the reflection completes straight from the tool
-                # result, the observation IS the substance (e.g. the
-                # subagent's answer).
-                or (step.observation or "").strip()
-                or f"Goal achieved in {run.step_num} steps",
-                run.collected_steps, step_start,
-            )
-            return "terminal"
-
         # Normal continue: add to conversation history. Use
         # clean_thought (without reflection) to prevent the model from
         # echoing [Reflection: ...] blocks.
@@ -451,12 +475,28 @@ class ReflectiveAgent(BaseAgent):
         }
         if reasoning_content:
             assistant_msg["reasoning_content"] = reasoning_content
+        if run.encrypted_content:
+            assistant_msg["encrypted_content"] = run.encrypted_content
         run.messages.append(assistant_msg)
         run.messages.append({
             "role": "tool",
-            "tool_call_id": f"call_{run.step_num}",
+            "tool_call_id": (getattr(step, "tool_call_id", None)
+                                  or f"call_{run.tool_call_offset + run.step_num}"),
             "content": step.observation or "",
         })
+        if next_action == "complete":
+            # Reflection can request finalization, but it cannot terminate
+            # the run after a tool call: only the main decode path may
+            # complete, after the model produces an explicit FINAL_ANSWER.
+            run.messages.append({
+                "role": "user",
+                "content": (
+                    "Your reflection judged the goal complete. Respond now "
+                    "with FINAL_ANSWER: followed by the final response. Do "
+                    "not call another tool unless completion is not actually "
+                    "supported by the evidence."
+                ),
+            })
 
         step.duration_ms = (time.time() - step_start) * 1000
         self.state.add_step(step)
@@ -465,5 +505,6 @@ class ReflectiveAgent(BaseAgent):
         # Reset retry count on success
         if assessment == "success":
             run.retry_count = 0
+            run.retry_key = ""
 
         return "yielded_continue"

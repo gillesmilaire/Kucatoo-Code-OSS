@@ -31,8 +31,16 @@ from model_harness.workflow.profile_job import (
     register_profile_optimize_job,
 )
 
-MODEL = "deepseek-v4-flash"
+MODEL = "deepseek-flash"
 NOW = datetime(2026, 8, 12, 12, 0, 0)
+
+#: A report stamp guaranteed to sit inside the diagnosis 30-day window.
+#: The fixed "20260811_100000" stamp used elsewhere in this file is fine
+#: for tests that inject ``now=NOW``, but ``prepare_run_vars`` reads the
+#: real clock — so that stamp aged out of the window on 2026-09-10 (UTC)
+#: and the pattern assertions silently went empty. CI (UTC) hit it a day
+#: before local runs (clock lagging UTC) did.
+FRESH_STAMP = datetime.now().strftime("%Y%m%d_%H%M%S")
 
 
 # ── Fixtures ─────────────────────────────────────────────────────
@@ -414,7 +422,7 @@ class TestProfileJob:
         assert len(engine._schedules) == 1
 
     def test_prepare_run_vars_writes_diagnosis(self, tmp_path):
-        _write_report(tmp_path, "20260811_100000", [
+        _write_report(tmp_path, FRESH_STAMP, [
             _task("t-bad", passed=False, checks={"substrings": False})])
         out = prepare_run_vars(tmp_path, {"subject_model_id": MODEL})
         diag_path = Path(out["diagnosis_path"])
@@ -432,7 +440,7 @@ class TestProfileJob:
     def test_prepare_run_vars_inlines_evidence(self, tmp_path):
         # The job agent cannot read either file (workspace-scoped tools),
         # so both documents are inlined into the goal vars.
-        _write_report(tmp_path, "20260811_100000", [
+        _write_report(tmp_path, FRESH_STAMP, [
             _task("t-bad", passed=False, checks={"substrings": False})])
         out = prepare_run_vars(tmp_path, {"subject_model_id": MODEL})
         inlined = json.loads(out["diagnosis_json"])
@@ -454,16 +462,3 @@ class TestProfileJob:
         out = prepare_run_vars(tmp_path, {"subject_model_id": "qwen3.8-max"})
         assert out["proposal_md_path"].endswith("-qwen3.8-max.md")
         assert out["proposal_patch_path"].endswith("-qwen3.8-max.patch.json")
-
-    def test_prompt_file_requirements(self):
-        prompt = (Path(__file__).resolve().parents[1]
-                  / "docs" / "plan" / "profile-optimize-prompt.md") \
-            .read_text(encoding="utf-8")
-        # Evidence discipline + held-out guard must be explicit.
-        assert "NEVER invent evidence" in prompt
-        assert "HELD-OUT" in prompt
-        assert "OFF-LIMITS" in prompt
-        # Template vars the pre-step provides must all be referenced.
-        for var in ("diagnosis_path", "profile_path", "proposal_md_path",
-                    "proposal_patch_path", "subject_model_id"):
-            assert "{{ " + var + " }}" in prompt

@@ -46,7 +46,7 @@ AGENT_TYPES = ("react", "planner", "reflective")
 #: Provider API keys the CLI looks for in the environment.
 KEY_ENVS = (
     ("KIMI_API_KEY", "Kimi (k3, k3-256k, kimi-for-coding, highspeed)"),
-    ("DEEPSEEK_API_KEY", "DeepSeek (v4-pro, v4-flash, v4-flash-vision-exp)"),
+    ("DEEPSEEK_API_KEY", "DeepSeek (deepseek-flash, v4-pro)"),
     ("GLM_API_KEY", "GLM (5.3, 5.3-flash, 5.2)"),
     ("DASHSCOPE_API_KEY", "Qwen (3.8-max, 3.7-max, via DashScope)"),
     ("MINIMAX_API_KEY", "MiniMax (M3)"),

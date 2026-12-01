@@ -153,6 +153,8 @@ HAPPY_SCRIPT = {
 
 def _orchestrator(script, **kwargs) -> tuple[TeamOrchestrator, ScriptedRunner]:
     runner = ScriptedRunner(script)
+    if "default_gate" not in kwargs:
+        kwargs["default_gate"] = AutoApproveGate()
     orch = TeamOrchestrator(runner=runner, **kwargs)
     return orch, runner
 
@@ -393,15 +395,17 @@ class TestGates:
         assert decision.approved is False
         assert decision.decided_by == "human"
 
-    async def test_no_gate_configured_defaults_to_auto_approve(self):
-        # feature-team gates the plan; with no gate injected it must not block.
-        orch, _ = _orchestrator(HAPPY_SCRIPT)
+    async def test_no_gate_configured_fails_closed(self):
+        runner = ScriptedRunner(HAPPY_SCRIPT)
+        orch = TeamOrchestrator(runner=runner)
         report = await orch.run("goal")
-        assert report["status"] == "completed"
+        assert report["status"] == "failed"
+        assert runner.prompts_for("coder") == []
         plan_gates = [
             g for g in report["gates"] if g["request"]["stage"] == "plan"
         ]
-        assert plan_gates[0]["decision"]["decided_by"] == "auto"
+        assert plan_gates[0]["decision"]["approved"] is False
+        assert plan_gates[0]["decision"]["decided_by"] == "missing"
 
 
 # ================================================================

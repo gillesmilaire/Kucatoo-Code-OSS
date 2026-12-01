@@ -242,12 +242,19 @@ def calibration_report(model_id: Optional[str] = None) -> dict:
 
 
 def _config_cost_rates(model_id: str) -> tuple[float, float]:
-    """cost_per_1k_input/output from the default ProviderConfig presets."""
+    """cost_per_1k_input/output from the default ProviderConfig presets.
+
+    Retired API names (``ProviderConfig.aliases``) resolve to their
+    canonical entry, so a legacy id estimates at the real rates instead
+    of the generic fallback.
+    """
     try:
         from model_harness.core.config import DEFAULT_PROVIDERS
 
         for cfg in DEFAULT_PROVIDERS:
-            if cfg.model_id == model_id:
+            if cfg.model_id == model_id or model_id in getattr(
+                cfg, "aliases", ()
+            ):
                 return cfg.cost_per_1k_input, cfg.cost_per_1k_output
     except Exception:  # pragma: no cover - defensive; rates are cosmetic
         logger.debug("cost rate lookup failed for %s", model_id)

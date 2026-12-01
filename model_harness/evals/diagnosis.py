@@ -312,7 +312,7 @@ def diagnose(model_id: str, data_dir, window_days: int = 30,
     """Aggregate recent eval + trace evidence for ``model_id``.
 
     Args:
-        model_id: subject model (e.g. "deepseek-v4-flash").
+        model_id: subject model (e.g. "deepseek-flash").
         data_dir: harness DATA_DIR (holds eval_runs/ and
             analysis_log.jsonl).
         window_days: only reports/records newer than now - window count.

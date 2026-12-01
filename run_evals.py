@@ -26,7 +26,7 @@ inspectable after the run.
 
 Real runs default to rubric judging ON for tasks that declare a rubric
 (--no-judge to disable; --demo stays opt-in via --judge). EVAL_JUDGE_MODEL
-picks the judge model; the default is deepseek-v4-flash when configured
+picks the judge model; the default is deepseek-flash when configured
 (cheapest preset), else the harness default model — which may be the
 subject itself (self-judging is acceptable for v1; noted on stderr). A
 judge that cannot run (no API key, mesh missing, provider errors) degrades
@@ -178,7 +178,7 @@ def _data_dir() -> Path:
 EVAL_FIXTURES_DIR = ROOT / "model_harness" / "evals" / "fixtures"
 
 #: Default judge model: the cheapest preset in DEFAULT_PROVIDERS.
-DEFAULT_JUDGE_MODEL = "deepseek-v4-flash"
+DEFAULT_JUDGE_MODEL = "deepseek-flash"
 
 
 def _seed_eval_workspace(ws: Path) -> None:
@@ -234,7 +234,7 @@ def _make_eval_workspace() -> Path:
 def _resolve_judge_model(harness, subject_model_id=None):
     """Pick the judge model: EVAL_JUDGE_MODEL > cheap preset > harness default.
 
-    The preset default (deepseek-v4-flash) may coincide with the subject
+    The preset default (deepseek-flash) may coincide with the subject
     model — self-judging is accepted for v1 and noted on stderr by the
     caller.
     """

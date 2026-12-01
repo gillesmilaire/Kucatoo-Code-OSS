@@ -77,6 +77,21 @@ class MockHarness:
             self.registry[cfg.model_id] = cfg
 
 
+class _ProviderError(Exception):
+    """A provider failure carrying an HTTP status, like the real SDK raises.
+
+    The status is not decoration: the failover policy (``mesh/failures.py``)
+    reads it to decide whether another provider could serve the request. A bare
+    ``ConnectionError`` is deliberately NOT retried — an unrecognised failure
+    is not permission — so a mock that means "the provider is down" has to say
+    so the way a provider does, with a 5xx.
+    """
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status_code = status
+
+
 class MockAdapter:
     """Mock adapter that yields configurable responses or raises errors."""
 
@@ -85,19 +100,31 @@ class MockAdapter:
         response_text: str = "Mock response",
         should_fail: bool = False,
         chunks: Optional[list[str]] = None,
+        fail_status: int = 503,
+        fail_after_chunks: int = 0,
     ):
         self.response_text = response_text
         self.should_fail = should_fail
         self.chunks = chunks or [response_text]
         self.call_count = 0
+        self.fail_status = fail_status
+        #: Emit this many chunks, then fail — the mid-stream case that used to
+        #: leave the customer's answer truncated with a second one stapled on.
+        self.fail_after_chunks = fail_after_chunks
 
     async def stream_completion(
         self, prompt: str, **kwargs: Any
     ) -> AsyncIterator[str]:
         self.call_count += 1
-        if self.should_fail:
-            raise ConnectionError(f"Mock provider failure (call #{self.call_count})")
-        for chunk in self.chunks:
+        if self.should_fail and not self.fail_after_chunks:
+            raise _ProviderError(
+                self.fail_status,
+                f"Mock provider failure (call #{self.call_count})")
+        for index, chunk in enumerate(self.chunks):
+            if self.should_fail and index >= self.fail_after_chunks:
+                raise _ProviderError(
+                    self.fail_status,
+                    f"Mock provider died mid-stream (call #{self.call_count})")
             yield chunk
 
     async def close(self) -> None:
@@ -549,7 +576,8 @@ async def test_ac_1_10_exponential_backoff():
         make_config("A", priority=1),
         make_config("B", priority=2),
     ]
-    fail_adapter = MockAdapter(should_fail=True)
+    # 429 = "busy": the one failure that IS worth re-asking the same endpoint.
+    fail_adapter = MockAdapter(should_fail=True, fail_status=429)
     ok_adapter = MockAdapter(response_text="B ok")
     adapters = {"A": fail_adapter, "B": ok_adapter}
 
@@ -565,6 +593,29 @@ async def test_ac_1_10_exponential_backoff():
     # A should have been retried 3 times with backoff: 10ms + 20ms = ~30ms
     assert fail_adapter.call_count == 3
     assert elapsed >= 0.03  # At least backoff delays
+    assert "B ok" in "".join(chunks)
+
+
+@pytest.mark.asyncio
+async def test_ac_1_10_a_hard_down_provider_is_not_re_asked():
+    """A 5xx will not clear in half a second, so re-asking it only makes the
+    customer wait for the failover that was going to happen anyway.
+
+    Split from the backoff test on purpose: "retry" and "fail over" are
+    different answers to different failures, and conflating them is how a
+    provider outage turns into a slow outage.
+    """
+    models = [
+        make_config("A", priority=1),
+        make_config("B", priority=2),
+    ]
+    fail_adapter = MockAdapter(should_fail=True, fail_status=503)
+    adapters = {"A": fail_adapter, "B": MockAdapter(response_text="B ok")}
+    mesh = make_mesh(models, config=fast_mesh_config(max_retries=3),
+                     adapter_map=adapters)
+
+    chunks = await collect_chunks(mesh.query("test", strategy="first_available"))
+    assert fail_adapter.call_count == 1, "a 503 must not be retried"
     assert "B ok" in "".join(chunks)
 
 
@@ -923,7 +974,7 @@ def test_ac_1_19_provider_configs_load():
         "kimi-for-coding",
         "kimi-for-coding-highspeed",
         "deepseek-v4-pro",
-        "deepseek-v4-flash",
+        "deepseek-flash",
         "glm-5.2",
     }
     assert expected_ids.issubset(model_ids)
@@ -947,8 +998,9 @@ def test_ac_1_19_configs_in_registry():
     """AC-1.19: Configs load correctly into harness registry."""
     harness = MockHarness()
     for model_id in [
+        "k3.1-pro", "k3.1-pro-highspeed",
         "k3", "kimi-for-coding", "kimi-for-coding-highspeed",
-        "deepseek-v4-pro", "deepseek-v4-flash", "glm-5.2",
+        "deepseek-v4-pro", "deepseek-flash", "glm-5.2",
     ]:
         assert model_id in harness.registry
         cfg = harness.registry[model_id]

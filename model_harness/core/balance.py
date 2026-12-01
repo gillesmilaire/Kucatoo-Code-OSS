@@ -89,6 +89,37 @@ _CACHE: dict[str, dict] = {}
 _LOCK = threading.Lock()
 
 
+def cache_key(provider: str, api_key: str) -> str:
+    """Cache identity for one provider + credential.
+
+    Keyed on the credential, not just the provider. Once customers can supply
+    their own keys (BYOK), a provider-only cache serves one account's balance to
+    another — a correctness bug in the UI and, since failover consults this
+    cache to decide whether a customer's key can pay, a routing bug too. The
+    digest is truncated; it identifies a key without storing it.
+    """
+    import hashlib
+
+    fingerprint = hashlib.sha256((api_key or "").encode("utf-8")).hexdigest()[:12]
+    return f"{provider}:{fingerprint}"
+
+
+def cached_entry(provider: str, api_key: str) -> Optional[dict]:
+    """The last cached balance entry for this exact credential, or None.
+
+    Never fetches. Callers on a latency-sensitive path (failover deciding
+    whether an OpenRouter key is worth trying) must not trigger a network call
+    while the user is already waiting on a failure.
+    """
+    with _LOCK:
+        entry = _CACHE.get(cache_key(provider, api_key))
+    if entry is None:
+        return None
+    out = dict(entry)
+    out.pop("_fetched_ts", None)
+    return out
+
+
 def _http_get_json(url: str, api_key: str) -> tuple:
     """Default transport: one GET with the Bearer key. Returns
     ``(status, json_or_None, error_or_None)``. Injectable for tests."""
@@ -131,6 +162,15 @@ def providers_with_keys(registry: dict) -> dict[str, str]:
     return out
 
 
+def _pick_primary_currency(infos: list[dict]) -> dict:
+    """Prefer USD, then CNY, independent of provider array ordering."""
+    for wanted in ("USD", "CNY"):
+        for info in infos:
+            if info["currency"] == wanted:
+                return info
+    return infos[0]
+
+
 def _num(value) -> Optional[float]:
     try:
         return float(value)
@@ -139,16 +179,37 @@ def _num(value) -> Optional[float]:
 
 
 def _normalize(provider: str, payload: dict) -> dict:
-    """Provider-specific JSON -> {balance, currency, raw}. ``raw`` is kept
-    for undocumented endpoints whose schema we cannot assume."""
+    """Provider-specific JSON -> normalized balance and availability data."""
     if provider == "deepseek":
-        infos = payload.get("balance_infos") or []
-        for info in infos:
-            bal = _num(info.get("total_balance"))
-            if bal is not None:
-                return {"balance": bal,
-                        "currency": info.get("currency") or "CNY"}
-        return {"balance": None, "currency": "CNY"}
+        infos: list[dict] = []
+        for info in payload.get("balance_infos") or []:
+            if not isinstance(info, dict):
+                continue
+            total = _num(info.get("total_balance"))
+            if total is None:
+                continue
+            infos.append({
+                "currency": str(info.get("currency") or "CNY").upper(),
+                "total_balance": total,
+                "granted_balance": _num(info.get("granted_balance")),
+                "topped_up_balance": _num(info.get("topped_up_balance")),
+            })
+        raw_available = payload.get("is_available")
+        available = raw_available if isinstance(raw_available, bool) else None
+        if not infos:
+            return {
+                "balance": None, "currency": "CNY", "available": available,
+                "granted_balance": None, "topped_up_balance": None, "infos": [],
+            }
+        primary = _pick_primary_currency(infos)
+        return {
+            "balance": primary["total_balance"],
+            "currency": primary["currency"],
+            "granted_balance": primary["granted_balance"],
+            "topped_up_balance": primary["topped_up_balance"],
+            "available": available,
+            "infos": infos,
+        }
     if provider == "kimi":
         bal = _num(payload.get("available_balance"))
         if bal is None:  # some builds nest under data
@@ -211,8 +272,9 @@ def fetch_provider_balances(
     out: dict[str, dict] = {}
     first_live = True
     for provider, api_key in keys_by_provider.items():
+        identity = cache_key(provider, api_key)
         with _LOCK:
-            cached = _CACHE.get(provider)
+            cached = _CACHE.get(identity)
         if (cached is not None and not refresh
                 and cached.get("_fetched_ts", 0) >= fresh_threshold):
             entry = dict(cached)
@@ -256,7 +318,7 @@ def fetch_provider_balances(
             with _LOCK:
                 stored = dict(entry)
                 stored["_fetched_ts"] = time.time()
-                _CACHE[provider] = stored
+                _CACHE[identity] = stored
     return out
 
 
@@ -272,24 +334,32 @@ def _fetch_one(provider: str, api_key: str,
             errors.append(f"{cand['url']}: HTTP {status}")
             continue
         norm = _normalize(provider, payload)
-        if norm.get("balance") is None and provider != "glm":
+        # Empty DeepSeek balance rows and unknown GLM schemas are successful
+        # responses, not endpoint failures.
+        if norm.get("balance") is None and provider not in {"glm", "deepseek"}:
             errors.append(f"{cand['url']}: no balance field in response")
             continue
+        currency = norm.get("currency") or cand["currency"]
         entry = {
-            "ok": True,
-            "source": cand["source"],
-            "endpoint": cand["url"],
-            "currency": norm.get("currency") or cand["currency"],
-            "balance": norm.get("balance"),
-            "usd_estimate": _usd_estimate(
-                norm.get("balance"),
-                norm.get("currency") or cand["currency"]),
+            "ok": True, "source": cand["source"], "endpoint": cand["url"],
+            "currency": currency, "balance": norm.get("balance"),
+            "usd_estimate": _usd_estimate(norm.get("balance"), currency),
+            # Unknown (None) is deliberately distinct from unavailable.
+            "available": norm.get("available"),
         }
+        if norm.get("balance") is None:
+            entry["note"] = "provider reported no balance rows"
+        for field in ("granted_balance", "topped_up_balance"):
+            if norm.get(field) is not None:
+                entry[field] = norm[field]
+        if norm.get("infos"):
+            entry["infos"] = norm["infos"]
         if "raw" in norm:
             entry["raw"] = norm["raw"]
         return entry
     return {"ok": False, "source": "none", "endpoint": None,
             "currency": None, "balance": None, "usd_estimate": None,
+            "available": None,
             "error": "; ".join(errors)[:300] or "no endpoint configured"}
 
 

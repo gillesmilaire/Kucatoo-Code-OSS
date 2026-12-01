@@ -84,15 +84,21 @@ class ProviderConfig:
                             ``reasoning_effort`` parameter (thinking effort)
         reasoning_efforts:  Allowed ``reasoning_effort`` values (empty when
                             unsupported)
+        reasoning_effort_default: UI default effort (DeepSeek: high)
         supports_thinking_toggle: Whether this model accepts a
                             ``thinking: {"type": "enabled"|"disabled"}``
-                            parameter (Kimi K2.x-style thinking toggle)
+                            parameter
+        supports_safety_check: Whether this model accepts DeepSeek's
+                            ``safety_check: {"level": "high"}`` parameter
         supports_prompt_cache: Whether this provider does automatic
                             server-side prompt-prefix caching and reports
                             cache counters in usage (Kimi/Moonshot, DeepSeek).
                             Observability only — no request change.
         priority:           Routing priority (lower = preferred)
         tags:               Free-form tags for categorization
+        aliases:            Retired API model names this entry answers to
+                            (e.g. the pre-V4.1 DeepSeek flash names). The
+                            registry resolves them; the picker hides them.
         extra_headers:      Extra HTTP headers to send on every request to
                             this provider. Values beginning with "$" are
                             resolved from the named environment variable at
@@ -105,6 +111,8 @@ class ProviderConfig:
                             ZAI_API_KEY for GLM).
         top_p:              Pinned top_p sent on every request when set
                             (Kimi presets pin top_p=0.95).
+        top_p_thinking_disabled: Non-thinking top_p default for hybrid models
+                            (Qwen 4 uses 0.8).
         extra_body:         Provider-specific body keys merged into every
                             request's extra_body (e.g. MiniMax M3 needs
                             {"reasoning_split": True}).
@@ -141,7 +149,9 @@ class ProviderConfig:
     supports_vision: bool = False
     supports_reasoning_effort: bool = False
     reasoning_efforts: list[str] = field(default_factory=list)
+    reasoning_effort_default: Optional[str] = None
     supports_thinking_toggle: bool = False
+    supports_safety_check: bool = False
     supports_prompt_cache: bool = False
     priority: int = 5
     tags: list[str] = field(default_factory=list)
@@ -151,9 +161,16 @@ class ProviderConfig:
     api_key_env_fallback: str = ""
     # Pinned top_p sent on every request when set (Kimi pins top_p=0.95).
     top_p: Optional[float] = None
+    # Non-thinking top_p default for hybrid models (Qwen 4 uses 0.8).
+    top_p_thinking_disabled: Optional[float] = None
     # Provider-specific body keys merged into every request's extra_body
     # (e.g. MiniMax M3 needs {"reasoning_split": True}).
     extra_body: dict = field(default_factory=dict)
+    # Retired/renamed API model names this entry still answers to. The
+    # registry resolves them to this config (so persisted schedules,
+    # preferences and saved sessions keep working) while ``list_models``
+    # and the picker show only the canonical id.
+    aliases: tuple[str, ...] = ()
 
     def __post_init__(self):
         if not self.api_base:
@@ -203,6 +220,13 @@ class ProviderConfig:
             return override["base_url"]
         return self.api_base
 
+    @property
+    def deprecated(self) -> bool:
+        """True when this entry is retired-but-addressable (see
+        :func:`is_deprecated`). Such an entry still resolves and still runs —
+        it is simply not a model to advertise, pick or plan around."""
+        return is_deprecated(self)
+
     def has_api_key(self) -> bool:
         """Check if an API key is available."""
         return bool(self.get_api_key())
@@ -227,13 +251,16 @@ class ProviderConfig:
             "supports_vision": self.supports_vision,
             "supports_reasoning_effort": self.supports_reasoning_effort,
             "reasoning_efforts": list(self.reasoning_efforts),
+            "reasoning_effort_default": self.reasoning_effort_default,
             "supports_thinking_toggle": self.supports_thinking_toggle,
+            "supports_safety_check": self.supports_safety_check,
             "supports_prompt_cache": self.supports_prompt_cache,
             "priority": self.priority,
             "tags": list(self.tags),
             "extra_headers": dict(self.extra_headers),
             "api_key_env_fallback": self.api_key_env_fallback,
             "top_p": self.top_p,
+            "top_p_thinking_disabled": self.top_p_thinking_disabled,
             "extra_body": dict(self.extra_body),
             "has_api_key": self.has_api_key(),
         }
@@ -263,6 +290,23 @@ class ProviderConfig:
 
 # Alias for clarity -- PRD refers to "ModelConfig" in some contexts
 ModelConfig = ProviderConfig
+
+#: Tags that mark a provider entry as retired-but-addressable.
+_DEPRECATED_TAGS = frozenset({"legacy", "deprecated", "retired"})
+
+
+def is_deprecated(config: "ProviderConfig") -> bool:
+    """True when a provider entry is retired but still resolvable.
+
+    A deprecated entry keeps working for anything already pointing at it (a
+    persisted schedule, a saved preference, a customer's pinned model) while
+    staying out of the surfaces that advertise what we *currently* serve — the
+    Status tab's ``registered_models`` and the model picker. Marking it is a
+    tag (``legacy``/``deprecated``/``retired``) so no schema changes and no
+    parallel boolean to drift.
+    """
+    tags = getattr(config, "tags", ()) or ()
+    return any(str(tag).lower() in _DEPRECATED_TAGS for tag in tags)
 
 
 # ==================================================================
@@ -381,17 +425,84 @@ KIMI_K3_256K = ProviderConfig(
     tags=["kimi", "moonshot", "code", "reasoning", "multimodal"],
 )
 
+KIMI_K31_PRO = ProviderConfig(
+    model_id="k3.1-pro",
+    provider="kimi",
+    api_base="https://api.kimi.com/coding/v1",
+    api_key_env="KIMI_API_KEY",
+    api_key_env_fallback="MOONSHOT_API_KEY",
+    label="Kimi K3.1 Pro",
+    description="Kimi K3.1 Pro - 1M context flagship, vision + reasoning (verified live 2026-10-22: always reasons)",
+    temperature=1.0,
+    lock_temperature=True,
+    top_p=0.95,
+    # Costs mirror the K3 flagship rates pending Moonshot's published
+    # 3.1 pricing (usage stats only — never billed to customers).
+    cost_per_1k_input=0.003,
+    cost_per_1k_output=0.015,
+    max_context_window=1_000_000,
+    supports_tools=True,
+    supports_vision=True,
+    # Kimi does automatic server-side prompt caching and reports
+    # prompt_tokens_details.cached_tokens in usage.
+    supports_prompt_cache=True,
+    # Same reasoning_effort contract as k3 (low/high/max).
+    supports_reasoning_effort=True,
+    reasoning_efforts=["low", "high", "max"],
+    priority=1,
+    tags=["kimi", "moonshot", "code", "reasoning", "multimodal", "flagship"],
+)
+
+KIMI_K31_PRO_HIGHSPEED = ProviderConfig(
+    model_id="k3.1-pro-highspeed",
+    provider="kimi",
+    api_base="https://api.kimi.com/coding/v1",
+    api_key_env="KIMI_API_KEY",
+    api_key_env_fallback="MOONSHOT_API_KEY",
+    label="Kimi K3.1 Pro HighSpeed",
+    description="Kimi K3.1 Pro HighSpeed - low-latency flagship variant for fast responses",
+    temperature=1.0,
+    lock_temperature=True,
+    top_p=0.95,
+    cost_per_1k_input=0.0015,
+    cost_per_1k_output=0.0075,
+    max_context_window=1_000_000,
+    supports_tools=True,
+    supports_vision=True,
+    # Kimi does automatic server-side prompt caching and reports
+    # prompt_tokens_details.cached_tokens in usage.
+    supports_prompt_cache=True,
+    # Same reasoning_effort contract as k3 (low/high/max).
+    supports_reasoning_effort=True,
+    reasoning_efforts=["low", "high", "max"],
+    priority=2,
+    tags=["kimi", "moonshot", "highspeed", "fast", "flagship"],
+)
+
 DEEPSEEK_V4_PRO = ProviderConfig(
     model_id="deepseek-v4-pro",
     provider="deepseek",
     # DeepSeek direct API (DEEPSEEK_API_KEY) — same endpoint/key family as
-    # deepseek-v4-flash. Moved off the Bailian Coding Plan (token plan)
+    # deepseek-flash. Moved off the Bailian Coding Plan (token plan)
     # endpoint: the plan's weekly quota is separate from the DeepSeek
     # account quota and is currently exhausted (resets 08-11 10:36 UTC).
     api_base="https://api.deepseek.com",
     api_key_env="DEEPSEEK_API_KEY",
     label="DeepSeek V4 Pro",
-    description="DeepSeek V4 Pro - professional-grade reasoning (text-only)",
+    # REVERSAL (owner report, verified 2026-09-11): the retirement was
+    # CANCELLED. DeepSeek had announced (2026-09-10) that from 12:00
+    # Beijing time on 2026-09-14 every `deepseek-v4-pro` request would be
+    # served by V4.1 Flash at Flash pricing. After developer pushback —
+    # production prompts and agent workflows had been tuned around V4 Pro,
+    # and swapping the model server-side changes behaviour — DeepSeek
+    # retracted it: "the V4 Pro API will continue to be available after
+    # September 14, with pricing unchanged. The previously planned
+    # automatic switch to V4.1 Flash has also been canceled."
+    # (en.theblockbeats.news/flash/366635, 2026-09-11.)
+    # So V4 Pro is a CURRENT model again, not a legacy one: it is
+    # advertised in registered_models and offered in the picker. The
+    # entry was never removed, so nothing else had to change.
+    description="DeepSeek V4 Pro - pro tier (retirement cancelled 2026-09-11)",
     temperature=0.2,
     # Rates = DeepSeek's 2026-08-17 peak card (off-peak is half; peak
     # hours 01:00-04:00 and 06:00-10:00 UTC). Caps charge at PEAK —
@@ -405,64 +516,82 @@ DEEPSEEK_V4_PRO = ProviderConfig(
     # DeepSeek does automatic server-side context caching and reports
     # prompt_cache_hit_tokens / prompt_cache_miss_tokens in usage.
     supports_prompt_cache=True,
-    # DeepSeek V4 accepts top-level reasoning_effort: low/medium/high/max
-    # (api-docs.deepseek.com/guides/thinking_mode).
+    # DeepSeek thinking defaults to enabled/high; both are explicit controls.
+    # Aliases minimal→low and medium/xhigh→high are normalized by the adapter.
+    supports_thinking_toggle=True,
+    thinking_default=True,
     supports_reasoning_effort=True,
-    reasoning_efforts=["low", "medium", "high", "max"],
-    priority=3,
+    reasoning_efforts=["none", "low", "high", "max"],
+    reasoning_effort_default="high",
+    supports_safety_check=True,
+    priority=6,
     tags=["deepseek", "pro", "reasoning"],
 )
 
-DEEPSEEK_V4_FLASH = ProviderConfig(
-    model_id="deepseek-v4-flash",
+DEEPSEEK_FLASH = ProviderConfig(
+    model_id="deepseek-flash",
     provider="deepseek",
     api_base="https://api.deepseek.com",
     api_key_env="DEEPSEEK_API_KEY",
-    label="DeepSeek V4 Flash",
-    description="DeepSeek V4 Flash - fast, cost-effective variant (text-only)",
+    label="DeepSeek V4.1 Flash",
+    # V4.1 Flash (2026-09-10): smallest model of the new architecture
+    # family — faster inference, higher throughput, and the first DeepSeek
+    # flash with NATIVE multimodal visual understanding.
+    description=("DeepSeek V4.1 Flash - new-architecture flagship flash "
+                 "with native vision, 1M context"),
     temperature=0.2,
-    # Rates = DeepSeek's 2026-08-17 peak card (off-peak is half). Cache
-    # hit = 0.014/0.44 ≈ 3.2%.
-    cache_price_ratio=0.032,
-    cost_per_1k_input=0.00044,
-    cost_per_1k_output=0.00132,
+    # Rates = DeepSeek's 2026-09-10 peak card (off-peak is half; peak
+    # hours 01:00-04:00 and 06:00-10:00 UTC). Caps charge at PEAK —
+    # off-peak is margin. Cache hit = 0.006/0.3 = 2%.
+    cache_price_ratio=0.02,
+    cost_per_1k_input=0.0003,
+    cost_per_1k_output=0.0012,
     max_context_window=1_000_000,
     supports_tools=True,
-    supports_vision=False,
+    # Native multimodal input (the retired DeepSeek-V4-Flash-Vision-Exp
+    # model's job is now part of the base flash model).
+    supports_vision=True,
     # DeepSeek does automatic server-side context caching and reports
     # prompt_cache_hit_tokens / prompt_cache_miss_tokens in usage.
     supports_prompt_cache=True,
-    # DeepSeek V4 accepts top-level reasoning_effort: low/medium/high/max
-    # (api-docs.deepseek.com/guides/thinking_mode).
+    # DeepSeek thinking defaults to enabled/high; both are explicit controls.
+    # Aliases minimal→low and medium/xhigh→high are normalized by the adapter.
+    supports_thinking_toggle=True,
+    thinking_default=True,
     supports_reasoning_effort=True,
-    reasoning_efforts=["low", "medium", "high", "max"],
+    reasoning_efforts=["none", "low", "high", "max"],
+    reasoning_effort_default="high",
+    supports_safety_check=True,
+    # Retired names, still routed server-side to V4.1 Flash. Resolving
+    # them here keeps saved schedules/preferences/sessions working.
+    aliases=("deepseek-v4-flash", "deepseek-v4-flash-vision-exp"),
     priority=4,
-    tags=["deepseek", "flash", "fast", "cheap"],
+    tags=["deepseek", "flash", "fast", "cheap", "multimodal", "vision"],
 )
 
-DEEPSEEK_V4_FLASH_VISION_EXP = ProviderConfig(
-    model_id="deepseek-v4-flash-vision-exp",
-    provider="deepseek",
-    api_base="https://api.deepseek.com",
-    api_key_env="DEEPSEEK_API_KEY",
-    label="DeepSeek V4 Flash Vision",
-    description="DeepSeek V4 Flash Vision (exp) - image understanding (JPEG/PNG/GIF/WebP), 1M context",
+#: Deprecated alias — pre-V4.1 imports. Use :data:`DEEPSEEK_FLASH`.
+DEEPSEEK_V4_FLASH = DEEPSEEK_FLASH
+
+GLM_54 = ProviderConfig(
+    model_id="glm-5.4",
+    provider="glm",
+    api_base="https://api.z.ai/api/coding/paas/v4",
+    api_key_env="GLM_API_KEY",
+    api_key_env_fallback="ZAI_API_KEY",
+    label="GLM 5.4",
+    description="Zhipu GLM 5.4 - multimodal Loop Transformer flagship, 1M context",
     temperature=0.2,
-    # Same pricing as deepseek-v4-flash (peak card: $0.44/M cache-miss input,
-    # $1.32/M output; cache hit = 0.014/0.44 ≈ 3.2%).
-    cache_price_ratio=0.032,
-    cost_per_1k_input=0.00044,
-    cost_per_1k_output=0.00132,
+    # Coding-plan served; carry GLM-5.3 rates until separate API pricing is published.
+    cost_per_1k_input=0.003,
+    cost_per_1k_output=0.008,
     max_context_window=1_000_000,
     supports_tools=True,
+    # GLM-5.4 is the Loop Transformer flagship with coding and vision support.
     supports_vision=True,
-    supports_prompt_cache=True,
-    # Vision model also accepts reasoning_effort (thinking default on).
-    supports_reasoning_effort=True,
-    reasoning_efforts=["low", "medium", "high", "max"],
-    priority=4,
-    tags=["deepseek", "vision", "multimodal", "flash"],
+    priority=3,
+    tags=["glm", "zhipu", "code", "vision", "multimodal", "flagship"],
 )
+
 
 GLM_53 = ProviderConfig(
     model_id="glm-5.3",
@@ -594,6 +723,46 @@ QWEN_37_MAX = ProviderConfig(
     tags=["qwen", "alibaba", "multimodal"],
 )
 
+QWEN_4_MAX = ProviderConfig(
+    model_id="qwen4-max",
+    provider="qwen",
+    # Bailian Coding Plan endpoint (token plan), Singapore.
+    api_base="https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+    api_key_env="BAILIAN_CODING_PLAN_API_KEY",
+    label="Qwen 4 Max",
+    description=(
+        "Alibaba Qwen 4 Max - 1M-context flagship; text/image/video input, "
+        "text output, tools, structured output, thinking"
+    ),
+    temperature=1.0,
+    temperature_thinking_disabled=0.7,
+    top_p=0.95,
+    top_p_thinking_disabled=0.8,
+    # Singapore pay-per-token rates: $1.50/M input, $4.50/M output.
+    cost_per_1k_input=0.0015,
+    cost_per_1k_output=0.0045,
+    max_context_window=1_000_000,
+    supports_tools=True,
+    supports_vision=True,
+    supports_prompt_cache=True,
+    supports_thinking_toggle=True,
+    thinking_default=True,
+    supports_reasoning_effort=True,
+    reasoning_efforts=["low", "high", "xhigh"],
+    reasoning_effort_default="high",
+    # Summaries are display text; encrypted_content is replayed separately.
+    # Server defaults supply reasoning_effort=high and thinking_budget=131072;
+    # Qwen rejects explicitly setting effort and budget together.
+    extra_body={
+        "enable_thinking": True,
+        "thinking_display": "summarized",
+        "preserve_thinking": True,
+    },
+    aliases=("qwen4-max-preview",),
+    priority=5,
+    tags=["qwen", "alibaba", "multimodal", "flagship", "reasoning"],
+)
+
 QWEN_38_MAX = ProviderConfig(
     model_id="qwen3.8-max",
     provider="qwen",
@@ -625,16 +794,19 @@ QWEN_38_MAX = ProviderConfig(
 DEFAULT_PROVIDER = KIMI_K27_CODE
 
 DEFAULT_PROVIDERS: list[ProviderConfig] = [
+    KIMI_K31_PRO,
+    KIMI_K31_PRO_HIGHSPEED,
     KIMI_K3,
     KIMI_K3_256K,
     KIMI_K27_CODE,
     KIMI_K27_HIGHSPEED,
     DEEPSEEK_V4_PRO,
-    DEEPSEEK_V4_FLASH,
-    DEEPSEEK_V4_FLASH_VISION_EXP,
+    DEEPSEEK_FLASH,
+    GLM_54,
     GLM_53,
     GLM_53_FLASH,
     GLM_52_CODE,
+    QWEN_4_MAX,
     QWEN_38_MAX,
     QWEN_37_MAX,
     MINIMAX_M3,
@@ -794,7 +966,7 @@ class HarnessConfig:
     # an inexpensive model; unavailable models degrade fail-open to the
     # raw transcript.
     stt_assist_enabled: bool = True
-    stt_assist_model: str = "deepseek-v4-flash"
+    stt_assist_model: str = "deepseek-flash"
     # MCP satellite servers to bridge into the tool registry at connect
     # time (see model_harness/mcp/). Empty by default — fully opt-in.
     mcp_servers: list[MCPServerConfig] = field(default_factory=list)
@@ -807,8 +979,16 @@ class HarnessConfig:
         default_factory=lambda: os.environ.get("REVIEW_PASS_ENABLED", "")
         .strip().lower() in ("1", "true", "yes", "on")
     )
+    #: Reviewer/supervisor model. Pinned to DeepSeek V4.1 Flash by default
+    #: (2026-09-10, owner direction): it is the cheapest configured model per
+    #: token AND the best-shaped one for supervision — 1M context, vision, and
+    #: native prompt-cache pricing (a cache hit bills at 0.02x, off-peak at
+    #: half rate), which is what makes watching every checkpoint affordable.
+    #: Override with REVIEW_MODEL_ID; the generic "cheapest by table" fallback
+    #: in agents/review.py still applies when Flash is not registered.
     review_model_id: Optional[str] = field(
-        default_factory=lambda: os.environ.get("REVIEW_MODEL_ID") or None
+        default_factory=lambda: os.environ.get("REVIEW_MODEL_ID")
+        or "deepseek-flash"
     )
     # Model-visible skills (§2.3 of the 2026-08-15 opportunities plan):
     # register the use_skill tool and list committed skills in agent
@@ -893,7 +1073,7 @@ class HarnessConfig:
             direct_chat_history_max_turns=data.get("direct_chat_history_max_turns", 20),
             direct_chat_memory_proposals=data.get("direct_chat_memory_proposals", True),
             stt_assist_enabled=data.get("stt_assist_enabled", True),
-            stt_assist_model=data.get("stt_assist_model", "deepseek-v4-flash"),
+            stt_assist_model=data.get("stt_assist_model", "deepseek-flash"),
             mcp_servers=mcp_servers,
             review_pass_enabled=data.get(
                 "review_pass_enabled",
@@ -901,7 +1081,8 @@ class HarnessConfig:
                 in ("1", "true", "yes", "on"),
             ),
             review_model_id=data.get(
-                "review_model_id", os.environ.get("REVIEW_MODEL_ID") or None
+                "review_model_id", os.environ.get("REVIEW_MODEL_ID")
+                or "deepseek-flash"
             ),
             skills_agent_enabled=data.get(
                 "skills_agent_enabled",

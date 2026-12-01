@@ -48,6 +48,7 @@ from model_harness.skills.dtos import (
 
 # ── Registry ────────────────────────────────────────────────────────
 from model_harness.skills.registry import SkillRegistry
+from model_harness.skills.policy import SkillCallerContext, SkillExecutionPolicy
 
 # ── Executor ────────────────────────────────────────────────────────
 from model_harness.skills.executor import SkillExecutor
@@ -76,6 +77,8 @@ __all__ = [
     "SkillSignatureError",
     # Registry
     "SkillRegistry",
+    "SkillCallerContext",
+    "SkillExecutionPolicy",
     # Executor
     "SkillExecutor",
     # Catalog

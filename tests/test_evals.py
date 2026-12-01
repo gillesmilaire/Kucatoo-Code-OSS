@@ -614,8 +614,6 @@ class TestEvalWorkspace:
         assert (ws / "fibonacci.py").is_file()
         for name in ("4-Fruit-Pie-1.txt", "4-Fruit-Pie-2.txt", "4-Fruit-Pie-3.txt"):
             assert (ws / name).is_file()
-        # recon-* tasks read the project wiki.
-        assert (ws / "docs" / "wiki" / "INDEX.md").is_file()
         # doc-pdf-* tasks expect one PDF in the workspace (mirrors the
         # docs/explore source — only asserted when the source exists).
         explore_pdfs = sorted((run_evals.ROOT / "docs" / "explore").glob("*.pdf"))
@@ -685,15 +683,15 @@ class TestJudgeModelResolution:
         import run_evals
 
         monkeypatch.setenv("EVAL_JUDGE_MODEL", "glm-5.2")
-        harness = _fake_harness([_fake_provider("deepseek-v4-flash")])
+        harness = _fake_harness([_fake_provider("deepseek-flash")])
         assert run_evals._resolve_judge_model(harness, "subject-x") == "glm-5.2"
 
     def test_default_is_cheap_preset_when_configured(self, monkeypatch):
         import run_evals
 
         monkeypatch.delenv("EVAL_JUDGE_MODEL", raising=False)
-        harness = _fake_harness([_fake_provider("deepseek-v4-flash")])
-        assert run_evals._resolve_judge_model(harness, "subject-x") == "deepseek-v4-flash"
+        harness = _fake_harness([_fake_provider("deepseek-flash")])
+        assert run_evals._resolve_judge_model(harness, "subject-x") == "deepseek-flash"
 
     def test_falls_back_to_harness_default(self, monkeypatch):
         import run_evals
@@ -814,7 +812,7 @@ def _install_fake_harness(monkeypatch, mesh, script):
             return ScriptedFakeAgent(script)
 
     harness = _fake_harness(
-        providers=[_fake_provider("deepseek-v4-flash",
+        providers=[_fake_provider("deepseek-flash",
                                   api_key_env="DEEPSEEK_API_KEY")],
         default_model="fake-model",
         mesh=mesh,

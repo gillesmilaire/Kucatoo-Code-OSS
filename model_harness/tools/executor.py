@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Optional
 
+import model_harness.tools.production as production_security
 from model_harness.agents.modes import AgentMode, POLICIES
 from model_harness.tools.dtos import (
     PathTraversalError,
@@ -86,6 +87,10 @@ class ToolExecutor:
         policy_hook: Optional callable ``(tool, arguments) -> Optional[str]``
             consulted after the mode gate and before the confirmation gate;
             a non-empty return value vetoes the call. Exceptions fail open.
+        production_ops_enabled: Explicit test/deployment override. None reads
+            ``PRODUCTION_OPS_ENABLED``, which defaults to False.
+        production_grant_manager: Independent exact-grant registry; ordinary
+            confirmation state is never accepted as a substitute.
     """
 
     def __init__(
@@ -93,10 +98,16 @@ class ToolExecutor:
         max_workers: int = 4,
         max_memory_mb: int = 512,
         policy_hook: Optional[Any] = None,
+        production_ops_enabled: Optional[bool] = None,
+        production_grant_manager: Any = None,
     ) -> None:
         self._thread_pool = ThreadPoolExecutor(max_workers=max_workers)
         self._max_memory_mb = max_memory_mb
         self._policy_hook = policy_hook
+        self._production_ops_enabled = production_ops_enabled
+        self._production_grants = (
+            production_grant_manager or production_security.production_grants
+        )
         self._tracemalloc_owned = False
         # tool_name → RateLimitState
         self._rate_limits: dict[str, RateLimitState] = {}
@@ -108,6 +119,11 @@ class ToolExecutor:
         *,
         confirm: bool = False,
         mode: Optional[AgentMode] = None,
+        production: bool = False,
+        production_grant: Optional[str] = None,
+        principal: str = "",
+        session_id: Optional[str] = None,
+        run_id: str = "",
     ) -> ToolExecutionResult:
         """Execute a tool with the given arguments.
 
@@ -135,15 +151,54 @@ class ToolExecutor:
         """
         result = ToolExecutionResult(tool_name=tool.spec.name)
 
+        # ── Independent production grant gate ────────────────────
+        # Production detection precedes the ordinary read-only mode gate.
+        # ``confirm`` is deliberately irrelevant here: neither global agent
+        # auto-approval nor SkillExecutor's confirm=True can satisfy this
+        # separate, exact, one-time grant check.
+        production_required = (
+            production
+            or bool(getattr(tool.spec, "production", False))
+            or bool(getattr(tool.spec, "production_required", False))
+            or "production" in tool.tags
+        )
+        if production_required:
+            enabled = self._production_ops_enabled
+            if enabled is None:
+                enabled = production_security.production_ops_enabled()
+            granted = bool(enabled and production_grant)
+            if granted:
+                granted = self._production_grants.consume(
+                    production_grant,
+                    principal=principal,
+                    session_id=session_id,
+                    run_id=run_id,
+                    operation=tool.spec.name,
+                    arguments=arguments,
+                )
+            if not granted:
+                result.error = "A valid exact production grant is required"
+                result.production_confirmation_required = True
+                logger.warning(
+                    "Production tool '%s' blocked without an exact grant",
+                    tool.spec.name,
+                )
+                return result
+
         # ── Mode gate (read-only modes) ─────────────────────────
-        # In read-only modes (EXPLORE, PLAN) write/execute tools are
+        # Only production execution and the explicit planning tag bypass this
+        # ORDINARY gate. Execution remains subject to the exact grant above;
+        # planning has no grant or ordinary-confirmation bypass. Generic writes
+        # and other untagged non-read-only tools remain blocked.
+        # In read-only modes (EXPLORE, PLAN) write/execute tools are otherwise
         # blocked — UNLESS the policy carves out ``scoped_write_dirs``: then
         # a vetted write tool (see ``_SCOPED_WRITE_TOOLS``) is allowed to
         # run when every path it writes through resolves inside one of
         # those directories. The gate deliberately stays conservative:
         # any tool it doesn't recognize, or whose write target isn't the
         # supplied path, is rejected outright.
-        if mode is not None:
+        production_planning = "production_ops_plan" in tool.tags
+        if mode is not None and not production_required and not production_planning:
             policy = POLICIES.get(mode)
             scoped_veto = self._readonly_mode_blocker(
                 tool, arguments, mode, policy

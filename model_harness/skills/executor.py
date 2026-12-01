@@ -35,6 +35,12 @@ from model_harness.skills.dtos import (
     SkillType,
     SkillValidationError,
 )
+from model_harness.skills.policy import SkillExecutionPolicy
+
+_RESERVED_EXECUTOR_CONTROLS = frozenset({
+    "production", "production_grant", "principal", "session_id", "run_id",
+    "confirm", "mode", "allowed_tools", "auto_confirm_tools",
+})
 
 logger = logging.getLogger(__name__)
 
@@ -219,8 +225,9 @@ class SkillExecutor:
         version: Optional[str] = None,
         context: Optional[dict] = None,
         depth: int = 0,
+        policy: Optional[SkillExecutionPolicy] = None,
     ) -> SkillResult:
-        """Execute a skill with the given parameters.
+        """Execute a skill under a trusted caller policy.
 
         AC-6.19: Returns SkillResult(success=True, output=...) on success.
         AC-6.20: Returns SkillResult(success=False, error=...) on validation failure.
@@ -230,14 +237,18 @@ class SkillExecutor:
             skill_id: The skill to execute.
             params: Parameters for the skill.
             version: Specific version (optional).
-            context: Additional context merged into params.
+            context: Additional template context merged into params. This is
+                never a source of execution authority.
             depth: Current composition depth (internal, for recursion).
+            policy: Server/parent-derived execution policy, propagated
+                unchanged through every composite branch.
 
         Returns:
             SkillResult with output or error.
         """
         params = params or {}
         context = context or {}
+        policy = policy or SkillExecutionPolicy.current(self.tool_system)
         start = time.monotonic()
 
         # -- Resolve skill --
@@ -257,6 +268,8 @@ class SkillExecutor:
                 error=f"Missing required parameter: {e}",
                 skill_id=skill.id,
                 skill_type=skill.skill_type.value,
+                version=skill.version,
+                sha256=str(getattr(skill, "content_sha256", "") or ""),
                 duration_ms=0,
             )
 
@@ -268,24 +281,72 @@ class SkillExecutor:
             raise CompositionDepthExceededError(depth, self.max_depth)
 
         # -- Dispatch by skill type --
+        production = skill.admission == "production"
+        parent_event_id = ""
+
+        def identify(result: SkillResult) -> SkillResult:
+            result.skill_id = skill.id
+            result.skill_type = skill.skill_type.value
+            result.version = skill.version
+            result.sha256 = str(getattr(skill, "content_sha256", "") or "")
+            result.duration_ms = (time.monotonic() - start) * 1000
+            return result
+
+        def finish_provenance(outcome: str) -> None:
+            # A finish append is best-effort after dispatch. In particular a
+            # finish failure must never trigger a second tool mutation.
+            if not production or not parent_event_id:
+                return
+            try:
+                policy.record_provenance(
+                    "skill_finish", skill_id=skill.id, version=skill.version,
+                    sha256=str(getattr(skill, "content_sha256", "") or ""),
+                    principal=policy.principal, session_id=policy.session_id,
+                    run_id=policy.run_id, operation="use_skill", outcome=outcome,
+                    parent_event_id=parent_event_id,
+                )
+            except Exception:  # noqa: BLE001 - preserve the one dispatch outcome
+                logger.warning(
+                    "Could not persist skill finish provenance for %s", skill.id,
+                    exc_info=True,
+                )
+
         try:
+            if production:
+                started = policy.record_provenance(
+                    "skill_start", skill_id=skill.id, version=skill.version,
+                    sha256=str(getattr(skill, "content_sha256", "") or ""),
+                    principal=policy.principal, session_id=policy.session_id,
+                    run_id=policy.run_id, operation="use_skill", outcome="started",
+                )
+                parent_event_id = str(
+                    started.get("event_id", "") if isinstance(started, dict)
+                    else getattr(started, "event_id", "") or "")
+                if not parent_event_id:
+                    raise RuntimeError("skill start provenance returned no event id")
+            else:
+                policy.record_provenance(
+                    "skill_execute", skill_id=skill.id, version=skill.version,
+                    depth=depth, principal=policy.principal,
+                    session_id=policy.session_id, run_id=policy.run_id,
+                )
             if skill.skill_type == SkillType.TOOL:
                 result = await self._execute_with_timeout(
-                    self._execute_tool_skill(skill, resolved_params),
+                    self._execute_tool_skill(skill, resolved_params, policy),
                     skill,
                 )
             elif skill.skill_type == SkillType.AGENT:
                 result = await self._execute_with_timeout(
-                    self._execute_agent_skill(skill, resolved_params),
+                    self._execute_agent_skill(skill, resolved_params, policy),
                     skill,
                 )
             elif skill.skill_type == SkillType.COMPOSITE:
                 result = await self._execute_composite_skill(
-                    skill, resolved_params, depth
+                    skill, resolved_params, depth, policy
                 )
             elif skill.skill_type == SkillType.MEMORY:
                 result = await self._execute_with_timeout(
-                    self._execute_memory_skill(skill, resolved_params),
+                    self._execute_memory_skill(skill, resolved_params, policy),
                     skill,
                 )
             else:
@@ -293,53 +354,41 @@ class SkillExecutor:
                     skill.id, f"Unknown skill type: {skill.skill_type}"
                 )
 
-            result.skill_id = skill.id
-            result.skill_type = skill.skill_type.value
-            result.duration_ms = (time.monotonic() - start) * 1000
+            identify(result)
+            finish_provenance("succeeded" if result.success else "failed")
             return result
 
         except asyncio.TimeoutError:
-            elapsed = (time.monotonic() - start) * 1000
             logger.warning("Skill '%s' timed out after %ss", skill.id, skill.timeout_sec)
-            return SkillResult(
-                success=False,
-                error=f"Timeout after {skill.timeout_sec}s",
-                skill_id=skill.id,
-                skill_type=skill.skill_type.value,
-                duration_ms=elapsed,
-            )
+            result = identify(SkillResult(
+                success=False, error=f"Timeout after {skill.timeout_sec}s",
+                skill_id=skill.id, skill_type=skill.skill_type.value,
+            ))
+            finish_provenance("timeout")
+            return result
         except SkillError:
+            finish_provenance("failed")
             raise
         except Exception as e:
-            elapsed = (time.monotonic() - start) * 1000
             logger.exception("Skill '%s' failed", skill.id)
-            return SkillResult(
-                success=False,
-                error=str(e),
-                skill_id=skill.id,
+            result = identify(SkillResult(
+                success=False, error=str(e), skill_id=skill.id,
                 skill_type=skill.skill_type.value,
-                duration_ms=elapsed,
-            )
+            ))
+            finish_provenance("failed")
+            return result
 
     # ==================================================================
     # TOOL Skill Execution (AC-6.5)
     # ==================================================================
 
     async def _execute_tool_skill(
-        self, skill: SkillDefinition, params: dict
+        self,
+        skill: SkillDefinition,
+        params: dict,
+        policy: SkillExecutionPolicy,
     ) -> SkillResult:
-        """Execute a TOOL skill: wrap a single Phase 2 tool call.
-
-        AC-6.5: TOOL skill wraps Phase 2 tool -> calls tool correctly
-        with rendered parameters.
-        """
-        if not self.tool_system:
-            return SkillResult(
-                success=False,
-                error="Tool system not available",
-                skill_id=skill.id,
-            )
-
+        """Render and execute one tool without bypassing caller controls."""
         # Resolve template args
         resolved_args = {}
         for key, template in skill.tool_args_template.items():
@@ -353,13 +402,126 @@ class SkillExecutor:
             if param.name in params and param.name not in resolved_args:
                 resolved_args[param.name] = params[param.name]
 
-        tool_result = await self.tool_system.execute_tool(
-            skill.tool_name, **resolved_args
+        reserved = _RESERVED_EXECUTOR_CONTROLS.intersection(resolved_args)
+        if reserved:
+            return SkillResult(
+                success=False,
+                error=(
+                    "Skill rendered reserved executor controls: "
+                    + ", ".join(sorted(reserved))
+                ),
+                skill_id=skill.id,
+            )
+
+        invoker = policy.parent_tool_invoker
+        if invoker is not None:
+            if hasattr(invoker, "_execute_tool_call"):
+                success, output, error = await invoker._execute_tool_call(
+                    skill.tool_name, resolved_args
+                )
+                return SkillResult(
+                    success=bool(success),
+                    output=output,
+                    error=error,
+                    skill_id=skill.id,
+                )
+            if callable(invoker):
+                success, output, error = await invoker(
+                    skill.tool_name, resolved_args
+                )
+                return SkillResult(
+                    success=bool(success),
+                    output=output,
+                    error=error,
+                    skill_id=skill.id,
+                )
+
+        tool_system = policy.tool_system or self.tool_system
+        if not tool_system:
+            return SkillResult(
+                success=False,
+                error="Tool system not available",
+                skill_id=skill.id,
+            )
+        return await self._execute_standalone_tool(
+            skill, resolved_args, policy, tool_system
         )
+
+    async def _execute_standalone_tool(
+        self,
+        skill: SkillDefinition,
+        arguments: dict,
+        policy: SkillExecutionPolicy,
+        tool_system: Any,
+    ) -> SkillResult:
+        """Apply an explicit ToolSystem policy when no parent agent exists."""
+        call_kwargs = dict(arguments)
+        call_kwargs.update({
+            "confirm": bool(policy.auto_confirm_tools),
+            "mode": policy.mode,
+            "allowed_tools": policy.allowed_tools,
+        })
+        if policy.principal:
+            call_kwargs["principal"] = policy.principal
+        if policy.session_id is not None:
+            call_kwargs["session_id"] = policy.session_id
+        if policy.run_id:
+            call_kwargs["run_id"] = policy.run_id
+        tool_result = await tool_system.execute_tool(
+            skill.tool_name, **call_kwargs
+        )
+
+        if (
+            not getattr(tool_result, "success", True)
+            and getattr(tool_result, "production_confirmation_required", False)
+            and policy.production_confirmation_handler is not None
+        ):
+            grant = await policy.production_confirmation_handler(
+                skill.tool_name, arguments
+            )
+            allowed = (
+                policy.allowed_tools is None
+                or skill.tool_name in policy.allowed_tools
+            )
+            if grant and allowed:
+                retry_kwargs = dict(call_kwargs)
+                retry_kwargs.update({
+                    # Derived only from the independent human grant callback.
+                    "confirm": bool(grant),
+                    "production": True,
+                    "production_grant": grant,
+                    "principal": policy.principal,
+                    "session_id": policy.session_id,
+                    "run_id": policy.run_id,
+                })
+                tool_result = await tool_system.execute_tool(
+                    skill.tool_name, **retry_kwargs
+                )
+
+        if (
+            not getattr(tool_result, "success", True)
+            and not getattr(tool_result, "production_confirmation_required", False)
+            and getattr(tool_result, "confirmed", True) is False
+            and policy.confirmation_handler is not None
+        ):
+            approved = await policy.confirmation_handler(
+                skill.tool_name, arguments
+            )
+            allowed = (
+                policy.allowed_tools is None
+                or skill.tool_name in policy.allowed_tools
+            )
+            if approved and allowed:
+                retry_kwargs = dict(call_kwargs)
+                retry_kwargs["confirm"] = bool(approved)
+                tool_result = await tool_system.execute_tool(
+                    skill.tool_name, **retry_kwargs
+                )
 
         return SkillResult(
             success=getattr(tool_result, "success", True),
-            output=getattr(tool_result, "output", str(tool_result)),
+            output=getattr(tool_result, "output", None),
+            error=getattr(tool_result, "error", None),
             skill_id=skill.id,
         )
 
@@ -368,19 +530,36 @@ class SkillExecutor:
     # ==================================================================
 
     async def _execute_agent_skill(
-        self, skill: SkillDefinition, params: dict
+        self,
+        skill: SkillDefinition,
+        params: dict,
+        policy: SkillExecutionPolicy,
     ) -> SkillResult:
-        """Execute an AGENT skill: run a Phase 3 agent with the skill's prompt.
-
-        AC-6.6: AGENT skill creates a Phase 3 agent with injected
-        system prompt and tool set.
-        """
+        """Create a child with exactly the caller-intersected capabilities."""
         if not self.agent_framework:
             return SkillResult(
                 success=False,
                 error="Agent framework not available",
                 skill_id=skill.id,
             )
+
+        required = list(skill.required_tools or [])
+        if policy.allowed_tools is not None:
+            outside = [name for name in required if name not in policy.allowed_tools]
+            if outside:
+                return SkillResult(
+                    success=False,
+                    error=(
+                        "Skill requires tools outside the caller allowlist: "
+                        + ", ".join(outside)
+                    ),
+                    skill_id=skill.id,
+                )
+            child_tools = [
+                name for name in required if name in policy.allowed_tools
+            ]
+        else:
+            child_tools = required
 
         # Resolve system prompt template
         system_prompt = _render_template(
@@ -407,13 +586,22 @@ class SkillExecutor:
             few_shot_parts.append(f"\nNow process this input:\n{input_text}")
             prompt = "\n".join(few_shot_parts)
 
-        # Create and run the agent
         agent = self.agent_framework.create_agent(
             agent_type=skill.agent_type,
             model_id=skill.model_preference,
             system_prompt=system_prompt,
             max_steps=skill.max_steps,
+            tools=child_tools,
+            tool_system=policy.tool_system or self.tool_system,
+            mode=policy.mode,
+            auto_confirm_tools=bool(policy.auto_confirm_tools),
+            memory_recall_enabled=policy.memory_recall_enabled,
+            memory_write_enabled=policy.memory_write_enabled,
+            memory_recall_top_k=policy.memory_recall_top_k,
+            skills_catalog_enabled=False,
+            domain_context_enabled=policy.domain_context_enabled,
         )
+        policy.configure_child_agent(agent)
 
         run_result = await self.agent_framework.run_agent(agent, prompt)
 
@@ -436,14 +624,9 @@ class SkillExecutor:
         skill: SkillDefinition,
         params: dict,
         depth: int,
+        policy: SkillExecutionPolicy,
     ) -> SkillResult:
-        """Execute a COMPOSITE skill: chain sub-skills.
-
-        AC-6.7: Sequential composition - output of each sub-skill
-        becomes input to the next.
-        AC-6.8: Parallel composition - sub-skills run concurrently;
-        total time is approximately max(sub_skill_times).
-        """
+        """Execute composite branches with one identical trusted policy."""
         from model_harness.skills.dtos import CompositionLogic
 
         sub_results: dict[str, Any] = {}
@@ -455,7 +638,7 @@ class SkillExecutor:
 
             for sub_id in skill.sub_skills:
                 result = await self.execute(
-                    sub_id, current_params, depth=depth + 1
+                    sub_id, current_params, depth=depth + 1, policy=policy
                 )
                 sub_results[sub_id] = result.to_dict()
                 if result.success and result.output:
@@ -473,7 +656,9 @@ class SkillExecutor:
         elif skill.composition_logic == CompositionLogic.PARALLEL:
             # -- Parallel: run all concurrently --
             tasks = [
-                self.execute(sub_id, dict(params), depth=depth + 1)
+                self.execute(
+                    sub_id, dict(params), depth=depth + 1, policy=policy
+                )
                 for sub_id in skill.sub_skills
             ]
             results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -527,7 +712,7 @@ class SkillExecutor:
                     )
                     continue
                 result = await self.execute(
-                    sub_id, current_params, depth=depth + 1
+                    sub_id, current_params, depth=depth + 1, policy=policy
                 )
                 sub_results[sub_id] = result.to_dict()
                 if result.success and result.output:
@@ -541,23 +726,45 @@ class SkillExecutor:
                 sub_results=sub_results,
             )
 
+        elif skill.composition_logic == CompositionLogic.FALLBACK:
+            # Try each branch until one succeeds; every attempt retains the
+            # exact same caller policy and receives the original parameters.
+            last_result = None
+            for sub_id in skill.sub_skills:
+                result = await self.execute(
+                    sub_id, dict(params), depth=depth + 1, policy=policy
+                )
+                sub_results[sub_id] = result.to_dict()
+                if result.success:
+                    return SkillResult(
+                        success=True,
+                        output=result.output,
+                        skill_id=skill.id,
+                        sub_results=sub_results,
+                    )
+                last_result = result
+            return SkillResult(
+                success=False,
+                output=None,
+                error=(last_result.error if last_result else "No fallback skills"),
+                skill_id=skill.id,
+                sub_results=sub_results,
+            )
+
         else:
             # Unknown composition logic. Previously this branch
             # re-invoked _execute_composite_skill with identical
             # arguments, causing unbounded recursion (review finding H2).
-            # Fail explicitly rather than spinning until RecursionError.
             logger.warning(
                 "Skill '%s' uses unsupported composition logic '%s'; "
                 "defaulting to sequential.",
                 skill.id, skill.composition_logic,
             )
-            # Fall through to sequential semantics so a misconfigured skill
-            # still produces a result instead of recursing forever.
             current_params = dict(params)
             last_output = None
             for sub_id in skill.sub_skills:
                 result = await self.execute(
-                    sub_id, current_params, depth=depth + 1
+                    sub_id, current_params, depth=depth + 1, policy=policy
                 )
                 sub_results[sub_id] = result.to_dict()
                 if result.success and result.output:
@@ -576,12 +783,18 @@ class SkillExecutor:
     # ==================================================================
 
     async def _execute_memory_skill(
-        self, skill: SkillDefinition, params: dict
+        self,
+        skill: SkillDefinition,
+        params: dict,
+        policy: SkillExecutionPolicy,
     ) -> SkillResult:
-        """Execute a MEMORY skill: recall patterns from Phase 4 memory.
-
-        AC-6.9: Queries MemoryManager with rendered memory_query_template.
-        """
+        """Recall memory only when the caller grants memory recall."""
+        if not policy.memory_recall_enabled:
+            return SkillResult(
+                success=False,
+                error="Memory recall is disabled for this caller",
+                skill_id=skill.id,
+            )
         if not self.memory:
             return SkillResult(
                 success=False,
@@ -593,7 +806,7 @@ class SkillExecutor:
 
         items = await self.memory.recall(
             query=query,
-            top_k=5,
+            top_k=policy.memory_recall_top_k,
         )
 
         # Handle different return types from MemoryManager.recall

@@ -15,6 +15,7 @@ from typing import Any, Optional
 from model_harness.core.config import (
     HarnessConfig,
     ProviderConfig,
+    is_deprecated,
 )
 from model_harness.core.interfaces import (
     IProviderMesh,
@@ -88,6 +89,10 @@ class ModelHarness:
         # Register all providers from config
         for provider_cfg in self.config.providers:
             self.registry[provider_cfg.model_id] = provider_cfg
+            # Retired/renamed API names resolve to the canonical entry so
+            # saved schedules, preferences and sessions keep working.
+            for alias in getattr(provider_cfg, "aliases", ()):
+                self.registry[alias] = provider_cfg
 
     # ──────────────────────────────────────────────────────────
     # Lifecycle
@@ -152,10 +157,22 @@ class ModelHarness:
     def register_model(self, config: ProviderConfig) -> None:
         """Register a new model/provider configuration."""
         self.registry[config.model_id] = config
+        for alias in getattr(config, "aliases", ()):
+            self.registry[alias] = config
 
     def list_models(self) -> list[str]:
-        """Return a list of all registered model IDs."""
-        return list(self.registry.keys())
+        """Return the canonical registered model IDs.
+
+        Alias keys (retired API names) resolve in the registry but are
+        deliberately excluded here — they must not reach the model
+        picker or the router's candidate list.
+        """
+        aliases = {
+            alias
+            for cfg in self.config.providers
+            for alias in getattr(cfg, "aliases", ())
+        }
+        return [m for m in self.registry if m not in aliases]
 
     # ──────────────────────────────────────────────────────────
     # Module Management (Plug-and-Play)
@@ -280,14 +297,32 @@ class ModelHarness:
         return caps
 
     def status(self) -> dict[str, Any]:
-        """Return the current status of the harness."""
+        """Return the current status of the harness.
+
+        ``registered_models`` lists the models we actually serve today: the
+        canonical ids, minus anything tagged legacy. The raw registry also
+        holds *retired names* (``ProviderConfig.aliases``, e.g. the pre-V4.1
+        DeepSeek flash names) which must keep resolving for old schedules but
+        must never be advertised as current — they are reported separately as
+        ``model_aliases``. Legacy entries that are still addressable are
+        reported as ``deprecated_models`` rather than silently mixed in.
+        """
+        canonical = self.list_models()
+        alias_keys = sorted(set(self.registry) - set(canonical))
+        deprecated = [
+            model_id for model_id in canonical
+            if is_deprecated(self.registry[model_id])
+        ]
+        current = [m for m in canonical if m not in deprecated]
         return {
             "version": "1.0.0",
             "status": "ready" if self._initialized else "not_initialized",
             "harness_name": self.config.harness_name,
             "query_count": self._query_count,
-            "registered_models": list(self.registry.keys()),
-            "model_count": len(self.registry),
+            "registered_models": current,
+            "model_count": len(current),
+            "deprecated_models": deprecated,
+            "model_aliases": alias_keys,
             "default_model": self.config.default_model,
             "capabilities": self.capabilities,
         }

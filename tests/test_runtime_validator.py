@@ -799,15 +799,39 @@ HTTPServer(("0.0.0.0", int(os.environ.get("PORT", "8080"))), Handler).serve_fore
             validation_timeout_seconds=120,
             boot_timeout_seconds=30,
         )
+
+        # Snapshot first, so a container left over from an unrelated earlier
+        # run cannot fail this test — we only care about what THIS run leaks.
+        import subprocess
+        import time
+
+        def _containers() -> set[str]:
+            ps = subprocess.run(
+                ["docker", "ps", "-aq", "--filter",
+                 "ancestor=python:3.11-slim"],
+                capture_output=True, text=True, timeout=30, check=True,
+            )
+            return set(ps.stdout.split())
+
+        try:
+            before = _containers()
+        except (OSError, subprocess.SubprocessError) as exc:
+            pytest.skip(f"docker daemon unavailable while listing containers: {exc}")
+
         result = asyncio.run(run_validation_loop(config))
         assert result.status == "complete", result.summary
         assert result.passed
         assert result.probes_passed == result.probes_total >= 1
 
-        # Teardown must leave no container behind (--rm + kill).
-        import subprocess
-        ps = subprocess.run(
-            ["docker", "ps", "-aq", "--filter", "ancestor=python:3.11-slim"],
-            capture_output=True, text=True, timeout=30,
-        )
-        assert ps.stdout.strip() == ""
+        # Teardown must leave no container behind (kill + `docker run --rm`).
+        # The daemon removes it ASYNCHRONOUSLY after the kill, so assert the
+        # end state with a bounded poll instead of instantaneous removal —
+        # the instantaneous form raced the daemon and flaked (observed
+        # 2026-09-11: one leftover id, then green on an isolated re-run).
+        # A genuinely leaked container is still there when the poll expires.
+        deadline = time.monotonic() + 20
+        leaked = _containers() - before
+        while leaked and time.monotonic() < deadline:
+            time.sleep(0.5)
+            leaked = _containers() - before
+        assert not leaked, f"containers left behind: {sorted(leaked)}"

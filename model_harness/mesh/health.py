@@ -205,7 +205,8 @@ class HealthChecker:
         AC-1.23: returns {"model_id": "healthy"|"degraded"|"down"}
         """
         result = {}
-        for model_id in self.mesh.harness.registry:
+        for cfg in self.mesh.get_available_models():
+            model_id = cfg.model_id
             cb = self.circuit_breakers.get(model_id)
             if cb is None or cb.state == CircuitBreakerState.CLOSED:
                 result[model_id] = "healthy"

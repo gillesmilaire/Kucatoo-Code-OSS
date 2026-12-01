@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import math
 import sys
+import zlib
 
 import pytest
 
@@ -43,6 +44,14 @@ class _FakeEmbedder:
 
     Similar texts share hash buckets → high cosine similarity, so ranking
     assertions are meaningful without any model download.
+
+    The bucket hash is **crc32, not the builtin ``hash()``**: string hashing is
+    randomized per process (``PYTHONHASHSEED``), so ``hash(word) % dim`` put the
+    words in different buckets on every run. That made the similarity between
+    an unrelated query and a stored item vary (measured 0.0–0.41 against the
+    0.30 cutoff), which flaked ``TestMinSimilarityCutoff`` — most visibly on CI,
+    where each matrix leg is a fresh interpreter (~2 chances to lose per push)
+    while a local session got one roll of the dice.
     """
 
     name = "fake"
@@ -58,7 +67,7 @@ class _FakeEmbedder:
             raise RuntimeError("embed failed (fake)")
         vec = [0.0] * self.dim
         for word in text.lower().split():
-            vec[hash(word) % self.dim] += 1.0
+            vec[zlib.crc32(word.encode("utf-8")) % self.dim] += 1.0
         norm = math.sqrt(sum(v * v for v in vec)) or 1.0
         return [v / norm for v in vec]
 
@@ -496,6 +505,41 @@ class TestRuntimeDegrade:
 
 class TestMinSimilarityCutoff:
     """Unrelated queries must return no memories, not low-scoring noise."""
+
+    def test_fake_embedder_is_stable_across_processes(self):
+        """The stand-in embedder must not depend on the per-process hash seed.
+
+        Regression guard for the CI flake: ``hash(word) % dim`` placed words in
+        different buckets in every interpreter, so the unrelated-query
+        similarity wandered across the 0.30 cutoff and
+        ``test_mtm/ltm_drops_low_similarity_hits`` failed on roughly a tenth of
+        runs — twice per push, because CI runs two fresh interpreters.
+        """
+        import json
+        import os
+        import subprocess
+        from pathlib import Path
+
+        module = Path(__file__).resolve()
+        root = module.parent.parent
+        code = (
+            "import asyncio, importlib.util, json\n"
+            f"spec = importlib.util.spec_from_file_location('t', r'{module}')\n"
+            "m = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(m)\n"
+            "print(json.dumps(asyncio.run(m._FakeEmbedder().embed("
+            "'apple banana fruit'))))\n"
+        )
+        vectors = set()
+        for seed in ("1", "2", "12345"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            proc = subprocess.run(
+                [sys.executable, "-c", code], cwd=str(root), env=env,
+                capture_output=True, text=True, timeout=120,
+            )
+            assert proc.returncode == 0, proc.stderr[-400:]
+            vectors.add(proc.stdout.strip())
+        assert len(vectors) == 1, f"embedder varies with PYTHONHASHSEED: {vectors}"
 
     async def test_mtm_drops_low_similarity_hits(self, tmp_path):
         store = MTMStore(

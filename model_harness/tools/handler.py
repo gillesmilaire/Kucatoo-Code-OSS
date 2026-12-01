@@ -38,6 +38,7 @@ class ToolCallHandler:
         conversation: list[dict],
         *,
         confirm_all: bool = False,
+        allowed_tools=None,
     ) -> list[dict]:
         """Process all tool calls and inject results into the conversation.
 
@@ -54,6 +55,7 @@ class ToolCallHandler:
         """
         if not tool_calls:
             return conversation
+        allowed = None if allowed_tools is None else frozenset(allowed_tools)
 
         # Add assistant message with tool calls
         assistant_msg = {
@@ -89,9 +91,15 @@ class ToolCallHandler:
                 )
                 arguments = {}
 
-            # Lookup tool
+            # Lookup tool; an explicit [] therefore executes none.
             tool = self.registry.get(name)
-            if not tool:
+            if allowed is not None and name not in allowed:
+                result = ToolExecutionResult(
+                    tool_name=name,
+                    success=False,
+                    error=f"Tool '{name}' is not allowed for this run",
+                )
+            elif not tool:
                 result = ToolExecutionResult(
                     tool_name=name,
                     success=False,

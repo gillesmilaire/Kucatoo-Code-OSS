@@ -177,6 +177,10 @@ class ToolExecutionResult:
     error: Optional[str] = None
     duration_ms: int = 0
     confirmed: bool = True
+    # Independent production-grant escalation. This is deliberately distinct
+    # from ``confirmed``: ordinary confirmation handlers and global auto-
+    # approve must never treat a missing production grant as their own gate.
+    production_confirmation_required: bool = False
     # Mode-gate escalation signal (Phase 2, 2026-09-03): set when the call
     # was vetoed by the active agent mode's read-only policy. ``blocked_by_mode``
     # is the mode value that blocked it; ``escalation_target`` is the minimal
@@ -194,6 +198,7 @@ class ToolExecutionResult:
             "error": self.error,
             "duration_ms": self.duration_ms,
             "confirmed": self.confirmed,
+            "production_confirmation_required": self.production_confirmation_required,
             "blocked_by_mode": self.blocked_by_mode,
             "escalation_target": self.escalation_target,
         }

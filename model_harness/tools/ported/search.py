@@ -63,7 +63,7 @@ def _grep(
     base: Path,
     file_pattern: str,
     max_results: int,
-) -> tuple[list[str], bool, int]:
+) -> tuple[list[str], bool, int, bool]:
     """Search ``regex`` over files under ``base``.
 
     Returns (formatted ``relpath:lineno: line`` matches, truncated flag,
@@ -71,8 +71,11 @@ def _grep(
     """
     matches: list[str] = []
     files_searched = 0
+    files_examined = 0
     truncated = False
+    scan_capped = False
     for filepath in _iter_files(base, file_pattern):
+        files_examined += 1
         lines = _read_text_lines(filepath)
         if lines is None:
             continue
@@ -83,8 +86,9 @@ def _grep(
                 matches.append(f"{rel}:{lineno}: {line.rstrip()}")
                 if len(matches) >= max_results:
                     truncated = True
-                    return matches, truncated, files_searched
-    return matches, truncated, files_searched
+                    return matches, truncated, files_searched, scan_capped
+    scan_capped = files_examined >= _MAX_FILES_SCANNED
+    return matches, truncated, files_searched, scan_capped
 
 
 def register_search_tools(
@@ -99,11 +103,11 @@ def register_search_tools(
     @registry.register(
         name="grep_search",
         description=(
-            "Search file contents with a regular expression (like grep). "
-            "Searches files under a workspace directory whose names match "
-            "file_pattern (fnmatch), skipping binary files, .git, "
-            "node_modules, __pycache__, and .venv/venv. Returns "
-            "'relpath:lineno: line' matches, capped at max_results."
+            "Search file contents with a regular expression. Use "
+            "output_mode='files_with_matches' for broad discovery, then "
+            "narrow path/file_pattern for contextual content. Single-file "
+            "paths never search siblings. Content matches are capped at "
+            "max_results and scan caps are reported explicitly."
         ),
         tags=["search", "ported"],
         requires_confirmation=False,
@@ -115,10 +119,13 @@ def register_search_tools(
         file_pattern: str = "*",
         max_results: int = 50,
         case_sensitive: bool = True,
+        output_mode: str = "content",
     ) -> str:
-        """Regex search over workspace files."""
+        """Regex search over workspace files; use files_with_matches for discovery."""
         if not pattern:
             return "Error: 'pattern' must not be empty"
+        if output_mode not in ("content", "files_with_matches"):
+            return "Error: output_mode must be 'content' or 'files_with_matches'"
         try:
             regex = re.compile(pattern, 0 if case_sensitive else re.IGNORECASE)
         except re.error as exc:
@@ -127,10 +134,10 @@ def register_search_tools(
         base = common.resolve_path(path, "grep_search")
         if not base.exists():
             return f"Error: path '{path}' not found"
-        if base.is_file():
-            base = base.parent
+        if base.is_file() and file_pattern == "*":
+            file_pattern = base.name
 
-        matches, truncated, files_searched = _grep(
+        matches, truncated, files_searched, scan_capped = _grep(
             regex, base, file_pattern, max(1, max_results)
         )
         if not matches:
@@ -138,13 +145,19 @@ def register_search_tools(
                 f"No matches for /{pattern}/ in '{path}' "
                 f"({files_searched} file(s) searched)."
             )
-        out = [
-            f"{len(matches)} match(es) for /{pattern}/ in '{path}' "
-            f"({files_searched} file(s) searched):"
-        ]
-        out.extend(matches)
+        if output_mode == "files_with_matches":
+            unique = list(dict.fromkeys(
+                match.split(":", 1)[0] for match in matches))
+            out = [f"{len(unique)} file(s) with matches:"] + unique
+        else:
+            out = [
+                f"{len(matches)} match(es) for /{pattern}/ in '{path}' "
+                f"({files_searched} file(s) searched):"
+            ] + matches
         if truncated:
             out.append(f"... (truncated at max_results={max_results})")
+        if scan_capped:
+            out.append(f"... (scan cap reached: {_MAX_FILES_SCANNED} files)")
         return common.truncate_output("\n".join(out))
 
     # ── find_definition ──────────────────────────────────────────────
@@ -253,7 +266,7 @@ def register_search_tools(
             base = base.parent
 
         regex = re.compile(r"\b" + re.escape(symbol) + r"\b")
-        matches, truncated, files_searched = _grep(
+        matches, truncated, files_searched, _scan_capped = _grep(
             regex, base, file_pattern, max(1, max_results)
         )
         if not matches:

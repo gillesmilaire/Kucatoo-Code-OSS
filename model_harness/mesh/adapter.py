@@ -16,6 +16,42 @@ from typing import Any, AsyncIterator, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_LLM_CONNECT_TIMEOUT_SEC = 5.0
+DEFAULT_LLM_READ_TIMEOUT_SEC = 90.0
+DEFAULT_LLM_SDK_MAX_RETRIES = 0
+SAFETY_REFUSAL_PREFIX = "[Safety review refusal]\n"
+_REASONING_EFFORT_ALIASES = {"minimal": "low", "medium": "high", "xhigh": "high"}
+
+
+def normalize_reasoning_effort(
+    value: Optional[str], provider: Optional[str] = None
+) -> Optional[str]:
+    """Normalize DeepSeek compatibility aliases; other providers stay strict."""
+    if value is None:
+        return None
+    normalized = str(value).strip().lower()
+    if not normalized:
+        return None
+    if provider == "deepseek":
+        return _REASONING_EFFORT_ALIASES.get(normalized, normalized)
+    return normalized
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        value = float(os.environ.get(name, default))
+        return value if value > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_nonnegative_int(name: str, default: int) -> int:
+    try:
+        value = int(os.environ.get(name, default))
+        return value if value >= 0 else default
+    except (TypeError, ValueError):
+        return default
+
 
 class OpenAIAdapter:
     """Per-provider adapter using the openai SDK.
@@ -37,6 +73,7 @@ class OpenAIAdapter:
         # Usage dict from the most recent call (prompt/completion/cache
         # counters), or None until a response carrying usage arrives.
         self.last_usage: Optional[dict[str, int]] = None
+        self.last_refusal: Optional[str] = None
 
     # ───────────────────────────────────────────────────────────
     # Multimodal / reasoning helpers
@@ -73,16 +110,39 @@ class OpenAIAdapter:
                 f"Model '{self.model_id}' does not support the thinking toggle"
             )
 
-    def _default_temperature(self) -> float:
-        """Default temperature for this model: the model profile's
-        ``temperature`` when set (model_harness/core/profiles.py), else the
-        ProviderConfig value. Only consulted when the caller passed no
-        explicit temperature and ``lock_temperature`` is off.
+    def _validate_safety_check(self, safety_check: bool) -> None:
+        """Never send DeepSeek's safety parameter to another provider."""
+        if safety_check and not getattr(self.config, "supports_safety_check", False):
+            raise ValueError(
+                f"Model '{self.model_id}' does not support safety_check"
+            )
+
+    def _default_temperature(self, thinking: Optional[bool] = None) -> float:
+        """Default temperature for this model and its thinking state.
+
+        A configured non-thinking variant wins when thinking is disabled;
+        otherwise the model profile's ``temperature``
+        (model_harness/core/profiles.py) wins over the ProviderConfig value.
+        Only consulted when the caller passed no explicit temperature and
+        ``lock_temperature`` is off.
         """
+        if (
+            thinking is False
+            and getattr(self.config, "temperature_thinking_disabled", None) is not None
+        ):
+            return self.config.temperature_thinking_disabled
         from model_harness.core import profiles
 
         profile_temp = profiles.get_temperature(self.model_id)
         return profile_temp if profile_temp is not None else self.config.temperature
+
+    def _resolve_top_p(self, thinking: Optional[bool]) -> Optional[float]:
+        """Top-p default for hybrid models with a non-thinking variant."""
+        if thinking is False:
+            disabled = getattr(self.config, "top_p_thinking_disabled", None)
+            if disabled is not None:
+                return disabled
+        return self.config.top_p
 
     def _compose_system_prompt(self, system_prompt: Optional[str]) -> str:
         """System prompt for direct requests: ProviderConfig.system_prompt,
@@ -133,7 +193,7 @@ class OpenAIAdapter:
                 cached = details.get("cached_tokens") or 0
             else:
                 cached = getattr(details, "cached_tokens", 0) or 0
-        return {
+        result = {
             "cached_tokens": cached,
             "prompt_cache_hit_tokens": (
                 getattr(usage, "prompt_cache_hit_tokens", 0) or 0
@@ -142,6 +202,14 @@ class OpenAIAdapter:
                 getattr(usage, "prompt_cache_miss_tokens", 0) or 0
             ),
         }
+        completion_details = getattr(usage, "completion_tokens_details", None)
+        if isinstance(completion_details, dict):
+            safety_tokens = completion_details.get("safety_tokens") or 0
+        else:
+            safety_tokens = getattr(completion_details, "safety_tokens", 0) or 0
+        if safety_tokens:
+            result["safety_tokens"] = safety_tokens
+        return result
 
     @staticmethod
     def _user_content(prompt: str, images: Optional[list[str]]) -> Any:
@@ -183,22 +251,19 @@ class OpenAIAdapter:
         self,
         thinking: Optional[bool] = None,
         reasoning_effort: Optional[str] = None,
+        safety_check: bool = False,
     ) -> dict[str, Any]:
-        """Assemble the extra_body dict for a request.
-
-        Starts from the provider's static ``extra_body`` config (e.g. MiniMax
-        M3's ``{"reasoning_split": True}``) and merges the thinking toggle /
-        reasoning_effort when given. Kimi/GLM accept ``thinking`` only via
-        ``extra_body``, and the real OpenAI SDK rejects BOTH ``thinking``
-        and ``reasoning_effort`` as top-level kwargs — extra_body keys are
-        merged into the request JSON's top level, so the wire shape the
-        providers document is preserved.
-        """
+        """Assemble provider-specific top-level request fields via extra_body."""
         eb: dict[str, Any] = dict(self.config.extra_body or {})
         if thinking is not None:
             eb["thinking"] = {"type": "enabled" if thinking else "disabled"}
+            # Qwen uses enable_thinking; other providers keep thinking.type.
+            if "enable_thinking" in eb:
+                eb["enable_thinking"] = thinking
         if reasoning_effort is not None:
             eb["reasoning_effort"] = reasoning_effort
+        if safety_check:
+            eb["safety_check"] = {"level": "high"}
         return eb
 
     # ── Graceful degradation on capability-param 400s ─────────────────
@@ -229,6 +294,9 @@ class OpenAIAdapter:
         if status != 400:
             return None
         msg = str(exc).lower()
+        # An opted-in safety review must never disappear via silent retry.
+        if "safety_check" in msg:
+            return None
         if any(k in msg for k in ("thinking", "reasoning_effort", "extra_body")):
             return "params"
         if "image" in msg:
@@ -267,7 +335,16 @@ class OpenAIAdapter:
         except Exception as exc:
             strip = self._classify_capability_400(exc)
             if strip == "params" and "extra_body" in create_kwargs:
-                dropped = ", ".join(sorted(create_kwargs.pop("extra_body")))
+                body = create_kwargs["extra_body"]
+                dropped_keys = [k for k in body if k != "safety_check"]
+                if not dropped_keys:
+                    raise
+                create_kwargs.pop("extra_body")
+                if "safety_check" in body:
+                    create_kwargs["extra_body"] = {
+                        "safety_check": body["safety_check"]
+                    }
+                dropped = ", ".join(sorted(dropped_keys))
                 notice = (
                     f"model rejected capability parameter(s) ({dropped}); "
                     "retried without them"
@@ -289,6 +366,10 @@ class OpenAIAdapter:
             else:
                 raise
             try:
+                from model_harness.core import activity
+
+                activity.emit("llm_retry", model=self.model_id,
+                              reason="capability")
                 return (
                     await client.chat.completions.create(**create_kwargs),
                     notice,
@@ -322,9 +403,24 @@ class OpenAIAdapter:
                 self.provider,
             )
 
+        # Do not accept the SDK's hidden 600s read + two-retry defaults:
+        # one bounded failure must reach the application failover chain.
+        import httpx
+
+        read_timeout = _env_float(
+            "KUCATOO_LLM_READ_TIMEOUT_SEC", DEFAULT_LLM_READ_TIMEOUT_SEC)
         self._client = AsyncOpenAI(
             api_key=api_key,
             base_url=self.config.get_api_base(),
+            timeout=httpx.Timeout(
+                read_timeout,
+                connect=_env_float(
+                    "KUCATOO_LLM_CONNECT_TIMEOUT_SEC",
+                    DEFAULT_LLM_CONNECT_TIMEOUT_SEC,
+                ),
+            ),
+            max_retries=_env_nonnegative_int(
+                "KUCATOO_LLM_SDK_MAX_RETRIES", DEFAULT_LLM_SDK_MAX_RETRIES),
         )
         return self._client
 
@@ -339,7 +435,9 @@ class OpenAIAdapter:
         images: Optional[list[str]] = None,
         reasoning_effort: Optional[str] = None,
         thinking: Optional[bool] = None,
+        safety_check: bool = False,
         on_reasoning: Optional[Callable[[str], None]] = None,
+        on_refusal: Optional[Callable[[str], None]] = None,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
         """Stream a chat completion, yielding text chunks.
@@ -362,9 +460,13 @@ class OpenAIAdapter:
                 must be in its reasoning_efforts list. On a model with
                 supports_thinking_toggle, an effort without an explicit
                 thinking choice auto-enables thinking (z.ai semantics).
-            thinking: Optional thinking toggle (Kimi K2.x-style), sent via
+            thinking: Optional thinking toggle, sent via
                 ``extra_body={"thinking": {"type": "enabled"|"disabled"}}``.
                 Requires the model's ProviderConfig.supports_thinking_toggle.
+            safety_check: When true and supported, request DeepSeek's high-level
+                input/output review.
+            on_refusal: Optional callback with cumulative ``delta.refusal`` text;
+                later content is suppressed after the first refusal.
             on_reasoning: Optional callback invoked synchronously with each
                 reasoning delta as it arrives (Kimi/DeepSeek
                 ``delta.reasoning_content``; MiniMax ``delta.reasoning_details``
@@ -382,10 +484,15 @@ class OpenAIAdapter:
             ValueError: If images/reasoning_effort/thinking exceed the
                 model's capabilities (checked before any API call).
         """
+        reasoning_effort = normalize_reasoning_effort(
+            reasoning_effort, self.provider
+        )
         thinking = self._resolve_thinking(thinking, reasoning_effort)
         self._validate_images(images)
         self._validate_reasoning_effort(reasoning_effort)
         self._validate_thinking(thinking)
+        self._validate_safety_check(safety_check)
+        self.last_refusal = None
         client = self._get_client()
 
         if messages is None:
@@ -410,13 +517,16 @@ class OpenAIAdapter:
         if getattr(self.config, "lock_temperature", False):
             temp = self._resolve_locked_temperature(thinking)
         else:
-            temp = temperature if temperature is not None else self._default_temperature()
+            temp = temperature if temperature is not None else self._default_temperature(thinking)
         api_kwargs: dict[str, Any] = {"temperature": temp}
         if max_tokens is not None:
             api_kwargs["max_tokens"] = max_tokens
-        if self.config.top_p is not None:
-            api_kwargs["top_p"] = self.config.top_p
-        extra_body = self._build_extra_body(thinking, reasoning_effort)
+        top_p = self._resolve_top_p(thinking)
+        if top_p is not None:
+            api_kwargs["top_p"] = top_p
+        extra_body = self._build_extra_body(
+            thinking, reasoning_effort, safety_check
+        )
         if extra_body:
             api_kwargs["extra_body"] = extra_body
         # Provider-specific headers (e.g. MiniMax GroupId). Resolved from
@@ -425,51 +535,71 @@ class OpenAIAdapter:
         if extra_headers:
             api_kwargs["extra_headers"] = extra_headers
 
-        response, notice = await self._create_with_capability_retry(
-            client,
-            dict(
-                model=self.model_id,
-                messages=messages,
-                stream=True,
-                **api_kwargs,
-            ),
-            images=images,
-        )
-        if notice:
-            # Degradation notice goes to the UI as a leading content line
-            # (direct mode) — visible in the response, no special channel.
-            yield f"[note: {notice}]\n\n"
+        from model_harness.core import activity
 
-        async for chunk in response:
-            # Some providers append a final usage-only chunk (no choices).
-            usage = getattr(chunk, "usage", None)
-            if usage:
-                prompt_t = getattr(usage, "prompt_tokens", 0) or 0
-                completion_t = getattr(usage, "completion_tokens", 0) or 0
-                self.last_usage = {
-                    "prompt_tokens": prompt_t,
-                    "completion_tokens": completion_t,
-                    **self._extract_cache_usage(usage),
-                }
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta
-            if on_reasoning is not None:
-                reasoning = getattr(delta, "reasoning_content", None)
-                if not reasoning:
-                    # MiniMax (with reasoning_split): list of
-                    # {"type": ..., "text": ...} parts on the delta.
-                    details = getattr(delta, "reasoning_details", None)
-                    if details:
-                        reasoning = "".join(
-                            d.get("text", "") if isinstance(d, dict)
-                            else getattr(d, "text", "")
-                            for d in details
-                        ) or None
-                if reasoning:
-                    on_reasoning(reasoning)
-            if delta.content:
-                yield delta.content
+        activity.emit("llm_started", model=self.model_id, stream=True)
+        try:
+            response, notice = await self._create_with_capability_retry(
+                client,
+                dict(
+                    model=self.model_id,
+                    messages=messages,
+                    stream=True,
+                    **api_kwargs,
+                ),
+                images=images,
+            )
+            if notice:
+                # Degradation notice goes to the UI as a leading content line
+                # (direct mode) — visible in the response, no special channel.
+                yield f"[note: {notice}]\n\n"
+
+            async for chunk in response:
+                # Some providers append a final usage-only chunk (no choices).
+                usage = getattr(chunk, "usage", None)
+                if usage:
+                    prompt_t = getattr(usage, "prompt_tokens", 0) or 0
+                    completion_t = getattr(usage, "completion_tokens", 0) or 0
+                    self.last_usage = {
+                        "prompt_tokens": prompt_t,
+                        "completion_tokens": completion_t,
+                        **self._extract_cache_usage(usage),
+                    }
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                refusal = getattr(delta, "refusal", None)
+                if refusal:
+                    # The provider can refuse after content deltas. Report the
+                    # cumulative refusal so the web layer can replace everything
+                    # already shown and suppress any later content.
+                    self.last_refusal = (self.last_refusal or "") + refusal
+                    if on_refusal is not None:
+                        on_refusal(self.last_refusal)
+                    continue
+                if self.last_refusal is not None:
+                    continue
+                if on_reasoning is not None:
+                    reasoning = getattr(delta, "reasoning_content", None)
+                    if not reasoning:
+                        # MiniMax (with reasoning_split): list of
+                        # {"type": ..., "text": ...} parts on the delta.
+                        details = getattr(delta, "reasoning_details", None)
+                        if details:
+                            reasoning = "".join(
+                                d.get("text", "") if isinstance(d, dict)
+                                else getattr(d, "text", "")
+                                for d in details
+                            ) or None
+                    if reasoning:
+                        on_reasoning(reasoning)
+                if delta.content:
+                    yield delta.content
+            activity.emit("llm_completed", model=self.model_id, stream=True)
+        except BaseException as exc:
+            activity.emit("llm_failed", model=self.model_id,
+                          error=type(exc).__name__)
+            raise
 
     async def complete(
         self,
@@ -478,6 +608,9 @@ class OpenAIAdapter:
         system_prompt: Optional[str] = None,
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        reasoning_effort: Optional[str] = None,
+        thinking: Optional[bool] = None,
+        safety_check: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
         """Execute a complete (non-streaming) chat completion.
@@ -488,6 +621,14 @@ class OpenAIAdapter:
             prompt_cache_miss_tokens, model. The three cache counters are
             0 when the provider reports none (observability only).
         """
+        reasoning_effort = normalize_reasoning_effort(
+            reasoning_effort, self.provider
+        )
+        thinking = self._resolve_thinking(thinking, reasoning_effort)
+        self._validate_reasoning_effort(reasoning_effort)
+        self._validate_thinking(thinking)
+        self._validate_safety_check(safety_check)
+        self.last_refusal = None
         client = self._get_client()
 
         messages: list[dict] = []
@@ -497,15 +638,18 @@ class OpenAIAdapter:
         messages.append({"role": "user", "content": prompt})
 
         if getattr(self.config, "lock_temperature", False):
-            temp = self._resolve_locked_temperature(None)
+            temp = self._resolve_locked_temperature(thinking)
         else:
-            temp = temperature if temperature is not None else self._default_temperature()
+            temp = temperature if temperature is not None else self._default_temperature(thinking)
         api_kwargs: dict[str, Any] = {"temperature": temp}
         if max_tokens is not None:
             api_kwargs["max_tokens"] = max_tokens
-        if self.config.top_p is not None:
-            api_kwargs["top_p"] = self.config.top_p
-        extra_body = self._build_extra_body()
+        top_p = self._resolve_top_p(thinking)
+        if top_p is not None:
+            api_kwargs["top_p"] = top_p
+        extra_body = self._build_extra_body(
+            thinking, reasoning_effort, safety_check
+        )
         if extra_body:
             api_kwargs["extra_body"] = extra_body
         extra_headers = self.config.resolve_extra_headers()
@@ -520,7 +664,11 @@ class OpenAIAdapter:
         )
 
         choice = response.choices[0]
+        refusal = getattr(choice.message, "refusal", None) or None
+        self.last_refusal = refusal
         content = choice.message.content or ""
+        if refusal:
+            content = SAFETY_REFUSAL_PREFIX + refusal
 
         prompt_tokens = 0
         completion_tokens = 0
@@ -539,13 +687,16 @@ class OpenAIAdapter:
             **cache_usage,
         }
 
-        return {
+        result = {
             "content": content,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             **cache_usage,
             "model": response.model if hasattr(response, "model") else self.model_id,
         }
+        if refusal:
+            result["refusal"] = refusal
+        return result
 
     async def close(self) -> None:
         """Close the adapter and release any resources.
@@ -580,11 +731,13 @@ class OpenAIAdapter:
         system_prompt: str | None = None,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        timeout: float | None = None,
         tools: list[dict] | None = None,
         tool_choice: str = "auto",
         images: list[str] | None = None,
         reasoning_effort: str | None = None,
         thinking: bool | None = None,
+        safety_check: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
         """Execute a chat completion with tool-calling support.
@@ -611,9 +764,12 @@ class OpenAIAdapter:
                 supports_reasoning_effort. On a model with
                 supports_thinking_toggle, an effort without an explicit
                 thinking choice auto-enables thinking (z.ai semantics).
-            thinking: Optional thinking toggle (Kimi K2.x-style), sent via
+            thinking: Optional thinking toggle, sent via
                 ``extra_body={"thinking": {"type": "enabled"|"disabled"}}``.
                 Requires supports_thinking_toggle.
+            safety_check: When true and supported, request DeepSeek's high-level
+                input/output review. A refusal produces visible content and a
+                raw ``refusal`` result field; accompanying tool calls are dropped.
 
         Returns:
             Dict with keys:
@@ -621,6 +777,8 @@ class OpenAIAdapter:
                 - tool_calls: list[dict] (parsed tool call requests)
                 - reasoning_content: str | None (Kimi/DeepSeek reasoning_content,
                   or MiniMax reasoning_details text joined)
+                - encrypted_content: str | None (Qwen 4 opaque reasoning
+                  ciphertext for history replay, never assistant text)
                 - token_usage: dict (prompt_tokens, completion_tokens,
                   total_tokens, plus prompt-cache counters cached_tokens /
                   prompt_cache_hit_tokens / prompt_cache_miss_tokens — 0 when
@@ -632,10 +790,15 @@ class OpenAIAdapter:
             ValueError: If images/reasoning_effort/thinking exceed the
                 model's capabilities (checked before any API call).
         """
+        reasoning_effort = normalize_reasoning_effort(
+            reasoning_effort, self.provider
+        )
         thinking = self._resolve_thinking(thinking, reasoning_effort)
         self._validate_images(images)
         self._validate_reasoning_effort(reasoning_effort)
         self._validate_thinking(thinking)
+        self._validate_safety_check(safety_check)
+        self.last_refusal = None
         client = self._get_client()
 
         # Build messages
@@ -666,17 +829,22 @@ class OpenAIAdapter:
         if getattr(self.config, "lock_temperature", False):
             temp = self._resolve_locked_temperature(thinking)
         else:
-            temp = temperature if temperature is not None else self._default_temperature()
+            temp = temperature if temperature is not None else self._default_temperature(thinking)
         if not getattr(self.config, "omit_temperature", False):
             api_kwargs["temperature"] = temp
 
         if max_tokens is not None:
             api_kwargs["max_tokens"] = max_tokens
+        if timeout is not None:
+            api_kwargs["timeout"] = timeout
 
-        if self.config.top_p is not None:
-            api_kwargs["top_p"] = self.config.top_p
+        top_p = self._resolve_top_p(thinking)
+        if top_p is not None:
+            api_kwargs["top_p"] = top_p
 
-        extra_body = self._build_extra_body(thinking, reasoning_effort)
+        extra_body = self._build_extra_body(
+            thinking, reasoning_effort, safety_check
+        )
         if extra_body:
             api_kwargs["extra_body"] = extra_body
 
@@ -688,24 +856,38 @@ class OpenAIAdapter:
         if extra_headers:
             api_kwargs["extra_headers"] = extra_headers
 
-        response, notice = await self._create_with_capability_retry(
-            client,
-            dict(
-                model=self.model_id,
-                messages=messages,
-                stream=False,
-                **api_kwargs,
-            ),
-            images=images,
-        )
+        from model_harness.core import activity
+
+        activity.emit("llm_started", model=self.model_id, stream=False)
+        try:
+            response, notice = await self._create_with_capability_retry(
+                client,
+                dict(
+                    model=self.model_id,
+                    messages=messages,
+                    stream=False,
+                    **api_kwargs,
+                ),
+                images=images,
+            )
+        except BaseException as exc:
+            activity.emit("llm_failed", model=self.model_id,
+                          error=type(exc).__name__)
+            raise
 
         choice = response.choices[0]
         message = choice.message
+        refusal = getattr(message, "refusal", None) or None
+        self.last_refusal = refusal
         content = message.content or ""
+        if refusal:
+            # Agents receive a visible terminal answer rather than an empty
+            # completion; the raw provider refusal remains available as metadata.
+            content = SAFETY_REFUSAL_PREFIX + refusal
 
-        # Parse tool calls
+        # A refusal is terminal; never execute tool calls returned beside it.
         tool_calls: list[dict] = []
-        if hasattr(message, "tool_calls") and message.tool_calls:
+        if not refusal and hasattr(message, "tool_calls") and message.tool_calls:
             for tc in message.tool_calls:
                 tc_dict: dict[str, Any] = {
                     "id": tc.id,
@@ -756,6 +938,8 @@ class OpenAIAdapter:
             "content": content,
             "tool_calls": tool_calls,
             "reasoning_content": reasoning_content,
+            # Qwen 4 ciphertext is opaque replay metadata, never answer text.
+            "encrypted_content": getattr(message, "encrypted_content", None),
             "token_usage": {
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
@@ -763,9 +947,12 @@ class OpenAIAdapter:
                 **cache_usage,
             },
         }
+        if refusal:
+            result["refusal"] = refusal
         if notice:
             # Capability 400 → retried stripped; let agents surface it.
             result["degraded"] = notice
+        activity.emit("llm_completed", model=self.model_id, stream=False)
         return result
         # --- BUGFIX REMOVED: ``self._client = None`` was dead code here
         #     (unreachable after return).  Moved to close() method above.

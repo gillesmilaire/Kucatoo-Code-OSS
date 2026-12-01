@@ -193,12 +193,12 @@ class TestPersistence:
         assert est["calibrated"] is False
 
     def test_cost_from_config_rates(self, store_dir):
-        # deepseek-v4-flash rates come from core.config (peak card) — the
+        # deepseek-flash rates come from core.config (peak card) — the
         # test derives the expectation from the same source so provider
         # repricings only change core/config.py, never this assertion.
         from model_harness.core.config import DEEPSEEK_V4_FLASH
-        budget.record_run("deepseek-v4-flash", "suite:x", 1, 1000, 10, 100)
-        est = budget.estimate_run("deepseek-v4-flash", "suite:x", 1)
+        budget.record_run("deepseek-flash", "suite:x", 1, 1000, 10, 100)
+        est = budget.estimate_run("deepseek-flash", "suite:x", 1)
         expected = (est["tokens"] / 1000
                     * (DEEPSEEK_V4_FLASH.cost_per_1k_input
                        + DEEPSEEK_V4_FLASH.cost_per_1k_output) / 2)
@@ -226,9 +226,9 @@ class TestEvalReportPersistence:
         assert loaded == report
 
     def test_filename_shape_without_profile(self, tmp_path):
-        path = save_eval_report({}, "deepseek-v4-flash", tmp_path)
+        path = save_eval_report({}, "deepseek-flash", tmp_path)
         name = path.name
-        assert name.endswith("_deepseek-v4-flash.json")
+        assert name.endswith("_deepseek-flash.json")
         assert "profilev" not in name
 
     def test_filename_shape_with_profile_version(self, tmp_path):

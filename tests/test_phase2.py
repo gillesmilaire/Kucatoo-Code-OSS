@@ -819,6 +819,10 @@ class TestBuiltinTools:
         """list_files returns directory contents."""
         old_cwd = os.getcwd()
         os.chdir(tmp_path)
+        from model_harness.tools import builtin as builtin_tools
+        from model_harness.tools.ported import common as ported_common
+        builtin_tools.WORKSPACE_ROOT = None
+        ported_common.set_workspace_root(None)
         try:
             (tmp_path / "a.txt").write_text("a")
             (tmp_path / "b.txt").write_text("b")

@@ -58,7 +58,7 @@ def _software_engineering_domain() -> DomainDefinition:
             "Follow the project's style guide (PEP8 for Python)",
             "Maximum function length: 50 lines",
         ],
-        preferred_model="deepseek-v4-pro",
+        preferred_model="deepseek-flash",
         temperature=0.2,
         domain_skills=["code_reviewer", "debugger"],
     )
@@ -130,7 +130,7 @@ def _devops_domain() -> DomainDefinition:
             "Use least-privilege IAM roles",
             "Tag all resources for cost tracking",
         ],
-        preferred_model="deepseek-v4-pro",
+        preferred_model="deepseek-flash",
         temperature=0.2,
         domain_skills=[],
     )
@@ -166,7 +166,7 @@ def _database_domain() -> DomainDefinition:
             "Test schema migrations on staging before production",
             "Use transactions for multi-step operations",
         ],
-        preferred_model="deepseek-v4-pro",
+        preferred_model="deepseek-flash",
         temperature=0.2,
         domain_skills=[],
     )

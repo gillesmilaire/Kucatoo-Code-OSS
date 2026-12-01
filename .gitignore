@@ -77,3 +77,19 @@ images/repo-rows-crop.png
 images/voice-col-shot.png
 images/voice-col-wide.png
 images/1550489c-*.jpg
+images/_*
+
+# Credential backups never belong in the tree: a copy of .env carries every
+# secret in it (2026-10-27: a revert backup was one git add -A from being
+# committed). The real backup lives outside the repo.
+*.env.bak*
+.env.*
+!.env.example
+
+# Local test images are not tracked (HEIC sources are converted outside the repo)
+images/*.heic
+images/*.HEIC
+
+
+# Per-workspace runtime history (prompts + filenames), never tracked
+vision_history.jsonl

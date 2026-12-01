@@ -20,7 +20,7 @@ Quick start::
     context = await profiles.get_system_prompt_context("user_1")
 
     # Extended API (sync)
-    profiles.set_preference("user_1", "model_preference", "deepseek-v4-pro")
+    profiles.set_preference("user_1", "model_preference", "deepseek-flash")
     profiles.learn_preferences("user_1")
     stats = profiles.get_model_usage_stats("user_1")
 """

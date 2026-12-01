@@ -62,11 +62,13 @@ class MockAgentResult:
 class MockAgent:
     """Mock agent object."""
     def __init__(self, agent_type: str = "reflective", model_id: Optional[str] = None,
-                 system_prompt: str = "", max_steps: int = 10):
+                 system_prompt: str = "", max_steps: int = 10, **kwargs):
         self.agent_type = agent_type
         self.model_id = model_id
         self.system_prompt = system_prompt
         self.max_steps = max_steps
+        # Extra create_agent kwargs (e.g. auto_confirm_tools) for pins.
+        self.create_kwargs = kwargs
         self.state = MagicMock()
         self.state.steps = []
 
@@ -79,8 +81,8 @@ class MockAgentFramework:
         self.created_agents: list[MockAgent] = []
 
     def create_agent(self, agent_type: str = "reflective", model_id: Optional[str] = None,
-                     system_prompt: str = "", max_steps: int = 10):
-        agent = MockAgent(agent_type, model_id, system_prompt, max_steps)
+                     system_prompt: str = "", max_steps: int = 10, **kwargs):
+        agent = MockAgent(agent_type, model_id, system_prompt, max_steps, **kwargs)
         self.created_agents.append(agent)
         return agent
 
@@ -459,6 +461,51 @@ class TestSkillTypes:
         created = agent_fw.created_agents[0]
         assert created.agent_type == "reflective"
         assert "app.py" in created.system_prompt
+
+    @pytest.mark.asyncio
+    async def test_agent_skill_defaults_to_no_auto_confirm_without_parent(self):
+        """Standalone skill children never invent confirmation authority."""
+        reg = make_registry()
+        agent_fw = MockAgentFramework()
+
+        skill = make_skill(
+            "headless-agent", "Headless Agent",
+            skill_type=SkillType.AGENT,
+            system_prompt_template="Summarize {{ text }}.",
+            agent_type="react",
+            parameters=[SkillParameter(name="text", required=True)],
+            timeout_sec=10,
+        )
+        reg.register(skill)
+
+        executor = make_executor(reg, agent_framework=agent_fw)
+        result = await executor.execute("headless-agent", {"text": "hello"})
+
+        assert result.success is True
+        assert agent_fw.created_agents[0].create_kwargs.get(
+            "auto_confirm_tools") is False
+
+    @pytest.mark.asyncio
+    async def test_tool_skill_does_not_confirm_wrapped_tool_by_default(self):
+        """Standalone TOOL skills use the explicit confirm=False default."""
+        reg = make_registry()
+        tool_sys = MockToolSystem()
+
+        skill = make_skill(
+            "wrap-tool", "Wrap Tool",
+            skill_type=SkillType.TOOL,
+            tool_name="read_file",
+            tool_args_template={"path": "{{ filepath }}"},
+            parameters=[SkillParameter(name="filepath", required=True)],
+            timeout_sec=10,
+        )
+        reg.register(skill)
+
+        executor = make_executor(reg, tool_system=tool_sys)
+        result = await executor.execute("wrap-tool", {"filepath": "/app/main.py"})
+
+        assert result.success is True
+        assert tool_sys.calls[0][1].get("confirm") is False
 
     @pytest.mark.asyncio
     async def test_ac6_6_agent_skill_without_framework(self):

@@ -46,9 +46,48 @@ from model_harness.memory.dtos import (
     ADMISSION_COMMITTED,
     estimate_tokens,
 )
+from model_harness.mesh.failures import should_failover
 
 logger = logging.getLogger(__name__)
 NL_JOIN = chr(10)
+
+
+def _parse_tool_arguments(args_str: str) -> dict:
+    """Parse only a complete JSON object; never rewrite string contents.
+
+    Regex-based trailing-comma repair also matched inside quoted commands and
+    URLs, silently changing what a tool executed. Malformed and non-object
+    inputs retain the original text solely for an actionable error.
+    """
+    text = (args_str or "").strip()
+    if not text:
+        return {}
+    try:
+        parsed = json.loads(text)
+    except (json.JSONDecodeError, TypeError, ValueError, RecursionError):
+        parsed = None
+    return parsed if isinstance(parsed, dict) else {"_raw": args_str}
+
+
+def _raw_argument_error(tool_name: str, arguments: Any) -> Optional[str]:
+    if not isinstance(arguments, dict) or set(arguments) != {"_raw"}:
+        return None
+    received = str(arguments.get("_raw"))[:200]
+    return (
+        f"Tool arguments for '{tool_name}' were not a valid JSON object, so "
+        f"the tool was not run. Received: {received!r}. Resend '{tool_name}' "
+        "with one JSON object containing its declared parameters."
+    )
+
+
+_RESERVED_EXECUTOR_CONTROLS = frozenset({
+    "production_grant", "principal", "session_id", "run_id", "confirm",
+    "mode", "allowed_tools",
+})
+
+
+class ToolQueryError(RuntimeError):
+    """A structured tool query failed; continuing without tools is unsafe."""
 
 
 class BaseAgent(ABC):
@@ -72,6 +111,7 @@ class BaseAgent(ABC):
         max_retries: int = 3,
         max_token_budget: int = 0,
         system_prompt: Optional[str] = None,
+        tools: Optional[list[str]] = None,
         enable_loop_detection: bool = True,
         loop_threshold: int = 3,
         auto_confirm_tools: bool = False,
@@ -97,30 +137,37 @@ class BaseAgent(ABC):
         self.model_id = model_id or getattr(
             harness.config, "default_model", None
         )
-        # Model-profile budget override: a profile's agent.max_steps wins
-        # only when the caller left max_steps at the class default (10) —
-        # an explicitly chosen budget always beats the profile
-        # (model_harness/core/profiles.py documents the rule).
-        if max_steps == 10:
-            from model_harness.core import profiles
-
-            profile_steps = profiles.get_agent_max_steps(self.model_id)
-            if profile_steps is not None:
-                max_steps = profile_steps
+        # Step budgets come only from the caller or its persisted session.
+        # Model profiles deliberately have no authority over this limit.
         self.max_steps = max_steps
         self.max_retries = max_retries
         self.max_token_budget = max_token_budget
+        #: The most recent cross-provider substitution for this agent, or None.
+        #: Read by the SSE layer so a step that continued on a different model
+        #: says so instead of appearing to have used the one that failed.
+        self.last_failover: Optional[dict] = None
+        #: The model that actually served the most recent step. Equals
+        #: ``model_id`` unless a cross-provider failover happened, in which case
+        #: it is the substitute — cost attribution must use THIS, not the
+        #: model the caller asked for.
+        self.serving_model: Optional[str] = None
         # Wall-clock budget (0 = unlimited). The run loop checks elapsed
         # time each step and at 80/90% emits a cap_warning; crossing it
         # stops the run with stop_reason="max_time" and offers Continue.
         self.max_time_sec = max_time_sec
         self._system_prompt_override = system_prompt
+        # None retains the legacy unrestricted catalog; an explicit empty
+        # list is a real capability grant of no tools at all.
+        self.allowed_tools = None if tools is None else frozenset(tools)
         self.enable_loop_detection = enable_loop_detection
         self.loop_threshold = loop_threshold
         # When True, auto-approve tools that declare requires_confirmation
         # (write_file, execute_python) during this agent's runs. Off by
         # default; interactive callers opt in.
         self.auto_confirm_tools = auto_confirm_tools
+        # A missing-write guard escalates the NEXT structured request to
+        # require a tool, preventing endless "I am writing" narration.
+        self._force_tool_choice = False
         # Operating mode (explore / plan / write_test / write_no_test). None
         # keeps the full-access default; strings are parsed tolerantly.
         self.mode = parse_mode(mode) if mode is not None else AgentMode.WRITE_TEST
@@ -184,9 +231,24 @@ class BaseAgent(ABC):
         #       Checked before EVERY tool call; when allowed is False the
         #       tool is refused with ``message`` as the observation. Used
         #       by the web layer for the bandwidth allowance.
+        #   production_confirmation_handler(tool_name, arguments) -> grant | None
+        #       Independent exact human-approval path for production tools.
+        #       Only the web production_ops profile installs it; neither
+        #       ordinary confirmation nor global auto-approve can invoke it.
+        self.production_confirmation_handler: Any = None
         self.confirmation_handler: Any = None
         self.question_handler: Any = None
         self.tool_gate_handler: Any = None
+        # Optional async callback installed by the caller (the web layer):
+        #   step_gate_handler(step) -> None
+        #       Awaited at the top of every step AND at the pre-tool
+        #       checkpoint, before the queued tool executes. The web layer
+        #       installs one only while an operator supervision session is
+        #       armed for this run (operator/supervisor.py), so that session
+        #       may hold the run (pause) or let it continue. MUST fail open:
+        #       the loop awaits it, so a broken handler would stall the run —
+        #       the supervisor gate is timeout-bounded on both ends.
+        self.step_gate_handler: Any = None
         # Optional async callback installed by the caller (the web layer):
         #   mode_escalation_handler(from_mode, to_mode, tool_name, reason)
         #       -> AgentMode | None
@@ -262,6 +324,16 @@ class BaseAgent(ABC):
         mode_addendum = profiles.get_mode_addendum(self.model_id, self.mode.value)
         if mode_addendum:
             prompt = f"{prompt}\n\n{mode_addendum}"
+        if self._is_debug_goal(getattr(self.state, "goal", "")):
+            prompt += (
+                "\n\nDEBUGGING EVIDENCE RULES: reproduce the failure and "
+                "capture runtime evidence BEFORE broad reconnaissance. Then "
+                "inspect only the implicated code, make one evidence-driven "
+                "change, and rerun the same focused reproduction. netstat, "
+                "process listings, broad searches, repeated reads, and probe "
+                "rewrites are not diagnosis or verification. Prefer existing "
+                "reproduction scripts; do not use inline Python on Windows."
+            )
         prompt = f"{prompt}\n\n{self._environment_context()}"
         suffix = profiles.get_system_prompt_suffix(self.model_id)
         if suffix:
@@ -334,6 +406,13 @@ class BaseAgent(ABC):
             ]
         except Exception:
             pass  # environment context is best-effort, never fatal
+        if system == "Windows":
+            lines.append(
+                "- Process diagnostics: use tasklist /FI \"PID eq <pid>\" or "
+                "PowerShell Get-CimInstance / Get-Process. Do not use WMIC; "
+                "it is deprecated and often unavailable. If an executable is "
+                "unavailable, switch approaches instead of retrying it."
+            )
         lines.append(
             "- For listing or inspecting files, prefer the list_files and "
             "file_tree tools over run_command — they are faster and "
@@ -590,9 +669,9 @@ class BaseAgent(ABC):
 
         The web layer appends to ``self.pending_instructions`` while the
         run is in flight (``POST /api/agent/instruct``); the loop calls
-        this at the start of each step AND between the think and the tool
-        execution (pre-tool checkpoint) so a steer queued during a slow
-        think is acted on before the next tool runs, not a full step later.
+        this at the start of each step, after each THINK, and between the
+        think and tool execution (pre-tool checkpoint), so a steer queued
+        during a slow think is reconsidered before acting or finishing.
 
         The instruction is framed as an active steering demand the model
         must reprioritize around, not a passive note — this addresses the
@@ -615,6 +694,10 @@ class BaseAgent(ABC):
                     "do not continue with a plan this steer contradicts."
                 ),
             })
+            if self.state is not None:
+                self.state.context.setdefault(
+                    "delivered_instructions", []
+                ).append(text)
         return count
 
     def _build_user_content(self, text: str) -> Any:
@@ -702,20 +785,34 @@ class BaseAgent(ABC):
     # evidence that a written artifact was actually checked. Used by the
     # WRITE_TEST verification guard (_verification_nudge).
     _VERIFIER_TOOL_ACTIONS = {
-        "run_tests", "run_python_script",
+        "run_tests", "run_python_script", "run_python_code",
         "validate_python_syntax", "validate_code_quality",
         "validate_runtime",
     }
 
+    @staticmethod
+    def _step_is_verifier(step) -> bool:
+        """Accept goal-relevant successful checks, not mere process activity."""
+        action = getattr(step, "action", None)
+        if action in BaseAgent._VERIFIER_TOOL_ACTIONS:
+            if not getattr(step, "error", None):
+                return True
+        if action == "run_command" and not getattr(step, "error", None):
+            command = str(getattr(step, "action_input", {}) or "").lower()
+            if not re.search(r"(?i)test|pytest|unittest|validat|build", command):
+                return False
+            output = str(getattr(step, "observation", "") or "").lower()
+            if re.search(r"(?i)\b(failed|error|exception|traceback)\b", output):
+                if "0 failed" not in output and "no errors" not in output:
+                    return False
+            return True
+        return False
+
     def _has_verifier_evidence(self) -> bool:
-        """True if a verifier-class tool has succeeded in this run."""
+        """True if goal-relevant verification has succeeded in this run."""
         if not self.state or not self.state.steps:
             return False
-        for s in self.state.steps:
-            if getattr(s, "action", None) in self._VERIFIER_TOOL_ACTIONS:
-                if not getattr(s, "error", None):
-                    return True
-        return False
+        return any(self._step_is_verifier(s) for s in self.state.steps)
 
     def _has_tool_evidence(self) -> bool:
         """True if ANY tool call has succeeded in this run.
@@ -737,6 +834,54 @@ class BaseAgent(ABC):
     # Not verified: close-out convention already forces honesty about what
     # was actually checked.
     _MAX_VERIFICATION_NUDGES = 2
+
+    async def _manual_verification_gate(self, goal: str) -> str:
+        """Ask the user to verify a claimed fix before accepting completion.
+
+        Returns ``not_applicable``, ``confirmed``, ``interrupted`` or
+        ``retry:<feedback>``. No question handler (headless runs) means no
+        behavior change. A rejected answer becomes new run context instead of
+        an automatic success claim.
+        """
+        if (not getattr(self, "manual_verification_enabled", True)
+                or self.question_handler is None or not self._has_successful_write()):
+            return "not_applicable"
+        prompt = {
+            "text": "The agent says the fix or new feature is ready. "
+                    "Confirm it works, or report that it is not fixed.",
+            "voice_text": (
+                "Please confirm the fix or new feature. Say confirmed fixed "
+                "if it works, or not fixed and explain what is still wrong."
+            ),
+        }
+        try:
+            answer = await self.question_handler(
+                prompt, ["Confirmed fixed", "Not fixed"], False)
+        except Exception:
+            return "interrupted"
+        if answer is None:
+            return "interrupted"
+        normalized = str(answer).strip().lower()
+        if normalized == "confirmed fixed":
+            self.state.context["manual_verification"] = {
+                "status": "confirmed", "goal": goal[:300],
+            }
+            self.state.context["verification_source"] = "user"
+            return "confirmed"
+        if normalized != "not fixed":
+            return "interrupted"
+        try:
+            detail = await self.question_handler({
+                "text": "What is still not working? Include any visible error "
+                        "or missing behavior you want the agent to fix next.",
+                "voice_text": "What is still not working?",
+            }, [], False)
+        except Exception:
+            return "interrupted"
+        if detail is None:
+            return "interrupted"
+        feedback = str(detail).strip()
+        return "retry:" + (feedback or "The user says the fix is not complete.")
 
     def _verification_nudge(self) -> Optional[str]:
         """Verification guard (WRITE_TEST): reject a FINAL_ANSWER when the
@@ -760,12 +905,12 @@ class BaseAgent(ABC):
             return None
         self.state.context["verification_nudges"] = nudges + 1
         return (
-            "You wrote a file this run, but you have NOT verified it with a "
-            "verifier tool yet. In WRITE & TEST mode a write must be "
-            "verified before the task is complete: run one of the verifier "
-            "tools (run_tests, run_python_script, validate_python_syntax, "
-            "validate_code_quality, validate_runtime) and check its result "
-            "before emitting FINAL_ANSWER. If verification is genuinely "
+            "You wrote a file this run, but you have NOT obtained goal-relevant "
+            "verification evidence with a verifier tool yet. In WRITE & TEST "
+            "mode a write must be verified before the task is complete: run "
+            "run_tests or the narrowest relevant validation, build, or runtime "
+            "reproduction and check its result before emitting FINAL_ANSWER. "
+            "If verification is genuinely "
             "impossible (e.g. no test suite exists and the artifact cannot "
             "be executed), do NOT claim completion — respond at a line "
             "start with 'BLOCKED: <why it cannot be verified, and what WAS "
@@ -781,14 +926,72 @@ class BaseAgent(ABC):
     # read-tool entries that reference the mutated path.
 
     _MUTATING_TOOL_ACTIONS = _WRITE_TOOL_ACTIONS | {"delete_file"}
-    _READ_TOOL_ACTIONS = {
+    _FILE_REVISION_READ_ACTIONS = {
         "read_file", "read_file_lines", "read_pdf", "file_exists",
-        "list_files", "find_files", "file_tree", "grep_search",
         "compare_file_content",
     }
+    _DIRECTORY_REVISION_READ_ACTIONS = {
+        "list_files", "find_files", "file_tree", "grep_search",
+    }
+    _READ_TOOL_ACTIONS = (
+        _FILE_REVISION_READ_ACTIONS | _DIRECTORY_REVISION_READ_ACTIONS
+    )
+    _READ_PATH_ARGUMENTS = {
+        "read_file": ("filepath", "path"),
+        "read_file_lines": ("filepath", "path"),
+        "read_pdf": ("filepath", "path"),
+        "file_exists": ("filepath", "path"),
+        "compare_file_content": ("filepath", "path"),
+        "list_files": ("directory", "path"),
+        "find_files": ("directory", "path"),
+        "file_tree": ("directory", "path"),
+        "grep_search": ("path", "directory", "filepath"),
+    }
+
+    def _read_call_revision(
+        self, action: str, action_input: dict | None
+    ) -> str | None:
+        """Return the current workspace revision a cached read depends on.
+
+        File reads use ``mtime_ns`` and size; directory/search reads use the
+        directory's ``mtime_ns``. Unresolvable, traversal, and stat-failure
+        cases return ``None`` so the caller always re-executes the tool.
+        """
+        if action not in self._READ_TOOL_ACTIONS:
+            return None
+        arguments = action_input or {}
+        raw_path = next(
+            (arguments[name] for name in self._READ_PATH_ARGUMENTS[action]
+             if isinstance(arguments.get(name), str) and arguments[name]),
+            None,
+        )
+        if raw_path is None:
+            if action not in self._DIRECTORY_REVISION_READ_ACTIONS:
+                return None
+            raw_path = "."
+        try:
+            from model_harness.tools.ported import common
+
+            path = common.resolve_path(raw_path, action)
+        except Exception:
+            return None
+        kind = (
+            "directory" if action in self._DIRECTORY_REVISION_READ_ACTIONS
+            else "file"
+        )
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            return f"{kind}:{path}:missing"
+        except Exception:
+            return None
+        if kind == "directory":
+            return f"{kind}:{path}:{stat.st_mtime_ns}"
+        return f"{kind}:{path}:{stat.st_mtime_ns}:{stat.st_size}"
 
     def _invalidate_read_cache(
-        self, executed_calls: dict, action_input: dict | None
+        self, executed_calls: dict, action_input: dict | None,
+        call_revisions: dict | None = None,
     ) -> None:
         """Drop cached read-tool results a file mutation may have staled.
 
@@ -806,6 +1009,8 @@ class BaseAgent(ABC):
                 continue
             if not paths or any(p in key for p in paths):
                 del executed_calls[key]
+                if call_revisions is not None:
+                    call_revisions.pop(key, None)
 
     # ── Leaked-markup detection ────────────────────────────────────
     # Some models emit a tool call or reasoning block as *text* in the
@@ -943,6 +1148,8 @@ class BaseAgent(ABC):
         step and ``continue``s its loop afterwards (a helper cannot
         yield on the caller's behalf).
         """
+        if observation == self._FILE_ACTION_GUARD_OBSERVATION:
+            self._force_tool_choice = True
         step.observation = observation
         step.status = AgentStatus.OBSERVING
         step.duration_ms = (time.time() - step_start) * 1000
@@ -951,7 +1158,8 @@ class BaseAgent(ABC):
         assistant_msg: dict = {"role": "assistant", "content": thought}
         if include_reasoning and reasoning_content:
             assistant_msg["reasoning_content"] = reasoning_content
-        messages.append(assistant_msg)
+        if thought.strip():
+            messages.append(assistant_msg)
         messages.append({"role": "user", "content": step.observation})
 
     def _complete_terminal_step(
@@ -1109,22 +1317,19 @@ class BaseAgent(ABC):
         })
         return False, override_max_steps
 
-    def _get_available_tools(self) -> list[dict]:
-        """Tool schemas for this run, adjusted for the agent's mode.
+    def _tool_allowed(self, tool_name: str) -> bool:
+        allowed = getattr(self, "allowed_tools", None)
+        return allowed is None or tool_name in allowed
 
-        Returns the tool system's OpenAI-format schemas, plus the special
-        ``ask_user`` tool whenever a ``question_handler`` is installed
-        (i.e. the web layer is driving the run).  Previously PLAN-only,
-        but agents in write modes also need to ask clarifying questions
-        — the handler already degrades gracefully in headless contexts.
-        (Read-only modes still *show* the write tools; attempting them
-        fails at the executor with a clear read-only-mode error the
-        agent can read.)
-        """
+    def _get_available_tools(self) -> list[dict]:
+        """Tool schemas for this run after mode and exact allowlist policy."""
         tools: list[dict] = []
         if self.tool_system:
-            tools = list(self.tool_system.get_openai_tools())
-        if self.question_handler is not None:
+            tools = [
+                tool for tool in self.tool_system.get_openai_tools()
+                if self._tool_allowed(tool.get("function", {}).get("name", ""))
+            ]
+        if self.question_handler is not None and self._tool_allowed("ask_user"):
             # Local import: keeps the tools package out of this module's
             # import graph (same pattern as _get_adapter's mesh import).
             from model_harness.tools.builtin import get_ask_user_openai_tool
@@ -1133,13 +1338,7 @@ class BaseAgent(ABC):
         return tools
 
     def _get_tool_descriptions(self) -> str:
-        """Formatted descriptions of available tools.
-
-        Serves from the registry's version-cached block (the §3.4
-        finding: per-run rebuilding cost ~70ms of loop-serialized CPU);
-        the ask_user line is appended when a question handler is
-        installed, exactly as before.
-        """
+        """Formatted descriptions of the same tools exposed to the model."""
         if not self.tool_system:
             return "(no tools available)"
         try:
@@ -1157,8 +1356,19 @@ class BaseAgent(ABC):
                         f"{fn.get('description', '')}"
                     )
                 return NL_JOIN.join(lines)
-            base = registry.descriptions()
-            if self.question_handler is not None:
+            if self.allowed_tools is None:
+                # Preserve the registry's version-cached legacy block.
+                base = registry.descriptions()
+            else:
+                lines = []
+                for name in registry.tool_names():
+                    if not self._tool_allowed(name):
+                        continue
+                    tool = registry.get(name)
+                    if tool is not None:
+                        lines.append(f"  - {name}: {tool.spec.description or ''}")
+                base = NL_JOIN.join(lines)
+            if self.question_handler is not None and self._tool_allowed("ask_user"):
                 from model_harness.tools.builtin import (
                     get_ask_user_openai_tool,
                 )
@@ -1178,6 +1388,13 @@ class BaseAgent(ABC):
         self.state = AgentState(goal=goal, agent_type=agent_type)
         self.state.mission = self._build_mission_contract(goal)
         return self.state
+
+    @staticmethod
+    def _is_debug_goal(goal: str) -> bool:
+        """Whether the goal is a concrete failure investigation."""
+        return bool(re.search(
+            r"(?i)\b(error|bug|500|fail(?:ed|ing|ure)?|broken|exception|"
+            r"traceback|not working|does not work)\b", goal or ""))
 
     def _build_mission_contract(self, goal: str) -> MissionContract:
         """Build the run's mission contract deterministically (no LLM call).
@@ -1209,7 +1426,14 @@ class BaseAgent(ABC):
             constraints.append(
                 "write/execute actions may require user approval"
             )
-        if self.mode == AgentMode.WRITE_TEST:
+        if self._is_debug_goal(goal):
+            verification = [
+                "real failure reproduced with runtime evidence before broad recon",
+                "root cause isolated to an implicated code path",
+                "focused reproduction or relevant validation passes after the change",
+                "verification tool (tests/validation) passes before FINAL_ANSWER",
+            ]
+        elif self.mode == AgentMode.WRITE_TEST:
             verification = [
                 "verification tool (tests/validation) passes before "
                 "FINAL_ANSWER"
@@ -1332,8 +1556,12 @@ class BaseAgent(ABC):
                 active_model, messages, tools
             )
         except Exception as e:
-            logger.warning("Tool-aware query failed, falling back: %s", e)
-            # Fallback: use harness.query_stream
+            if tools:
+                # Never ask a tool-enabled agent to continue with no tools:
+                # that produces confident "write is unavailable" narration
+                # and guarantees the requested artifact cannot be created.
+                raise ToolQueryError(str(e)) from e
+            logger.warning("Tool-free query failed, using text fallback: %s", e)
             result = await self._query_fallback(active_model, messages, tools)
         if compaction_notice:
             # Surfaced on the step by the agent loops (step.notices) so the
@@ -1353,47 +1581,157 @@ class BaseAgent(ABC):
         """Query the model with tool-calling support via the adapter.
 
         Uses OpenAI-compatible chat.completions.create with tools param.
+
+        Agent mode reaches the provider adapter directly (``_get_adapter``)
+        rather than through ``ProviderMesh.query``, so the mesh's fallback chain
+        never sees these calls at all. Cross-provider failover therefore has to
+        live here too, or the mode that matters most is the one it does not
+        cover.
+
+        What must NOT change on a retry: the messages, the tools, and the
+        structured request. ``_query_fallback`` (the tool-less degradation) is a
+        different thing and is still the last resort after this chain.
         """
-        # Get adapter from mesh
+        chain = self._failover_chain(model_id, requires_tools=bool(tools))
+        last_error: Optional[BaseException] = None
+
+        for candidate in chain:
+            try:
+                return await self._chat_complete_structured(
+                    candidate, messages, tools)
+            except Exception as exc:  # noqa: BLE001 - classified below
+                if candidate == chain[-1]:
+                    raise
+                retryable, failure = should_failover(exc)
+                if not retryable:
+                    # Our request or credential is wrong, or the answer was
+                    # refused. A substitute changes none of that.
+                    raise
+                last_error = exc
+                logger.warning(
+                    "agent model %s failed (%s) — continuing on %s",
+                    candidate, failure.kind, chain[chain.index(candidate) + 1],
+                )
+                self._record_failover(candidate, chain, failure)
+        if last_error is not None:  # pragma: no cover - the loop always raises
+            raise last_error
+        return {"content": "", "tool_calls": [], "token_usage": {}}
+
+    async def _chat_complete_structured(
+        self,
+        model_id: str,
+        messages: list[dict],
+        tools: Optional[list[dict]],
+    ) -> dict:
+        """One tool-aware completion against ``model_id``, with its own params.
+
+        Per-model rather than hoisted out of the loop: temperature is a property
+        of the model being called.
+
+        ``thinking`` and ``reasoning_effort`` are forwarded unconditionally, as
+        they always were — NOT pre-filtered against the substitute's declared
+        capabilities. The adapter already validates them and retries once with
+        the offending parameter stripped (``mesh/adapter.py``
+        ``_classify_capability_400``), so a substitute that rejects them still
+        answers; pre-filtering here would silently change the request shape for
+        every model and drop a parameter the caller explicitly asked for.
+        """
         adapter = self._get_adapter(model_id)
 
-        # Build kwargs
-        kwargs: dict[str, Any] = {}
+        # Large tool histories and reasoning models can exceed the 90 s
+        # client default. Keep agent calls bounded, but allow them to finish.
+        kwargs: dict[str, Any] = {"timeout": 180.0}
         if tools:
             kwargs["tools"] = tools
-            kwargs["tool_choice"] = "auto"
+            kwargs["tool_choice"] = (
+                "required" if self._force_tool_choice else "auto"
+            )
         if self.reasoning_effort:
-            # Passed through to the adapter, which validates it against the
-            # model's supports_reasoning_effort / reasoning_efforts config.
             kwargs["reasoning_effort"] = self.reasoning_effort
         if self.thinking is not None:
-            # Kimi K2.x-style thinking toggle; adapter validates against
-            # the model's supports_thinking_toggle config.
             kwargs["thinking"] = self.thinking
+        if getattr(self, "safety_check", False):
+            kwargs["safety_check"] = True
 
-        # Determine temperature
         cfg = self.harness.registry.get(model_id)
-        temperature = getattr(cfg, "temperature", 0.2) if cfg else 0.2
-        kwargs["temperature"] = temperature
+        kwargs["temperature"] = getattr(cfg, "temperature", 0.2) if cfg else 0.2
 
-        response = await adapter.chat_complete(
-            messages=messages,
-            **kwargs,
-        )
-
-        # Parse response
-        content = response.get("content", "")
-        tool_calls = response.get("tool_calls", [])
-        usage = response.get("token_usage", {})
+        response = await adapter.chat_complete(messages=messages, **kwargs)
 
         return {
-            "content": content,
-            "tool_calls": tool_calls,
+            "content": response.get("content", ""),
+            "tool_calls": response.get("tool_calls", []),
             # Reasoning content from thinking models (Kimi/DeepSeek/MiniMax);
-            # agents replay it on assistant history messages.
+            # agents replay it on assistant history messages. Qwen 4's
+            # encrypted reasoning stays separate from the display summary.
             "reasoning_content": response.get("reasoning_content"),
-            "token_usage": usage,
+            "encrypted_content": response.get("encrypted_content"),
+            "refusal": response.get("refusal"),
+            "token_usage": response.get("token_usage", {}),
         }
+
+    def _failover_chain(self, model_id: str, *, requires_tools: bool) -> list[str]:
+        """``[model_id, *substitutes]`` for an agent step.
+
+        Fail-open: no chain, no table, no flag or any error → just the model the
+        run asked for, exactly as before this feature existed.
+        """
+        try:
+            from model_harness.mesh import failover as failover_policy
+            from model_harness.mesh import substitutes as subs
+
+            ctx = failover_policy.context_for_request(
+                requires_tools=requires_tools)
+            chain = subs.chain_for(model_id, registry=self.harness.registry,
+                                   ctx=ctx)
+        except Exception:
+            logger.warning("agent failover chain unavailable for %s", model_id,
+                           exc_info=True)
+            return [model_id]
+        if chain:
+            logger.info("agent failover chain for %s: %s", model_id,
+                        subs.describe(chain))
+        return [model_id] + [c.model_id for c in chain]
+
+    def _record_failover(self, failed: str, chain: list[str],
+                         failure: Any) -> None:
+        """Record the substitution where the SSE layer and run history can see
+        it. A silent model switch is the outcome customers forgive least."""
+        try:
+            index = chain.index(failed)
+            served_by = chain[index + 1] if index + 1 < len(chain) else ""
+        except ValueError:  # pragma: no cover - defensive
+            served_by = ""
+        self.last_failover = {
+            "from": failed,
+            "to": served_by,
+            "kind": getattr(failure, "kind", ""),
+            "reason": (f"'{failed}' stopped answering "
+                       f"({getattr(failure, 'kind', 'failure')}) — continuing"
+                       f" on {served_by}"),
+        }
+        from model_harness.core import activity
+        activity.emit(
+            "llm_retry", model=served_by,
+            reason=f"failover from {failed} ({getattr(failure, 'kind', 'failure')})",
+            failed_model=failed,
+        )
+        # The model that ACTUALLY served this step. Cost attribution reads it:
+        # charging a run at the requested model's rates when a substitute did
+        # the work misreports the spend, and on a capped tier the cap is
+        # enforced against that number — so an undercount is money we are
+        # spending without seeing it.
+        self.serving_model = served_by or failed
+        # Feed the circuit breaker: agent traffic never passes through the mesh,
+        # so without this the breaker is blind to the failures that matter most
+        # and can never learn that a provider is down.
+        try:
+            mesh = getattr(self.harness, "provider_mesh", None)
+            if mesh is not None:
+                mesh.health_checker.record_failure(failed)
+        except Exception:  # pragma: no cover - defensive
+            pass
+
 
     async def _query_fallback(
         self,
@@ -1404,6 +1742,12 @@ class BaseAgent(ABC):
         """Fallback query method using harness streaming.
 
         This doesn't support native tool-calling but can still produce text.
+
+        It follows the same substitute chain as ``_query_with_tools``: without
+        that, a failed chain would land here, re-ask the model that just died,
+        and quietly undo the failover that had already been decided — the
+        customer would get an error from the endpoint we had just routed away
+        from.
         """
         # Build a prompt from messages
         prompt_parts = []
@@ -1421,12 +1765,28 @@ class BaseAgent(ABC):
 
         prompt = "\n\n".join(prompt_parts)
 
+        chain = self._failover_chain(model_id, requires_tools=False)
         chunks: list[str] = []
-        async for chunk in self.harness.query_stream(
-            prompt,
-            model_id=model_id,
-        ):
-            chunks.append(chunk)
+        for candidate in chain:
+            chunks = []
+            try:
+                async for chunk in self.harness.query_stream(
+                    prompt,
+                    model_id=candidate,
+                ):
+                    chunks.append(chunk)
+                break
+            except Exception as exc:  # noqa: BLE001 - classified below
+                if candidate == chain[-1]:
+                    raise
+                retryable, failure = should_failover(exc)
+                if not retryable:
+                    raise
+                logger.warning(
+                    "agent streaming fallback: %s failed (%s) — trying %s",
+                    candidate, failure.kind, chain[chain.index(candidate) + 1],
+                )
+                self._record_failover(candidate, chain, failure)
 
         full_text = "".join(chunks)
         prompt_tok = estimate_tokens(prompt)
@@ -1777,6 +2137,22 @@ class BaseAgent(ABC):
         Returns:
             Tuple of (success, output, error_message).
         """
+        if not self._tool_allowed(tool_name):
+            return False, None, f"Tool '{tool_name}' is not allowed for this run"
+        raw_error = _raw_argument_error(tool_name, arguments)
+        if raw_error:
+            return False, None, raw_error
+        if not isinstance(arguments, dict):
+            return False, None, (
+                f"Tool arguments for '{tool_name}' must be a JSON object; "
+                "the tool was not run."
+            )
+        reserved = _RESERVED_EXECUTOR_CONTROLS.intersection(arguments)
+        if reserved:
+            return False, None, (
+                f"Tool '{tool_name}' rejected reserved executor controls: "
+                + ", ".join(sorted(reserved))
+            )
         if not self.tool_system:
             return False, None, "No tool system available"
 
@@ -1785,6 +2161,24 @@ class BaseAgent(ABC):
         # question event and waits for the user's answer).
         if tool_name == "ask_user":
             return await self._handle_ask_user(arguments)
+
+        if (tool_name == "live_login_and_fetch"
+                and self.question_handler is not None
+                and not arguments.get("credentials_file")
+                and not (arguments.get("username") and arguments.get("password"))):
+            answer = await self.question_handler(
+                "Enter login credentials as username:password, or a "
+                "workspace credentials file path (JSON/key=value).", [], False)
+            if not answer:
+                return False, None, "Login credentials were not provided"
+            arguments = dict(arguments)
+            answer = str(answer).strip()
+            if answer.lower().endswith((".json", ".txt", ".cfg")):
+                arguments["credentials_file"] = answer
+            elif ":" in answer:
+                arguments["username"], arguments["password"] = answer.split(":", 1)
+            else:
+                return False, None, "Expected username:password or a credentials file"
 
         # Pre-tool gate (e.g. bandwidth): refuse the tool with a clear
         # message before it runs anything heavy.
@@ -1807,7 +2201,17 @@ class BaseAgent(ABC):
             # may accept **kwargs but dispatch to lambdas that don't, and
             # those failures get swallowed into result.error (not raised),
             # so exception-based retry can't catch them.
+            production_controls = {}
+            if self.production_confirmation_handler is not None:
+                for param, value in (
+                    ("principal", getattr(self, "principal", "")),
+                    ("session_id", getattr(self, "session_id", None)),
+                    ("run_id", getattr(self, "run_id", "")),
+                ):
+                    if self._execute_tool_accepts(param):
+                        production_controls[param] = value
             call_kwargs = dict(arguments)
+            call_kwargs.update(production_controls)
             if self.auto_confirm_tools and self._execute_tool_accepts("confirm"):
                 call_kwargs["confirm"] = True
             # Same explicit-parameter rule for the agent mode: the real
@@ -1829,6 +2233,46 @@ class BaseAgent(ABC):
                 )
             finally:
                 current_parent_agent.reset(parent_token)
+            # Production has its own human-approval protocol and opaque grant
+            # transport. The grant is never copied into arguments, observations,
+            # step state, or logs, and this branch never calls the ordinary
+            # confirmation handler (including when global auto-approve is on).
+            if (
+                not result.success
+                and getattr(result, "production_confirmation_required", False)
+            ):
+                if self.production_confirmation_handler is None:
+                    return False, None, result.error or "Production approval required"
+                try:
+                    grant = await self.production_confirmation_handler(
+                        tool_name, arguments
+                    )
+                except Exception:
+                    grant = None
+                if not grant:
+                    return False, None, f"Production operation '{tool_name}' was not approved"
+                if not self._tool_allowed(tool_name):
+                    return False, None, f"Tool '{tool_name}' is not allowed for this run"
+                required_controls = (
+                    "confirm", "production_grant", "principal", "session_id", "run_id"
+                )
+                if not all(self._execute_tool_accepts(name) for name in required_controls):
+                    return False, None, "Production grant transport is unavailable"
+                retry_kwargs = dict(arguments)
+                retry_kwargs.update(production_controls)
+                retry_kwargs["confirm"] = True
+                retry_kwargs["production_grant"] = grant
+                if self._execute_tool_accepts("production"):
+                    retry_kwargs["production"] = True
+                if self._execute_tool_accepts("mode"):
+                    retry_kwargs["mode"] = self.mode
+                parent_token = current_parent_agent.set(self)
+                try:
+                    result = await self.tool_system.execute_tool(
+                        tool_name, **retry_kwargs
+                    )
+                finally:
+                    current_parent_agent.reset(parent_token)
             # Confirmation-gated tool blocked and a confirmation handler is
             # installed (interactive contexts): ask the user, then either
             # re-execute confirmed or report the denial as the observation.
@@ -1839,6 +2283,8 @@ class BaseAgent(ABC):
             ):
                 approved = await self.confirmation_handler(tool_name, arguments)
                 if approved:
+                    if not self._tool_allowed(tool_name):
+                        return False, None, f"Tool '{tool_name}' is not allowed for this run"
                     retry_kwargs = dict(arguments)
                     retry_kwargs["confirm"] = True
                     if self._execute_tool_accepts("mode"):
@@ -1874,6 +2320,8 @@ class BaseAgent(ABC):
                         # The next THINK call must rebuild the system message
                         # so the new mode's policy addendum replaces the old.
                         self._system_stale = True
+                        if not self._tool_allowed(tool_name):
+                            return False, None, f"Tool '{tool_name}' is not allowed for this run"
                         retry_kwargs = dict(arguments)
                         if self.auto_confirm_tools and self._execute_tool_accepts("confirm"):
                             retry_kwargs["confirm"] = True
@@ -1952,16 +2400,12 @@ class BaseAgent(ABC):
             name = fn.get("name", tc.get("name", ""))
             args_str = fn.get("arguments", tc.get("arguments", "{}"))
 
-            # Parse arguments (may be JSON string or dict)
             if isinstance(args_str, str):
-                try:
-                    args = json.loads(args_str)
-                except json.JSONDecodeError:
-                    args = {"_raw": args_str}
+                args = _parse_tool_arguments(args_str)
             elif isinstance(args_str, dict):
                 args = args_str
             else:
-                args = {}
+                args = {"_raw": repr(args_str)}
 
             parsed.append({
                 "id": tc.get("id", ""),
@@ -1978,7 +2422,8 @@ class BaseAgent(ABC):
         if not step.action:
             return None
         return [{
-            "id": f"call_{step.step_number}",
+            "id": (getattr(step, "tool_call_id", None)
+                   or f"call_{getattr(self, 'tool_call_offset', 0) + step.step_number}"),
             "type": "function",
             "function": {
                 "name": step.action,

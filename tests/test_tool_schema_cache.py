@@ -145,7 +145,7 @@ class TestCacheAwareCost:
 
         t = CostTracker()
         t.record_usage(
-            model_id="deepseek-v4-flash",
+            model_id="deepseek-flash",
             prompt_tokens=1000, completion_tokens=1000,
             cost_per_1k_input=0.002, cost_per_1k_output=0.006,
             cached_tokens=800, cache_price_ratio=0.1,

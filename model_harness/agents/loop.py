@@ -38,7 +38,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Optional
 
-from model_harness.agents.dtos import AgentStatus, AgentStep
+from model_harness.agents import recommendations
+from model_harness.agents.base import ToolQueryError
+from model_harness.agents.dtos import AgentState, AgentStatus, AgentStep
 
 logger = logging.getLogger(__name__)
 
@@ -54,13 +56,20 @@ class RunState:
     messages: list[dict] = field(default_factory=list)
     collected_steps: list[AgentStep] = field(default_factory=list)
     executed_calls: dict[str, str] = field(default_factory=dict)
+    call_revisions: dict[str, str] = field(default_factory=dict)
     budget_warned: set = field(default_factory=set)
     time_warned: set = field(default_factory=set)
     markup_nudges: int = 0
     override_max_steps: int = 0
     run_start: float = 0.0
     step_num: int = 0
+    tool_call_offset: int = 0
+    recon_steps: int = 0
+    evidence_nudged: bool = False
+    file_action_nudges: int = 0
     retry_count: int = 0  # reflective's AC-3.11 retry budget
+    retry_key: str = ""
+    encrypted_content: Optional[str] = None
 
     def count_successful_writes(self, write_actions) -> int:
         return sum(
@@ -75,6 +84,18 @@ class AgentLoopEngine:
 
     def __init__(self, agent: Any):
         self.a = agent
+
+    def _checkpoint(self, run: RunState, phase: str, step=None) -> None:
+        """Persist only at committed boundaries; persistence never stops a run."""
+        if phase in ("committed", "completed") and step is not None:
+            recommendations.record_committed_step(self.a, step)
+        handler = getattr(self.a, "checkpoint_handler", None)
+        if handler is None:
+            return
+        try:
+            handler(run=run, phase=phase, step=step)
+        except Exception:
+            logger.warning("agent checkpoint failed", exc_info=True)
 
     # ── strategy surface (read off the agent) ──────────────────────
 
@@ -106,19 +127,55 @@ class AgentLoopEngine:
             override_max_steps=kwargs.get("max_steps", a.max_steps),
             run_start=time.time(),
         )
+        # Terminal telemetry comes from the loop itself, not inferred from
+        # display steps or a possibly extended constructor budget.
+        a.steps_executed = 0
+        a.effective_max_steps = run.override_max_steps
         run.messages = a._seed_run_messages(goal, kwargs.get("prior_messages"))
+        resume = kwargs.get("resume_checkpoint") or {}
+        if resume.get("agent_state"):
+            a.state = AgentState.from_dict(resume["agent_state"])
+            a.state.status = AgentStatus.THINKING
+            a.state.stop_reason = None
+            recommendations.restore_recommendations(a)
+        run.executed_calls = dict(resume.get("executed_calls") or {})
+        run.call_revisions = dict(resume.get("call_revisions") or {})
+        run.tool_call_offset = int(resume.get("step_num") or 0)
+        a.tool_call_offset = run.tool_call_offset
         tools = a._get_available_tools()
 
         step_0 = AgentStep(
-            step_number=0,
+            step_number=run.tool_call_offset,
             thought=a.loop_intro(goal),
             status=AgentStatus.THINKING,
         )
         a.state.add_step(step_0)
         run.collected_steps.append(step_0)
+        self._checkpoint(run, "started", step_0)
         yield step_0
 
         while True:
+            # TODO children may finish as soon as a committed boundary has
+            # both a successful artifact write and verifier-class evidence.
+            # Ordinary ReAct/Reflective runs still require a model terminal.
+            if (getattr(a, "verified_completion_latch", False)
+                    and a._has_successful_write()
+                    and a._has_verifier_evidence()):
+                step = AgentStep(
+                    step_number=run.tool_call_offset + run.step_num + 1,
+                    thought="TODO write and verification evidence committed.",
+                )
+                a._complete_terminal_step(
+                    step,
+                    "TODO leaf completed with successful write and verification.",
+                    run.collected_steps, time.time(),
+                    stop_reason="completed",
+                )
+                self._checkpoint(run, "completed", step)
+                yield step
+                await a._finalize_run_memory()
+                return
+
             cap_break, run.run_start = await a._run_time_cap_gate(
                 goal=goal, messages=run.messages,
                 collected_steps=run.collected_steps,
@@ -126,6 +183,19 @@ class AgentLoopEngine:
             )
             if cap_break:
                 break
+
+            if (run.step_num >= run.override_max_steps
+                    and getattr(a, "auto_split_on_cap", False)):
+                # A TODO child asks its planner for smaller leaves instead of
+                # interrupting the user for more steps. Ordinary agents keep
+                # the normal cap-extension question below.
+                a.state.status = AgentStatus.FAILED
+                a.state.stop_reason = "split_requested"
+                self._checkpoint(
+                    run, "split_requested", run.collected_steps[-1]
+                )
+                await a._finalize_run_memory()
+                return
 
             if run.step_num >= run.override_max_steps:
                 cap_break, run.override_max_steps = (
@@ -136,13 +206,26 @@ class AgentLoopEngine:
                         budget_warned=run.budget_warned,
                     )
                 )
+                a.effective_max_steps = run.override_max_steps
                 if cap_break:
                     break
             run.step_num += 1
+            a.steps_executed = run.step_num
             step_start = time.time()
             step = AgentStep(
-                step_number=run.step_num, status=AgentStatus.THINKING
+                step_number=run.tool_call_offset + run.step_num, status=AgentStatus.THINKING
             )
+
+            # Operator supervision gate (only installed while a session is
+            # armed — see operator/supervisor.py). Awaited at the top of the
+            # step so a pause lands BEFORE the next think/act. Fail-open: a
+            # handler that raises is dropped for the rest of the run rather
+            # than allowed to break or stall it.
+            if a.step_gate_handler is not None:
+                try:
+                    await a.step_gate_handler(step)
+                except Exception:
+                    a.step_gate_handler = None
 
             try:
                 # ── budget notices (99 = ephemeral) + steering ──
@@ -162,6 +245,12 @@ class AgentLoopEngine:
 
                 # ── THINK ──
                 think_result = await a._think(run.messages, tools)
+                # A steer queued during a slow THINK must be reconsidered
+                # before decoding the response. Otherwise a FINAL_ANSWER can
+                # complete the run while the instruction is still queued.
+                while a.pending_instructions:
+                    a._drain_pending_instructions(run.messages)
+                    think_result = await a._think(run.messages, tools)
                 for msg in ephemeral:
                     try:
                         run.messages.remove(msg)
@@ -172,6 +261,7 @@ class AgentLoopEngine:
                 )
                 token_usage = think_result.get("token_usage", {})
                 reasoning_content = think_result.get("reasoning_content")
+                run.encrypted_content = think_result.get("encrypted_content")
 
                 step.thought = thought
                 step.token_usage = token_usage
@@ -229,25 +319,74 @@ class AgentLoopEngine:
                     reasoning_content, step_start,
                 )
                 if outcome == "yielded_continue":
+                    self._checkpoint(run, "committed", step)
                     yield step
                     continue
                 if outcome == "terminal":
+                    self._checkpoint(run, "completed", step)
                     yield step
                     await a._finalize_run_memory()
                     return
 
                 # ── ACT (first tool call only) ──
                 tc = parsed_tool_calls[0]
+                a._force_tool_choice = False
                 step.action = tc["name"]
                 step.action_input = tc["arguments"]
+                step.tool_call_id = (
+                    tc.get("id") or f"call_{run.tool_call_offset + run.step_num}"
+                )
                 step.status = AgentStatus.ACTING
+
+                if a._is_debug_goal(run.goal) and not run.evidence_nudged:
+                    if a._step_is_verifier(step):
+                        run.recon_steps = 0
+                    else:
+                        run.recon_steps += 1
+                        if run.recon_steps >= 3:
+                            run.messages.append({
+                                "role": "user",
+                                "content": (
+                                    "EVIDENCE CHECK: stop broad reconnaissance. "
+                                    "Reproduce the reported failure now with an "
+                                    "existing focused probe or runtime check and "
+                                    "capture its result. Only then inspect the "
+                                    "implicated code. Do not use netstat, process "
+                                    "enumeration, or more broad searches as a substitute."
+                                ),
+                            })
+                            run.evidence_nudged = True
 
                 call_key = step.action + "\x00" + json.dumps(
                     step.action_input or {}, sort_keys=True, default=str
                 )
 
-                # Repeat-call nudge (exact duplicate).
-                if call_key in run.executed_calls:
+                # Repeat-call nudge (exact duplicate). Filesystem reads are
+                # reusable only while their saved and current revisions match;
+                # older checkpoints without revisions always read once afresh.
+                is_read = step.action in a._READ_TOOL_ACTIONS
+                read_revision = (
+                    a._read_call_revision(step.action, step.action_input)
+                    if is_read else None
+                )
+                command_text = str(step.action_input or "").lower()
+                is_verifier = (
+                    step.action in a._VERIFIER_TOOL_ACTIONS
+                    or (step.action == "run_command" and re.search(
+                        r"(?i)test|pytest|unittest|validat|build", command_text))
+                )
+                # Verification must observe current state. Reusing a pre-edit
+                # test result can falsely block (or falsely prove) completion.
+                reusable_call = not is_verifier and call_key in run.executed_calls and (
+                    not is_read
+                    or (read_revision is not None
+                        and run.call_revisions.get(call_key) == read_revision)
+                )
+                stale_read = (
+                    is_read and call_key in run.executed_calls
+                    and not reusable_call
+                )
+                if reusable_call:
                     step.observation = a._REPEAT_NUDGE_TEMPLATE.format(
                         action=step.action,
                         earlier=run.executed_calls[call_key],
@@ -268,12 +407,15 @@ class AgentLoopEngine:
                     step.duration_ms = (time.time() - step_start) * 1000
                     a.state.add_step(step)
                     run.collected_steps.append(step)
+                    self._checkpoint(run, "committed", step)
                     continue
 
-                # Loop detection (AC-3.12).
-                if a.enable_loop_detection and a._loop_detector.observe(
-                    step.action, step.action_input
-                ):
+                # Loop detection (AC-3.12). A read whose revision changed is
+                # intentional fresh evidence, not a blind repeated call.
+                if (not stale_read and a.enable_loop_detection
+                        and a._loop_detector.observe(
+                            step.action, step.action_input
+                        )):
                     step.observation = (
                         f"Loop detected: action '{step.action}' "
                         f"with same input repeated {a.loop_threshold} times. "
@@ -297,13 +439,22 @@ class AgentLoopEngine:
                     step.duration_ms = (time.time() - step_start) * 1000
                     a.state.add_step(step)
                     run.collected_steps.append(step)
+                    self._checkpoint(run, "committed", step)
                     continue
 
                 if self.yield_acting:
                     step.status = AgentStatus.ACTING
                     yield step
 
-                # Pre-tool steering checkpoint.
+                # Pre-tool steering checkpoint. The supervision gate runs
+                # first, so an operator pause taken here holds the run before
+                # the queued tool executes; a steer drained by the checkpoint
+                # below then forces a re-think of that same call.
+                if a.step_gate_handler is not None:
+                    try:
+                        await a.step_gate_handler(step)
+                    except Exception:
+                        a.step_gate_handler = None
                 if a._drain_pending_instructions(run.messages):
                     reconsider = await a._think(run.messages, tools)
                     reconsidered = a._parse_tool_calls(
@@ -318,6 +469,7 @@ class AgentLoopEngine:
 
                 # ── OBSERVE: execute ──
                 step.status = AgentStatus.OBSERVING
+                self._checkpoint(run, "tool_started", step)
                 success, output, error = await a._execute_tool_call(
                     step.action, step.action_input
                 )
@@ -336,9 +488,18 @@ class AgentLoopEngine:
                     run.executed_calls[call_key] = (
                         step.observation or ""
                     )[:500]
+                    if is_read:
+                        committed_revision = a._read_call_revision(
+                            step.action, step.action_input
+                        )
+                        if committed_revision is None:
+                            run.call_revisions.pop(call_key, None)
+                        else:
+                            run.call_revisions[call_key] = committed_revision
                 if success and step.action in a._MUTATING_TOOL_ACTIONS:
                     a._invalidate_read_cache(
-                        run.executed_calls, step.action_input
+                        run.executed_calls, step.action_input,
+                        run.call_revisions,
                     )
 
                 if self.yield_observing:
@@ -349,14 +510,30 @@ class AgentLoopEngine:
                     step, run, thought, reasoning_content, step_start
                 )
                 if terminal == "terminal":
+                    self._checkpoint(run, "completed", step)
                     yield step
                     await a._finalize_run_memory()
                     return
                 if terminal == "yielded_continue":
+                    self._checkpoint(run, "committed", step)
                     yield step
                     continue
                 # "appended": react default — history already appended.
+                self._checkpoint(run, "committed", step)
 
+            except ToolQueryError as e:
+                step.status = AgentStatus.FAILED
+                step.error = f"ToolQueryError: {e}"
+                step.observation = step.error
+                step.duration_ms = (time.time() - step_start) * 1000
+                a.state.add_step(step)
+                a.state.status = AgentStatus.FAILED
+                a.state.stop_reason = "interrupted"
+                run.collected_steps.append(step)
+                self._checkpoint(run, "committed", step)
+                yield step
+                await a._finalize_run_memory()
+                return
             except Exception as e:
                 step.status = AgentStatus.FAILED
                 step.error = f"{type(e).__name__}: {e}"
@@ -379,6 +556,7 @@ class AgentLoopEngine:
                             f"Please try a different approach."
                         ),
                     })
+                    self._checkpoint(run, "committed", step)
                     continue
                 # At the cap: fall through to the top-of-loop extension
                 # offer.
@@ -390,6 +568,8 @@ class AgentLoopEngine:
                 goal, run.override_max_steps, run.collected_steps,
                 run.run_start,
             )
+            final_step.step_number += run.tool_call_offset
+            self._checkpoint(run, "cap", final_step)
             yield final_step
 
         await a._finalize_run_memory()
@@ -417,13 +597,48 @@ class AgentLoopEngine:
             final = re.split(_FINAL_ANSWER_RE, thought)[-1].strip()
             final = final.strip("`'\"")
             if a._needs_file_action(goal) and not a._has_successful_write():
+                if run.file_action_nudges >= 2:
+                    a._complete_terminal_step(
+                        step,
+                        "BLOCKED: No successful write_file call occurred after "
+                        "three model attempts, including tool-required retries. "
+                        "The requested file was not created.",
+                        run.collected_steps, step_start,
+                        stop_reason="blocked",
+                    )
+                    return "terminal"
+                run.file_action_nudges += 1
                 a._reject_with_observation(
                     step, a._FILE_ACTION_GUARD_OBSERVATION,
                     run.messages, run.collected_steps, thought, step_start,
                     reasoning_content=reasoning_content,
                 )
                 return "yielded_continue"
-            verification_nudge = a._verification_nudge()
+            manual_outcome = await a._manual_verification_gate(goal)
+            if manual_outcome == "interrupted":
+                a.state.stop_reason = "interrupted"
+                a._complete_terminal_step(
+                    step, "Manual verification is pending; resume to retry.",
+                    run.collected_steps, step_start,
+                    stop_reason="interrupted",
+                )
+                self._checkpoint(run, "cap", step)
+                return "terminal"
+            if manual_outcome.startswith("retry:"):
+                a._reject_with_observation(
+                    step,
+                    "Manual verification says the work is not complete: "
+                    + manual_outcome[len("retry:"):],
+                    run.messages, run.collected_steps, thought, step_start,
+                    reasoning_content=reasoning_content,
+                )
+                return "yielded_continue"
+            verification_nudge = (
+                a._verification_nudge()
+                if (manual_outcome != "confirmed"
+                    or getattr(a, "test_scope", None) == "full")
+                else None
+            )
             if verification_nudge is not None:
                 a._reject_with_observation(
                     step, verification_nudge,
@@ -458,6 +673,17 @@ class AgentLoopEngine:
                 return "yielded_continue"
 
             if a._needs_file_action(goal) and not a._has_successful_write():
+                if run.file_action_nudges >= 2:
+                    a._complete_terminal_step(
+                        step,
+                        "BLOCKED: No successful write_file call occurred after "
+                        "three model attempts, including tool-required retries. "
+                        "The requested file was not created.",
+                        run.collected_steps, step_start,
+                        stop_reason="blocked",
+                    )
+                    return "terminal"
+                run.file_action_nudges += 1
                 a._reject_with_observation(
                     step, a._FILE_ACTION_GUARD_OBSERVATION,
                     run.messages, run.collected_steps, thought, step_start,
@@ -477,6 +703,7 @@ class AgentLoopEngine:
             a._complete_terminal_step(
                 step, a._strip_leaked_markup(thought),
                 run.collected_steps, step_start,
+                stop_reason="completed",
             )
             return "terminal"
 
@@ -530,10 +757,12 @@ class AgentLoopEngine:
         }
         if reasoning_content:
             assistant_msg["reasoning_content"] = reasoning_content
+        if run.encrypted_content:
+            assistant_msg["encrypted_content"] = run.encrypted_content
         run.messages.append(assistant_msg)
         run.messages.append({
             "role": "tool",
-            "tool_call_id": f"call_{run.step_num}",
+            "tool_call_id": step.tool_call_id,
             "content": step.observation or "",
         })
 

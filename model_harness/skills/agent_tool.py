@@ -13,10 +13,11 @@ Design:
   - One generic tool, registered by ``register_skill_tool`` once the
     ToolSystem and SkillLibrary both exist (factory wiring — same
     late-binding pattern as the MCP bridge).
-  - Execution dispatches through ``SkillLibrary.execute_skill`` unchanged,
-    so per-skill timeouts, sandboxed Jinja2 rendering, composite depth
-    limits, parameter validation, and the admission gate (candidates are
-    not executable) all apply for free.
+  - Execution dispatches through ``SkillLibrary.execute_skill`` with a
+    trusted policy captured from ``current_parent_agent`` (or a standalone
+    confirm=False ToolSystem policy), so per-skill timeouts, sandboxed Jinja2
+    rendering, composite depth limits, parameter validation, and the admission
+    gate (candidates are not executable) all apply without widening authority.
   - ``params`` is a JSON object — skill schemas are per-skill and
     cannot be expressed in one static tool schema; the catalog block tells
     the model each skill's parameters.
@@ -77,8 +78,14 @@ def _make_skill_handler(skill_library: Any):
         if not skill_id or not str(skill_id).strip():
             raise ValueError("skill_id is required (see 'Available skills')")
         skill_params = _parse_params(params)
+        from model_harness.skills.policy import SkillExecutionPolicy
+
+        executor = getattr(skill_library, "executor", None)
+        policy = SkillExecutionPolicy.current(
+            getattr(executor, "tool_system", None)
+        )
         result = await skill_library.execute_skill(
-            str(skill_id).strip(), skill_params
+            str(skill_id).strip(), skill_params, policy=policy
         )
         if not result.success:
             from model_harness.tools.dtos import ToolExecutionError
@@ -100,6 +107,7 @@ def register_skill_tool(
     skill_library: Any,
     *,
     enabled: bool = True,
+    tags: Optional[list[str]] = None,
 ) -> Optional[str]:
     """Register the ``use_skill`` tool against a ToolSystem.
 
@@ -107,6 +115,7 @@ def register_skill_tool(
         tool_system: Phase 2 ToolSystem (or its registry via ``.registry``).
         skill_library: The SkillLibrary the tool dispatches through.
         enabled: Config gate (HarnessConfig.skills_agent_enabled).
+        tags: Optional dedicated registry tags; generic behavior stays ``skills``.
 
     Returns:
         The registered tool name, or None when skipped (disabled or either
@@ -122,7 +131,7 @@ def register_skill_tool(
             fn=handler,
             name=SKILL_TOOL_NAME,
             description=_SKILL_TOOL_DESCRIPTION,
-            tags=["skills"],
+            tags=tags or ["skills"],
             timeout_sec=180.0,  # generous outer bound; skills have their
             # own per-skill timeout_sec enforced by the executor.
         )

@@ -512,21 +512,37 @@ SKILL_CATALOG_MAX_TOKENS = 300
 SKILL_CATALOG_MAX_SKILLS = 12
 
 
-def format_skill_catalog(skill_library: Any, goal: str = "") -> str:
-    """Render the committed-skill catalog block ("" when nothing to list).
+def format_skill_catalog(
+    skill_library: Any, goal: str = "", caller: Any = None
+) -> str:
+    """Render only skills visible to this caller.
 
-    Admission-gated by the registry (candidates are invisible to
-    search/list), deprecated skills excluded. Optionally keyword-ranks
-    skills against the goal so the most relevant are listed first within
-    the cap.
+    Ordinary callers see committed, non-deprecated registry content. The
+    production_ops profile sees only explicitly promoted production skills
+    injected by its parent/server; its generic catalog is empty by default.
     """
-    registry = getattr(skill_library, "registry", None)
-    if registry is None:
-        return ""
-    try:
-        skills = registry.list_skills()  # committed, non-deprecated
-    except Exception:
-        return ""
+    caller_type = (
+        caller if isinstance(caller, str)
+        else getattr(caller, "agent_type", "") or getattr(
+            getattr(caller, "state", None), "agent_type", ""
+        )
+    )
+    if caller_type == "production_ops":
+        skills = [
+            skill for skill in (
+                getattr(skill_library, "production_skills", None) or []
+            )
+            if getattr(skill, "admission", None) == "production"
+            and not getattr(skill, "deprecated", False)
+        ]
+    else:
+        registry = getattr(skill_library, "registry", None)
+        if registry is None:
+            return ""
+        try:
+            skills = registry.list_skills()  # committed, non-deprecated
+        except Exception:
+            return ""
     if not skills:
         return ""
 
@@ -592,11 +608,16 @@ class SkillsCatalogSection:
         config = getattr(harness, "config", None)
         if not getattr(config, "skills_agent_enabled", True):
             return None
-        skill_library = getattr(harness, "skill_library", None)
+        caller = getattr(ctx.state, "agent_type", "") if ctx.state else ""
+        dedicated = getattr(ctx.state, "skill_library", None) if ctx.state else None
+        skill_library = (dedicated if caller == "production_ops" and dedicated is not None
+                         else getattr(harness, "skill_library", None))
         if skill_library is None:
             return None
         return format_skill_catalog(
-            skill_library, ctx.state.goal if ctx.state else ctx.goal
+            skill_library,
+            ctx.state.goal if ctx.state else ctx.goal,
+            caller=caller,
         ) or None
 
 

@@ -53,6 +53,7 @@ class RoutingStrategy(str, Enum):
     LEAST_COST = "least_cost"
     LEAST_LATENCY = "least_latency"
     CAPABILITY_MATCH = "capability_match"
+    COST_AWARE = "cost_aware"
     WEIGHTED = "weighted"
     A_B_TEST = "a_b_test"
     RANDOM = "random"

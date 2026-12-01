@@ -13,9 +13,11 @@ jobs:
         python-version: ["3.11", "3.13"]
 
     steps:
-      - uses: actions/checkout@v4
+      # v7: the v4/v5 line targets Node 20, which GitHub now forces onto
+      # Node 24 and reports as a deprecation warning on every job.
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -27,6 +29,14 @@ jobs:
 
       - name: Run test suite (offline)
         run: python -m pytest tests/ -q
+
+      # 2026-09-14: the OSS export pre-flight. --check builds the export to
+      # a temp dir, scans it for secrets, and deletes it — never writing a
+      # real destination. The boundary test alone classified paths; this
+      # catches anything that slips past classification with an actual
+      # value-shaped secret. Fails the build on violations.
+      - name: OSS export pre-flight (secrets never leave)
+        run: python scripts/export_oss.py --check
 
       - name: Copy-paste detection (jscpd)
         run: npx --yes jscpd@latest --silent

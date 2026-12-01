@@ -1,6 +1,6 @@
 {
   "args": {
-    "directory": "examples/skills",
+    "directory": "example-payloads",
     "strategy": "type"
   },
   "note": "Built-in composite is currently a skeleton \u2014 returns a plan stub."

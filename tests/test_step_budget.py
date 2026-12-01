@@ -590,12 +590,48 @@ class TestInstructionInjection:
         assert steps[-1].status == AgentStatus.COMPLETED
         # Queue fully drained.
         assert agent.pending_instructions == []
-        # The 3rd THINK call (first step after queueing) saw it.
-        # (The framing changed to an active "[STEER FROM USER]" demand.)
+        # A THINK after queueing saw the active steering demand. Delivery
+        # may happen immediately after the current THINK, not at a fixed index.
         assert any(
             "Prefer pathlib over os.path" in t and "STEER FROM USER" in t
-            for t in _user_texts(adapter.received[2])
+            for snapshot in adapter.received
+            for t in _user_texts(snapshot)
         )
+
+    def test_final_think_reconsiders_new_instruction(self, harness, tool_system):
+        agent_ref: dict[str, Any] = {}
+
+        def responder(call_count: int, messages: list[dict]) -> dict:
+            if call_count == 1:
+                # The web route queues this while the terminal THINK is in
+                # flight. The first answer must not complete the run yet.
+                agent_ref["agent"].pending_instructions.append(
+                    "Add the three password toggles"
+                )
+                return _make_response(content="FINAL_ANSWER: original answer")
+            assert any(
+                "Add the three password toggles" in t
+                and "STEER FROM USER" in t
+                for t in _user_texts(messages)
+            )
+            return _make_response(content="FINAL_ANSWER: applied steer")
+
+        adapter = RecordingAdapter(responder)
+        harness.set_adapter("test-model", adapter)
+        agent = ReActAgent(
+            harness, tool_system, model_id="test-model", max_steps=5
+        )
+        agent_ref["agent"] = agent
+
+        steps = _collect_steps(lambda: agent.run("Fix the form"))
+
+        assert adapter.call_count == 2
+        assert steps[-1].status == AgentStatus.COMPLETED
+        assert steps[-1].output == "applied steer"
+        assert agent.pending_instructions == []
+        assert agent.state.context["delivered_instructions"] == [
+            "Add the three password toggles"
+        ]
 
     def test_reflective_drains_queue_into_think(self, harness, tool_system):
         reflection_json = json.dumps({

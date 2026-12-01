@@ -97,7 +97,8 @@ def create_minimal_harness(
         A ModelHarness instance ready for further configuration.
     """
     if config is None:
-        config = HarnessConfig(providers=models or list(DEFAULT_PROVIDERS))
+        providers = list(models) if models is not None else list(DEFAULT_PROVIDERS)
+        config = HarnessConfig(providers=providers)
     elif models is not None:
         config.providers = models
 

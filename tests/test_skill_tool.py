@@ -64,12 +64,14 @@ class StubSkillLibrary:
         # skill_id -> SkillResult-like dict OR Exception
         self.results = results or {}
         self.calls: list[tuple[str, dict]] = []
+        self.policies: list[Any] = []
 
     async def execute_skill(self, skill_id: str, params=None,
-                            version=None, context=None):
+                            version=None, context=None, policy=None):
         from model_harness.skills.dtos import SkillResult
 
         self.calls.append((skill_id, dict(params or {})))
+        self.policies.append(policy)
         outcome = self.results.get(skill_id)
         if isinstance(outcome, Exception):
             raise outcome

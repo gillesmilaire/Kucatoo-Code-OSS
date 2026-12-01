@@ -28,7 +28,7 @@ from model_harness.evals.proposal_eval import (
 )
 from model_harness.workflow.profile_job import maybe_evaluate_proposal
 
-MODEL = "deepseek-v4-flash"
+MODEL = "deepseek-flash"
 
 
 # ── Fixtures ─────────────────────────────────────────────────────

@@ -372,7 +372,7 @@ class AgentConfig:
             "max_retries": self.max_retries,
             "max_token_budget": self.max_token_budget,
             "system_prompt": self.system_prompt,
-            "tools": list(self.tools) if self.tools else None,
+            "tools": list(self.tools) if self.tools is not None else None,
             "enable_loop_detection": self.enable_loop_detection,
             "loop_threshold": self.loop_threshold,
             "auto_confirm_tools": self.auto_confirm_tools,

@@ -67,7 +67,7 @@ def _make_code_reviewer() -> SkillDefinition:
         ),
         required_tools=["read_file"],
         agent_type="reflective",
-        model_preference="deepseek-v4-pro",
+        model_preference="deepseek-flash",
         cost_category="medium",
         timeout_sec=120,
         examples=[
@@ -204,7 +204,7 @@ def _make_data_analyst() -> SkillDefinition:
         ),
         required_tools=["read_file", "execute_python"],
         agent_type="reflective",
-        model_preference="deepseek-v4-pro",
+        model_preference="deepseek-flash",
         cost_category="medium",
         timeout_sec=180,
     )
@@ -246,7 +246,7 @@ def _make_debugger() -> SkillDefinition:
         ),
         required_tools=["read_file", "execute_python"],
         agent_type="reflective",
-        model_preference="deepseek-v4-pro",
+        model_preference="deepseek-flash",
         cost_category="medium",
         timeout_sec=120,
     )

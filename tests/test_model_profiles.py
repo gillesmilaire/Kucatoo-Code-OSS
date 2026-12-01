@@ -14,7 +14,7 @@ Covers:
   - temperature override: profile wins over config default, explicit
     caller value wins over profile, lock_temperature ignores the profile,
     omit_temperature sends nothing
-  - agent max_steps override rule (profile wins only at the default)
+  - agent max_steps is never overridden by a profile
 
 All tests run OFFLINE — no API keys or network access required.
 
@@ -281,14 +281,14 @@ class TestTemperature:
 
 
 # ──────────────────────────────────────────────────────────────
-# Agent max_steps override rule
+# Agent max_steps is independent of profiles
 # ──────────────────────────────────────────────────────────────
 
 class TestAgentMaxSteps:
-    def test_profile_overrides_default(self, profiles_dir):
+    def test_profile_never_overrides_default(self, profiles_dir):
         _write_profile(profiles_dir, "m1", {"agent": {"max_steps": 40}})
         agent = _make_agent("m1")  # max_steps left at the default (10)
-        assert agent.max_steps == 40
+        assert agent.max_steps == 10
 
     def test_explicit_value_wins_over_profile(self, profiles_dir):
         _write_profile(profiles_dir, "m1", {"agent": {"max_steps": 40}})

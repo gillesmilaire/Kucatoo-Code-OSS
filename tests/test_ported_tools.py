@@ -83,6 +83,7 @@ EXPECTED_FLAGS = {
     "git_snapshot": (False, True),
     # execution.py — command execution
     "run_command": (False, True),
+    "run_python_code": (False, True),
     "run_python_script": (False, True),
     "run_script": (False, True),
     "run_tests": (False, True),
@@ -140,7 +141,17 @@ class TestRegistration:
             n for n in tool_system.registry.tool_names()
             if "ported" in tool_system.registry.get(n).tags
         ]
-        assert len(ported) == len(EXPECTED_FLAGS) == 46
+        assert len(ported) == len(EXPECTED_FLAGS) == 47
+
+    def test_reference_tools_are_read_only_and_not_ported(self, tool_system):
+        names = {"reference_list", "reference_read", "reference_search"}
+        assert names <= set(tool_system.registry.tool_names())
+        for name in names:
+            tool = tool_system.registry.get(name)
+            assert tool.spec.read_only is True
+            assert tool.requires_confirmation is False
+            assert tool.tags == ["references"]
+            assert "ported" not in tool.tags
 
     def test_builtins_still_present(self, tool_system):
         for name in ("read_file", "write_file", "list_files",
@@ -157,8 +168,9 @@ class TestRegistration:
     def test_register_ported_opt_out(self, tmp_path):
         ts = ToolSystem(workspace_root=tmp_path, register_ported=False)
         assert set(ts.registry.tool_names()) == {
-            "read_file", "read_pdf", "write_file", "list_files",
-            "web_search", "execute_python",
+            "read_file", "read_pdf", "ocr_file", "write_file", "list_files",
+            "web_search", "web_fetch", "live_login_and_fetch", "execute_python",
+            "reference_list", "reference_read", "reference_search",
         }
 
     def test_every_ported_tool_has_schema_and_description(self, tool_system):

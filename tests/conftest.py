@@ -63,6 +63,104 @@ def _clerk_require_signin_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_ambient_api_token(monkeypatch):
+    """Clear the developer .env's live API token and operator allowlist.
+
+    ``model_harness.web.auth.configured_token()`` prefers
+    ``KUCATOO_API_TOKEN`` over the deprecated ``API_TOKEN`` fallback, and
+    the repo's ``.env`` sets the real one. With it present, every test
+    that expects an open app — or that sets its own ``API_TOKEN`` — gets
+    a 401 instead: a purely local failure mode (CI has no ``.env``) that
+    inflated the local baseline and masked real regressions.
+
+    ``auth_google`` likewise prefers ``OPERATOR_ALLOWED_EMAILS`` over the
+    ``ALLOWED_EMAILS`` the OAuth tests set, which silently rejected their
+    owner email locally. Tests that exercise either set them themselves.
+    """
+    monkeypatch.delenv("KUCATOO_API_TOKEN", raising=False)
+    monkeypatch.delenv("API_TOKEN", raising=False)
+    monkeypatch.delenv("OPERATOR_ALLOWED_EMAILS", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_image_env(monkeypatch):
+    """Clear the developer .env's Bailian token-plan image overrides
+    (2026-10-21): with them present, every test asserting the DEFAULT
+    DashScope endpoint/key gets the token-plan URL instead. Tests that
+    exercise the overrides set them explicitly
+    (test_token_plan_endpoint_overrides does).
+    """
+    monkeypatch.delenv("DASHSCOPE_IMAGE_BASE_URL", raising=False)
+    monkeypatch.delenv("DASHSCOPE_IMAGE_API_KEY", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_deployment_config(monkeypatch):
+    """Clear the developer .env's deployment-shaped billing and dispatch config.
+
+    These decide GATING behaviour, and the developer ``.env`` now carries real
+    values for them, so the local baseline silently diverged from CI's (CI has
+    no ``.env``). Two concrete failures this caused:
+
+    - ``pay_hub.configured()`` became True once ``PAY_HUB_URL`` +
+      ``PAY_HUB_API_KEY`` were set for local billing work, which made
+      ``routes_fly``'s provisioning subscription gate live. Tests that post no
+      ``customer`` then got **402 instead of 200** — the *product* was right and
+      the *test environment* was wrong.
+    - ``KUCATOO_WORKER_TOKEN_TEST1/2`` broke a target-registry test that asserts
+      no credential is configured.
+
+    Tests that exercise any of these set them explicitly — 29 call sites already
+    do — so clearing the ambient values costs nothing and makes local match CI.
+
+    A fixture is required rather than a shell preset: ``app.py`` calls
+    ``load_dotenv(override=True)`` at import time, which clobbers a plain
+    ``os.environ`` assignment made before collection.
+    """
+    for name in ("PAY_HUB_URL", "PAY_HUB_API_KEY", "PAY_HUB_PRODUCT",
+                 "STRIPE_SECRET_KEY", "STRIPE_PRICE_ID",
+                 "STRIPE_WEBHOOK_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    # The host-row authority (2026-10-24): when set, a publish ADOPTS another
+    # instance's row instead of provisioning, so tests that expect the
+    # provisioning path must run without it. Adoption tests set both.
+    for name in ("HOST_AUTHORITY_URL", "HOST_AUTHORITY_TOKEN",
+                 "HOST_PUBLISH_GATE", "HOST_PLAN_CHANGE"):
+        monkeypatch.delenv(name, raising=False)
+    # Real infra credentials in the developer .env (fly org token +
+    # Alibaba DNS keys, since 2026-10-21) silently change fail-open code
+    # paths into live network calls (test_admin_users' staleness probe
+    # hit the real Fly API and marked fake apps stale). Tests that need
+    # them set them explicitly.
+    for name in ("FLY_API_TOKEN", "ALIBABA_ACCESS_KEY_ID",
+                 "ALIBABA_ACCESS_KEY_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    # The dispatch credentials are per-target and named by convention, so match
+    # the family rather than a list that would rot as targets are added.
+    for name in [k for k in os.environ if k.startswith("KUCATOO_WORKER_TOKEN")]:
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_harness_store(monkeypatch, tmp_path_factory):
+    """Point every test at a throwaway data dir, never the developer's.
+
+    ``dev/.env`` sets ``DATA_DIR=D:/kucatoo-code/harness-data`` — a real
+    store. Left alone, the suite *reads* persisted Settings flags from it (a
+    local ``review_pass_enabled: true`` overrode a test's own config default
+    and failed ``test_review_pass``) and *writes* test flags back into it
+    (``feature_flags.set_flag``), clobbering the developer's settings.
+    Function-scoped, so a test that sets its own ``DATA_DIR`` still wins, and
+    ``monkeypatch`` restores the ``.env`` value afterwards. The directory is
+    created *beside* ``tmp_path`` (not inside it): several tests treat
+    ``tmp_path`` as the workspace root and assert it is empty.
+    """
+    data = tmp_path_factory.mktemp("harness-store")
+    monkeypatch.setenv("DATA_DIR", str(data))
+    monkeypatch.setenv("HARNESS_DATA_DIR", str(data))
+
+
+@pytest.fixture(autouse=True)
 def _conftest_restore_workspace_root():
     """Restore the pinned/scoped workspace root after every test.
 
@@ -75,9 +173,14 @@ def _conftest_restore_workspace_root():
     fixture would shadow a same-named conftest fixture (test_modes.py
     does exactly that, and only restores the builtin tools' global).
     """
+    from model_harness.tools import builtin as builtin_tools
     from model_harness.tools.ported import common as ported_common
 
     prev = ported_common.WORKSPACE_ROOT
+    prev_builtin = builtin_tools.WORKSPACE_ROOT
     yield
-    ported_common.set_workspace_root(prev)
+    # Direct restoration avoids resolving through pathlib while a test has
+    # monkeypatched os.name (PosixPath cannot be instantiated on Windows).
+    ported_common.WORKSPACE_ROOT = prev
+    builtin_tools.WORKSPACE_ROOT = prev_builtin
     ported_common.set_scoped_root(None)

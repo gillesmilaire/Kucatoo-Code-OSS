@@ -1,0 +1,265 @@
+{
+  "_comment": "Cross-provider failover table. Read by model_harness/mesh/substitutes.py. This is COMMITTED DATA, deliberately not inferred from model names: a wrong guess here sends an agent run to a model that cannot call tools. Every entry below was verified against the live OpenRouter catalogue (GET https://openrouter.ai/api/v1/models, no key required) and against this repo's own registry (model_harness/core/config.py).",
+  "_rules": [
+    "openrouter.id must exist in the live catalogue AND be registered in the harness for the failover to fire; an absent id yields no failover, never a fallback guess.",
+    "probed_agentic=false means 'not offered for failover yet' — the same evidence bar as the curated OpenRouter set. Flip to true only after a real tool-calling probe.",
+    "siblings are listed in preference order; each must be a registered model_id in core/config.py.",
+    "A sibling from a DIFFERENT provider is skipped unless it lands in the same blended-cost band as the original (BAND_EDGES)."
+  ],
+  "verified_at": "2026-09-12",
+  "source": "https://openrouter.ai/api/v1/models",
+  "models": {
+    "k3": {
+      "label": "moonshotai/kimi-k3",
+      "openrouter": {
+        "id": "moonshotai/kimi-k3",
+        "probed_agentic": true,
+        "probed_at": "2026-09-12"
+      },
+      "siblings": [
+        {
+          "id": "glm-5.3",
+          "label": "GLM 5.3",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        },
+        {
+          "id": "qwen3.8-max",
+          "label": "Qwen 3.8 Max",
+          "probed_agentic": false,
+          "probed_at": "2026-09-12"
+        }
+      ]
+    },
+    "k3-256k": {
+      "label": "moonshotai/kimi-k2.7-code",
+      "openrouter": {
+        "id": "moonshotai/kimi-k2.7-code",
+        "probed_agentic": true,
+        "probed_at": "2026-09-12"
+      },
+      "siblings": [
+        {
+          "id": "glm-5.3-flash",
+          "label": "GLM 5.3 Flash",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        }
+      ]
+    },
+    "kimi-for-coding": {
+      "label": "moonshotai/kimi-k2.7-code",
+      "openrouter": {
+        "id": "moonshotai/kimi-k2.7-code",
+        "probed_agentic": true,
+        "probed_at": "2026-09-12"
+      },
+      "siblings": [
+        {
+          "id": "glm-5.2",
+          "label": "GLM 5.2 (code)",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "label": "DeepSeek V4 Pro",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        }
+      ]
+    },
+    "kimi-for-coding-highspeed": {
+      "label": "moonshotai/kimi-k2.5",
+      "openrouter": {
+        "id": "moonshotai/kimi-k2.5",
+        "probed_agentic": true,
+        "probed_at": "2026-09-12"
+      },
+      "siblings": [
+        {
+          "id": "glm-5.3-flash",
+          "label": "GLM 5.3 Flash",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        }
+      ]
+    },
+    "deepseek-v4-pro": {
+      "label": "deepseek/deepseek-v4-pro",
+      "openrouter": {
+        "id": "deepseek/deepseek-v4-pro",
+        "probed_agentic": true,
+        "probed_at": "2026-09-12"
+      },
+      "siblings": [
+        {
+          "id": "k3",
+          "label": "Kimi K3",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        },
+        {
+          "id": "glm-5.3",
+          "label": "GLM 5.3",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        }
+      ]
+    },
+    "deepseek-flash": {
+      "label": "deepseek/deepseek-v4-flash",
+      "openrouter": {
+        "id": "deepseek/deepseek-v4-flash",
+        "probed_agentic": true,
+        "probed_at": "2026-09-12"
+      },
+      "siblings": [
+        {
+          "id": "glm-5.3-flash",
+          "label": "GLM 5.3 Flash",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        },
+        {
+          "id": "MiniMax-M3",
+          "label": "MiniMax M3",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        }
+      ]
+    },
+    "glm-5.3": {
+      "label": "z-ai/glm-5.3",
+      "openrouter": {
+        "id": "z-ai/glm-5.3",
+        "probed_agentic": true,
+        "probed_at": "2026-09-12"
+      },
+      "siblings": [
+        {
+          "id": "k3",
+          "label": "Kimi K3",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        },
+        {
+          "id": "qwen3.8-max",
+          "label": "Qwen 3.8 Max",
+          "probed_agentic": false,
+          "probed_at": "2026-09-12"
+        }
+      ]
+    },
+    "glm-5.3-flash": {
+      "label": "z-ai/glm-5.3-flash",
+      "openrouter": {
+        "id": "z-ai/glm-5.3-flash",
+        "probed_agentic": true,
+        "probed_at": "2026-09-12"
+      },
+      "siblings": [
+        {
+          "id": "deepseek-flash",
+          "label": "DeepSeek Flash",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        },
+        {
+          "id": "kimi-for-coding-highspeed",
+          "label": "Kimi HighSpeed",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        }
+      ]
+    },
+    "glm-5.2": {
+      "label": "z-ai/glm-5.2",
+      "openrouter": {
+        "id": "z-ai/glm-5.2",
+        "probed_agentic": true,
+        "probed_at": "2026-09-12"
+      },
+      "siblings": [
+        {
+          "id": "kimi-for-coding",
+          "label": "Kimi for Coding",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "label": "DeepSeek V4 Pro",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        }
+      ]
+    },
+    "qwen3.8-max": {
+      "label": "qwen/qwen3.8-max-0902",
+      "openrouter": {
+        "id": "qwen/qwen3.8-max-0902",
+        "probed_agentic": true,
+        "probed_at": "2026-09-12"
+      },
+      "siblings": [
+        {
+          "id": "k3",
+          "label": "Kimi K3",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        },
+        {
+          "id": "glm-5.3",
+          "label": "GLM 5.3",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        }
+      ]
+    },
+    "qwen3.7-max": {
+      "label": "qwen/qwen3.7-max",
+      "openrouter": {
+        "id": "qwen/qwen3.7-max",
+        "probed_agentic": true,
+        "probed_at": "2026-09-12"
+      },
+      "siblings": [
+        {
+          "id": "glm-5.2",
+          "label": "GLM 5.2 (code)",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        },
+        {
+          "id": "k3",
+          "label": "Kimi K3",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        }
+      ]
+    },
+    "MiniMax-M3": {
+      "label": "minimax/minimax-m3",
+      "openrouter": {
+        "id": "minimax/minimax-m3",
+        "probed_agentic": true,
+        "probed_at": "2026-09-12"
+      },
+      "siblings": [
+        {
+          "id": "deepseek-flash",
+          "label": "DeepSeek Flash",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        },
+        {
+          "id": "glm-5.3-flash",
+          "label": "GLM 5.3 Flash",
+          "probed_agentic": true,
+          "probed_at": "2026-09-12"
+        }
+      ]
+    }
+  }
+}

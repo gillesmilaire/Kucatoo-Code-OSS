@@ -326,14 +326,22 @@ class SkillLibrary(ISkillLibrary):
         return self.registry.register(skill, persist=persist, admission=admission)
 
     def commit_skill(
-        self, skill_id: str, version: Optional[str] = None
+        self,
+        skill_id: str,
+        version: Optional[str] = None,
+        *,
+        reviewer: str = "",
+        production_proof: Any = None,
+        provenance_hook: Any = None,
     ) -> bool:
-        """Promote a candidate skill to committed (verification gate).
-
-        Re-persists the skill's YAML with ``admission: committed``.
-        Returns True if the skill was found.
-        """
-        return self.registry.commit(skill_id, version)
+        """Promote a reviewed candidate; production needs separate proof."""
+        return self.registry.commit(
+            skill_id,
+            version,
+            reviewer=reviewer,
+            production_proof=production_proof,
+            provenance_hook=provenance_hook,
+        )
 
     def list_candidate_skills(self) -> list[SkillDefinition]:
         """List all candidate (uncommitted) skill versions — admin view."""
@@ -375,22 +383,23 @@ class SkillLibrary(ISkillLibrary):
         params: Optional[dict] = None,
         version: Optional[str] = None,
         context: Optional[dict] = None,
+        policy: Any = None,
     ) -> SkillResult:
-        """Execute a skill by ID.
-
-        This is the main entry point for skill execution.
+        """Execute a skill by ID under an optional trusted caller policy.
 
         Args:
             skill_id: The skill to execute.
             params: Parameters for the skill.
             version: Specific version (optional).
-            context: Additional context merged into params.
+            context: Additional template context merged into params.
+            policy: Server/parent-derived SkillExecutionPolicy. Skill params
+                and context cannot supply or replace this authority.
 
         Returns:
             SkillResult with output or error.
         """
         return await self.executor.execute(
-            skill_id, params, version, context
+            skill_id, params, version, context, policy=policy
         )
 
     def list_by_tag(self, tag: str) -> list[SkillDefinition]:

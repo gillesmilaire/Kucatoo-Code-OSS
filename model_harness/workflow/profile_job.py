@@ -56,7 +56,7 @@ logger = logging.getLogger(__name__)
 
 WORKFLOW_ID = "profile-optimize"
 DEFAULT_SCHEDULE_ID = "profile-optimize-manual"
-DEFAULT_SUBJECT_MODEL = "deepseek-v4-flash"
+DEFAULT_SUBJECT_MODEL = "deepseek-flash"
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _PROMPT_PATH = _REPO_ROOT / "docs" / "plan" / "profile-optimize-prompt.md"
@@ -113,7 +113,7 @@ def register_profile_optimize_job(scheduler) -> None:
     schedules UI / API can only trigger schedules, not bare workflows).
     The schedule's ``model_id`` picks the optimizer model per run (left
     unset here → harness default); the *subject* model is a workflow var
-    (``subject_model_id``, default deepseek-v4-flash).
+    (``subject_model_id``, default deepseek-flash).
     """
     scheduler = getattr(scheduler, "engine", scheduler)
     if WORKFLOW_ID not in scheduler._workflows:

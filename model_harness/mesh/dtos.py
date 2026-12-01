@@ -112,8 +112,14 @@ class MeshConfig:
 
     Loaded from YAML or constructed programmatically.
     """
-    default_strategy: str = "capability_match"
-    max_retries: int = 3
+    #: O1 Track A (2026-09-09): cost-aware is the new default — the
+    #: pilot shadow data showed capability_match routing everything to
+    #: the priority-1 flagship (priciest). Env MESH_DEFAULT_STRATEGY
+    #: overrides at runtime (no-deploy strategy switches).
+    default_strategy: str = "cost_aware"
+    # One bounded attempt per model by default; failover tries the next
+    # provider instead of holding the customer on the failing endpoint.
+    max_retries: int = 1
     retry_delay_ms: int = 500
     exponential_backoff: bool = True
     circuit_breaker_failure_threshold: int = 5
@@ -128,6 +134,13 @@ class MeshConfig:
     # want proactive reachability checks (e.g. for a cold-start scenario).
     enable_proactive_health_checks: bool = False
     health_check_interval_sec: int = 60
+    #: Characters of a streaming response held back before anything is shown.
+    #: A provider that fails inside this window can be retried or replaced
+    #: without the customer seeing the aborted attempt; past it the output is
+    #: real and is never duplicated. 0 disables the buffer and restores the old
+    #: behaviour, which corrupted answers — see
+    #: docs/plan/cross-provider-failover-2026-09-12.md §4.4.
+    prefix_buffer_chars: int = 200
     daily_budgets: dict[str, float] = field(default_factory=dict)
     monthly_hard_cap: float = 500.0
     routing_rules: list[dict] = field(default_factory=list)
@@ -161,7 +174,7 @@ class MeshConfig:
 
         return cls(
             default_strategy=mesh_data.get("default_strategy", "capability_match"),
-            max_retries=fallback.get("max_retries", 3),
+            max_retries=fallback.get("max_retries", 1),
             retry_delay_ms=fallback.get("retry_delay_ms", 500),
             exponential_backoff=fallback.get("exponential_backoff", True),
             circuit_breaker_failure_threshold=cb.get("failure_threshold", 5),

@@ -7,6 +7,7 @@ Composes:
   - ToolCallHandler (conversation injection)
   - ToolVersionManager (versioning + migration)
   - Built-in tools (read_file, write_file, list_files, web_search, execute_python)
+  - Read-only reference tools (reference_list, reference_read, reference_search)
   - Ported tools (file ops, editing, git, execution, validation, search —
     see ``model_harness.tools.ported``)
 
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import shlex
+import functools
 from pathlib import Path
 from typing import Any, Optional
 
@@ -30,6 +32,102 @@ from model_harness.tools.registry import ToolRegistry
 from model_harness.tools.versioning import ToolVersionManager
 
 logger = logging.getLogger(__name__)
+
+
+def reference_list(reference_id: str, path: str = "") -> str:
+    """List bounded content in an enabled, in-scope read-only reference."""
+    import json
+
+    from model_harness import references
+    from model_harness.tools.ported import common as ported_common
+
+    result = references.list_content(
+        reference_id, path=path,
+        active_workspace=ported_common.get_workspace_root())
+    return json.dumps(result, ensure_ascii=False, default=str)
+
+
+def reference_read(
+    reference_id: str,
+    path: Optional[str] = None,
+    url: Optional[str] = None,
+) -> str:
+    """Read one bounded file or URL from a reference without re-rooting."""
+    import json
+
+    from model_harness import references
+    from model_harness.tools.ported import common as ported_common
+
+    result = references.read_content(
+        reference_id, path=path, url=url,
+        active_workspace=ported_common.get_workspace_root())
+    return json.dumps(result, ensure_ascii=False, default=str)
+
+
+def reference_search(
+    reference_id: str, query: str, path: str = ""
+) -> str:
+    """Search an enabled reference using its bounded literal-text search."""
+    import json
+
+    from model_harness import references
+    from model_harness.tools.ported import common as ported_common
+
+    result = references.search_content(
+        reference_id, query=query, path=path,
+        active_workspace=ported_common.get_workspace_root())
+    return json.dumps(result, ensure_ascii=False, default=str)
+
+
+def register_reference_tools(
+        registry: ToolRegistry, *, extra_tags: Optional[list[str]] = None,
+        provenance_hook: Optional[Any] = None,
+        catalog_only: bool = False) -> None:
+    """Register read-only references, optionally catalog-bound and provenance-first.
+
+    The ordinary registration path is unchanged.  With a production provenance
+    hook, the hook must commit before the serialized content is returned.
+    """
+    tags = ["references", *(extra_tags or [])]
+
+    def instrument(fn: Any, action: str) -> Any:
+        if provenance_hook is None and not catalog_only:
+            return fn
+
+        @functools.wraps(fn)
+        def guarded(*args, **kwargs):
+            from model_harness import references
+
+            reference_id = kwargs.get("reference_id")
+            if reference_id is None and args:
+                reference_id = args[0]
+            projection = references.catalog_projection(
+                str(reference_id or ""), reviewed_only=catalog_only)
+            result = fn(*args, **kwargs)
+            if provenance_hook is not None:
+                provenance_hook({
+                    **projection, "action": action,
+                    "operation": fn.__name__, "outcome": "success",
+                })
+            return result
+
+        return guarded
+
+    for name, fn, action, description in (
+        (reference_list.__name__, reference_list, "list",
+         "List files or pages in an enabled, in-scope read-only reference."),
+        (reference_read.__name__, reference_read, "read",
+         "Read a bounded file or URL from an enabled reference; never writes."),
+        (reference_search.__name__, reference_search, "search",
+         "Search bounded reference content with literal text."),
+    ):
+        registry.register(
+            instrument(fn, action), name=name, description=description, tags=tags,
+            timeout_sec=30.0, requires_confirmation=False, read_only=True)
+
+
+# Backwards-compatible private name used by the ordinary ToolSystem.
+_register_reference_tools = register_reference_tools
 
 
 class ToolSystem(IToolSystem):
@@ -77,6 +175,7 @@ class ToolSystem(IToolSystem):
 
         if register_builtins:
             register_builtin_tools(self.registry, workspace_root=workspace_root)
+            _register_reference_tools(self.registry)
         # register_ported defaults to follow register_builtins: callers who
         # ask for a bare registry (register_builtins=False) get no
         # pre-registered tools at all unless they opt in explicitly.
@@ -132,16 +231,29 @@ class ToolSystem(IToolSystem):
         )
 
     def list_tools(
-        self, tags: Optional[list[str]] = None
+        self, tags: Optional[list[str]] = None,
+        allowed_tools: Optional[Any] = None,
     ) -> list[ToolDefinition]:
-        """List all registered tools, optionally filtered by tags."""
-        return self.registry.list_tools(tags)
+        """List registered tools, optionally filtered by tags and exact names."""
+        tools = self.registry.list_tools(tags)
+        if allowed_tools is None:
+            return tools
+        allowed = frozenset(allowed_tools)
+        return [tool for tool in tools if tool.name in allowed]
 
     def get_openai_tools(
-        self, tags: Optional[list[str]] = None
+        self, tags: Optional[list[str]] = None,
+        allowed_tools: Optional[Any] = None,
     ) -> list[dict]:
-        """Return tools in OpenAI function-calling format."""
-        return self.registry.openai_tools(tags)
+        """Return OpenAI schemas filtered by an optional exact allowlist."""
+        tools = self.registry.openai_tools(tags)
+        if allowed_tools is None:
+            return tools
+        allowed = frozenset(allowed_tools)
+        return [
+            tool for tool in tools
+            if tool.get("function", {}).get("name") in allowed
+        ]
 
     async def execute_tool(
         self,
@@ -149,28 +261,29 @@ class ToolSystem(IToolSystem):
         *,
         confirm: bool = False,
         mode: Optional[AgentMode] = None,
+        allowed_tools: Optional[Any] = None,
+        production: bool = False,
+        production_grant: Optional[str] = None,
+        principal: str = "",
+        session_id: Optional[str] = None,
+        run_id: str = "",
         **kwargs: Any,
     ) -> ToolExecutionResult:
-        """Execute a registered tool by name.
-
-        Args:
-            name: Tool name.
-            confirm: If True, auto-confirm tools that declare
-                ``requires_confirmation`` (write_file, execute_python),
-                bypassing the confirmation gate. Default False.
-            mode: Active agent mode, if any. Read-only modes (EXPLORE,
-                PLAN) reject tools that are not flagged ``read_only``.
-            **kwargs: Arguments passed to the tool function.
-
-        Returns:
-            ToolExecutionResult with output or error details.
-        """
+        """Execute a registered tool, enforcing optional exact capabilities."""
         tool = self.registry.get(name)
         if not tool:
             raise ToolNotFoundError(name)
+        if allowed_tools is not None and name not in frozenset(allowed_tools):
+            return ToolExecutionResult(
+                tool_name=name,
+                success=False,
+                error=f"Tool '{name}' is not allowed for this run",
+            )
 
         return await self.executor.execute(
-            tool, kwargs, confirm=confirm, mode=mode
+            tool, kwargs, confirm=confirm, mode=mode,
+            production=production, production_grant=production_grant,
+            principal=principal, session_id=session_id, run_id=run_id,
         )
 
     async def connect_mcp_server(self, connection: MCPConnection) -> None:
@@ -289,8 +402,10 @@ class ToolSystem(IToolSystem):
         conversation: list[dict],
         *,
         confirm_all: bool = False,
+        allowed_tools: Optional[Any] = None,
     ) -> list[dict]:
-        """Delegate to ToolCallHandler."""
+        """Delegate to ToolCallHandler with an optional exact allowlist."""
         return await self.handler.handle_tool_calls(
-            tool_calls, conversation, confirm_all=confirm_all
+            tool_calls, conversation, confirm_all=confirm_all,
+            allowed_tools=allowed_tools,
         )

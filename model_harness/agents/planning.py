@@ -19,7 +19,9 @@ import logging
 import time
 from typing import Any, AsyncIterator, Optional
 
+from model_harness.agents import recommendations
 from model_harness.agents.base import BaseAgent
+from model_harness.core.redaction import redact_text
 from model_harness.agents.dtos import (
     AgentStatus,
     AgentStep,
@@ -57,7 +59,7 @@ class PlanningAgent(BaseAgent):
     Phase 2: Executes each plan step using a ReAct sub-agent.
 
     Usage:
-        agent = PlanningAgent(harness, tool_system, model_id="deepseek-v4-pro")
+        agent = PlanningAgent(harness, tool_system, model_id="deepseek-flash")
         async for step in agent.run("Write and test a Fibonacci function"):
             print(f"Step {step.step_number}: {step.status.value}")
     """
@@ -75,8 +77,9 @@ class PlanningAgent(BaseAgent):
         system_prompt: Optional[str] = None,
         enable_loop_detection: bool = True,
         loop_threshold: int = 3,
-        sub_agent_max_steps: int = 5,
+        sub_agent_max_steps: int = 20,
         auto_confirm_tools: bool = False,
+        tools: Optional[list[str]] = None,
         mode: Any = None,
         images: Optional[list[str]] = None,
         reasoning_effort: Optional[str] = None,
@@ -85,6 +88,7 @@ class PlanningAgent(BaseAgent):
         memory_write_enabled: bool = True,
         memory_recall_top_k: int = 5,
         memory_recall_max_tokens: int = 600,
+        max_time_sec: float = 0.0,
     ):
         super().__init__(
             harness=harness,
@@ -97,6 +101,7 @@ class PlanningAgent(BaseAgent):
             enable_loop_detection=enable_loop_detection,
             loop_threshold=loop_threshold,
             auto_confirm_tools=auto_confirm_tools,
+            tools=tools,
             mode=mode,
             images=images,
             reasoning_effort=reasoning_effort,
@@ -105,6 +110,7 @@ class PlanningAgent(BaseAgent):
             memory_write_enabled=memory_write_enabled,
             memory_recall_top_k=memory_recall_top_k,
             memory_recall_max_tokens=memory_recall_max_tokens,
+            max_time_sec=max_time_sec,
         )
         self.plan_model = plan_model or model_id
         self.sub_agent_max_steps = sub_agent_max_steps
@@ -205,6 +211,16 @@ class PlanningAgent(BaseAgent):
         # Initialize state
         self._init_state(goal, agent_type="planner")
         self.model_id = kwargs.get("model_id", self.model_id)
+        todo_path = kwargs.get("todo_path")
+        if todo_path:
+            from pathlib import Path
+            if Path(todo_path).exists():
+                async for step in self._run_todo_document(
+                    todo_path,
+                    resume_checkpoint=kwargs.get("resume_checkpoint"),
+                ):
+                    yield step
+                return
 
         collected_steps: list[AgentStep] = []
         total_start = time.time()
@@ -256,6 +272,12 @@ class PlanningAgent(BaseAgent):
         self.state.add_step(plan_step)
         yield plan_step
 
+        if todo_path:
+            self._save_generated_todo(todo_path, goal, plan_steps_raw)
+            async for step in self._run_todo_document(todo_path):
+                yield step
+            return
+
         # ── Phase 2: EXECUTE each plan step ───────────────────────
         # Import here to avoid circular import
         from model_harness.agents.react import ReActAgent
@@ -269,6 +291,7 @@ class PlanningAgent(BaseAgent):
             enable_loop_detection=self.enable_loop_detection,
             loop_threshold=self.loop_threshold,
             auto_confirm_tools=self.auto_confirm_tools,
+            tools=(list(self.allowed_tools) if self.allowed_tools is not None else None),
             mode=self.mode,
             images=self.images,
             reasoning_effort=self.reasoning_effort,
@@ -415,4 +438,349 @@ class PlanningAgent(BaseAgent):
                 else AgentStatus.FAILED
             )
 
+        await self._finalize_run_memory()
+
+    @staticmethod
+    def _save_generated_todo(
+        todo_path: str, goal: str, plan_steps: list[dict]
+    ) -> None:
+        """Render a generated plan as the persistent execution document."""
+        from model_harness.agents.todo_doc import TodoDocument
+
+        title = next((line.strip() for line in goal.splitlines() if line.strip()),
+                     "Executable plan")
+        lines = [f"# {title[:160]}", ""]
+        def append_steps(steps: list[dict], depth: int = 0) -> None:
+            for index, step in enumerate(steps, start=1):
+                if isinstance(step, dict):
+                    action = step.get("action") or step.get("step") or index
+                    children = step.get("children") or step.get("todos") or []
+                else:
+                    action = step
+                    children = []
+                text = " ".join(str(action).split())
+                if text:
+                    lines.append("  " * depth + f"- [ ] {text}")
+                if isinstance(children, list):
+                    append_steps(children, depth + 1)
+        append_steps(plan_steps)
+        TodoDocument.parse("\n".join(lines) + "\n").save(todo_path)
+
+    @staticmethod
+    def _split_overlong_action(action: str) -> list[str]:
+        """Break an overlong action into content-preserving verifiable parts."""
+        if len(action) <= 400:
+            return [action]
+        remaining = action
+        chunks: list[str] = []
+        while len(remaining) > 340:
+            cut = remaining.rfind("; ", 0, 340)
+            if cut < 120:
+                cut = remaining.rfind(". ", 0, 340)
+            if cut < 120:
+                cut = remaining.rfind(" and then ", 0, 340)
+            if cut < 120:
+                cut = remaining.rfind(" ", 0, 340)
+            if cut <= 0:
+                cut = 340
+            chunks.append(remaining[:cut].strip())
+            remaining = remaining[cut:].strip()
+        if remaining:
+            chunks.append(remaining)
+        total = len(chunks)
+        return [
+            f"Part {index}/{total}: {chunk.rstrip(' .;')}; "
+            "then run focused verification"
+            for index, chunk in enumerate(chunks, start=1)
+        ]
+
+    async def _generate_todo_split(self, item: Any, executor: Any) -> list[str]:
+        """Decompose one capped leaf into bounded, independently verified leaves."""
+        brief = recommendations.resume_brief(executor.state.to_dict())
+        prompt = (
+            "A TODO leaf reached its execution step cap and must be split so "
+            "work can continue without repeating completed work.\n\n"
+            f"Original TODO {item.item_id}: {item.text}\n\n"
+            f"{brief}\n\n"
+            "Split ONLY the remaining work into 2–6 flat, independently "
+            "verifiable leaves. Each leaf must name a concrete implementation "
+            "or repair action and its narrow focused verification in the same "
+            "leaf. Reuse existing artifacts; do not recreate them or repeat "
+            "established research. Do not include broad final-suite validation, "
+            "other TODO items, or a separate umbrella task. Respond with ONLY "
+            "a JSON array of step objects with an 'action' field."
+        )
+        raw_steps, _ = await self._generate_plan(prompt)
+        actions: list[str] = []
+        for entry in raw_steps:
+            if not isinstance(entry, dict) or not isinstance(entry.get("action"), str):
+                raise ValueError("TODO split returned a non-object or missing action")
+            actions.append(" ".join(entry["action"].split()))
+        actions = [
+            part for action in actions
+            for part in self._split_overlong_action(action)
+        ]
+        if not 2 <= len(actions) <= 6:
+            raise ValueError("TODO split must contain 2–6 leaf actions")
+        if any(not action or len(action) > 400 for action in actions):
+            raise ValueError("each TODO split action must contain 1–400 characters")
+        return actions
+
+    async def _run_todo_document(
+        self, todo_path: str, resume_checkpoint: dict | None = None,
+    ) -> AsyncIterator[AgentStep]:
+        """Execute unchecked leaves, resuming an interrupted child when possible."""
+        from model_harness.agents.todo_doc import TodoDocument
+
+        self._active_executor = None
+        document = TodoDocument.load(todo_path)
+        leaves = document.leaves
+        self.state.plan = [item.text for item in leaves]
+        plan_step = AgentStep(
+            step_number=0,
+            thought=f"Executing TODO document: {todo_path}",
+            status=AgentStatus.COMPLETED,
+            output=todo_path,
+        )
+        self.state.add_step(plan_step)
+        yield plan_step
+
+        global_step_num = 1
+        total_child_steps = 0
+        max_child_steps = self.max_steps * self.sub_agent_max_steps
+        auto_split_ids: set[str] = set()
+        carry_brief = ""
+        index = 0
+        while index < len(leaves):
+            item = leaves[index]
+            index += 1
+            if item.checked:
+                continue
+            if (global_step_num > self.max_steps
+                    or total_child_steps >= max_child_steps):
+                self.state.stop_reason = "max_steps"
+                break
+
+            plan_exec_step = AgentStep(
+                step_number=global_step_num,
+                thought=f"Executing TODO {item.item_id}: {item.text}",
+                status=AgentStatus.THINKING,
+            )
+            yield plan_exec_step
+            step_start = time.time()
+
+            from model_harness.agents.react import ReActAgent
+            executor = ReActAgent(
+                harness=self.harness,
+                tool_system=self.tool_system,
+                model_id=self.model_id,
+                max_steps=self.sub_agent_max_steps,
+                max_token_budget=self.max_token_budget,
+                enable_loop_detection=self.enable_loop_detection,
+                loop_threshold=self.loop_threshold,
+                auto_confirm_tools=self.auto_confirm_tools,
+                tools=(list(self.allowed_tools) if self.allowed_tools is not None else None),
+                mode=self.mode,
+                images=self.images,
+                reasoning_effort=self.reasoning_effort,
+                thinking=self.thinking,
+                memory_recall_enabled=self.memory_recall_enabled,
+                memory_write_enabled=self.memory_write_enabled,
+                memory_recall_top_k=self.memory_recall_top_k,
+                memory_recall_max_tokens=self.memory_recall_max_tokens,
+            )
+            executor.confirmation_handler = self.confirmation_handler
+            executor.question_handler = self.question_handler
+            executor.tool_gate_handler = self.tool_gate_handler
+            executor.verified_completion_latch = True
+            executor.auto_split_on_cap = True
+            self._active_executor = executor
+            executor.checkpoint_handler = getattr(
+                self, "checkpoint_handler", None)
+            run_kwargs = {}
+            saved = resume_checkpoint or {}
+            saved_goal = (saved.get("agent_state") or {}).get("goal")
+            saved_todo = (saved.get("config") or {}).get("todo_path")
+            if saved_goal == item.text and saved_todo == todo_path:
+                prior_messages = list(saved.get("messages") or [])
+                brief = recommendations.resume_brief(
+                    saved.get("agent_state") or {})
+                if brief and not any(
+                        message.get("content", "").startswith(
+                            "[PRIOR WORK — do not repeat]")
+                        for message in prior_messages):
+                    prior_messages.append({"role": "user", "content": brief})
+                run_kwargs = {
+                    "prior_messages": prior_messages,
+                    "resume_checkpoint": saved,
+                }
+            elif carry_brief:
+                run_kwargs = {
+                    "prior_messages": [{"role": "user", "content": carry_brief}]
+                }
+                carry_brief = ""
+
+            try:
+                async for sub_step in executor.run(item.text, **run_kwargs):
+                    sub_step.step_number = global_step_num
+                    if self.state:
+                        self.state.total_tokens += sub_step.token_usage.get(
+                            "total_tokens", 0)
+                    yield sub_step
+            except Exception as exc:
+                total_child_steps += int(getattr(
+                    executor, "steps_executed", 0) or 0)
+                plan_exec_step.status = AgentStatus.FAILED
+                plan_exec_step.error = f"TODO execution failed: {exc}"
+                plan_exec_step.observation = f"Error: {exc}"
+                plan_exec_step.duration_ms = (time.time() - step_start) * 1000
+                self.state.add_step(plan_exec_step)
+                self.state.status = AgentStatus.FAILED
+                self.state.stop_reason = "failed"
+                yield plan_exec_step
+                break
+            finally:
+                self._active_executor = None
+
+            child_step_count = int(getattr(executor, "steps_executed", 0) or 0)
+            total_child_steps += child_step_count
+            self.steps_executed = child_step_count
+            self.effective_max_steps = getattr(
+                executor, "effective_max_steps", self.sub_agent_max_steps)
+
+            if executor.state.stop_reason == "split_requested":
+                split_blocker = ""
+                if item.item_id in auto_split_ids:
+                    split_blocker = "automatic split was already attempted for this item"
+                elif len(auto_split_ids) >= 3:
+                    split_blocker = "automatic split limit (3) reached for this run"
+                elif total_child_steps >= max_child_steps:
+                    split_blocker = "cumulative TODO child step budget exhausted"
+                if split_blocker:
+                    plan_exec_step.status = AgentStatus.FAILED
+                    plan_exec_step.error = split_blocker
+                    plan_exec_step.observation = split_blocker
+                    plan_exec_step.duration_ms = (time.time() - step_start) * 1000
+                    self.state.add_step(plan_exec_step)
+                    self.state.status = AgentStatus.FAILED
+                    self.state.stop_reason = "max_steps"
+                    yield plan_exec_step
+                    break
+
+                try:
+                    child_texts = await self._generate_todo_split(item, executor)
+                    new_leaves = document.split_leaf(item.item_id, child_texts)
+                    document.save(todo_path)
+                except Exception as exc:
+                    detail = redact_text(f"{type(exc).__name__}: {exc}")[:400]
+                    self.state.context["last_child_error"] = {
+                        "item_id": item.item_id,
+                        "reason": "split_failed",
+                        "detail": detail,
+                        "last_successful_action": "",
+                    }
+                    plan_exec_step.status = AgentStatus.FAILED
+                    plan_exec_step.error = f"TODO split failed: {detail}"
+                    plan_exec_step.observation = plan_exec_step.error
+                    plan_exec_step.duration_ms = (time.time() - step_start) * 1000
+                    self.state.add_step(plan_exec_step)
+                    self.state.status = AgentStatus.FAILED
+                    self.state.stop_reason = "failed"
+                    yield plan_exec_step
+                    break
+
+                auto_split_ids.add(item.item_id)
+                self.state.context["todo_auto_split_ids"] = sorted(auto_split_ids)
+                self.state.context.setdefault("todo_auto_splits", []).append({
+                    "item_id": item.item_id,
+                    "reason": "split_requested",
+                    "child_steps": child_step_count,
+                    "children": child_texts,
+                })
+                self.state.plan = [entry.text for entry in document.leaves]
+                split_step = AgentStep(
+                    step_number=global_step_num,
+                    thought=(
+                        f"TODO {item.item_id} split into {len(new_leaves)} "
+                        "verifiable subitems; continuing."
+                    ),
+                    status=AgentStatus.COMPLETED,
+                    output=(
+                        f"Split TODO {item.item_id} into {len(new_leaves)} "
+                        "subitems; the parent remains unchecked."
+                    ),
+                    duration_ms=(time.time() - step_start) * 1000,
+                )
+                self.state.add_step(split_step)
+                yield split_step
+                handler = getattr(self, "checkpoint_handler", None)
+                if handler is not None:
+                    try:
+                        handler(run=None, phase="committed", step=split_step)
+                    except Exception:
+                        logger.warning("TODO split checkpoint failed", exc_info=True)
+                carry_brief = recommendations.resume_brief(
+                    executor.state.to_dict())
+                leaves[index - 1:index] = new_leaves
+                index -= 1
+                continue
+
+            succeeded = (
+                executor.state.status == AgentStatus.COMPLETED
+                and executor.state.stop_reason == "completed"
+            )
+            if (succeeded and executor._has_successful_write()
+                    and not executor._has_verifier_evidence()):
+                succeeded = False
+
+            plan_exec_step.duration_ms = (time.time() - step_start) * 1000
+            if not succeeded:
+                reason = (
+                    executor.state.stop_reason
+                    or "TODO did not complete with verification"
+                )
+                child_steps = getattr(executor.state, "steps", []) or []
+                child_error = next(
+                    (step.error for step in reversed(child_steps)
+                     if step.error),
+                    "",
+                )
+                last_action = next(
+                    (step.action for step in reversed(child_steps)
+                     if step.action and not step.error),
+                    "",
+                )
+                detail = redact_text(child_error or reason)[:400]
+                if child_error:
+                    self.state.context["last_child_error"] = {
+                        "item_id": item.item_id,
+                        "reason": reason,
+                        "detail": detail,
+                        "last_successful_action": last_action,
+                    }
+                plan_exec_step.status = AgentStatus.FAILED
+                plan_exec_step.error = detail
+                plan_exec_step.observation = redact_text(
+                    f"{reason}: {detail}")[:500]
+                self.state.add_step(plan_exec_step)
+                self.state.status = AgentStatus.FAILED
+                self.state.stop_reason = executor.state.stop_reason or "failed"
+                yield plan_exec_step
+                break
+
+            document.mark_complete(item.item_id)
+            document.save(todo_path)
+            plan_exec_step.status = AgentStatus.COMPLETED
+            plan_exec_step.output = f"Completed TODO {item.item_id}: {item.text}"
+            self.state.add_step(plan_exec_step)
+            yield plan_exec_step
+            global_step_num += 1
+
+        if document.all_complete:
+            self.state.status = AgentStatus.COMPLETED
+            self.state.stop_reason = "completed"
+            plan_step.output = f"All TODO items completed: {todo_path}"
+        elif self.state.status != AgentStatus.FAILED:
+            self.state.status = AgentStatus.FAILED
+            self.state.stop_reason = self.state.stop_reason or "failed"
         await self._finalize_run_memory()

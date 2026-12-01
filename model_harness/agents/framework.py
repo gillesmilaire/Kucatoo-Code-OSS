@@ -28,6 +28,7 @@ from model_harness.agents.dtos import (
     AgentState,
     AgentStep,
 )
+from model_harness.agents.modes import AgentMode
 from model_harness.core.interfaces import Message, MessageRole, QueryResponse
 from model_harness.agents.registry import (
     AgentRegistry,
@@ -83,7 +84,7 @@ class AgentFramework:
         harness.use(framework)
 
         # Create and run an agent
-        agent = framework.create_agent("reflective", model_id="deepseek-v4-pro")
+        agent = framework.create_agent("reflective", model_id="deepseek-flash")
         result = await framework.run_agent(agent, "Find the weather in Paris")
 
         # Or stream steps
@@ -139,26 +140,40 @@ class AgentFramework:
                 model_id = config.model_id
             for key in (
                 "max_steps", "max_retries", "max_token_budget",
-                "auto_confirm_tools", "mode",
+                "auto_confirm_tools", "mode", "tools",
                 "compaction_enabled", "compaction_threshold",
                 "compaction_keep_recent", "compaction_model_id",
                 "memory_recall_enabled", "memory_write_enabled",
                 "memory_recall_top_k", "max_time_sec",
             ):
-                if key not in kwargs and hasattr(config, key):
+                if (key not in kwargs or (key == "tools" and kwargs[key] is None)) and hasattr(config, key):
                     val = getattr(config, key)
-                    # auto_confirm_tools is a bool that may legitimately be
-                    # False; only skip None/empty for the numeric fields.
+                    # False and [] are meaningful capability settings.
                     if val is not None:
                         kwargs[key] = val
+
+        # An explicit per-call system is authoritative, including an explicit
+        # None. AGENT skills use this to retain the caller's actual tool gate.
+        tool_system = kwargs.pop("tool_system", self.tool_system)
 
         agent = self.registry.create(
             agent_type=agent_type,
             harness=self.harness,
-            tool_system=self.tool_system,
+            tool_system=tool_system,
             model_id=model_id,
             **kwargs,
         )
+        if agent_type == "production_ops":
+            agent._production_ops_profile = True
+            # Prompt providers receive AgentState, so preserve the actual
+            # profile there instead of advertising the reflective base type.
+            agent.loop_agent_type = "production_ops"
+            library = getattr(tool_system, "skill_library", None)
+            if library is not None:
+                agent.skill_library = library
+                if agent.state is not None:
+                    agent.state.skill_library = library
+                agent.provenance_hook = tool_system.skill_provenance_hook
 
         # Track active agent
         if agent.state:
@@ -189,8 +204,8 @@ class AgentFramework:
         Args:
             prompt: The user goal/prompt for the agent.
             model_id: Override the model for this run.
-            tools: Optional tool filter (forwarded to the agent framework
-                if/when supported; currently informational).
+            tools: Exact per-run tool allowlist. None inherits agent config;
+                an explicit [] exposes and executes no tools.
             max_steps: Max reasoning steps.
             agent_type: Registered agent type to use (defaults to
                 ``self.default_agent_type``).
@@ -202,6 +217,7 @@ class AgentFramework:
         agent = self.create_agent(
             chosen_type,
             model_id=model_id,
+            tools=tools,
             max_steps=max_steps,
             **kwargs,
         )
@@ -252,6 +268,12 @@ class AgentFramework:
         """
         import time
         import copy
+
+        if getattr(agent, "_production_ops_profile", False):
+            from model_harness.web.production_tools import default_tool_names
+
+            if not default_tool_names():
+                raise PermissionError("production_ops is disabled")
 
         steps: list[AgentStep] = []
         start = time.time()
@@ -308,6 +330,12 @@ class AgentFramework:
         Yields:
             AgentStep objects as they complete.
         """
+        if getattr(agent, "_production_ops_profile", False):
+            from model_harness.web.production_tools import default_tool_names
+
+            if not default_tool_names():
+                raise PermissionError("production_ops is disabled")
+
         async for step in agent.run(goal, **kwargs):
             yield step
 
@@ -420,12 +448,12 @@ class AgentFramework:
               default_agent: "reflective"
               react:
                 type: "react"
-                model_id: "deepseek-v4-pro"
+                model_id: "deepseek-flash"
                 max_steps: 15
                 tools: ["read_file", "write_file"]
               reflective:
                 type: "reflective"
-                model_id: "deepseek-v4-pro"
+                model_id: "deepseek-flash"
                 max_steps: 10
 
         Args:

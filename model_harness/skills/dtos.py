@@ -41,6 +41,7 @@ class CompositionLogic(str, Enum):
     SEQUENTIAL = "sequential"  # Sub-skills run one after another
     PARALLEL = "parallel"      # Sub-skills run concurrently
     CONDITIONAL = "conditional"  # Branch on runtime condition
+    FALLBACK = "fallback"      # Try sub-skills until one succeeds
 
 
 # ================================================================
@@ -190,6 +191,9 @@ class SkillDefinition:
     # get/search/list/execute until promoted via SkillRegistry.commit().
     # YAMLs written before this field existed load as "committed".
     admission: str = "committed"
+    # Operator review metadata is lifecycle state, not signed content.
+    reviewer: str = ""
+    review_digest: str = ""
 
     # Parameters
     parameters: list[SkillParameter] = field(default_factory=list)
@@ -242,6 +246,8 @@ class SkillDefinition:
             "tags": list(self.tags),
             "deprecated": self.deprecated,
             "admission": self.admission,
+            "reviewer": self.reviewer,
+            "review_digest": self.review_digest,
             "parameters": [p.to_dict() for p in self.parameters],
             "tool_name": self.tool_name,
             "tool_args_template": dict(self.tool_args_template),
@@ -291,6 +297,8 @@ class SkillDefinition:
             deprecated=d.get("deprecated", False),
             # Legacy YAMLs (pre-admission) have no field: they are committed.
             admission=d.get("admission", "committed"),
+            reviewer=d.get("reviewer", ""),
+            review_digest=d.get("review_digest", ""),
             parameters=params,
             tool_name=d.get("tool_name", ""),
             tool_args_template=d.get("tool_args_template", {}),
@@ -312,12 +320,36 @@ class SkillDefinition:
         )
 
     def compute_signature(self) -> str:
-        """Compute SHA256 hash of the skill definition for tamper detection (AC-6.18).
+        """Hash immutable content, not review/lifecycle state.
 
-        Excludes the ``signature`` field itself from the hash.
+        Promotion, withdrawal, and reviewer attestations therefore do not
+        invalidate a signature over the skill's actual executable content.
         """
         d = self.to_dict()
-        d.pop("signature", None)
+        for key in (
+            "signature", "admission", "deprecated", "reviewer",
+            "review_digest",
+        ):
+            d.pop(key, None)
+        canonical = json.dumps(d, sort_keys=True)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def compute_legacy_signature(
+        self,
+        *,
+        admission: Optional[str] = None,
+        deprecated: Optional[bool] = None,
+        include_admission: bool = True,
+    ) -> str:
+        """Reproduce pre-hardening digests for safe lifecycle compatibility."""
+        d = self.to_dict()
+        for key in ("signature", "reviewer", "review_digest"):
+            d.pop(key, None)
+        if include_admission:
+            d["admission"] = self.admission if admission is None else admission
+        else:
+            d.pop("admission", None)
+        d["deprecated"] = self.deprecated if deprecated is None else deprecated
         canonical = json.dumps(d, sort_keys=True)
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -331,6 +363,8 @@ class SkillResult:
     error: Optional[str] = None
     skill_id: str = ""
     skill_type: str = ""
+    version: str = ""
+    sha256: str = ""
     duration_ms: float = 0.0
     sub_results: dict = field(default_factory=dict)
 
@@ -342,6 +376,8 @@ class SkillResult:
             "error": self.error,
             "skill_id": self.skill_id,
             "skill_type": self.skill_type,
+            "version": self.version,
+            "sha256": self.sha256,
             "duration_ms": self.duration_ms,
             "sub_results": dict(self.sub_results),
         }

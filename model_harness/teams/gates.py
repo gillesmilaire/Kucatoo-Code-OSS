@@ -116,9 +116,11 @@ class ApprovalGate:
 
 
 class AutoApproveGate(ApprovalGate):
-    """Unattended gate: approves every request. Default for headless runs
-    and tests. ``decided_by`` is "auto" so reports distinguish machine
-    approvals from human ones."""
+    """Explicit unattended gate: approves every request when injected.
+
+    ``decided_by`` is "auto" so reports distinguish machine approvals from
+    human ones. It is never selected implicitly for an omitted gate.
+    """
 
     async def request_approval(self, request: GateRequest) -> GateDecision:
         logger.info(
@@ -161,23 +163,33 @@ class CallbackGate(ApprovalGate):
         return decision
 
 
+class DenyGate(ApprovalGate):
+    """Fail-closed floor used when no gate was explicitly configured."""
+
+    async def request_approval(self, request: GateRequest) -> GateDecision:
+        logger.warning(
+            "Gate '%s' denied because no gate was configured (run=%s)",
+            request.stage, request.run_id,
+        )
+        return GateDecision(
+            approved=False,
+            feedback=f"No approval gate configured for stage '{request.stage}'",
+            decided_by="missing",
+        )
+
+
 def resolve_gate(
     gates: Optional[dict[str, ApprovalGate]],
     stage: str,
     default: Optional[ApprovalGate] = None,
 ) -> ApprovalGate:
-    """Pick the gate for a stage: per-stage mapping → default → auto-approve.
+    """Pick per-stage mapping → explicit default → fail-closed denial.
 
-    Args:
-        gates: Stage name → gate mapping (e.g. {"plan": CallbackGate(...)}).
-        stage: The gate point being resolved.
-        default: Fallback gate when no per-stage entry exists.
-
-    Returns:
-        The gate to consult; never None (auto-approve is the floor).
+    ``AutoApproveGate`` is intentionally never implicit: unattended callers
+    must inject it as either a stage gate or ``default``.
     """
     if gates and stage in gates:
         return gates[stage]
     if default is not None:
         return default
-    return AutoApproveGate()
+    return DenyGate()

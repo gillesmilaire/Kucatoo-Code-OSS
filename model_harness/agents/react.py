@@ -119,7 +119,7 @@ class ReActAgent(BaseAgent):
     surface and its system prompt.
 
     Usage:
-        agent = ReActAgent(harness, tool_system, model_id="deepseek-v4-pro")
+        agent = ReActAgent(harness, tool_system, model_id="deepseek-flash")
         async for step in agent.run("Find the weather in Paris"):
             print(f"Step {step.step_number}: {step.status.value}")
     """

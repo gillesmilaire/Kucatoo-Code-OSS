@@ -27,6 +27,7 @@ from typing import Any, Optional
 import pytest
 
 from model_harness.agents.react import ReActAgent
+from model_harness.agents.reflective import ReflectiveAgent
 from model_harness.core.config import (
     DEEPSEEK_V4_FLASH,
     DEEPSEEK_V4_PRO,
@@ -203,6 +204,11 @@ class TestAdapterKwargs:
         await adapter.chat_complete(prompt="hi")
         assert completions.calls[0]["top_p"] == 0.95
 
+    async def test_explicit_timeout_sent_in_chat_complete(self):
+        adapter, completions = _make_adapter(_cfg())
+        await adapter.chat_complete(prompt="hi", timeout=180.0)
+        assert completions.calls[0]["timeout"] == 180.0
+
     async def test_top_p_sent_in_stream(self):
         adapter, completions = _make_adapter(_cfg(top_p=0.95))
         async for _ in adapter.stream_completion("hi"):
@@ -311,12 +317,14 @@ class StubReasoningAdapter:
                     }
                 ],
                 "reasoning_content": "deep thought",
+                "encrypted_content": "opaque-ciphertext",
                 "token_usage": usage,
             }
         return {
             "content": "FINAL_ANSWER: done",
             "tool_calls": [],
             "reasoning_content": None,
+            "encrypted_content": None,
             "token_usage": usage,
         }
 
@@ -346,13 +354,34 @@ class TestAgentReasoningReplay:
         assistant_msgs = [m for m in history if m["role"] == "assistant"]
         assert assistant_msgs, "expected an assistant message in history"
         assert assistant_msgs[0]["reasoning_content"] == "deep thought"
+        assert assistant_msgs[0]["encrypted_content"] == "opaque-ciphertext"
+        assert assistant_msgs[0]["content"] == "I should look around first."
         assert "tool_calls" in assistant_msgs[0]
+
+    async def test_encrypted_content_replayed_in_reflective_history(self):
+        adapter = StubReasoningAdapter()
+        cfg = _cfg(model_id="test-model")
+        agent = ReflectiveAgent(
+            _agent_harness("test-model", cfg, adapter),
+            tool_system=None,
+            model_id="test-model",
+        )
+        async for _ in agent.run("do something"):
+            pass
+
+        history = adapter.calls[-1]["messages"]
+        assistant_msgs = [m for m in history if m["role"] == "assistant"]
+        assert assistant_msgs, "expected an assistant message in history"
+        assert assistant_msgs[0]["reasoning_content"] == "deep thought"
+        assert assistant_msgs[0]["encrypted_content"] == "opaque-ciphertext"
+        assert assistant_msgs[0]["content"] == "I should look around first."
 
     async def test_reasoning_content_omitted_when_absent(self):
         class _NoReasoning(StubReasoningAdapter):
             async def chat_complete(self, messages=None, **kwargs):
                 result = await super().chat_complete(messages, **kwargs)
                 result["reasoning_content"] = None
+                result["encrypted_content"] = None
                 return result
 
         adapter = _NoReasoning()
@@ -368,6 +397,7 @@ class TestAgentReasoningReplay:
         history = adapter.calls[1]["messages"]
         assistant_msgs = [m for m in history if m["role"] == "assistant"]
         assert "reasoning_content" not in assistant_msgs[0]
+        assert "encrypted_content" not in assistant_msgs[0]
 
 
 # ================================================================

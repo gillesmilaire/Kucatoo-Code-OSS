@@ -231,8 +231,8 @@ class TeamOrchestrator:
         preset: Explicit ``TeamPreset``; wins over ``preset_name``.
         preset_name: Built-in preset name ("feature-team", "review-pair").
         gates: stage name → ``ApprovalGate`` (e.g. {"plan": CallbackGate(...)}).
-        default_gate: Fallback gate; defaults to auto-approve so headless
-            runs never deadlock waiting for a human.
+        default_gate: Explicit fallback gate. Omitted gates fail closed;
+            inject ``AutoApproveGate`` for intentional unattended runs.
         runner: Scripted stage runner (tests). When provided, the framework
             is not touched. Contract: ``runner(role, prompt, context)`` →
             ``RoleRunOutput`` (or a plain string), sync or async.
