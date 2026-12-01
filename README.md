@@ -132,8 +132,10 @@ Prints the answer, the model it used, and the cost.
 python app.py
 ```
 
-Type a message and press Enter. `/model <id>` switches models,
-`/models` lists them, `/exit` (or Ctrl+C) quits.
+Type a message and press Enter. `/help` lists the commands:
+`/model <id>` switches models, `/models` lists them, `/exit` (or Ctrl+C)
+quits. Chat keeps conversation context between messages (the model sees
+the whole session); `/clear` resets it.
 
 ### 9. Let an agent build and test something
 
@@ -142,11 +144,14 @@ it**. Create a fresh project folder first so nothing you care about can
 be touched:
 
 ```bash
-mkdir my-app && cd my-app
-python app.py agent "Create a Flask API with one endpoint /time that
-returns the current UTC time as JSON, plus a passing pytest test for
-it." --mode write_test --workspace .
+mkdir my-app
+python app.py agent "Create a Flask API with one endpoint /time that returns the current UTC time as JSON, plus a passing pytest test for it." --mode write_test --workspace my-app
 ```
+
+Run this from the repo root (where `app.py` lives); `--workspace` is what
+points the agent at the fresh folder. Keep the command on a single line —
+cmd.exe executes each pasted line separately, so a line break inside the
+quoted goal will mangle the command.
 
 `--mode` controls what the agent may do:
 
@@ -165,7 +170,7 @@ throwaway folder.
 ### 10. Check the result
 
 ```bash
-python app.py validate .        # runs pytest in the folder
+python app.py validate my-app   # runs pytest in the folder
 python app.py models            # models + which API keys are set
 ```
 
