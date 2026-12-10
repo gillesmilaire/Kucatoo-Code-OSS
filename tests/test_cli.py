@@ -166,6 +166,77 @@ def test_models_lists_registry_with_key_status(cli, monkeypatch):
     assert "set" in result.output
 
 
+def _openrouter_harness(model_id="x-ai/grok-4.6"):
+    return SimpleNamespace(
+        registry={model_id: SimpleNamespace(provider="openrouter")})
+
+
+def test_models_lists_openrouter_and_key_status_without_value(cli, monkeypatch):
+    monkeypatch.setattr(cli, "_minimal_harness", _openrouter_harness)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-openrouter-test-secret")
+    result = CliRunner().invoke(cli.app, ["models"])
+    assert result.exit_code == 0
+    assert "x-ai/grok-4.6" in result.output
+    assert "openrouter" in result.output and "set" in result.output
+    assert "sk-openrouter-test-secret" not in result.output
+
+
+def test_interactive_models_lists_openrouter_offline(cli, monkeypatch):
+    async def _fake_build(workspace=None):
+        return _openrouter_harness()
+
+    def _unexpected_refresh():
+        raise AssertionError("interactive /models must not refresh")
+
+    monkeypatch.setattr(cli, "_build_harness", _fake_build)
+    monkeypatch.setattr("model_harness.openrouter.catalog.refresh", _unexpected_refresh)
+    result = CliRunner().invoke(cli.app, [], input="/models\n/exit\n")
+    assert result.exit_code == 0
+    assert "x-ai/grok-4.6" in result.output
+
+
+def test_models_does_not_refresh_by_default(cli, monkeypatch):
+    monkeypatch.setattr(cli, "_minimal_harness", _FakeHarness)
+
+    def _unexpected_refresh():
+        raise AssertionError("ordinary models must stay offline")
+
+    monkeypatch.setattr("model_harness.openrouter.catalog.refresh", _unexpected_refresh)
+    result = CliRunner().invoke(cli.app, ["models"])
+    assert result.exit_code == 0
+
+
+def test_models_refresh_calls_once_then_rebuilds_listing(cli, monkeypatch):
+    events = []
+
+    def _refresh():
+        events.append("refresh")
+        return {"ok": True, "count": 1, "error": None}
+
+    def _build():
+        events.append("build")
+        return _openrouter_harness("acme/new-model")
+
+    monkeypatch.setattr("model_harness.openrouter.catalog.refresh", _refresh)
+    monkeypatch.setattr(cli, "_minimal_harness", _build)
+    result = CliRunner().invoke(cli.app, ["models", "--refresh"])
+    assert result.exit_code == 0
+    assert events == ["refresh", "build"]
+    assert "catalogue refreshed: 1 models" in result.output
+    assert "acme/new-model" in result.output
+
+
+def test_models_refresh_failure_still_lists_cached_snapshot(cli, monkeypatch):
+    monkeypatch.setattr(
+        "model_harness.openrouter.catalog.refresh",
+        lambda: {"ok": False, "error": "offline"})
+    monkeypatch.setattr(cli, "_minimal_harness", _openrouter_harness)
+    result = CliRunner().invoke(cli.app, ["models", "--refresh"])
+    assert result.exit_code == 0
+    assert "OpenRouter refresh failed: offline" in result.output
+    assert "x-ai/grok-4.6" in result.output
+
+
 def test_doctor_runs_without_network(cli, monkeypatch):
     monkeypatch.setattr(cli, "_docker_ok", lambda: False)
     result = CliRunner().invoke(cli.app, ["doctor"])

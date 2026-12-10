@@ -21,12 +21,24 @@ from model_harness.core import user_keys
 PROVIDER_KEY_ENV: dict[str, tuple[str, ...]] = {
     "deepseek": ("DEEPSEEK_API_KEY",),
     "kimi": ("KIMI_API_KEY", "MOONSHOT_API_KEY"),
-    "glm": ("GLM_API_KEY",),
+    "glm": ("GLM_API_KEY", "ZAI_API_KEY"),
     "minimax": ("MINIMAX_API_KEY",),
     "qwen": ("BAILIAN_CODING_PLAN_API_KEY",),
     "dashscope": ("DASHSCOPE_API_KEY",),
     "openrouter": ("OPENROUTER_API_KEY",),
     "tavily": ("TAVILY_API_KEY",),
+}
+
+#: Optional endpoint overrides exchanged alongside each credential slot.
+PROVIDER_BASE_URL_ENV: dict[str, str] = {
+    "deepseek": "DEEPSEEK_BASE_URL",
+    "kimi": "KIMI_BASE_URL",
+    "glm": "GLM_BASE_URL",
+    "minimax": "MINIMAX_BASE_URL",
+    "qwen": "QWEN_BASE_URL",
+    "dashscope": "DASHSCOPE_BASE_URL",
+    "openrouter": "OPENROUTER_BASE_URL",
+    "tavily": "TAVILY_BASE_URL",
 }
 
 
@@ -75,6 +87,7 @@ def provider_key_source(provider: str, *, slot: Optional[str] = None) -> str:
 
 
 __all__ = [
+    "PROVIDER_BASE_URL_ENV",
     "PROVIDER_KEY_ENV",
     "has_provider_key",
     "provider_key_source",

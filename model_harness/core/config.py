@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from model_harness.core.provider_keys import PROVIDER_BASE_URL_ENV
+
 
 # ==================================================================
 # Provider Base URLs (from Model-API.md V1.09)
@@ -26,6 +28,7 @@ PROVIDER_BASE_URLS: dict[str, str] = {
     "glm":      "https://api.z.ai/api/coding/paas/v4",
     "minimax":  "https://api.minimax.io/v1",
     "qwen":     "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    "dashscope": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     "deepseek": "https://api.deepseek.com",
     # OpenRouter: BYOK key storage + future routing; no models registered yet.
     "openrouter": "https://openrouter.ai/api/v1",
@@ -96,6 +99,8 @@ class ProviderConfig:
     Fields:
         model_id:           Unique model identifier (e.g., "kimi-for-coding")
         provider:           Provider key (e.g., "kimi", "glm", "deepseek")
+        credential_slot:    Optional BYOK override slot when it differs from
+                            provider (e.g. DashScope for a Qwen chat model)
         api_base:           OpenAI-compatible base URL
         api_key_env:        Environment variable name holding the API key
         api_key:            Direct API key (overrides env var; for testing)
@@ -200,6 +205,9 @@ class ProviderConfig:
     # preferences and saved sessions keep working) while ``list_models``
     # and the picker show only the canonical id.
     aliases: tuple[str, ...] = ()
+    # Optional request-scoped BYOK slot. Kept at the end so existing
+    # positional ProviderConfig construction remains compatible.
+    credential_slot: str = ""
 
     def __post_init__(self):
         if not self.api_base:
@@ -227,7 +235,9 @@ class ProviderConfig:
         filtering; use :meth:`get_api_key` for the usable key."""
         from model_harness.core import user_keys
 
-        override = user_keys.get_user_key_override(self.provider)
+        override = user_keys.get_user_key_override(
+            self.credential_slot or self.provider
+        )
         if override and override.get("api_key"):
             return override["api_key"]
         if self.api_key:
@@ -256,13 +266,22 @@ class ProviderConfig:
         return is_placeholder_api_key(self._resolve_api_key())
 
     def get_api_base(self) -> str:
-        """Resolve the base URL -- request-scoped user override (BYOK custom
-        endpoint, e.g. a Chinese-mainland mirror), else ``self.api_base``."""
+        """Resolve BYOK first, then an env override for a default endpoint.
+
+        A code-level custom ``api_base`` is authoritative and is never replaced
+        by an environment variable.
+        """
         from model_harness.core import user_keys
 
-        override = user_keys.get_user_key_override(self.provider)
+        slot = self.credential_slot or self.provider
+        override = user_keys.get_user_key_override(slot)
         if override and override.get("base_url"):
             return override["base_url"]
+        if self.api_base == PROVIDER_BASE_URLS.get(slot):
+            env_name = PROVIDER_BASE_URL_ENV.get(slot, "")
+            env_base = (os.environ.get(env_name) or "").strip()
+            if env_base:
+                return env_base.rstrip("/")
         return self.api_base
 
     @property
@@ -280,6 +299,7 @@ class ProviderConfig:
         return {
             "model_id": self.model_id,
             "provider": self.provider,
+            "credential_slot": self.credential_slot,
             "api_base": self.api_base,
             "api_key_env": self.api_key_env,
             "label": self.label,
@@ -749,6 +769,40 @@ MINIMAX_M3 = ProviderConfig(
     extra_body={"reasoning_split": True},
 )
 
+MINIMAX_M4 = ProviderConfig(
+    model_id="MiniMax-M4",
+    provider="minimax",
+    api_base="https://api.minimax.io/v1",
+    api_key_env="MINIMAX_API_KEY",
+    label="MiniMax M4",
+    description=(
+        "MiniMax M4 - 2.74T flagship multimodal reasoning model "
+        "(1M context, long-horizon coding)"
+    ),
+    # M4 fixes temperature (1) and top_p (0.95) server-side; any value sent
+    # is ignored, so the preset omits temperature entirely.
+    omit_temperature=True,
+    # Official direct rates: $0.80/M input, $3.10/M output; cached input
+    # $0.05/M → 0.0625 of the input price.
+    cost_per_1k_input=0.0008,
+    cost_per_1k_output=0.0031,
+    cache_price_ratio=0.0625,
+    max_context_window=1_000_000,
+    supports_tools=True,
+    supports_vision=True,
+    # M4 always thinks (thinking={"type":"disabled"} is a 400) — no toggle.
+    # Depth is tunable via reasoning_effort, server default max.
+    supports_reasoning_effort=True,
+    reasoning_efforts=["low", "medium", "high", "xhigh", "max"],
+    reasoning_effort_default="max",
+    priority=5,
+    tags=["minimax", "multimodal", "flagship", "reasoning"],
+    # Same provider auth as M3: GroupId header on every request.
+    extra_headers={"GroupId": "$MINIMAX_GROUP_ID"},
+    # reasoning_split separates thinking into reasoning_content.
+    extra_body={"reasoning_split": True},
+)
+
 QWEN_37_MAX = ProviderConfig(
     model_id="qwen3.7-max",
     provider="qwen",
@@ -808,6 +862,48 @@ QWEN_4_MAX = ProviderConfig(
     tags=["qwen", "alibaba", "multimodal", "flagship", "reasoning"],
 )
 
+QWEN_FLASH = ProviderConfig(
+    model_id="qwen-flash",
+    provider="qwen",
+    credential_slot="dashscope",
+    # Direct DashScope Singapore endpoint used by Kucatoo-Voice.
+    api_base="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    api_key_env="DASHSCOPE_API_KEY",
+    label="Qwen Flash",
+    description="Alibaba Qwen Flash - low-latency text model for voice intent and discussion",
+    temperature=0.1,
+    # Official Singapore <=256K band: $0.05/M input and $0.40/M output.
+    cost_per_1k_input=0.00005,
+    cost_per_1k_output=0.0004,
+    max_context_window=256_000,
+    supports_tools=False,
+    supports_vision=False,
+    supports_thinking_toggle=True,
+    thinking_default=False,
+    priority=4,
+    tags=["qwen", "alibaba", "flash", "fast", "low-latency", "text"],
+)
+
+QWEN_38_FLASH = ProviderConfig(
+    model_id="qwen3.8-flash",
+    provider="qwen",
+    credential_slot="dashscope",
+    # Direct DashScope Singapore endpoint used by the voice stack.
+    api_base="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    api_key_env="DASHSCOPE_API_KEY",
+    label="Qwen 3.8 Flash",
+    description="Alibaba Qwen 3.8 Flash - low-latency text model for voice intent and discussion",
+    temperature=0.1,
+    # Published Singapore rates: $0.15/M input and $0.47/M output.
+    cost_per_1k_input=0.00015,
+    cost_per_1k_output=0.00047,
+    max_context_window=1_000_000,
+    supports_tools=False,
+    supports_vision=False,
+    priority=4,
+    tags=["qwen", "alibaba", "flash", "fast", "low-latency", "text"],
+)
+
 QWEN_38_MAX = ProviderConfig(
     model_id="qwen3.8-max",
     provider="qwen",
@@ -852,9 +948,12 @@ DEFAULT_PROVIDERS: list[ProviderConfig] = [
     GLM_53_FLASH,
     GLM_52_CODE,
     QWEN_4_MAX,
+    QWEN_38_FLASH,
     QWEN_38_MAX,
+    QWEN_FLASH,
     QWEN_37_MAX,
     MINIMAX_M3,
+    MINIMAX_M4,
 ]
 
 
@@ -888,6 +987,9 @@ class MCPServerConfig:
         headers:     Extra HTTP headers for the SSE transport
         enabled:     Master switch — disabled entries are skipped
         timeout_sec: Default per-request timeout
+        read_only_tools: Remote tool names allowed in read-only agent modes
+        confirm_tools: Remote tool names requiring confirmation; "*" confirms
+                       every non-read-only tool
     """
     name: str
     command: str = ""
@@ -898,6 +1000,8 @@ class MCPServerConfig:
     headers: dict = field(default_factory=dict)
     enabled: bool = True
     timeout_sec: float = 30.0
+    read_only_tools: list[str] = field(default_factory=list)
+    confirm_tools: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -910,6 +1014,8 @@ class MCPServerConfig:
             "headers": dict(self.headers),
             "enabled": self.enabled,
             "timeout_sec": self.timeout_sec,
+            "read_only_tools": list(self.read_only_tools),
+            "confirm_tools": list(self.confirm_tools),
         }
 
     @classmethod
@@ -924,6 +1030,8 @@ class MCPServerConfig:
             headers={str(k): str(v) for k, v in (d.get("headers") or {}).items()},
             enabled=bool(d.get("enabled", True)),
             timeout_sec=float(d.get("timeout_sec", 30.0)),
+            read_only_tools=[str(v) for v in (d.get("read_only_tools") or [])],
+            confirm_tools=[str(v) for v in (d.get("confirm_tools") or [])],
         )
 
 
@@ -957,10 +1065,12 @@ class HarnessConfig:
         direct_chat_memory_proposals: Propose explicit "remember …"
                                 intents as confirmable cards instead of a
                                 model answer (default True)
-        stt_assist_enabled:       Enable the /api/stt/assist dictation
-                                cleanup endpoint (default True)
-        stt_assist_model:         Model used for dictation cleanup/edit
-                                (default "deepseek-chat")
+        voice_intent_enabled:     Enable the /api/voice/intent and
+                                /api/voice/discuss endpoints (default True)
+        voice_intent_model:       Model used for spoken-intent reconstruction
+                                (default "qwen-flash")
+        voice_discuss_model:      Model used for voice discussion and prompt
+                                edits (default "qwen-flash")
         mcp_servers:    List of MCPServerConfig for MCP satellite servers
                         (empty = no MCP connections; HARNESS_MCP_SERVERS
                         env var is the env-based alternative)
@@ -1006,12 +1116,12 @@ class HarnessConfig:
     # the fact with a confirmation card instead of calling the model
     # (default ON; False treats them as normal prompts).
     direct_chat_memory_proposals: bool = True
-    # Assisted dictation (POST /api/stt/assist): model-based cleanup of
-    # speech-to-text transcripts and voice edit commands. Default ON with
-    # an inexpensive model; unavailable models degrade fail-open to the
-    # raw transcript.
-    stt_assist_enabled: bool = True
-    stt_assist_model: str = "deepseek-flash"
+    # Spoken-intent reconstruction and discussion (POST /api/voice/intent
+    # and /api/voice/discuss). Default ON with an inexpensive model;
+    # unavailable models degrade to raw-transcript/structured fallbacks.
+    voice_intent_enabled: bool = True
+    voice_intent_model: str = "qwen-flash"
+    voice_discuss_model: str = "qwen-flash"
     # MCP satellite servers to bridge into the tool registry at connect
     # time (see model_harness/mcp/). Empty by default — fully opt-in.
     mcp_servers: list[MCPServerConfig] = field(default_factory=list)
@@ -1117,8 +1227,9 @@ class HarnessConfig:
             direct_chat_history_enabled=data.get("direct_chat_history_enabled", True),
             direct_chat_history_max_turns=data.get("direct_chat_history_max_turns", 20),
             direct_chat_memory_proposals=data.get("direct_chat_memory_proposals", True),
-            stt_assist_enabled=data.get("stt_assist_enabled", True),
-            stt_assist_model=data.get("stt_assist_model", "deepseek-flash"),
+            voice_intent_enabled=data.get("voice_intent_enabled", True),
+            voice_intent_model=data.get("voice_intent_model", "qwen-flash"),
+            voice_discuss_model=data.get("voice_discuss_model", "qwen-flash"),
             mcp_servers=mcp_servers,
             review_pass_enabled=data.get(
                 "review_pass_enabled",
@@ -1162,8 +1273,9 @@ class HarnessConfig:
             "direct_chat_history_enabled": self.direct_chat_history_enabled,
             "direct_chat_history_max_turns": self.direct_chat_history_max_turns,
             "direct_chat_memory_proposals": self.direct_chat_memory_proposals,
-            "stt_assist_enabled": self.stt_assist_enabled,
-            "stt_assist_model": self.stt_assist_model,
+            "voice_intent_enabled": self.voice_intent_enabled,
+            "voice_intent_model": self.voice_intent_model,
+            "voice_discuss_model": self.voice_discuss_model,
             "mcp_servers": [s.to_dict() for s in self.mcp_servers],
             "review_pass_enabled": self.review_pass_enabled,
             "review_model_id": self.review_model_id,

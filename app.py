@@ -31,11 +31,15 @@ import typer
 
 from model_harness.core.config import is_placeholder_api_key
 
-# Load a local .env if present (copy .env.example to .env and put your
-# API keys there — the CLI reads them automatically).
+# Keep a copy of values inherited from the parent before loading .env. Credential
+# imports use it to warn when those values will override the edited file next run.
+_PARENT_ENV = dict(os.environ)
+
+# Load only the working directory's .env (copy .env.example and add keys).
+# Never import credentials from a parent directory or the source checkout.
 try:
     from dotenv import load_dotenv
-    load_dotenv()
+    load_dotenv(dotenv_path=Path.cwd() / ".env")
 except Exception:  # noqa: BLE001 — dotenv is optional convenience
     pass
 
@@ -50,22 +54,26 @@ AGENT_TYPES = ("react", "planner", "reflective")
 
 #: Provider API keys the CLI looks for in the environment.
 KEY_ENVS = (
-    ("KIMI_API_KEY", "Kimi (k3, k3-256k, kimi-for-coding, highspeed)"),
-    ("DEEPSEEK_API_KEY", "DeepSeek (deepseek-flash, v4-pro)"),
-    ("GLM_API_KEY", "GLM (5.3, 5.3-flash, 5.2)"),
-    ("DASHSCOPE_API_KEY", "Qwen (3.8-max, 3.7-max, via DashScope)"),
-    ("MINIMAX_API_KEY", "MiniMax (M3)"),
+    ("KIMI_API_KEY", "Kimi / Moonshot"),
+    ("DEEPSEEK_API_KEY", "DeepSeek"),
+    ("GLM_API_KEY", "GLM"),
+    ("BAILIAN_CODING_PLAN_API_KEY", "Qwen coding plan"),
+    ("DASHSCOPE_API_KEY", "DashScope audio / voice"),
+    ("MINIMAX_API_KEY", "MiniMax"),
+    ("OPENROUTER_API_KEY", "OpenRouter"),
+    ("TAVILY_API_KEY", "Tavily"),
 )
 
 
 def _env_key_status(env_name: str) -> str:
-    """Human status for an API-key env var: "set", "not set", or
-    "placeholder (ignored)" when the value is a template placeholder that
-    routing will skip."""
-    value = os.environ.get(env_name)
-    if not value:
+    """Report one slot, including documented aliases such as ZAI/Moonshot."""
+    from model_harness.core.provider_keys import PROVIDER_KEY_ENV
+    names = next((names for names in PROVIDER_KEY_ENV.values()
+                  if env_name == names[0]), (env_name,))
+    values = [os.environ.get(name) for name in names]
+    if not any(values):
         return "not set"
-    if is_placeholder_api_key(value):
+    if all(not value or is_placeholder_api_key(value) for value in values):
         return "placeholder (ignored)"
     return "set"
 
@@ -731,8 +739,23 @@ def agent(
 
 
 @app.command()
-def models() -> None:
+def models(
+    refresh: bool = typer.Option(
+        False, "--refresh", help="Refresh the public OpenRouter catalogue first"),
+) -> None:
     """List the models in the registry and whether their API key is set."""
+    if refresh:
+        from model_harness.openrouter import catalog
+        try:
+            result = catalog.refresh()
+        except Exception as exc:  # noqa: BLE001 — retain the offline listing
+            result = {"ok": False, "error": str(exc)[:200]}
+        if result.get("ok"):
+            typer.echo(f"OpenRouter catalogue refreshed: {result.get('count', 0)} models")
+        else:
+            typer.echo(f"OpenRouter refresh failed: {result.get('error') or 'unknown error'}")
+    # Rebuild after an explicit refresh so this listing reads the new cache.
+    # Ordinary listing and interactive /models never call catalog.refresh().
     h = _minimal_harness()
     registry = getattr(h, "registry", {}) or {}
     if not registry:
@@ -755,9 +778,11 @@ def _env_for_provider(provider: str) -> Optional[str]:
         "kimi": "KIMI_API_KEY",
         "deepseek": "DEEPSEEK_API_KEY",
         "glm": "GLM_API_KEY",
-        "qwen": "DASHSCOPE_API_KEY",
+        "qwen": "BAILIAN_CODING_PLAN_API_KEY",
         "dashscope": "DASHSCOPE_API_KEY",
         "minimax": "MINIMAX_API_KEY",
+        "openrouter": "OPENROUTER_API_KEY",
+        "tavily": "TAVILY_API_KEY",
     }
     for prefix, env_name in mapping.items():
         if provider and prefix in provider.lower():
@@ -777,6 +802,117 @@ def doctor() -> None:
                f"{'available' if _docker_ok() else 'not detected — optional'}")
     typer.echo("\nNext: set one API key (setx KIMI_API_KEY sk-… on Windows, or "
                "export in your shell), then try: python app.py ask \"Hello!\"")
+
+
+def _credential_passphrase(*, confirm: bool) -> str:
+    """Use a session-only automation secret, or prompt without echoing."""
+    automated = os.environ.get("KUCATOO_CREDENTIAL_PASSPHRASE")
+    if automated is not None:
+        return automated
+    return typer.prompt(
+        "Passphrase", hide_input=True, confirmation_prompt=confirm)
+
+
+@app.command()
+def export_credentials(
+    env_file: Path = typer.Option(
+        Path(".env"), "--env-file", help="Env file to read (process values win)"),
+    output: Path = typer.Option(
+        ..., "--output", help="Encrypted credential package to create"),
+    force: bool = typer.Option(
+        False, "--force", help="Overwrite an existing output package"),
+) -> None:
+    """Export provider keys and base URLs as an encrypted package."""
+    from model_harness.core import credential_exchange
+
+    passphrase = _credential_passphrase(confirm=True)
+    try:
+        result = credential_exchange.export_provider_credentials(
+            env_file, output, passphrase, force=force)
+    except credential_exchange.CredentialExchangeError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1)
+    except Exception:  # noqa: BLE001 — filesystem errors must stay secret-free
+        typer.echo("error: credential export failed", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(
+        f"Exported {len(result['providers'])} provider slot(s) to {output}.")
+    typer.echo("Providers: " + ", ".join(result["providers"]))
+
+
+@app.command()
+def import_credentials(
+    env_file: Path = typer.Option(
+        Path(".env"), "--env-file", help="Env file to update atomically"),
+    input_path: Path = typer.Option(
+        ..., "--input", help="Encrypted credential package to import"),
+    mode: str = typer.Option(
+        "merge", "--mode", help="merge preserves unlisted slots; replace removes them"),
+) -> None:
+    """Import provider credentials with an encrypted pre-import backup."""
+    from model_harness.core import credential_exchange
+
+    passphrase = _credential_passphrase(confirm=False)
+    try:
+        if input_path.stat().st_size > credential_exchange.MAX_PACKAGE_BYTES:
+            raise credential_exchange.CredentialExchangeError(
+                "credential package is too large")
+        package = json.loads(input_path.read_text(encoding="utf-8"))
+        result = credential_exchange.import_provider_credentials(
+            package, env_file, passphrase, mode=mode,
+            parent_environ=_PARENT_ENV)
+    except credential_exchange.CredentialExchangeError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1)
+    except Exception:  # noqa: BLE001 — JSON/filesystem errors stay secret-free
+        typer.echo("error: credential import failed", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(
+        f"Imported {len(result['providers'])} provider slot(s) in {mode} mode.")
+    typer.echo(f"Encrypted pre-import backup: {result['backup']}")
+    typer.echo("Current process updated; the parent shell environment is unchanged.")
+    if result["override_warnings"]:
+        typer.echo(
+            "Parent environment values may override the next run: "
+            + ", ".join(result["override_warnings"]))
+
+
+@app.command()
+def setup_credentials(
+    provider: str = typer.Option(
+        "openrouter", "--provider", help="Provider to configure (default: OpenRouter)"),
+    env_file: Path = typer.Option(
+        Path(".env"), "--env-file", help="Env file to create or update"),
+    base_url: str = typer.Option(
+        "", "--base-url", help="Optional custom provider endpoint"),
+) -> None:
+    """Set one provider key interactively, without a credentials JSON file."""
+    from model_harness.core import credential_exchange
+    from model_harness.core.provider_keys import PROVIDER_KEY_ENV
+
+    aliases = {"zai": "glm", "moonshot": "kimi", "bailian": "qwen",
+               "open-router": "openrouter"}
+    selected = aliases.get(provider.strip().lower(), provider.strip().lower())
+    if selected not in PROVIDER_KEY_ENV:
+        typer.echo("error: provider must be one of: "
+                   + ", ".join(PROVIDER_KEY_ENV), err=True)
+        raise typer.Exit(code=2)
+    api_key = typer.prompt(f"{selected} API key", hide_input=True)
+    passphrase = _credential_passphrase(confirm=False)
+    try:
+        result = credential_exchange.apply_provider_payload(
+            [{"provider": selected, "api_key": api_key,
+              "base_url": base_url or None}],
+            env_file, passphrase, mode="merge", parent_environ=_PARENT_ENV)
+    except credential_exchange.CredentialExchangeError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1)
+    except Exception:  # noqa: BLE001 — filesystem errors never expose the key
+        typer.echo("error: credential setup failed", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"Configured {selected} in {env_file}.")
+    typer.echo(f"Encrypted pre-import backup: {result['backup']}")
+    typer.echo("Next: python app.py doctor, then python app.py models")
 
 
 @app.command()

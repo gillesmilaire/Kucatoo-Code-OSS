@@ -98,6 +98,14 @@ def create_minimal_harness(
     """
     if config is None:
         providers = list(models) if models is not None else list(DEFAULT_PROVIDERS)
+        if models is None:
+            # OpenRouter BYOK models ride along with the default registry only.
+            # A caller that passes explicit ``models`` or ``config`` gets exactly
+            # what it asked for, which keeps every test hermetic. Fail-open: no
+            # catalogue, no flag, or the kill switch → an empty list.
+            from model_harness.openrouter import policy as openrouter_policy
+
+            providers.extend(openrouter_policy.extra_providers())
         config = HarnessConfig(providers=providers)
     elif models is not None:
         config.providers = models
@@ -156,6 +164,7 @@ async def create_agent_harness(
 
     from model_harness.validation import register_validation_tools
     register_validation_tools(ts.registry, harness)
+    await ts.connect_mcp_servers(harness.config)
 
     af = AgentFramework(harness=harness, tool_system=ts)
     harness.use(af)
@@ -242,6 +251,7 @@ async def create_full_harness(
 
     from model_harness.validation import register_validation_tools
     register_validation_tools(ts.registry, harness)
+    await ts.connect_mcp_servers(harness.config)
 
     # --- 3. Agent framework ---------------------------------------------
     from model_harness.agents import AgentFramework

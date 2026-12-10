@@ -19,7 +19,8 @@ into another user's request via a cached client.
 from __future__ import annotations
 
 import contextvars
-from typing import Optional
+from contextlib import contextmanager
+from typing import Iterator, Optional
 
 _OVERRIDES: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar(
     "user_key_overrides", default=None)
@@ -28,6 +29,22 @@ _OVERRIDES: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar(
 def set_user_key_overrides(overrides: Optional[dict]) -> None:
     """Set (or clear, with None/empty) this request's provider key map."""
     _OVERRIDES.set(dict(overrides) if overrides else None)
+
+
+@contextmanager
+def scoped_user_key_override(provider: str, override: dict) -> Iterator[None]:
+    """Temporarily replace one provider slot, then restore the whole map.
+
+    A fresh map prevents mutation of the request's existing overrides. The
+    contextvar token restores the exact prior state on success or exception.
+    """
+    merged = dict(_OVERRIDES.get() or {})
+    merged[provider] = dict(override)
+    token = _OVERRIDES.set(merged)
+    try:
+        yield
+    finally:
+        _OVERRIDES.reset(token)
 
 
 def get_user_key_override(provider: str) -> Optional[dict]:

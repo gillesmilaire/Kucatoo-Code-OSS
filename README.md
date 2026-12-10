@@ -95,8 +95,20 @@ pip install -r requirements.txt
 
 ### 5. Get an API key
 
-Pick one provider and sign up for an API key (they all use
-OpenAI-compatible endpoints). Then tell Kucatoo-Code where it is:
+The easiest first setup is OpenRouter (one key unlocks its registered models):
+
+```bash
+python app.py setup-credentials
+```
+
+Enter your key at the hidden prompt and choose a backup passphrase. This needs
+**no credentials JSON**. It creates or merges `.env`, preserves unrelated
+settings, and makes an encrypted pre-import backup. OpenRouter is the default;
+choose another provider with `--provider kimi`, `--provider deepseek`,
+`--provider glm`, `--provider qwen`, `--provider dashscope`, or
+`--provider minimax`. Aliases such as `zai` and `moonshot` also work.
+
+Manual alternatives remain available:
 
 - **Windows:** `setx KIMI_API_KEY "sk-…"`  (or `DEEPSEEK_API_KEY`,
   `GLM_API_KEY`, `DASHSCOPE_API_KEY`, `MINIMAX_API_KEY`) — then open a
@@ -106,8 +118,30 @@ OpenAI-compatible endpoints). Then tell Kucatoo-Code where it is:
 - **Any OS:** copy `.env.example` to `.env`, fill in a key, and the CLI
   reads it automatically.
 
-You can use any one of the five providers — the mesh routes to the
-models whose keys you have.
+Use one provider or several — the mesh routes to the models whose keys you have.
+
+### Portable encrypted provider credentials
+
+Move provider keys and optional base URLs between OSS and commercial
+installations with the same encrypted `kucatoo.credentials.v1` package:
+
+```bash
+python app.py export-credentials --output kucatoo-provider-credentials.json
+python app.py import-credentials --input kucatoo-provider-credentials.json --mode merge
+```
+
+Both commands prompt for a hidden passphrase; export asks for confirmation.
+For unattended use only, set `KUCATOO_CREDENTIAL_PASSPHRASE` in the current
+session (not in `.env` or a file) so no prompt is needed; unset it afterwards.
+Export reads the working directory's `.env` and process values (process values
+win), and refuses to overwrite a package unless `--force` is given. Import validates and authenticates
+the whole package before writing, creates an encrypted pre-import backup under
+`backups/credential-imports/`, and atomically updates `.env` and the current
+process. `--mode merge` preserves unlisted provider slots; `--mode replace`
+removes omitted managed key/base variables while preserving unrelated settings.
+Use `--env-file PATH` on either command for a different env file. Any parent
+environment variables that can override the next run are reported by name only;
+the command never changes the parent shell.
 
 ### 6. Check your setup
 
@@ -132,10 +166,8 @@ Prints the answer, the model it used, and the cost.
 python app.py
 ```
 
-Type a message and press Enter. `/help` lists the commands:
-`/model <id>` switches models, `/models` lists them, `/exit` (or Ctrl+C)
-quits. Chat keeps conversation context between messages (the model sees
-the whole session); `/clear` resets it.
+Type a message and press Enter. `/model <id>` switches models,
+`/models` lists them, `/exit` (or Ctrl+C) quits.
 
 ### 9. Let an agent build and test something
 
@@ -144,14 +176,11 @@ it**. Create a fresh project folder first so nothing you care about can
 be touched:
 
 ```bash
-mkdir my-app
-python app.py agent "Create a Flask API with one endpoint /time that returns the current UTC time as JSON, plus a passing pytest test for it." --mode write_test --workspace my-app
+mkdir my-app && cd my-app
+python app.py agent "Create a Flask API with one endpoint /time that
+returns the current UTC time as JSON, plus a passing pytest test for
+it." --mode write_test --workspace .
 ```
-
-Run this from the repo root (where `app.py` lives); `--workspace` is what
-points the agent at the fresh folder. Keep the command on a single line —
-cmd.exe executes each pasted line separately, so a line break inside the
-quoted goal will mangle the command.
 
 `--mode` controls what the agent may do:
 
@@ -170,9 +199,23 @@ throwaway folder.
 ### 10. Check the result
 
 ```bash
-python app.py validate my-app   # runs pytest in the folder
+python app.py validate .        # runs pytest in the folder
 python app.py models            # models + which API keys are set
 ```
+
+Model listing is **offline by default**: both `python app.py models` and the
+interactive `/models` command read the local OpenRouter cache or the committed
+snapshot, without making a network request. To update that cache explicitly,
+run:
+
+```bash
+python app.py models --refresh
+```
+
+This fetches OpenRouter's public model catalogue once, then rebuilds and prints
+the current listing. If the refresh fails, the previous cache or snapshot is
+still listed. OpenRouter inference is BYOK: set your own `OPENROUTER_API_KEY`;
+refreshing the public catalogue does not require or send that key.
 
 ### Troubleshooting
 
