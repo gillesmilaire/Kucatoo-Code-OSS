@@ -93,3 +93,4 @@ images/*.HEIC
 
 # Per-workspace runtime history (prompts + filenames), never tracked
 vision_history.jsonl
+-e "\ncred.json\ncred-crypt.json" 
