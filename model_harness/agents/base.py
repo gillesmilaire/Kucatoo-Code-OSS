@@ -1668,6 +1668,7 @@ class BaseAgent(ABC):
             "encrypted_content": response.get("encrypted_content"),
             "refusal": response.get("refusal"),
             "token_usage": response.get("token_usage", {}),
+            "model_id": model_id,
         }
 
     def _failover_chain(self, model_id: str, *, requires_tools: bool) -> list[str]:

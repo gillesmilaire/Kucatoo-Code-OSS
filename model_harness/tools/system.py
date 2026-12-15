@@ -7,7 +7,7 @@ Composes:
   - ToolCallHandler (conversation injection)
   - ToolVersionManager (versioning + migration)
   - Built-in tools (read_file, write_file, list_files, web_search, execute_python)
-  - Read-only reference tools (reference_list, reference_read, reference_search)
+  - Read-only reference tools (list/read/search plus consented website crawl)
   - Ported tools (file ops, editing, git, execution, validation, search —
     see ``model_harness.tools.ported``)
 
@@ -79,6 +79,21 @@ def reference_search(
     return json.dumps(result, ensure_ascii=False, default=str)
 
 
+def reference_crawl(
+    reference_id: str, max_pages: int = 10, max_depth: int = 2,
+) -> str:
+    """Check robots, obtain human consent, then crawl a bounded web reference."""
+    import json
+
+    from model_harness import references
+    from model_harness.tools.ported import common as ported_common
+
+    result = references.crawl_content(
+        reference_id, active_workspace=ported_common.get_workspace_root(),
+        max_pages=max_pages, max_depth=max_depth)
+    return json.dumps(result, ensure_ascii=False, default=str)
+
+
 def register_reference_tools(
         registry: ToolRegistry, *, extra_tags: Optional[list[str]] = None,
         provenance_hook: Optional[Any] = None,
@@ -120,10 +135,13 @@ def register_reference_tools(
          "Read a bounded file or URL from an enabled reference; never writes."),
         (reference_search.__name__, reference_search, "search",
          "Search bounded reference content with literal text."),
+        (reference_crawl.__name__, reference_crawl, "crawl",
+         "Check robots.txt and obtain human consent before a bounded website crawl."),
     ):
         registry.register(
             instrument(fn, action), name=name, description=description, tags=tags,
-            timeout_sec=30.0, requires_confirmation=False, read_only=True)
+            timeout_sec=120.0 if name == reference_crawl.__name__ else 30.0,
+            requires_confirmation=False, read_only=True)
 
 
 # Backwards-compatible private name used by the ordinary ToolSystem.

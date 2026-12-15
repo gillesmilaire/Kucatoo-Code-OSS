@@ -170,6 +170,33 @@ def test_web_stream_size_content_type_and_image_rules(registry, monkeypatch):
     assert image["media_type"] == "image/png"
 
 
+def test_web_pdf_is_extracted_within_the_granted_origin(registry, monkeypatch):
+    record = add_web()
+
+    class _Page:
+        def extract_text(self):
+            return "remote PDF text"
+
+    class _Reader:
+        is_encrypted = False
+        pages = [_Page()]
+
+        def __init__(self, stream):
+            pass
+
+    monkeypatch.setattr("pypdf.PdfReader", _Reader)
+    session = install_session(
+        monkeypatch,
+        FakeResponse(b"%PDF-1.4\nremote", content_type="application/pdf"),
+    )
+    result = references.read_content(
+        record["id"], url="https://example.com/docs/guide.pdf")
+
+    assert result["content"] == "remote PDF text"
+    assert result["source"] == "https://example.com/docs/guide.pdf"
+    assert "application/pdf" in session.calls[0][1]["headers"]["Accept"]
+
+
 def test_github_add_pins_explicit_ref_and_reads_only_pinned_blob(registry, monkeypatch):
     session = install_session(
         monkeypatch,
@@ -252,3 +279,97 @@ def test_unknown_remote_suggestion_performs_no_network(registry, monkeypatch):
     assert suggestions == [{"action": "add", "type": "github", "name": "octo/new-repo",
                             "source": {"owner": "octo", "repo": "new-repo"},
                             "reason": "not_registered"}]
+
+
+def test_crawl_checks_robots_and_refusal_never_fetches_target(registry, monkeypatch):
+    record = add_web()
+    session = install_session(
+        monkeypatch,
+        FakeResponse(b"User-agent: *\nDisallow: /docs", content_type="text/plain"),
+    )
+    references.clear_crawl_consent_handler()
+    with pytest.raises(references.ReferenceError, match="human consent"):
+        references.crawl_content(record["id"])
+    assert [call[0] for call in session.calls] == ["https://example.com/robots.txt"]
+
+    session = install_session(
+        monkeypatch, FakeResponse(b"User-agent: *\nDisallow: /docs"))
+    token = references.set_crawl_consent_handler(lambda request: False)
+    try:
+        with pytest.raises(references.ReferenceError, match="declined"):
+            references.crawl_content(record["id"])
+        assert [call[0] for call in session.calls] == ["https://example.com/robots.txt"]
+    finally:
+        references.clear_crawl_consent_handler(token)
+
+
+def test_crawl_user_may_proceed_despite_robots_disallow(registry, monkeypatch):
+    record = add_web()
+    session = install_session(
+        monkeypatch,
+        FakeResponse(b"User-agent: *\nDisallow: /docs", content_type="text/plain"),
+        FakeResponse(
+            b'<html><body>Start <a href="/docs/next">Next</a>'
+            b'<a href="/outside">Outside</a>'
+            b'<a href="https://other.com/docs/other">Other origin</a></body></html>',
+            content_type="text/html"),
+        FakeResponse(b"<html><body>Child text</body></html>", content_type="text/html"),
+    )
+    requests = []
+
+    def approve(request):
+        requests.append(request)
+        return True
+
+    token = references.set_crawl_consent_handler(approve)
+    try:
+        result = references.crawl_content(record["id"], max_pages=10, max_depth=2)
+    finally:
+        references.clear_crawl_consent_handler(token)
+
+    assert [call[0] for call in session.calls] == [
+        "https://example.com/robots.txt",
+        "https://example.com/docs",
+        "https://example.com/docs/next",
+    ]
+    assert result["robots"]["allowed"] is False
+    assert "Disallow: /docs" in requests[0]["robots"]["content"]
+    assert [page["content"] for page in result["pages"]] == [
+        "Start NextOutsideOther origin", "Child text"]
+
+
+def test_crawl_missing_robots_still_requires_decision(registry, monkeypatch):
+    record = add_web()
+    install_session(
+        monkeypatch,
+        FakeResponse(b"missing", status=404),
+        FakeResponse(b"allowed content"),
+    )
+    requests = []
+    token = references.set_crawl_consent_handler(
+        lambda request: requests.append(request) or True)
+    try:
+        result = references.crawl_content(record["id"])
+    finally:
+        references.clear_crawl_consent_handler(token)
+    assert result["robots"]["error"] == "remote reference content not found"
+    assert requests[0]["robots"]["allowed"] is None
+    assert result["pages"][0]["content"] == "allowed content"
+
+
+def test_crawl_page_cap_reports_pending_links(registry, monkeypatch):
+    record = add_web()
+    install_session(
+        monkeypatch,
+        FakeResponse(b"User-agent: *\nAllow: /"),
+        FakeResponse(
+            b'<html><body>One <a href="/docs/two">Two</a></body></html>',
+            content_type="text/html"),
+    )
+    token = references.set_crawl_consent_handler(lambda request: True)
+    try:
+        result = references.crawl_content(record["id"], max_pages=1)
+    finally:
+        references.clear_crawl_consent_handler(token)
+    assert len(result["pages"]) == 1
+    assert result["truncated"] is True

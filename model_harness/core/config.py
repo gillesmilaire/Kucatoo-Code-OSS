@@ -32,6 +32,7 @@ PROVIDER_BASE_URLS: dict[str, str] = {
     "deepseek": "https://api.deepseek.com",
     # OpenRouter: BYOK key storage + future routing; no models registered yet.
     "openrouter": "https://openrouter.ai/api/v1",
+    "tavily":   "https://api.tavily.com",
 }
 
 

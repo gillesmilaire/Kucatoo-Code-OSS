@@ -107,6 +107,17 @@ def test_export_uses_process_precedence_aliases_and_distinct_qwen_slots(tmp_path
     assert items["dashscope"]["api_key"] == "sk-process-dashscope"
 
 
+def test_every_provider_exports_its_default_base_url(tmp_path, monkeypatch):
+    for slot, names in provider_keys.PROVIDER_KEY_ENV.items():
+        monkeypatch.setenv(names[0], f"test-only-{slot}")
+    items = credential_exchange.provider_env_payload(tmp_path / ".env")
+
+    assert len(items) == len(provider_keys.PROVIDER_KEY_ENV)
+    for item in items:
+        assert item["base_url"] == PROVIDER_BASE_URLS[item["provider"]]
+        assert item["base_url"].startswith("https://")
+
+
 def test_cli_export_roundtrip_and_overwrite_protection(tmp_path, monkeypatch):
     env = tmp_path / ".env"
     output = tmp_path / "credentials.json"
@@ -188,7 +199,8 @@ def test_cli_merge_preserves_unlisted_and_unrelated_settings_with_encrypted_back
     assert values["WORKSPACE_DIR"] == "F:/workspaces/current"
     assert values["UNRELATED_SETTING"] == "keep-me"
     assert "MOONSHOT_API_KEY" not in values
-    assert "QWEN_BASE_URL" not in values
+    # A legacy null base URL inherits the provider's effective default.
+    assert values["QWEN_BASE_URL"] == PROVIDER_BASE_URLS["qwen"]
     assert credential_exchange.os.environ["KIMI_API_KEY"] == "sk-new-kimi"
     assert "MOONSHOT_API_KEY" not in credential_exchange.os.environ
 
@@ -302,12 +314,13 @@ def test_override_warnings_report_only_parent_variable_names(tmp_path, monkeypat
 
 def test_credential_cli_help_has_safe_options_and_no_passphrase_argument():
     for command, path_option in (
-            ("export-credentials", "--output"),
-            ("import-credentials", "--input")):
+            ("export-credentials", "--output"), ("export", "--output"),
+            ("import-credentials", "--input"), ("import", "--input")):
         result = runner.invoke(cli.app, [command, "--help"])
         assert result.exit_code == 0
         assert "--env-file" in result.output
         assert path_option in result.output
+        assert "--plain" in result.output
         assert "--passphrase" not in result.output
     assert "--force" in runner.invoke(
         cli.app, ["export-credentials", "--help"]).output
@@ -411,3 +424,63 @@ def test_setup_credentials_rejects_unknown_provider_without_writing(tmp_path):
     assert not env.exists()
     assert "--provider" in runner.invoke(
         cli.app, ["setup-credentials", "--help"]).output
+
+
+def test_plain_export_and_import_aliases_round_trip_without_terminal_secrets(tmp_path):
+    env = tmp_path / "source.env"
+    env.write_text(
+        "DEEPSEEK_API_KEY=sk-plain-roundtrip\n"
+        "DEEPSEEK_BASE_URL=https://custom.example.com/v1\n",
+        encoding="utf-8")
+    package_path = tmp_path / "provider-plain.json"
+
+    exported = runner.invoke(cli.app, [
+        "export", "--plain", "--env-file", str(env),
+        "--output", str(package_path),
+    ])
+    assert exported.exit_code == 0, exported.output
+    assert "UNENCRYPTED" in exported.output
+    assert "deepseek base_url: https://custom.example.com/v1" in exported.output
+    assert "sk-plain-roundtrip" not in exported.output
+    package_text = package_path.read_text(encoding="utf-8")
+    assert "sk-plain-roundtrip" in package_text
+    package = json.loads(package_text)
+    assert package["schema"] == credential_exchange.PLAIN_SCHEMA
+    assert package["encryption"] == "none"
+    assert credential_exchange.validate_plain_provider_package(package) == [{
+        "provider": "deepseek", "api_key": "sk-plain-roundtrip",
+        "base_url": "https://custom.example.com/v1",
+    }]
+
+    destination = tmp_path / "destination.env"
+    imported = runner.invoke(cli.app, [
+        "import", "--plain", "--env-file", str(destination),
+        "--input", str(package_path),
+    ], input=f"{PASSPHRASE}\n")
+    assert imported.exit_code == 0, imported.output
+    assert "deepseek base_url: https://custom.example.com/v1" in imported.output
+    assert "sk-plain-roundtrip" not in imported.output
+    values = credential_exchange.dotenv_values(destination)
+    assert values["DEEPSEEK_API_KEY"] == "sk-plain-roundtrip"
+    assert values["DEEPSEEK_BASE_URL"] == "https://custom.example.com/v1"
+    backup = next((tmp_path / "backups" / "credential-imports").glob("*.json"))
+    assert "sk-plain-roundtrip" not in backup.read_text(encoding="utf-8")
+
+
+def test_plain_import_rejects_encrypted_package_without_mutation(tmp_path):
+    env = tmp_path / "destination.env"
+    env.write_text("UNRELATED_SETTING=keep\n", encoding="utf-8")
+    package_path = tmp_path / "encrypted.json"
+    package_path.write_text(json.dumps(_package([
+        {"provider": "kimi", "api_key": "sk-not-imported"},
+    ])), encoding="utf-8")
+
+    result = runner.invoke(cli.app, [
+        "import", "--plain", "--env-file", str(env),
+        "--input", str(package_path),
+    ], input=f"{PASSPHRASE}\n")
+
+    assert result.exit_code != 0
+    assert "plaintext credential package" in result.output
+    assert credential_exchange.dotenv_values(env) == {"UNRELATED_SETTING": "keep"}
+    assert "sk-not-imported" not in result.output

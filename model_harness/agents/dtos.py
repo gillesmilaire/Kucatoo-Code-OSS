@@ -102,6 +102,7 @@ class AgentStep:
     # Informational notices for the step log / SSE stream (e.g. the
     # Phase D "context compacted (X → Y tokens)" notice).
     notices: list[str] = field(default_factory=list)
+    model_id: Optional[str] = None
 
     def to_dict(self) -> dict:
         """Serialize to JSON-compatible dict."""
@@ -117,6 +118,7 @@ class AgentStep:
             "token_usage": dict(self.token_usage),
             "error": self.error,
             "notices": list(self.notices),
+            "model_id": self.model_id,
         }
 
     @classmethod
@@ -139,6 +141,7 @@ class AgentStep:
             token_usage=d.get("token_usage", {}),
             error=d.get("error"),
             notices=d.get("notices", []),
+            model_id=d.get("model_id"),
         )
 
 

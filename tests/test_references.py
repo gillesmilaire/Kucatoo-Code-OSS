@@ -361,3 +361,61 @@ def test_protected_folder_roots_cannot_be_reregistered_to_bypass_exclusions(regi
         "Explicit config", "local", str(docker / "config.json"), active_workspace=registry)
     assert references.read_content(
         explicit["id"], active_workspace=registry)["content"] == "credential"
+
+
+def test_local_pdf_read_and_search_use_bounded_text_extraction(registry, monkeypatch):
+    root = registry / "docs"
+    root.mkdir()
+    (root / "guide.pdf").write_bytes(b"%PDF-1.4\n\x00binary")
+    principal()
+
+    class _Page:
+        def __init__(self, text):
+            self.text = text
+
+        def extract_text(self):
+            return self.text
+
+    class _Reader:
+        is_encrypted = False
+
+        def __init__(self, stream):
+            self.pages = [_Page("alpha beta"), _Page("second page")]
+
+    monkeypatch.setattr("pypdf.PdfReader", _Reader)
+    monkeypatch.setattr(references, "MAX_PDF_PAGES", 1)
+    monkeypatch.setattr(references, "MAX_PDF_CHARS", 5)
+    record = references.add_record(
+        "PDF", "local", str(root / "guide.pdf"), active_workspace=registry)
+
+    result = references.read_content(record["id"], active_workspace=registry)
+    assert result["kind"] == "text"
+    assert result["content"].startswith("alpha")
+    assert "PDF truncated" in result["content"]
+    matches = references.search_content(
+        record["id"], "alpha", active_workspace=registry)["matches"]
+    assert matches[0]["path"] == "guide.pdf"
+
+
+def test_encrypted_pdf_is_rejected(registry, monkeypatch):
+    root = registry / "docs"
+    root.mkdir()
+    (root / "locked.pdf").write_bytes(b"%PDF-1.7\nencrypted")
+    principal()
+
+    class _Reader:
+        is_encrypted = True
+        pages = []
+
+        def __init__(self, stream):
+            pass
+
+        def decrypt(self, password):
+            return 0
+
+    monkeypatch.setattr("pypdf.PdfReader", _Reader)
+    record = references.add_record(
+        "Locked", "local", str(root / "locked.pdf"), active_workspace=registry)
+    with pytest.raises(references.ReferenceError, match="encrypted PDF") as denied:
+        references.read_content(record["id"], active_workspace=registry)
+    assert denied.value.status == 415

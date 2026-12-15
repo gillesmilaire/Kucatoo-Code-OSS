@@ -4,7 +4,7 @@ Kucatoo-Code — open-source AI harness CLI.
 
 Run the harness from your terminal:
 
-    python app.py                 # interactive chat
+    python app.py                 # interactive agent
     python app.py ask "…"         # one-shot prompt
     python app.py agent "…"       # agent that reads, writes and tests code
     python app.py models          # list models and their API keys
@@ -23,10 +23,13 @@ import os
 import re
 import subprocess
 import sys
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
+import filelock
 import typer
 
 from model_harness.core.config import is_placeholder_api_key
@@ -97,11 +100,71 @@ def _run(coro):
     return _loop.run_until_complete(coro)
 
 
-async def _build_harness(workspace: Optional[str] = None):
-    """Wire mesh + tools + agents; tools act inside ``workspace``."""
+async def _ask_user(prompt, choices, multi):
+    """Render agent questions, including the existing step-cap extension."""
+    text = prompt.get("text", "") if isinstance(prompt, dict) else str(prompt)
+    typer.echo("\n" + text)
+    choices = list(choices or [])
+    for index, choice in enumerate(choices, 1):
+        typer.echo(f"  {index}. {choice}")
+    stop = next((choice for choice in choices
+                 if str(choice).strip().lower() == "stop"), None)
+    try:
+        answer = input("  choice: " if choices else "  answer: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return stop
+    if not answer and stop is not None:
+        return stop
+    if choices and answer.isdigit():
+        index = int(answer) - 1
+        if 0 <= index < len(choices):
+            return choices[index]
+    if choices:
+        selected = next((choice for choice in choices
+                         if str(choice).strip().lower() == answer.lower()), None)
+        if selected is not None:
+            return selected
+    return answer
+
+
+def _crawl_consent(request: dict) -> bool:
+    """Show robots first and let the local user decide whether to crawl."""
+    robots = request.get("robots") or {}
+    typer.echo(f"\nWebsite crawl requested: {request.get('url', '')}")
+    typer.echo(f"robots.txt: {robots.get('url', '')}")
+    if robots.get("error"):
+        typer.echo(f"  unavailable: {robots['error']}")
+    elif robots.get("allowed") is False:
+        typer.echo("  The requested start URL is disallowed by robots.txt.")
+    elif robots.get("allowed") is True:
+        typer.echo("  The requested start URL is allowed by robots.txt.")
+    if robots.get("content"):
+        typer.echo("\n--- robots.txt ---\n" + robots["content"]
+                   + "\n--- end robots.txt ---")
+    typer.echo("Proceed only where you are authorized (for example, your own "
+               "site or a customer site being tested).")
+    try:
+        answer = input("  Proceed with this crawl regardless? [y/N] ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return answer in ("y", "yes")
+
+
+def _build_harness(workspace: Optional[str] = None):
+    """Return the harness coroutine after installing CLI reference callbacks.
+
+    Setting contextvars synchronously makes them visible to chat-native /ref
+    commands and to the subsequent agent/tool execution.
+    """
+    from model_harness import references
     from model_harness.factory import create_agent_harness
+
+    # The local terminal user explicitly manages read-only grants with /ref.
+    # A stable identity keeps those grants persistent across CLI processes.
+    references.set_principal("local-cli", is_operator=True)
+    references.set_crawl_consent_handler(_crawl_consent)
     root = Path(workspace).resolve() if workspace else Path.cwd()
-    return await create_agent_harness(workspace_root=root)
+    return create_agent_harness(workspace_root=root)
 
 
 def _minimal_harness():
@@ -124,6 +187,82 @@ def _footer(resp) -> str:
     return f"(model: {model} · cost: {cost_s})"
 
 
+def _record_usage(harness, *, workspace: str, session_id: str, model_id: str,
+                  token_usage: dict, duration_ms: float) -> None:
+    """Persist one content-free usage event without interrupting the run."""
+    try:
+        from model_harness.usage import UsageLog
+
+        cfg = getattr(harness, "registry", {}).get(model_id)
+        UsageLog(Path.cwd() / "data" / "usage.jsonl").record(
+            workspace=workspace, session_id=session_id,
+            provider=str(getattr(cfg, "provider", "") or "unknown"),
+            model_id=model_id or "unknown",
+            prompt_tokens=int(token_usage.get(
+                "prompt_tokens", token_usage.get("prompt", 0)) or 0),
+            completion_tokens=int(token_usage.get(
+                "completion_tokens", token_usage.get("completion", 0)) or 0),
+            duration_ms=duration_ms,
+        )
+    except Exception:  # noqa: BLE001 — telemetry must never stop model work
+        pass
+
+
+def _print_usage(records: list[dict]) -> None:
+    if not records:
+        typer.echo("  no matching usage records")
+        return
+    prompt_total = 0
+    completion_total = 0
+    duration_total = 0.0
+    for event in records:
+        prompt = int(event.get("prompt_tokens", 0) or 0)
+        completion = int(event.get("completion_tokens", 0) or 0)
+        duration = float(event.get("duration_ms", 0.0) or 0.0)
+        prompt_total += prompt
+        completion_total += completion
+        duration_total += duration
+        typer.echo(
+            f"  {event.get('timestamp', '?')} · {event.get('provider', '?')}/"
+            f"{event.get('model_id', '?')} · workspace={event.get('workspace', '?')}"
+            f" · session={event.get('session_id', '?')} · in={prompt} "
+            f"out={completion} · {duration:.0f}ms")
+    typer.echo(
+        f"  total: {len(records)} events · in={prompt_total} "
+        f"out={completion_total} · tokens={prompt_total + completion_total} "
+        f"· time={duration_total / 1000:.3f}s")
+
+
+def _handle_usage(line: str, workspace: str, session_id: str) -> None:
+    """Report usage for current/all sessions, a workspace, session, or model."""
+    from model_harness.usage import UsageLog
+
+    args = line.split()
+    view = args[1] if len(args) > 1 else "session"
+    value = " ".join(args[2:]).strip() if len(args) > 2 else ""
+    filters = {}
+    if view == "session":
+        filters["session_id"] = value or session_id
+    elif view == "workspace":
+        filters["workspace"] = value or workspace
+    elif view == "model":
+        if not value:
+            typer.echo("  usage: /usage model <id>")
+            return
+        filters["model_id"] = value
+    elif view != "all":
+        typer.echo("  usage: /usage [all|workspace [path]|session [id]|model <id>]")
+        return
+    try:
+        records = UsageLog(Path.cwd() / "data" / "usage.jsonl").read(
+            limit=100, **filters)
+    except (OSError, filelock.Timeout) as exc:  # type: ignore[name-defined]
+        typer.echo(f"  usage read error: {exc}")
+        return
+    typer.echo(f"Usage ({view}{': ' + value if value else ''}; latest 100 max):")
+    _print_usage(records)
+
+
 def _key_status() -> dict:
     status = {}
     for env_name, label in KEY_ENVS:
@@ -138,22 +277,194 @@ def _response_text(resp) -> str:
     return getattr(msg, "content", msg) or ""
 
 
+def _agent_goal(prompt: str, history: list[dict]) -> str:
+    """Carry interactive session context into a fresh agent run."""
+    if not history:
+        return prompt
+    context = "\n\n".join(
+        f"{str(message.get('role', 'unknown')).upper()}:\n"
+        f"{message.get('content', '')}"
+        for message in history
+    )
+    return (
+        "Use this earlier interactive session as context for the current "
+        "request. Do not repeat earlier work unless it is needed again.\n\n"
+        f"{context}\n\nCURRENT REQUEST:\n{prompt}"
+    )
+
+
+_REF_USAGE = """Usage: /ref [list]
+       /ref add <file|folder|https-url> [--name <name>] [--global]
+       /ref <source> (shorthand for add)
+       /ref enable|disable|remove <id>
+
+Adds a persistent read-only reference for the agent. Relative paths resolve
+against the current /workspace and are limited to that workspace by default.
+--global makes a reference available in every workspace. Removing a reference
+only removes the grant; it never modifies the source."""
+
+
+def _reference_source(record: dict) -> str:
+    source = record.get("source") or {}
+    if record.get("type") == "local":
+        return str(source.get("path", ""))
+    if record.get("type") == "web":
+        return str(source.get("url", ""))
+    if record.get("type") == "github":
+        return f"github:{source.get('owner', '')}/{source.get('repo', '')}"
+    return str(source.get("catalog_id", "catalog"))
+
+
+def _handle_ref_command(line: str, workspace: str) -> Optional[dict]:
+    """Manage grants; return the new record after a successful add."""
+    import shlex
+
+    from model_harness import references
+
+    try:
+        # POSIX shlex silently removes every backslash from an unquoted
+        # Windows path (F:\Kucatoo becomes F:Kucatoo). Non-POSIX splitting
+        # preserves drive paths; remove only matching outer quotes so quoted
+        # paths and --name values containing spaces still work.
+        args = [
+            value[1:-1] if (len(value) >= 2 and value[0] == value[-1]
+                            and value[0] in {"\"", "'"}) else value
+            for value in shlex.split(line, posix=False)[1:]
+        ]
+        if not args or args == ["list"]:
+            records = references.list_records(active_workspace=workspace)
+            if not records:
+                typer.echo("  no references (add one with /ref add <source>)")
+                return
+            for record in records:
+                state = ("available" if record.get("available")
+                         else str(record.get("reason") or "unavailable"))
+                scope = ("global" if record.get("scope") == "any_workspace"
+                         else str(record.get("scope", "current_workspace")))
+                typer.echo(
+                    f"  {record['name']} · {record['type']} · {record['id']}\n"
+                    f"    {_reference_source(record)}\n"
+                    f"    {state} · {scope} · read-only")
+            return
+
+        action = args[0]
+        if action in {"enable", "disable", "remove"}:
+            if len(args) != 2:
+                typer.echo(_REF_USAGE)
+                return
+            if action == "remove":
+                references.remove_record(args[1])
+                typer.echo(f"  reference removed: {args[1]}")
+            else:
+                record = references.set_enabled(args[1], action == "enable")
+                typer.echo(f"  reference {action}d: {record['name']} ({record['id']})")
+            return
+
+        if action == "add":
+            args = args[1:]
+        source_args = []
+        name = None
+        global_grant = False
+        index = 0
+        while index < len(args):
+            value = args[index]
+            if value == "--global":
+                global_grant = True
+            elif value == "--name":
+                index += 1
+                if index >= len(args):
+                    raise ValueError("--name requires a value")
+                name = args[index]
+            elif value.startswith("--"):
+                raise ValueError(f"unknown /ref option: {value}")
+            else:
+                source_args.append(value)
+            index += 1
+        if len(source_args) != 1:
+            typer.echo(_REF_USAGE)
+            return
+
+        raw_source = source_args[0]
+        if raw_source.lower().startswith("https://"):
+            reference_type = "web"
+            source = raw_source
+            default_name = urlsplit(raw_source).hostname or raw_source
+        else:
+            if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", raw_source):
+                raise ValueError("web references require an HTTPS URL")
+            reference_type = "local"
+            path = Path(raw_source).expanduser()
+            if not path.is_absolute():
+                path = Path(workspace) / path
+            path = path.resolve()
+            source = str(path)
+            default_name = path.name or str(path)
+        record = references.add_record(
+            name or default_name, reference_type, source,
+            scope="any_workspace" if global_grant else "current_workspace",
+            active_workspace=workspace)
+        typer.echo(
+            f"  reference added: {record['name']} · {record['type']} · "
+            f"{record['id']}\n    {_reference_source(record)}\n"
+            f"    {record['scope']} · read-only")
+        return record
+    except (references.ReferenceError, ValueError, OSError, RuntimeError) as exc:
+        typer.echo(f"  ref error: {exc}")
+
+
+def _handle_dir_command(line: str, workspace: str, harness) -> None:
+    """Use the registered workspace-safe list_files tool for /dir."""
+    parts = line.split(None, 1)
+    target = parts[1].strip() if len(parts) > 1 else "."
+    if (len(target) >= 2 and target[0] == target[-1]
+            and target[0] in {"\"", "'"}):
+        target = target[1:-1]
+    try:
+        from model_harness.tools.ported import common
+
+        common.set_workspace_root(Path(workspace))
+        registry = getattr(getattr(harness, "tool_system", None), "registry", None)
+        tool = registry.get("list_files") if registry is not None else None
+        if tool is None:
+            raise RuntimeError("list_files tool is unavailable")
+        typer.echo(tool.fn(directory=target or ".", pattern="*", recursive=False))
+    except Exception as exc:  # noqa: BLE001 — command errors must not kill chat
+        typer.echo(f"  dir error: {exc}")
+
+
 #: Slash commands available in interactive chat (printed by /help).
 CHAT_COMMANDS = (
     ("/help", "show this command list (/help <cmd> for details)"),
     ("/models", "list available models"),
-    ("/model <id>", "switch the model used for answers"),
+    ("/model <id>", "switch the model used by the agent"),
     ("/clear", "clear the conversation history"),
     ("/compact", "summarize the conversation to shrink token usage"),
     ("/save <name>", "save this conversation as a named session"),
     ("/sessions", "list saved sessions"),
     ("/load <name>", "load a saved session"),
+    ("/rename <old> <new>", "rename a saved session without overwriting"),
     ("/delete <name>", "delete a saved session"),
-    ("/mode <name>", "set the agent mode for /agent runs"),
-    ("/workspace <dir>", "set the default workspace for /agent runs"),
+    ("/mode <name>", "set the mode for agent runs"),
+    ("/max-steps [n]", "show or set the persistent agent step budget"),
+    ("/workspace <dir>", "set the default agent workspace"),
+    ("/dir [path]", "list directory contents inside the active workspace"),
+    ("/settings", "show current model, mode, workspace, and approval settings"),
+    ("/usage [view]", "show token use and time by session/workspace/model"),
+    ("/ref [source]", "list or add persistent read-only references"),
+    ("/zip [source] [out]", "create a ZIP inside the active workspace"),
+    ("/unzip <archive> [out]", "safely extract a ZIP into a new directory"),
+    ("/upload <zip> <url>", "upload a ZIP to HTTP(S) after confirmation"),
+    ("/download <url> [zip]", "download HTTP(S) ZIP after confirmation"),
+    ("/gitignore", "show the active workspace .gitignore"),
+    ("/+gitignore <pattern>", "add a pattern without duplication"),
+    ("/-gitignore <pattern>", "remove an exact gitignore pattern"),
+    ("/export …", "export credentials (encrypted by default, --plain optional)"),
+    ("/import …", "import credentials with an encrypted backup"),
+    ("/certificate [host]", "generate a self-signed local HTTPS certificate"),
+    ("/cert [host]", "short alias for /certificate"),
     ("/auto-approve", "toggle auto-approval of agent writes (no y/N prompts)"),
     ("/exit", "quit (Ctrl+C also works)"),
-    ("/<command> …", 'run any CLI command, e.g. /agent "fix tests" --mode write_test'),
+    ("/<command> …", 'run any CLI command, e.g. /ask "explain recursion"'),
 )
 
 #: Detailed help for chat-native commands (/help <cmd>). CLI commands
@@ -171,9 +482,32 @@ CHAT_COMMAND_DETAILS = {
     ),
     "/model": (
         "Usage: /model <id>\n"
-        "Switches the model used for chat answers. The id must exist in\n"
-        "the registry (see /models). Affects chat and /agent runs that\n"
-        "don't pass --model themselves."
+        "Switches the model used for agent runs. The id must exist in\n"
+        "the registry (see /models). Also affects explicit /agent runs\n"
+        "that don't pass --model themselves."
+    ),
+    "/dir": (
+        "Usage: /dir [path]\n"
+        "Lists files and immediate subdirectories in the active workspace,\n"
+        "or in a workspace-contained path. Uses the existing list_files tool."
+    ),
+    "/settings": (
+        "Usage: /settings\n"
+        "Shows the live model, mode, local workspace, max steps, auto-approve\n"
+        "state, and settings-file location. Never prints API keys."
+    ),
+    "/usage": (
+        "Usage: /usage [all]\n"
+        "       /usage workspace [path]\n"
+        "       /usage session [id]\n"
+        "       /usage model <id>\n"
+        "Shows provider/model input/output tokens and elapsed time. Bare\n"
+        "/usage filters to the current session. No model content is logged."
+    ),
+    "/max-steps": (
+        "Usage: /max-steps [positive-integer]\n"
+        "Shows or sets the persistent step budget for ordinary and /agent\n"
+        "runs. At the cap, choose 20 more, 60 more, or Stop."
     ),
     "/clear": (
         "Usage: /clear\n"
@@ -189,27 +523,31 @@ CHAT_COMMAND_DETAILS = {
     ),
     "/mode": (
         "Usage: /mode <explore|plan|write_no_test|write_test>\n"
-        "Sets the default agent mode, injected into /agent runs that\n"
-        "don't pass --mode explicitly. Controls what the agent may do:\n"
+        "Sets the mode for ordinary prompts and /agent runs that don't\n"
+        "pass --mode explicitly. Controls what the agent may do:\n"
         "explore/plan are read-only; write_no_test writes files;\n"
         "write_test writes files and runs tests."
     ),
     "/workspace": (
-        "Usage: /workspace [dir]\n"
-        "Sets the default workspace for /agent runs (all agent writes\n"
-        "stay inside it). Bare /workspace shows the current value.\n"
-        "The directory must already exist."
+        "Usage: /workspace [dir|https-url]\n"
+        "       /workspace new <path>\n"
+        "Sets the default local agent workspace (all writes stay inside\n"
+        "it). 'new' creates the directory and parents, then selects it;\n"
+        "existing targets are never overwritten. An HTTPS URL is added as\n"
+        "a read-only reference instead; the local write workspace stays\n"
+        "unchanged. Bare /workspace shows the current value."
     ),
+    "/ref": _REF_USAGE,
     "/auto-approve": (
         "Usage: /auto-approve\n"
         "Toggles auto-approval of agent write/exec actions. OFF (the\n"
-        "default): each action pauses for a y/N prompt. ON: /agent runs\n"
-        "proceed without asking — only enable this in a folder you can\n"
-        "afford to lose."
+        "default): each action pauses for a y/N prompt. ON: agent runs\n"
+        "proceed without asking. This setting persists between sessions —\n"
+        "only enable it in a folder you can afford to lose."
     ),
     "/exit": (
         "Usage: /exit\n"
-        "Quits the chat. Ctrl+C or Ctrl+D works too."
+        "Quits the interactive agent. Ctrl+C or Ctrl+D works too."
     ),
     "/save": (
         "Usage: /save <name>\n"
@@ -227,6 +565,12 @@ CHAT_COMMAND_DETAILS = {
         "Replaces the current session with a saved one: conversation\n"
         "history and all settings are restored. The current unsaved\n"
         "conversation is lost — /save it first if you care."
+    ),
+    "/rename": (
+        "Usage: /rename <old> <new>\n"
+        "Renames a saved session without changing its contents. The source\n"
+        "must exist and an existing destination is never overwritten. Does\n"
+        "not alter the current in-memory conversation or settings."
     ),
     "/delete": (
         "Usage: /delete <name>\n"
@@ -271,8 +615,8 @@ def _print_chat_help(topic: Optional[str] = None) -> None:
         return
     for cmd, desc in CHAT_COMMANDS:
         typer.echo(f"  {cmd:<14} {desc}")
-    typer.echo("  Chat answers questions. To have an agent build/fix things,")
-    typer.echo('  run: /agent "<goal>" --mode <mode>  (or exit and use the CLI)')
+    typer.echo("  Ordinary prompts run the full agent with its tools.")
+    typer.echo('  For a tool-less answer, run: /ask "<question>"')
     typer.echo("  Modes:")
     for name, desc in AGENT_MODES:
         typer.echo(f"    {name:<15} {desc}")
@@ -280,7 +624,9 @@ def _print_chat_help(topic: Optional[str] = None) -> None:
 
 def _dispatch_cli_command(line: str, auto_approve: bool = False,
                           mode: Optional[str] = None,
-                          workspace: Optional[str] = None) -> None:
+                          workspace: Optional[str] = None,
+                          max_steps: int = 15,
+                          session_id: Optional[str] = None) -> None:
     """Run a slash-prefixed CLI command in-process (`/agent "goal" --mode …`).
 
     Parses like the shell (shlex) and dispatches through the same click
@@ -299,7 +645,12 @@ def _dispatch_cli_command(line: str, auto_approve: bool = False,
     from typer.main import get_command
 
     try:
-        args = shlex.split(line[1:])
+        # Preserve unquoted Windows drive paths while retaining quoted values.
+        args = [
+            value[1:-1] if (len(value) >= 2 and value[0] == value[-1]
+                            and value[0] in {"\"", "'"}) else value
+            for value in shlex.split(line[1:], posix=False)
+        ]
     except ValueError as exc:
         typer.echo(f"  parse error: {exc}")
         return
@@ -313,6 +664,17 @@ def _dispatch_cli_command(line: str, auto_approve: bool = False,
             args.extend(["--mode", mode])
         if (workspace and "--workspace" not in args and "-w" not in args):
             args.extend(["--workspace", workspace])
+        if "--max-steps" not in args:
+            args.extend(["--max-steps", str(max_steps)])
+        if session_id and "--session-id" not in args:
+            args.extend(["--session-id", session_id])
+    if (args[0] in {"zip", "unzip", "upload", "download", "gitignore",
+                    "+gitignore", "-gitignore", "certificate", "cert"}
+            and workspace and "--workspace" not in args):
+        args.extend(["--workspace", workspace])
+    if args[0] == "-gitignore":
+        # Click would otherwise parse the requested command name as an option.
+        args.insert(0, "--")
     try:
         get_command(app).main(args=args, standalone_mode=False)
     except click.exceptions.Exit:
@@ -321,6 +683,43 @@ def _dispatch_cli_command(line: str, auto_approve: bool = False,
         exc.show()  # usage errors, "No such command", etc.
     except Exception as exc:  # noqa: BLE001 — a failed command must not kill chat
         typer.echo(f"  error: {exc}")
+
+
+def _settings_file() -> Path:
+    return Path.home() / ".kucatoo" / "settings.json"
+
+
+def _load_chat_settings() -> dict:
+    """Read persistent interactive settings without blocking startup."""
+    path = _settings_file()
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("settings root is not an object")
+        return data
+    except (OSError, ValueError, UnicodeError) as exc:
+        typer.echo(f"  note: could not load saved settings: {exc}")
+        return {}
+
+
+def _save_chat_settings(*, model: Optional[str], mode: str,
+                        workspace: str, auto_approve: bool,
+                        max_steps: int) -> None:
+    """Persist current interactive settings; a failed save never kills chat."""
+    path = _settings_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "model": model,
+            "mode": mode,
+            "workspace": workspace,
+            "auto_approve": auto_approve,
+            "max_steps": max_steps,
+        }, indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        typer.echo(f"  note: could not save settings: {exc}")
 
 
 def _sessions_dir() -> Path:
@@ -410,7 +809,7 @@ def chat_cmd(
     model: Optional[str] = typer.Option(None, "--model", "-m",
                                         help="Model id to use (default: the registry default)"),
 ) -> None:
-    """Interactive chat. Type your message, then Enter. /exit or Ctrl+C quits."""
+    """Interactive agent. Type a task or question; /exit or Ctrl+C quits."""
     # The no-command callback calls chat_cmd() bare, bypassing typer's
     # option processing — in that case `model` is the raw OptionInfo
     # default object, not None.
@@ -419,16 +818,46 @@ def chat_cmd(
     harness = _run(_build_harness())
     session = _make_chat_session()
     completer = _make_slash_completer() if session is not None else None
-    auto_approve = False  # /auto-approve toggles; applies to /agent runs
-    mode = "write_no_test"  # /mode changes; injected into /agent runs
-    workspace = str(Path.cwd())  # /workspace changes; injected into /agent runs
+    auto_approve = False  # /auto-approve toggles agent confirmations
+    mode = "write_no_test"  # /mode controls ordinary and /agent runs
+    workspace = str(Path.cwd())  # /workspace scopes ordinary and /agent runs
+    settings = _load_chat_settings()
+    saved_model = settings.get("model")
+    if model is None and isinstance(saved_model, str) and saved_model:
+        if saved_model in getattr(harness, "registry", {}):
+            model = saved_model
+        else:
+            typer.echo(f"  note: saved model '{saved_model}' is not in the registry")
+    if settings.get("mode") in MODES:
+        mode = settings["mode"]
+    saved_workspace = settings.get("workspace")
+    if isinstance(saved_workspace, str) and saved_workspace:
+        if Path(saved_workspace).is_dir():
+            workspace = saved_workspace
+        else:
+            typer.echo(f"  note: saved workspace {saved_workspace} no longer "
+                       "exists — keeping current")
+    auto_approve = bool(settings.get("auto_approve", auto_approve))
+    max_steps = 15
+    saved_steps = settings.get("max_steps")
+    if type(saved_steps) is int and saved_steps > 0:
+        max_steps = saved_steps
+    elif saved_steps is not None:
+        typer.echo("  note: saved max-steps is invalid — using 15")
     model_label = model or "registry default"
+    session_id = uuid.uuid4().hex
     history: list[dict] = []  # conversation so far; /clear resets it
-    typer.echo("Kucatoo-Code chat — code.kucatoo.ai")
+    typer.echo("Kucatoo-Code agent — code.kucatoo.ai")
     typer.echo("Type /help for commands.")
+
+    def _persist_settings() -> None:
+        _save_chat_settings(
+            model=model, mode=mode, workspace=workspace,
+            auto_approve=auto_approve, max_steps=max_steps)
 
     def _status_line() -> str:
         return (f"model: {model_label} · mode: {mode} · ws: {workspace} · "
+                f"steps: {max_steps} · "
                 f"auto-approve: {'on' if auto_approve else 'off'} · "
                 f"/help · /auto-approve")
 
@@ -483,10 +912,27 @@ def chat_cmd(
             except Exception as exc:  # noqa: BLE001 — history untouched on failure
                 typer.echo(f"  compact failed: {exc}")
             continue
+        if line == "/max-steps" or line.startswith("/max-steps "):
+            parts = line.split(None, 1)
+            if len(parts) == 1:
+                typer.echo(f"  max steps: {max_steps}")
+                continue
+            try:
+                candidate_steps = int(parts[1].strip())
+                if candidate_steps <= 0:
+                    raise ValueError
+            except ValueError:
+                typer.echo("  max-steps must be a positive integer")
+                continue
+            max_steps = candidate_steps
+            _persist_settings()
+            typer.echo(f"  max steps -> {max_steps}")
+            continue
         if line.startswith("/mode "):
             candidate = line.split(None, 1)[1].strip()
             if candidate in MODES:
                 mode = candidate
+                _persist_settings()
                 typer.echo(f"  mode -> {candidate}")
             else:
                 typer.echo(f"  unknown mode: {candidate} "
@@ -510,6 +956,8 @@ def chat_cmd(
                 "mode": mode,
                 "workspace": workspace,
                 "auto_approve": auto_approve,
+                "max_steps": max_steps,
+                "session_id": session_id,
                 "history": history,
             }, indent=2), encoding="utf-8")
             typer.echo(f"  saved '{name}' ({len(history)} messages)")
@@ -539,6 +987,9 @@ def chat_cmd(
             data = json.loads(path.read_text(encoding="utf-8"))
             history.clear()
             history.extend(data.get("history", []))
+            saved_session = data.get("session_id")
+            if isinstance(saved_session, str) and saved_session.strip():
+                session_id = saved_session
             model = data.get("model")
             model_label = data.get("model_label") or model or "registry default"
             if model and model not in getattr(harness, "registry", {}):
@@ -546,13 +997,42 @@ def chat_cmd(
             if data.get("mode") in MODES:
                 mode = data["mode"]
             auto_approve = bool(data.get("auto_approve", auto_approve))
+            saved_steps = data.get("max_steps")
+            if type(saved_steps) is int and saved_steps > 0:
+                max_steps = saved_steps
             ws = data.get("workspace")
             if ws and Path(ws).is_dir():
                 workspace = ws
             elif ws:
                 typer.echo(f"  note: saved workspace {ws} no longer "
                            "exists — keeping current")
+            _persist_settings()
             typer.echo(f"  loaded '{name}' ({len(history)} messages)")
+            continue
+        if line == "/rename" or line.startswith("/rename "):
+            parts = line.split()
+            if len(parts) != 3:
+                typer.echo("  usage: /rename <old> <new>")
+                continue
+            old_name, new_name = parts[1:]
+            try:
+                source = _session_file(old_name)
+                destination = _session_file(new_name)
+            except ValueError as exc:
+                typer.echo(f"  {exc}")
+                continue
+            if not source.is_file():
+                typer.echo(f"  no session named '{old_name}'")
+                continue
+            if destination.exists():
+                typer.echo(f"  session already exists: '{new_name}'")
+                continue
+            try:
+                source.rename(destination)
+            except OSError as exc:
+                typer.echo(f"  could not rename session: {exc}")
+                continue
+            typer.echo(f"  renamed '{old_name}' -> '{new_name}'")
             continue
         if line.startswith("/delete "):
             name = line.split(None, 1)[1].strip()
@@ -572,17 +1052,74 @@ def chat_cmd(
             if len(parts) == 1:
                 typer.echo(f"  workspace: {workspace}")
             else:
-                candidate = str(Path(parts[1].strip()).expanduser().resolve())
+                raw_workspace = parts[1].strip()
+                create_workspace = (raw_workspace == "new"
+                                    or raw_workspace.startswith("new "))
+                if create_workspace:
+                    raw_workspace = raw_workspace[3:].strip()
+                    if (len(raw_workspace) >= 2
+                            and raw_workspace[0] == raw_workspace[-1]
+                            and raw_workspace[0] in {"\"", "'"}):
+                        raw_workspace = raw_workspace[1:-1]
+                    if not raw_workspace:
+                        typer.echo("  usage: /workspace new <path>")
+                        continue
+                    candidate_path = Path(raw_workspace).expanduser().resolve()
+                    try:
+                        candidate_path.mkdir(parents=True, exist_ok=False)
+                    except FileExistsError:
+                        typer.echo(f"  workspace already exists: {candidate_path}; "
+                                   "use /workspace <dir> to select it")
+                        continue
+                    except OSError as exc:
+                        typer.echo(f"  could not create workspace: {exc}")
+                        continue
+                    workspace = str(candidate_path)
+                    _persist_settings()
+                    typer.echo(f"  workspace created: {candidate_path}")
+                    typer.echo(f"  workspace -> {candidate_path}")
+                    continue
+                if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", raw_workspace):
+                    record = _handle_ref_command(
+                        f'/ref add "{raw_workspace}"', workspace)
+                    if record:
+                        typer.echo(
+                            f"  web workspace -> {record['source']['url']} "
+                            "(read-only reference)")
+                        typer.echo(f"  local workspace unchanged: {workspace}")
+                    continue
+                candidate = str(Path(raw_workspace).expanduser().resolve())
                 if Path(candidate).is_dir():
                     workspace = candidate
+                    _persist_settings()
                     typer.echo(f"  workspace -> {candidate}")
                 else:
                     typer.echo(f"  not a directory: {candidate}")
             continue
+        if line == "/settings":
+            typer.echo("  Current settings:")
+            typer.echo(f"    model: {model_label}")
+            typer.echo(f"    mode: {mode}")
+            typer.echo(f"    workspace: {workspace}")
+            typer.echo(f"    max steps: {max_steps}")
+            typer.echo(f"    auto-approve: {'on' if auto_approve else 'off'}")
+            typer.echo(f"    session: {session_id}")
+            typer.echo(f"    settings file: {_settings_file()}")
+            continue
+        if line == "/usage" or line.startswith("/usage "):
+            _handle_usage(line, workspace, session_id)
+            continue
+        if line == "/dir" or line.startswith("/dir "):
+            _handle_dir_command(line, workspace, harness)
+            continue
+        if line == "/ref" or line.startswith("/ref "):
+            _handle_ref_command(line, workspace)
+            continue
         if line == "/auto-approve":
             auto_approve = not auto_approve
+            _persist_settings()
             if auto_approve:
-                typer.echo("  auto-approve ON — /agent writes won't ask. "
+                typer.echo("  auto-approve ON — agent writes won't ask. "
                            "Only use this in a folder you can afford to lose.")
             else:
                 typer.echo("  auto-approve OFF — you'll be asked y/N per write.")
@@ -599,6 +1136,7 @@ def chat_cmd(
             if candidate in getattr(harness, "registry", {}):
                 model = candidate
                 model_label = candidate
+                _persist_settings()
                 typer.echo(f"  model -> {candidate}")
             else:
                 typer.echo(f"  unknown model: {candidate} (try /models)")
@@ -607,21 +1145,24 @@ def chat_cmd(
             head = line[1:].split(None, 1)[0] if line[1:].strip() else ""
             if head in _cli_command_names():
                 _dispatch_cli_command(line, auto_approve=auto_approve,
-                                      mode=mode, workspace=workspace)
+                                      mode=mode, workspace=workspace,
+                                      max_steps=max_steps, session_id=session_id)
                 continue
             # Not in the command list — the "/" is just a "/": fall through
-            # and send the line to the model as a normal chat message.
+            # and run the line as a normal agent prompt.
+        goal = _agent_goal(line, history)
+        history.append({"role": "user", "content": line})
         try:
-            # Conversation context: the full history INCLUDING this line
-            # goes to the model (when `messages` is given, the adapter
-            # sends it as-is — the bare prompt is not appended).
-            history.append({"role": "user", "content": line})
-            resp = _run(harness.provider_mesh.query_complete(
-                line, model_id=model, messages=list(history)))
-            text = _response_text(resp)
-            typer.echo("\n" + text + "\n")
-            history.append({"role": "assistant", "content": text})
-            typer.echo(_footer(resp) + "\n")
+            # Ordinary interactive prompts are agent runs, not tool-less
+            # completions. Use the full command path so model, workspace,
+            # mode, confirmations, tools, and streaming behave identically
+            # to an explicit /agent invocation.
+            output = agent(
+                goal=goal, mode=mode, agent_type="reflective",
+                workspace=workspace, model=model, max_steps=max_steps,
+                auto_approve=auto_approve, session_id=session_id)
+            if output:
+                history.append({"role": "assistant", "content": output})
         except Exception as exc:  # noqa: BLE001 — chat keeps going
             history.pop()  # failed turn — don't poison the history
             typer.echo(f"  error: {exc}")
@@ -635,6 +1176,11 @@ def ask(
     """One-shot prompt: prints the answer, the model used, and the cost."""
     harness = _run(_build_harness())
     resp = _run(harness.provider_mesh.query_complete(prompt, model_id=model))
+    _record_usage(
+        harness, workspace=str(Path.cwd()), session_id=uuid.uuid4().hex,
+        model_id=getattr(resp, "model_used", "") or model or "unknown",
+        token_usage=getattr(resp, "tokens", {}) or {},
+        duration_ms=float(getattr(resp, "elapsed_sec", 0.0) or 0.0) * 1000)
     typer.echo(_response_text(resp))
     typer.echo(_footer(resp))
 
@@ -654,8 +1200,12 @@ def agent(
     auto_approve: bool = typer.Option(False, "--auto-approve",
                                       help="Skip permission prompts for writes (dangerous — "
                                            "only in a folder you can afford to lose)"),
-) -> None:
-    """Run an agent that reads, writes, and (in write_test mode) tests code.
+    session_id: Optional[str] = typer.Option(
+        None, "--session-id", hidden=True),
+) -> Optional[str]:
+    """Run an agent and return its final output for interactive callers.
+
+    The agent reads, writes, and (in write_test mode) tests code.
 
     Every file write is scoped to --workspace. Watch it think step by step.
 
@@ -675,7 +1225,11 @@ def agent(
     if agent_type not in AGENT_TYPES:
         typer.echo(f"error: --type must be one of {', '.join(AGENT_TYPES)}", err=True)
         raise typer.Exit(code=2)
+    if max_steps <= 0:
+        typer.echo("error: --max-steps must be a positive integer", err=True)
+        raise typer.Exit(code=2)
 
+    session_id = session_id or uuid.uuid4().hex
     root = Path(workspace).resolve()
     typer.echo(f"workspace: {root}")
     typer.echo(f"mode: {mode} · agent: {agent_type} · max steps: {max_steps}\n")
@@ -692,6 +1246,10 @@ def agent(
             auto_confirm_tools=auto_approve, max_steps=max_steps)
     except TypeError:
         agent_obj = framework.create_agent(agent_type, model_id=model, mode=mode)
+
+    # The shared loop already offers 20/60 extra steps or Stop. Installing
+    # the question handler enables that path; auto-approve does not bypass it.
+    agent_obj.question_handler = _ask_user
 
     if not auto_approve:
         # Without --auto-approve the confirmation gate blocks every
@@ -715,8 +1273,19 @@ def agent(
 
     async def _stream():
         final = None
+        logged_steps = set()
         async for step in framework.run_agent_streaming(agent_obj, goal):
             final = step
+            tokens = getattr(step, "token_usage", {}) or {}
+            if tokens and step.step_number not in logged_steps:
+                _record_usage(
+                    harness, workspace=str(root), session_id=session_id,
+                    model_id=(getattr(step, "model_id", None)
+                              or getattr(agent_obj, "model_id", None)
+                              or model or "unknown"),
+                    token_usage=tokens,
+                    duration_ms=float(getattr(step, "duration_ms", 0.0) or 0.0))
+                logged_steps.add(step.step_number)
             parts = [f"step {step.step_number}"]
             if step.thought:
                 parts.append("thinking…")
@@ -733,9 +1302,201 @@ def agent(
         return final
 
     last = _run(_stream())
+    output = None
     if last is not None and getattr(last, "output", None):
-        typer.echo("\n" + str(last.output) + "\n")
+        output = str(last.output)
+        typer.echo("\n" + output + "\n")
     typer.echo("done.")
+    return output
+
+
+def _archive_result(operation):
+    from model_harness import archives
+
+    try:
+        return operation()
+    except archives.ArchiveError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1)
+
+
+def _confirm_transfer(action: str, local_path: str, url: str) -> bool:
+    parsed = urlsplit(url)
+    host = parsed.hostname or "invalid host"
+    typer.echo(f"{action}: {local_path} -> {host}")
+    if action == "Upload":
+        typer.echo("This sends the ZIP contents to the specified host.")
+    if parsed.username is not None or parsed.password is not None:
+        typer.echo("Embedded credentials will be used and are not displayed.")
+    if parsed.scheme.lower() == "http":
+        typer.echo("Warning: HTTP traffic is not encrypted.")
+    try:
+        return input("  proceed? [y/N] ").strip().lower() in ("y", "yes")
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
+@app.command("zip")
+def zip_archive(
+    source: str = typer.Argument(".", help="Workspace file/folder to archive"),
+    output: Optional[str] = typer.Argument(None, help="New output .zip"),
+    workspace: str = typer.Option(".", "--workspace", "-w"),
+) -> None:
+    """Create a ZIP inside the selected workspace."""
+    from model_harness import archives
+
+    result = _archive_result(lambda: archives.zip_path(
+        source, output, workspace=workspace))
+    typer.echo(f"Created {result['output']} ({result['entries']} entries, "
+               f"{result['bytes']} bytes)")
+
+
+@app.command("unzip")
+def unzip_archive(
+    archive: str = typer.Argument(..., help="Workspace ZIP to extract"),
+    output: Optional[str] = typer.Argument(None, help="New output directory"),
+    workspace: str = typer.Option(".", "--workspace", "-w"),
+) -> None:
+    """Safely extract a ZIP into a new workspace directory."""
+    from model_harness import archives
+
+    result = _archive_result(lambda: archives.unzip_path(
+        archive, output, workspace=workspace))
+    typer.echo(f"Extracted {result['entries']} entries to {result['output']}")
+
+
+@app.command("upload")
+def upload_zip(
+    archive: str = typer.Argument(..., help="Workspace ZIP to upload"),
+    url: str = typer.Argument(..., help="HTTP(S) URL receiving HTTP PUT"),
+    workspace: str = typer.Option(".", "--workspace", "-w"),
+) -> None:
+    """Upload a workspace ZIP after explicit confirmation."""
+    from model_harness import archives
+
+    if not _confirm_transfer("Upload", archive, url):
+        typer.echo("Upload cancelled.")
+        return
+    result = _archive_result(lambda: archives.upload_archive(
+        archive, url, workspace=workspace))
+    typer.echo(f"Uploaded {result['bytes']} bytes to "
+               f"{urlsplit(url).hostname or result['url']}")
+
+
+@app.command("download")
+def download_zip(
+    url: str = typer.Argument(..., help="HTTP(S) ZIP URL"),
+    output: Optional[str] = typer.Argument(None, help="New output .zip"),
+    workspace: str = typer.Option(".", "--workspace", "-w"),
+) -> None:
+    """Download a ZIP into the workspace after explicit confirmation."""
+    from model_harness import archives
+
+    if not _confirm_transfer("Download", output or "derived ZIP", url):
+        typer.echo("Download cancelled.")
+        return
+    result = _archive_result(lambda: archives.download_archive(
+        url, output, workspace=workspace))
+    typer.echo(f"Downloaded {result['bytes']} bytes to {result['output']}")
+
+
+def _gitignore_file(workspace: str) -> Path:
+    root = Path(workspace).expanduser().resolve()
+    if not root.is_dir():
+        raise ValueError("workspace must be an existing directory")
+    return root / ".gitignore"
+
+
+def _edit_gitignore(workspace: str, pattern: str, *, add: bool) -> tuple[Path, bool]:
+    path = _gitignore_file(workspace)
+    pattern = str(pattern or "").strip()
+    if not pattern or "\x00" in pattern or "\n" in pattern or "\r" in pattern:
+        raise ValueError("gitignore pattern must be one non-empty line")
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    if add:
+        if pattern in lines:
+            return path, False
+        lines.append(pattern)
+    else:
+        kept = [line for line in lines if line != pattern]
+        if len(kept) == len(lines):
+            return path, False
+        lines = kept
+    path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    return path, True
+
+
+@app.command("gitignore")
+def show_gitignore(
+    workspace: str = typer.Option(".", "--workspace", "-w"),
+) -> None:
+    """Show the selected workspace's .gitignore."""
+    try:
+        path = _gitignore_file(workspace)
+        if not path.exists():
+            typer.echo(f"No .gitignore in {path.parent}")
+        else:
+            typer.echo(f"{path}:")
+            typer.echo(path.read_text(encoding="utf-8"), nl=False)
+    except (OSError, ValueError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1)
+
+
+@app.command("+gitignore")
+def add_gitignore(
+    pattern: str = typer.Argument(...),
+    workspace: str = typer.Option(".", "--workspace", "-w"),
+) -> None:
+    """Append one pattern to .gitignore without duplicating it."""
+    try:
+        path, changed = _edit_gitignore(workspace, pattern, add=True)
+    except (OSError, ValueError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"{'Added' if changed else 'Already present'}: {pattern} in {path}")
+
+
+@app.command("-gitignore")
+def remove_gitignore(
+    pattern: str = typer.Argument(...),
+    workspace: str = typer.Option(".", "--workspace", "-w"),
+) -> None:
+    """Remove exact pattern lines from .gitignore, preserving all others."""
+    try:
+        path, changed = _edit_gitignore(workspace, pattern, add=False)
+    except (OSError, ValueError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"{'Removed' if changed else 'Not found'}: {pattern} in {path}")
+
+
+@app.command("certificate")
+def certificate(
+    host: str = typer.Argument("localhost", help="DNS name or IP address"),
+    days: int = typer.Option(30, "--days", help="Validity in days (1-3650)"),
+    force: bool = typer.Option(
+        False, "--force", help="Replace an existing certificate pair"),
+    workspace: str = typer.Option(".", "--workspace", "-w"),
+) -> None:
+    """Generate a self-signed certificate and key for local HTTPS development."""
+    from model_harness import certificates
+
+    try:
+        result = certificates.generate_self_signed_certificate(
+            workspace, host=host, days=days, force=force)
+    except certificates.CertificateError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"Certificate: {result['certificate']}")
+    typer.echo(f"Private key: {result['key']}")
+    typer.echo("Hosts: " + ", ".join(result["hosts"]))
+    typer.echo(f"Expires: {result['expires_at']}")
+    typer.echo("Use these paths as the app's certfile/keyfile settings. "
+               "Self-signed certificates require local trust and are not for production.")
+
+# Short alias uses exactly the same callback and options.
+app.command("cert")(certificate)
 
 
 @app.command()
@@ -813,22 +1574,34 @@ def _credential_passphrase(*, confirm: bool) -> str:
         "Passphrase", hide_input=True, confirmation_prompt=confirm)
 
 
+def _print_base_urls(result: dict) -> None:
+    """Print non-secret configured endpoints, never provider API keys."""
+    for provider, base_url in sorted((result.get("base_urls") or {}).items()):
+        typer.echo(f"  {provider} base_url: {base_url}")
+
+
 @app.command()
 def export_credentials(
     env_file: Path = typer.Option(
         Path(".env"), "--env-file", help="Env file to read (process values win)"),
     output: Path = typer.Option(
-        ..., "--output", help="Encrypted credential package to create"),
+        ..., "--output", help="Credential package to create"),
     force: bool = typer.Option(
         False, "--force", help="Overwrite an existing output package"),
+    plain: bool = typer.Option(
+        False, "--plain", help="Write unencrypted JSON (contains secrets)"),
 ) -> None:
-    """Export provider keys and base URLs as an encrypted package."""
+    """Export provider keys; encrypted by default, plaintext only with --plain."""
     from model_harness.core import credential_exchange
 
-    passphrase = _credential_passphrase(confirm=True)
     try:
-        result = credential_exchange.export_provider_credentials(
-            env_file, output, passphrase, force=force)
+        if plain:
+            result = credential_exchange.export_provider_credentials_plain(
+                env_file, output, force=force)
+        else:
+            passphrase = _credential_passphrase(confirm=True)
+            result = credential_exchange.export_provider_credentials(
+                env_file, output, passphrase, force=force)
     except credential_exchange.CredentialExchangeError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1)
@@ -836,8 +1609,10 @@ def export_credentials(
         typer.echo("error: credential export failed", err=True)
         raise typer.Exit(code=1)
     typer.echo(
-        f"Exported {len(result['providers'])} provider slot(s) to {output}.")
+        f"Exported {len(result['providers'])} provider slot(s) to {output}"
+        + (" (UNENCRYPTED)." if plain else "."))
     typer.echo("Providers: " + ", ".join(result["providers"]))
+    _print_base_urls(result)
 
 
 @app.command()
@@ -845,22 +1620,31 @@ def import_credentials(
     env_file: Path = typer.Option(
         Path(".env"), "--env-file", help="Env file to update atomically"),
     input_path: Path = typer.Option(
-        ..., "--input", help="Encrypted credential package to import"),
+        ..., "--input", help="Encrypted or --plain credential package to import"),
     mode: str = typer.Option(
         "merge", "--mode", help="merge preserves unlisted slots; replace removes them"),
+    plain: bool = typer.Option(
+        False, "--plain", help="Read the explicit plaintext credential schema"),
 ) -> None:
     """Import provider credentials with an encrypted pre-import backup."""
     from model_harness.core import credential_exchange
 
+    # Even plaintext imports require this passphrase for the encrypted backup.
     passphrase = _credential_passphrase(confirm=False)
     try:
         if input_path.stat().st_size > credential_exchange.MAX_PACKAGE_BYTES:
             raise credential_exchange.CredentialExchangeError(
                 "credential package is too large")
         package = json.loads(input_path.read_text(encoding="utf-8"))
-        result = credential_exchange.import_provider_credentials(
-            package, env_file, passphrase, mode=mode,
-            parent_environ=_PARENT_ENV)
+        if plain:
+            items = credential_exchange.validate_plain_provider_package(package)
+            result = credential_exchange.apply_provider_payload(
+                items, env_file, passphrase, mode=mode,
+                parent_environ=_PARENT_ENV)
+        else:
+            result = credential_exchange.import_provider_credentials(
+                package, env_file, passphrase, mode=mode,
+                parent_environ=_PARENT_ENV)
     except credential_exchange.CredentialExchangeError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1)
@@ -868,13 +1652,19 @@ def import_credentials(
         typer.echo("error: credential import failed", err=True)
         raise typer.Exit(code=1)
     typer.echo(
-        f"Imported {len(result['providers'])} provider slot(s) in {mode} mode.")
+        f"Imported {len(result['providers'])} provider slot(s) in {mode} mode"
+        + (" from plaintext." if plain else "."))
+    _print_base_urls(result)
     typer.echo(f"Encrypted pre-import backup: {result['backup']}")
     typer.echo("Current process updated; the parent shell environment is unchanged.")
     if result["override_warnings"]:
         typer.echo(
             "Parent environment values may override the next run: "
             + ", ".join(result["override_warnings"]))
+
+# Short interactive/standalone aliases reuse the exact same callbacks.
+app.command("export")(export_credentials)
+app.command("import")(import_credentials)
 
 
 @app.command()
@@ -911,6 +1701,7 @@ def setup_credentials(
         typer.echo("error: credential setup failed", err=True)
         raise typer.Exit(code=1)
     typer.echo(f"Configured {selected} in {env_file}.")
+    _print_base_urls(result)
     typer.echo(f"Encrypted pre-import backup: {result['backup']}")
     typer.echo("Next: python app.py doctor, then python app.py models")
 
@@ -955,10 +1746,14 @@ def validate(
 
 @app.callback(invoke_without_command=True)
 def _default(ctx: typer.Context) -> None:
-    """python app.py with no command opens interactive chat."""
+    """python app.py with no command opens the interactive agent."""
     if ctx.invoked_subcommand is None:
         chat_cmd()
 
 
 if __name__ == "__main__":
+    # Preserve the requested standalone `python app.py -gitignore …` spelling;
+    # the option boundary keeps Click from treating the command as a flag.
+    if len(sys.argv) > 1 and sys.argv[1] == "-gitignore":
+        sys.argv.insert(1, "--")
     app()

@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import contextvars
 import copy
+import io
 import ipaddress
 import json
 import mimetypes
@@ -24,6 +25,7 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib import robotparser
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
 import filelock
@@ -41,6 +43,8 @@ class ReferenceError(Exception):
 
 _PRINCIPAL: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "reference_principal", default=None)
+_CRAWL_CONSENT: contextvars.ContextVar[Any] = contextvars.ContextVar(
+    "reference_crawl_consent", default=None)
 _DATA_DIR: Path | None = None
 _WRITE_LOCKS: dict[str, threading.Lock] = {}
 _WRITE_LOCKS_GUARD = threading.Lock()
@@ -53,6 +57,12 @@ MAX_SEARCH_FILES = 200
 MAX_SEARCH_TOTAL_BYTES = 4 * 1024 * 1024
 MAX_SEARCH_RESULTS = 100
 MAX_REMOTE_BYTES = 2 * 1024 * 1024
+MAX_PDF_PAGES = 40
+MAX_PDF_CHARS = 20000
+MAX_CRAWL_PAGES = 20
+MAX_CRAWL_DEPTH = 3
+MAX_CRAWL_CHARS = 100000
+MAX_ROBOTS_CHARS = 8000
 MAX_REDIRECTS = 5
 HTTP_TIMEOUT = 15
 
@@ -105,6 +115,18 @@ def clear_principal(token=None) -> None:
         _PRINCIPAL.set(None)
     else:
         _PRINCIPAL.reset(token)
+
+
+def set_crawl_consent_handler(handler: Any):
+    """Install the human decision callback invoked after robots retrieval."""
+    return _CRAWL_CONSENT.set(handler)
+
+
+def clear_crawl_consent_handler(token=None) -> None:
+    if token is None:
+        _CRAWL_CONSENT.set(None)
+    else:
+        _CRAWL_CONSENT.reset(token)
 
 
 def set_data_dir(path: str | os.PathLike | None) -> None:
@@ -771,7 +793,46 @@ def _read_file(path: Path, limit: int = MAX_FILE_BYTES) -> bytes:
     return data
 
 
+def _pdf_text(data: bytes) -> str:
+    """Extract bounded text without materializing an untrusted PDF on disk."""
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise ReferenceError("PDF reading requires pypdf", 415) from exc
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted and not reader.decrypt(""):
+            raise ReferenceError("encrypted PDF requires a password", 415)
+        parts = []
+        truncated = len(reader.pages) > MAX_PDF_PAGES
+        for page in reader.pages[:MAX_PDF_PAGES]:
+            text = page.extract_text() or ""
+            remaining = MAX_PDF_CHARS - sum(len(part) for part in parts)
+            if remaining <= 0:
+                truncated = True
+                break
+            if len(text) > remaining:
+                text = text[:remaining]
+                truncated = True
+            parts.append(text)
+            if truncated:
+                break
+        content = "\n\n".join(parts)
+        if len(content) > MAX_PDF_CHARS:
+            content = content[:MAX_PDF_CHARS]
+            truncated = True
+    except ReferenceError:
+        raise
+    except Exception as exc:
+        raise ReferenceError("could not extract PDF text", 415) from exc
+    if truncated:
+        content = content.rstrip() + "\n\n[PDF truncated: extraction limit reached]"
+    return content
+
+
 def _text(data: bytes) -> str:
+    if data.startswith(b"%PDF-"):
+        return _pdf_text(data)
     if b"\x00" in data:
         raise ReferenceError("binary content is not readable as text", 415)
     try:
@@ -1040,7 +1101,8 @@ def _web_url_allowed(record: dict[str, Any], url: str, resolve: bool = True) -> 
 
 def _web_fetch(record: dict[str, Any], url: str, *, image: bool = False) -> tuple[bytes, str, str]:
     current = _web_url_allowed(record, url)
-    accept = "image/png,image/jpeg,image/gif,image/webp" if image else "text/html,text/plain,application/json,text/markdown"
+    accept = ("image/png,image/jpeg,image/gif,image/webp" if image else
+              "text/html,text/plain,application/json,text/markdown,application/pdf")
     for _ in range(MAX_REDIRECTS + 1):
         response = _session_get(current, accept)
         try:
@@ -1058,12 +1120,130 @@ def _web_fetch(record: dict[str, Any], url: str, *, image: bool = False) -> tupl
                 if content_type not in _SAFE_IMAGE_TYPES:
                     raise ReferenceError("web content is not a safe supported image", 415)
             elif not (content_type.startswith("text/") or content_type in _TEXT_TYPES
-                      or content_type == "text/html"):
+                      or content_type in {"text/html", "application/pdf"}):
                 raise ReferenceError("web content is not readable text", 415)
             return data, content_type, current
         finally:
             response.close()
     raise ReferenceError("too many web redirects", 502)
+
+
+class _CrawlLinkParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() != "a":
+            return
+        href = next((value for key, value in attrs if key.lower() == "href"), None)
+        if href:
+            self.links.append(href)
+
+
+def _crawl_links(record: dict[str, Any], data: bytes, base_url: str) -> list[str]:
+    parser = _CrawlLinkParser()
+    parser.feed(data.decode("utf-8", errors="replace"))
+    parser.close()
+    links = []
+    for href in parser.links:
+        try:
+            absolute = urljoin(base_url, href.strip())
+            parsed = urlsplit(absolute)
+            if parsed.query:
+                continue
+            absolute = urlunsplit((
+                parsed.scheme, parsed.netloc, parsed.path, "", ""))
+            links.append(_web_url_allowed(record, absolute, resolve=False))
+        except (ReferenceError, ValueError):
+            continue
+    return links
+
+
+def _crawl_robots(record: dict[str, Any], start_url: str) -> dict[str, Any]:
+    """Fetch only the origin's robots resource before any crawl target."""
+    base = urlsplit(record["source"]["url"])
+    origin = urlunsplit((base.scheme, base.netloc, "/", "", ""))
+    robots_url = urljoin(origin, "robots.txt")
+    result = {
+        "url": robots_url, "allowed": None, "content": "", "error": None,
+    }
+    try:
+        # A root-scoped temporary grant keeps robots at the canonical origin
+        # even when the reference itself is restricted to a nested path.
+        data, media_type, source = _web_fetch(
+            {"source": {"url": origin}}, robots_url)
+        text = _html_text(data) if media_type == "text/html" else _text(data)
+        result["source"] = source
+        result["content"] = text[:MAX_ROBOTS_CHARS]
+        if len(text) > MAX_ROBOTS_CHARS:
+            result["truncated"] = True
+        parser = robotparser.RobotFileParser()
+        parser.set_url(robots_url)
+        parser.parse(text.splitlines())
+        result["allowed"] = parser.can_fetch("Kucatoo-Code/1.0", start_url)
+    except ReferenceError as exc:
+        result["error"] = exc.message
+    return result
+
+
+def crawl_content(reference_id: str, *, active_workspace=None,
+                  max_pages: int = 10, max_depth: int = 2) -> dict[str, Any]:
+    """Crawl a web reference only after robots review and explicit consent."""
+    record = _find_record(reference_id)
+    if record["type"] != "web":
+        raise ReferenceError("website crawling requires a web reference", 400)
+    _authorize(record, active_workspace)
+    start_url = record["source"]["url"]
+    robots = _crawl_robots(record, start_url)
+    consent = _CRAWL_CONSENT.get()
+    if consent is None:
+        raise ReferenceError(
+            "robots.txt was checked; human consent is required before crawling", 403)
+    try:
+        approved = bool(consent({
+            "reference_id": record["id"], "name": record["name"],
+            "url": start_url, "robots": robots,
+        }))
+    except Exception as exc:
+        raise ReferenceError("crawl consent failed; no pages were fetched", 403) from exc
+    if not approved:
+        raise ReferenceError("crawl declined after robots.txt review", 403)
+
+    page_cap = min(max(1, int(max_pages)), MAX_CRAWL_PAGES)
+    depth_cap = min(max(0, int(max_depth)), MAX_CRAWL_DEPTH)
+    queue = [(start_url, 0)]
+    seen = {start_url}
+    pages = []
+    total_chars = 0
+    truncated = False
+    while queue and len(pages) < page_cap and total_chars < MAX_CRAWL_CHARS:
+        url, depth = queue.pop(0)
+        try:
+            data, media_type, source = _web_fetch(record, url)
+            content = _html_text(data) if media_type == "text/html" else _text(data)
+        except ReferenceError as exc:
+            pages.append({"url": url, "depth": depth, "error": exc.message})
+            continue
+        remaining = MAX_CRAWL_CHARS - total_chars
+        if len(content) > remaining:
+            content = content[:remaining]
+            truncated = True
+        total_chars += len(content)
+        pages.append({
+            "url": source, "depth": depth, "content": content,
+        })
+        if depth >= depth_cap or media_type != "text/html":
+            continue
+        for link in _crawl_links(record, data, source):
+            if link not in seen:
+                seen.add(link)
+                queue.append((link, depth + 1))
+    truncated = truncated or bool(queue)
+    return {
+        "ok": True, "reference_id": record["id"], "robots": robots,
+        "pages": pages, "truncated": truncated,
+    }
 
 
 def read_content(reference_id: str, path: str | None = None, *, url: str | None = None,

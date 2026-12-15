@@ -144,7 +144,7 @@ class TestRegistration:
         assert len(ported) == len(EXPECTED_FLAGS) == 47
 
     def test_reference_tools_are_read_only_and_not_ported(self, tool_system):
-        names = {"reference_list", "reference_read", "reference_search"}
+        names = {"reference_list", "reference_read", "reference_search", "reference_crawl"}
         assert names <= set(tool_system.registry.tool_names())
         for name in names:
             tool = tool_system.registry.get(name)
@@ -170,7 +170,7 @@ class TestRegistration:
         assert set(ts.registry.tool_names()) == {
             "read_file", "read_pdf", "ocr_file", "write_file", "list_files",
             "web_search", "web_fetch", "live_login_and_fetch", "execute_python",
-            "reference_list", "reference_read", "reference_search",
+            "reference_list", "reference_read", "reference_search", "reference_crawl",
         }
 
     def test_every_ported_tool_has_schema_and_description(self, tool_system):

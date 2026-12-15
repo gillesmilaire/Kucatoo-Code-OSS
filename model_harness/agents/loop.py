@@ -265,6 +265,7 @@ class AgentLoopEngine:
 
                 step.thought = thought
                 step.token_usage = token_usage
+                step.model_id = think_result.get("model_id") or a.model_id
                 if think_result.get("compaction_notice"):
                     step.notices.append(think_result["compaction_notice"])
                 if think_result.get("memory_notice"):

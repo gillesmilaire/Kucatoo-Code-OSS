@@ -592,6 +592,44 @@ def format_skill_catalog(
     return text
 
 
+class ReferencesSection:
+    """List available read-only grants without inlining their contents."""
+
+    name = "references"
+    order = 75
+    token_budget = 500
+
+    async def build_section(self, ctx: RunContext) -> Optional[str]:
+        from model_harness import references
+        from model_harness.tools.ported.common import get_workspace_root
+
+        try:
+            records = references.list_records(
+                active_workspace=get_workspace_root())
+        except references.ReferenceError:
+            return None
+        lines = [
+            "=== Read-only references ===",
+            "Use reference_list, reference_read, and reference_search with "
+            "the reference_id. For a multi-page website crawl, use "
+            "reference_crawl: it checks robots.txt and asks the user before "
+            "fetching pages. These grants never permit writes.",
+        ]
+        for record in records:
+            if not record.get("available"):
+                continue
+            source = record.get("source") or {}
+            location = (source.get("path") or source.get("url")
+                        or source.get("catalog_id") or "")
+            if record.get("type") == "github":
+                location = f"{source.get('owner', '')}/{source.get('repo', '')}"
+            lines.append(
+                f"- {record.get('name', 'reference')} "
+                f"({record.get('type', 'unknown')}; "
+                f"reference_id={record.get('id', '')}): {location}")
+        return "\n".join(lines) if len(lines) > 2 else None
+
+
 class SkillsCatalogSection:
     """List committed skills + how to invoke them (§2.3 skill visibility)."""
 
@@ -709,7 +747,7 @@ class UserProfileSection:
 def build_default_assembler() -> PromptSectionAssembler:
     """The stock section set, in the pre-pipeline assembly order
     (project rules → mission → dead-ends → memory → SkillDAG) followed by
-    the new model-visible sections (skills catalog → domain → user prefs).
+    the model-visible sections (references → skills → domain → user prefs).
     """
     return PromptSectionAssembler([
         ProjectRulesSection(),
@@ -718,6 +756,7 @@ def build_default_assembler() -> PromptSectionAssembler:
         DeadEndRecallSection(),
         MemoryRecallSection(),
         SkillDagSection(),
+        ReferencesSection(),
         SkillsCatalogSection(),
         DomainContextSection(),
         UserProfileSection(),

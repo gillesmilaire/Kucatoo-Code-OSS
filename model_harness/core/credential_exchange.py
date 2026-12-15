@@ -27,6 +27,7 @@ from model_harness.core.provider_keys import (
 )
 
 SCHEMA = "kucatoo.credentials.v1"
+PLAIN_SCHEMA = "kucatoo.credentials.plain.v1"
 PBKDF2_ITERATIONS = 600_000
 MAX_PACKAGE_BYTES = 4 * 1024 * 1024
 MAX_ITEMS = 100
@@ -140,10 +141,19 @@ def validate_provider_items(payload: Any, supported: Iterable[str]) -> list[dict
         if provider in seen:
             raise CredentialExchangeError("duplicate provider in package")
         seen.add(provider)
+        base_url = _base_url(item.get("base_url"))
+        if base_url is None:
+            # Export the effective endpoint, not merely an optional env override.
+            # Existing plaintext/encrypted packages with null also inherit the
+            # provider default when imported.
+            from model_harness.core.config import PROVIDER_BASE_URLS
+            base_url = PROVIDER_BASE_URLS.get(provider)
+        if base_url is None:
+            raise CredentialExchangeError("provider has no configured base URL")
         clean.append({
             "provider": provider,
             "api_key": _text(item.get("api_key"), "api_key"),
-            "base_url": _base_url(item.get("base_url")),
+            "base_url": base_url,
         })
     return clean
 
@@ -297,24 +307,15 @@ def provider_env_payload(
     return validate_provider_items(items, PROVIDER_KEY_ENV)
 
 
-def export_provider_credentials(
-    env_path: Path,
-    output_path: Path,
-    passphrase: str,
-    *,
-    force: bool = False,
-    environ: Mapping[str, str] | None = None,
-) -> dict:
-    """Encrypt provider env values into a package without logging plaintext."""
+def _publish_credential_package(
+    env_path: Path, output_path: Path, package: dict, *, force: bool,
+) -> None:
     env_path, output_path = Path(env_path), Path(output_path)
     if env_path.resolve() == output_path.resolve():
         raise CredentialExchangeError("output file must differ from the env file")
     if output_path.exists() and not force:
         raise CredentialExchangeError("output file exists; use --force to overwrite")
-    items = provider_env_payload(env_path, environ=environ)
-    package = encrypt_package("provider_keys", items, passphrase)
     encoded = json.dumps(package, indent=2, sort_keys=True) + "\n"
-
     temporary = None
     try:
         fd, temporary = tempfile.mkstemp(
@@ -340,10 +341,57 @@ def export_provider_credentials(
     finally:
         if temporary and os.path.exists(temporary):
             os.unlink(temporary)
-    return {
-        "providers": [item["provider"] for item in items],
-        "output": output_path.name,
+
+
+def export_provider_credentials(
+    env_path: Path,
+    output_path: Path,
+    passphrase: str,
+    *,
+    force: bool = False,
+    environ: Mapping[str, str] | None = None,
+) -> dict:
+    """Encrypt provider env values into a package without logging plaintext."""
+    items = provider_env_payload(Path(env_path), environ=environ)
+    package = encrypt_package("provider_keys", items, passphrase)
+    _publish_credential_package(Path(env_path), Path(output_path), package, force=force)
+    return {"providers": [item["provider"] for item in items],
+            "output": Path(output_path).name,
+            "base_urls": {item["provider"]: item["base_url"]
+                          for item in items if item["base_url"]}}
+
+
+def export_provider_credentials_plain(
+    env_path: Path,
+    output_path: Path,
+    *,
+    force: bool = False,
+    environ: Mapping[str, str] | None = None,
+) -> dict:
+    """Write explicitly requested plaintext provider JSON with no terminal secrets."""
+    items = provider_env_payload(Path(env_path), environ=environ)
+    package = {
+        "schema": PLAIN_SCHEMA,
+        "kind": "provider_keys",
+        "encryption": "none",
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "items": items,
     }
+    _publish_credential_package(Path(env_path), Path(output_path), package, force=force)
+    return {"providers": [item["provider"] for item in items],
+            "output": Path(output_path).name,
+            "base_urls": {item["provider"]: item["base_url"]
+                          for item in items if item["base_url"]}}
+
+
+def validate_plain_provider_package(package: Any) -> list[dict]:
+    """Validate the explicit plaintext schema before any environment mutation."""
+    if (not isinstance(package, dict)
+            or package.get("schema") != PLAIN_SCHEMA
+            or package.get("kind") != "provider_keys"
+            or package.get("encryption") != "none"):
+        raise CredentialExchangeError("unexpected plaintext credential package type")
+    return validate_provider_items(package.get("items"), PROVIDER_KEY_ENV)
 
 
 def apply_provider_payload(
@@ -401,6 +449,8 @@ def apply_provider_payload(
         "removed": sorted((removals - set(updates)) & existed_before),
         "backup": result["backup"],
         "override_warnings": override_warnings,
+        "base_urls": {item["provider"]: item["base_url"]
+                      for item in items if item["base_url"]},
     }
 
 

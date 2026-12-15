@@ -38,6 +38,7 @@ from model_harness.agents.prompt_sections import (
     MissionContractSection,
     ProjectRulesSection,
     PromptSectionAssembler,
+    ReferencesSection,
     RunContext,
     SkillsCatalogSection,
     SkillDagSection,
@@ -679,6 +680,50 @@ class TestUserProfileSection:
         ) is None
 
 
+class TestReferencesSection:
+    async def test_lists_only_available_grants_and_tool_ids(self, monkeypatch, tmp_path):
+        from model_harness import references
+        from model_harness.tools.ported import common
+
+        records = [
+            {"name": "Docs", "type": "local", "id": "ref-local",
+             "available": True, "source": {"path": "F:/docs"}},
+            {"name": "Disabled", "type": "web", "id": "ref-web",
+             "available": False, "source": {"url": "https://example.com"}},
+        ]
+        seen = {}
+
+        def _list_records(*, active_workspace):
+            seen["workspace"] = active_workspace
+            return records
+
+        monkeypatch.setattr(references, "list_records", _list_records)
+        monkeypatch.setattr(common, "get_workspace_root", lambda: tmp_path)
+
+        text = await ReferencesSection().build_section(_ctx())
+
+        assert "Read-only references" in text
+        assert "reference_list, reference_read, and reference_search" in text
+        assert "reference_crawl" in text
+        assert "robots.txt" in text
+        assert "reference_id=ref-local" in text
+        assert "F:/docs" in text
+        assert "ref-web" not in text
+        assert seen["workspace"] == tmp_path
+
+    async def test_empty_or_unauthorized_registry_is_omitted(self, monkeypatch):
+        from model_harness import references
+
+        monkeypatch.setattr(references, "list_records", lambda **kwargs: [])
+        assert await ReferencesSection().build_section(_ctx()) is None
+
+        def _denied(**kwargs):
+            raise references.ReferenceError("unauthorized", 401)
+
+        monkeypatch.setattr(references, "list_records", _denied)
+        assert await ReferencesSection().build_section(_ctx()) is None
+
+
 # ================================================================
 # Default assembler + BaseAgent integration
 # ================================================================
@@ -689,7 +734,7 @@ class TestDefaultAssembler:
         asm = build_default_assembler()
         assert asm.names() == [
             "project_rules", "census", "mission", "deadends", "memory",
-            "skilldag", "skills_catalog", "domain_context",
+            "skilldag", "references", "skills_catalog", "domain_context",
             "user_profile",
         ]
 
