@@ -173,26 +173,36 @@ Prints the answer, the model it used, and the cost.
 python app.py
 ```
 
-Type a task or question and press Enter. Ordinary prompts run the **full
-agent**, including filesystem, command, test, and other configured tools —
-not a tool-less chat completion. The agent carries session context between
-prompts and shows each step (thought → action → observation).
+Type a task or question and press Enter. By default, ordinary prompts run the
+**full agent**, including filesystem, command, test, and other configured tools,
+with step-by-step thought/action/observation output. Use `/mode chat` or
+`/mode direct` for a simple conversational, tool-less completion path instead.
+Use `/mode agent` or `/mode agentic` to restore the full agent. The interaction
+mode and agent permission persist across sessions. In a real terminal, typing
+a slash command followed by a space displays accepted arguments in a completion
+dropdown, filtered as you continue typing. This includes interaction modes,
+static flags, registered models, saved sessions, reference IDs, and bounded
+workspace paths.
 
-The default mode is `write_no_test`, and the default workspace is the current
-folder. Use `/mode write_test` to allow tests, `/workspace <dir>` to scope the
-agent to another folder, and `/model <id>` to switch models. Writes ask for
-confirmation unless you explicitly enable `/auto-approve`. `/clear` resets
-session context; `/help` lists all commands. For an explicitly tool-less
-answer inside the session, use `/ask "your question"`.
+The default agent permission is `write_no_test`, and the default workspace is
+the current folder. Use `/mode write_test` to allow tests, `/workspace <dir>` to
+scope the agent to another folder, and `/model <id>` to switch models. Writes
+ask for confirmation unless you explicitly enable `/auto-approve`. `/clear`
+resets session context; `/help` lists all commands. For an explicitly tool-less
+one-shot answer inside the session, use `/ask "your question"`; explicit
+`/agent` runs are also available as one-off overrides. Direct answers from
+`/mode chat`, `/ask`, and `/compact` stream and flush chunks immediately as the
+provider returns them; agent execution continues to stream step, action, and
+observation events.
 
 Create and immediately select a fresh workspace with `/workspace new "my-app"`.
 Missing parent directories are created, no Git repository is initialized, and
 an existing target is never overwritten. Continue to use `/workspace <dir>` to
 select an existing directory.
 
-`/model`, `/mode`, `/max-steps`, local `/workspace`, and `/auto-approve` settings
-are saved to `~/.kucatoo/settings.json` whenever they change and restored on the
-next launch. Auto-approve therefore remains enabled between sessions until you
+The `chat`/`agent` interaction mode, `/model`, `/mode`, `/max-steps`, local
+`/workspace`, and `/auto-approve` settings are saved to
+`~/.kucatoo/settings.json` whenever they change and restored on the next launch. Auto-approve therefore remains enabled between sessions until you
 explicitly toggle it off. Conversation history is still saved only through
 `/save <name>`. Rename a saved session with `/rename <old> <new>`; the JSON is
 preserved and an existing destination is never overwritten.

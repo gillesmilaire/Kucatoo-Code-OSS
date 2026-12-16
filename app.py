@@ -23,6 +23,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -277,6 +278,51 @@ def _response_text(resp) -> str:
     return getattr(msg, "content", msg) or ""
 
 
+async def _stream_query(harness, prompt: str, *, model: Optional[str] = None,
+                        messages: Optional[list[dict]] = None):
+    """Stream and flush direct model chunks, preserving QueryResponse metadata."""
+    from model_harness.core.interfaces import Message, QueryResponse
+
+    mesh = harness.provider_mesh
+    start = time.monotonic()
+    if hasattr(mesh, "query"):
+        chunks = []
+        kwargs = {"model_id": model}
+        if messages is not None:
+            kwargs["messages"] = messages
+        async for chunk in mesh.query(prompt, **kwargs):
+            text = str(chunk or "")
+            if not text:
+                continue
+            sys.stdout.write(text)
+            sys.stdout.flush()
+            chunks.append(text)
+        sys.stdout.write("\n")
+        sys.stdout.flush()
+        elapsed = time.monotonic() - start
+        usage = getattr(mesh, "_last_usage", {}) or {}
+        tokens = {
+            "prompt": usage.get("prompt_tokens", 0),
+            "completion": usage.get("completion_tokens", 0),
+        }
+        tokens["total"] = tokens["prompt"] + tokens["completion"]
+        return QueryResponse(
+            message=Message(role="assistant", content="".join(chunks)),
+            model_used=(getattr(mesh, "_last_successful_model", "")
+                        or model or "unknown"),
+            cost_usd=float(getattr(mesh, "_last_cost", 0.0) or 0.0),
+            tokens=tokens,
+            elapsed_sec=elapsed,
+        )
+
+    # Test doubles and legacy meshes may expose only the complete-query API.
+    resp = await mesh.query_complete(
+        prompt, model_id=model, **({"messages": messages} if messages else {}))
+    sys.stdout.write(_response_text(resp) + "\n")
+    sys.stdout.flush()
+    return resp
+
+
 def _agent_goal(prompt: str, history: list[dict]) -> str:
     """Carry interactive session context into a fresh agent run."""
     if not history:
@@ -493,8 +539,9 @@ CHAT_COMMAND_DETAILS = {
     ),
     "/settings": (
         "Usage: /settings\n"
-        "Shows the live model, mode, local workspace, max steps, auto-approve\n"
-        "state, and settings-file location. Never prints API keys."
+        "Shows the live interaction mode, model, agent mode, workspace,\n"
+        "max steps, session, auto-approve state, and settings-file location.\n"
+        "Never prints API keys."
     ),
     "/usage": (
         "Usage: /usage [all]\n"
@@ -522,11 +569,11 @@ CHAT_COMMAND_DETAILS = {
         "the whole history). Costs one extra model call."
     ),
     "/mode": (
-        "Usage: /mode <explore|plan|write_no_test|write_test>\n"
-        "Sets the mode for ordinary prompts and /agent runs that don't\n"
-        "pass --mode explicitly. Controls what the agent may do:\n"
-        "explore/plan are read-only; write_no_test writes files;\n"
-        "write_test writes files and runs tests."
+        "Usage: /mode <chat|direct|agent|agentic|explore|plan|write_no_test|write_test>\n"
+        "chat/direct selects tool-less conversational completion; agent/agentic\n"
+        "selects the full tool-capable agent. explore/plan are read-only;\n"
+        "write_no_test writes files; write_test writes files and runs tests.\n"
+        "The interaction mode persists between sessions."
     ),
     "/workspace": (
         "Usage: /workspace [dir|https-url]\n"
@@ -706,7 +753,7 @@ def _load_chat_settings() -> dict:
 
 def _save_chat_settings(*, model: Optional[str], mode: str,
                         workspace: str, auto_approve: bool,
-                        max_steps: int) -> None:
+                        max_steps: int, interaction_mode: str = "agent") -> None:
     """Persist current interactive settings; a failed save never kills chat."""
     path = _settings_file()
     try:
@@ -717,6 +764,7 @@ def _save_chat_settings(*, model: Optional[str], mode: str,
             "workspace": workspace,
             "auto_approve": auto_approve,
             "max_steps": max_steps,
+            "interaction_mode": interaction_mode,
         }, indent=2) + "\n", encoding="utf-8")
     except OSError as exc:
         typer.echo(f"  note: could not save settings: {exc}")
@@ -760,7 +808,162 @@ def _make_chat_session():
         return None
 
 
-def _make_slash_completer():
+class _SlashCompleter:
+    """Complete slash commands and guide arguments for every command."""
+
+    _MODE_META = {
+        "chat": "simple tool-less conversation",
+        "direct": "alias for chat",
+        "agent": "full tool-capable agent",
+        "agentic": "alias for agent",
+        "explore": "read-only exploration",
+        "plan": "read-only planning",
+        "write_no_test": "write files without tests",
+        "write_test": "write files and run tests",
+    }
+    _COMMAND_META = {
+        "/usage": {
+            "all": "all sessions/workspaces", "workspace": "filter by workspace",
+            "session": "filter by session", "model": "filter by model",
+        },
+        "/workspace": {"new": "create and select a workspace"},
+        "/max-steps": {
+            "15": "default step budget", "20": "20 steps", "40": "40 steps",
+            "60": "60 steps",
+        },
+        "/agent": {
+            "--mode": "agent permission", "--model": "model override",
+            "--workspace": "workspace path", "--max-steps": "step cap",
+            "--auto-approve": "skip write confirmations",
+        },
+        "/ref": {
+            "list": "list grants", "add": "add a source", "enable": "enable a grant",
+            "disable": "disable a grant", "remove": "remove a grant",
+            "--global": "allow every workspace", "--name": "reference display name",
+        },
+        "/export": {
+            "--plain": "unencrypted JSON", "--force": "overwrite output",
+            "--env-file": "source env file", "--output": "output package",
+        },
+        "/import": {
+            "--plain": "unencrypted JSON", "--mode": "merge or replace",
+            "--env-file": "destination env file", "--input": "input package",
+        },
+        "/certificate": {
+            "localhost": "localhost certificate", "127.0.0.1": "IPv4 loopback",
+            "::1": "IPv6 loopback", "--days": "validity days",
+            "--force": "regenerate existing pair",
+        },
+        "/cert": {
+            "localhost": "localhost certificate", "127.0.0.1": "IPv4 loopback",
+            "::1": "IPv6 loopback", "--days": "validity days",
+            "--force": "regenerate existing pair",
+        },
+        "/zip": {"--workspace": "archive workspace"},
+        "/unzip": {"--workspace": "extraction workspace"},
+        "/upload": {"--workspace": "upload workspace"},
+        "/download": {"--workspace": "download workspace"},
+    }
+
+    def __init__(self, base, harness=None, workspace=None):
+        self.base = base
+        self.words = base.words
+        self.harness = harness
+        self.workspace = workspace
+
+    def _dynamic_options(self, head: str, text: str) -> dict[str, str]:
+        if head == "/model" and self.harness is not None:
+            return {model: "registered model" for model in self.harness.registry}
+        if head in {"/save", "/load", "/rename", "/delete"}:
+            try:
+                return {path.stem: "saved session"
+                        for path in _sessions_dir().glob("*.json")}
+            except OSError:
+                return {}
+        if head == "/ref" and text.split()[1:2] in (["enable"], ["disable"], ["remove"]):
+            try:
+                from model_harness import references
+                from model_harness.tools.ported.common import get_workspace_root
+
+                records = references.list_records(
+                    active_workspace=get_workspace_root())
+                return {record["id"]: f"{record['name']} ({record['type']})"
+                        for record in records}
+            except Exception:
+                return {}
+        if head == "/-gitignore":
+            try:
+                path = Path(self.workspace or get_workspace_root()) / ".gitignore"
+                return {line: "existing gitignore pattern"
+                        for line in path.read_text(encoding="utf-8").splitlines()
+                        if line.strip()}
+            except (OSError, NameError):
+                return {}
+        if head in {"/dir", "/zip", "/unzip", "/upload", "/workspace"}:
+            return self._path_options(
+                directories_only=head == "/workspace",
+                zip_only=head in {"/unzip", "/upload"},
+            )
+        return {}
+
+    def _path_options(self, *, directories_only=False, zip_only=False) -> dict[str, str]:
+        from model_harness.tools.ported.common import get_workspace_root
+
+        try:
+            root = Path(self.workspace or get_workspace_root())
+            options = {}
+            for path in sorted(root.iterdir(), key=lambda p: p.name.casefold()):
+                if path.name.startswith(".") or path.name in {
+                        "node_modules", "venv", "__pycache__", "certs"}:
+                    continue
+                if directories_only and not path.is_dir():
+                    continue
+                if zip_only and path.suffix.lower() != ".zip":
+                    continue
+                options[path.name + ("/" if path.is_dir() else "")] = (
+                    "directory" if path.is_dir() else "file")
+                if len(options) >= 50:
+                    break
+            return options
+        except OSError:
+            return {}
+
+    def get_completions(self, document, complete_event):
+        from prompt_toolkit.completion import Completion
+
+        text = document.text_before_cursor
+        match = re.match(r"^/mode(?:\s+(\S*))?$", text)
+        if match is not None:
+            fragment = match.group(1) or ""
+            for value, description in self._MODE_META.items():
+                if value.startswith(fragment):
+                    yield Completion(
+                        value, start_position=-len(fragment), display_meta=description)
+            return
+
+        head = text.split(None, 1)[0]
+        fragment = text[len(head):].lstrip()
+        if head == "/ref" and text.split()[1:2] in (["enable"], ["disable"], ["remove"]):
+            # The ID is the argument after the action, not the action itself.
+            parts = text.split(None, 2)
+            fragment = parts[2] if len(parts) > 2 else ""
+        options = dict(self._COMMAND_META.get(head, {}))
+        options.update(self._dynamic_options(head, text))
+        if not options:
+            yield from self.base.get_completions(document, complete_event)
+            return
+        for value, description in options.items():
+            if value.startswith(fragment):
+                yield Completion(
+                    value, start_position=-len(fragment), display_meta=description)
+
+    async def get_completions_async(self, document, complete_event):
+        """prompt_toolkit's async driver uses this protocol, not the sync one."""
+        for item in self.get_completions(document, complete_event):
+            yield item
+
+
+def _make_slash_completer(harness=None, workspace=None):
     """prompt_toolkit completer for the / dropdown at the chat prompt.
 
     Offers the chat-native commands plus every registered CLI command
@@ -787,7 +990,8 @@ def _make_slash_completer():
         if word not in meta:
             words.append(word)
             meta[word] = (cmd.help or "").strip().splitlines()[0] if cmd.help else ""
-    return WordCompleter(words, meta_dict=meta, sentence=True)
+    return _SlashCompleter(
+        WordCompleter(words, meta_dict=meta, sentence=True), harness, workspace)
 
 
 def _cli_command_names() -> set:
@@ -817,10 +1021,11 @@ def chat_cmd(
         model = None
     harness = _run(_build_harness())
     session = _make_chat_session()
-    completer = _make_slash_completer() if session is not None else None
     auto_approve = False  # /auto-approve toggles agent confirmations
     mode = "write_no_test"  # /mode controls ordinary and /agent runs
     workspace = str(Path.cwd())  # /workspace scopes ordinary and /agent runs
+    completer = (_make_slash_completer(harness, workspace)
+                 if session is not None else None)
     settings = _load_chat_settings()
     saved_model = settings.get("model")
     if model is None and isinstance(saved_model, str) and saved_model:
@@ -830,6 +1035,9 @@ def chat_cmd(
             typer.echo(f"  note: saved model '{saved_model}' is not in the registry")
     if settings.get("mode") in MODES:
         mode = settings["mode"]
+    interaction_mode = settings.get("interaction_mode", "agent")
+    if interaction_mode not in {"agent", "chat"}:
+        interaction_mode = "agent"
     saved_workspace = settings.get("workspace")
     if isinstance(saved_workspace, str) and saved_workspace:
         if Path(saved_workspace).is_dir():
@@ -853,10 +1061,12 @@ def chat_cmd(
     def _persist_settings() -> None:
         _save_chat_settings(
             model=model, mode=mode, workspace=workspace,
-            auto_approve=auto_approve, max_steps=max_steps)
+            auto_approve=auto_approve, max_steps=max_steps,
+            interaction_mode=interaction_mode)
 
     def _status_line() -> str:
-        return (f"model: {model_label} · mode: {mode} · ws: {workspace} · "
+        return (f"interaction: {interaction_mode} · model: {model_label} · "
+                f"mode: {mode} · ws: {workspace} · "
                 f"steps: {max_steps} · "
                 f"auto-approve: {'on' if auto_approve else 'off'} · "
                 f"/help · /auto-approve")
@@ -896,8 +1106,8 @@ def chat_cmd(
                 "your future self: key facts, decisions, user preferences, "
                 "and any pending tasks. Terse bullets, no fluff.")
             try:
-                resp = _run(harness.provider_mesh.query_complete(
-                    compact_prompt, model_id=model,
+                resp = _run(_stream_query(
+                    harness, compact_prompt, model=model,
                     messages=list(history)
                     + [{"role": "user", "content": compact_prompt}]))
                 summary = _response_text(resp)
@@ -930,13 +1140,23 @@ def chat_cmd(
             continue
         if line.startswith("/mode "):
             candidate = line.split(None, 1)[1].strip()
-            if candidate in MODES:
+            if candidate in {"chat", "direct"}:
+                interaction_mode = "chat"
+                _persist_settings()
+                typer.echo("  interaction -> chat")
+            elif candidate in {"agent", "agentic"}:
+                interaction_mode = "agent"
+                _persist_settings()
+                typer.echo("  interaction -> agent")
+            elif candidate in MODES:
+                interaction_mode = "agent"
                 mode = candidate
                 _persist_settings()
                 typer.echo(f"  mode -> {candidate}")
             else:
                 typer.echo(f"  unknown mode: {candidate} "
-                           f"(one of: {', '.join(MODES)})")
+                           "(one of: chat, direct, agent, agentic, "
+                           + ", ".join(MODES) + ")")
             continue
         if line == "/clear":
             history.clear()
@@ -957,6 +1177,7 @@ def chat_cmd(
                 "workspace": workspace,
                 "auto_approve": auto_approve,
                 "max_steps": max_steps,
+                "interaction_mode": interaction_mode,
                 "session_id": session_id,
                 "history": history,
             }, indent=2), encoding="utf-8")
@@ -1000,6 +1221,9 @@ def chat_cmd(
             saved_steps = data.get("max_steps")
             if type(saved_steps) is int and saved_steps > 0:
                 max_steps = saved_steps
+            saved_interaction = data.get("interaction_mode")
+            if saved_interaction in {"agent", "chat"}:
+                interaction_mode = saved_interaction
             ws = data.get("workspace")
             if ws and Path(ws).is_dir():
                 workspace = ws
@@ -1098,6 +1322,7 @@ def chat_cmd(
             continue
         if line == "/settings":
             typer.echo("  Current settings:")
+            typer.echo(f"    interaction: {interaction_mode}")
             typer.echo(f"    model: {model_label}")
             typer.echo(f"    mode: {mode}")
             typer.echo(f"    workspace: {workspace}")
@@ -1149,7 +1374,25 @@ def chat_cmd(
                                       max_steps=max_steps, session_id=session_id)
                 continue
             # Not in the command list — the "/" is just a "/": fall through
-            # and run the line as a normal agent prompt.
+            # and run the line as a normal prompt in the selected interaction mode.
+        if interaction_mode == "chat":
+            history.append({"role": "user", "content": line})
+            try:
+                resp = _run(_stream_query(
+                    harness, line, model=model, messages=list(history)))
+                text = _response_text(resp)
+                history.append({"role": "assistant", "content": text})
+                _record_usage(
+                    harness, workspace=workspace, session_id=session_id,
+                    model_id=getattr(resp, "model_used", "") or model or "unknown",
+                    token_usage=getattr(resp, "tokens", {}) or {},
+                    duration_ms=float(getattr(resp, "elapsed_sec", 0.0) or 0.0)
+                    * 1000)
+                typer.echo(_footer(resp) + "\n")
+            except Exception as exc:  # noqa: BLE001 — chat keeps going
+                history.pop()
+                typer.echo(f"  error: {exc}")
+            continue
         goal = _agent_goal(line, history)
         history.append({"role": "user", "content": line})
         try:
@@ -1175,13 +1418,12 @@ def ask(
 ) -> None:
     """One-shot prompt: prints the answer, the model used, and the cost."""
     harness = _run(_build_harness())
-    resp = _run(harness.provider_mesh.query_complete(prompt, model_id=model))
+    resp = _run(_stream_query(harness, prompt, model=model))
     _record_usage(
         harness, workspace=str(Path.cwd()), session_id=uuid.uuid4().hex,
         model_id=getattr(resp, "model_used", "") or model or "unknown",
         token_usage=getattr(resp, "tokens", {}) or {},
         duration_ms=float(getattr(resp, "elapsed_sec", 0.0) or 0.0) * 1000)
-    typer.echo(_response_text(resp))
     typer.echo(_footer(resp))
 
 

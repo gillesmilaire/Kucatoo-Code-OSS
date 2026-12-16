@@ -177,6 +177,36 @@ def test_ask_logs_tokens_model_and_elapsed_time(cli, monkeypatch, tmp_path):
     assert events[0]["duration_ms"] == 250
 
 
+def test_ask_streams_chunks_and_preserves_response_metadata(cli, monkeypatch, tmp_path):
+    class _StreamingMesh:
+        def __init__(self):
+            self._last_successful_model = "m2"
+            self._last_usage = {"prompt_tokens": 5, "completion_tokens": 7}
+            self._last_cost = 0.002
+            self.calls = []
+
+        async def query(self, prompt, **kwargs):
+            self.calls.append(kwargs.get("messages"))
+            for chunk in ["hel", "lo", " world"]:
+                yield chunk
+
+    mesh = _StreamingMesh()
+
+    async def _fake_build(workspace=None):
+        h = _FakeHarness()
+        h.provider_mesh = mesh
+        return h
+    monkeypatch.setattr(cli, "_build_harness", _fake_build)
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(cli.app, ["ask", "hello"])
+    assert result.exit_code == 0
+    assert "hello world" in result.output
+    assert result.output.index("hel") < result.output.index(" world")
+    assert result.output.index("hello world") < result.output.index("model: m2")
+    assert mesh.calls[0] is None
+
+
 def test_agent_usage_is_deduplicated_and_filterable_by_views(cli, monkeypatch, tmp_path):
     from model_harness.agents.dtos import AgentStep
     from model_harness.usage import UsageLog
@@ -732,6 +762,98 @@ def test_slash_completer_offers_chat_and_cli_commands(cli):
     assert "/<command>" not in words  # help template, not a real command
 
 
+def test_mode_argument_completer_lists_available_modes(cli):
+    from prompt_toolkit.document import Document
+
+    completer = cli._make_slash_completer()
+    if completer is None:
+        pytest.skip("prompt_toolkit not installed")
+
+    def values(text):
+        return [item.text for item in completer.get_completions(
+            Document(text), None)]
+
+    assert set(values("/mode ")) == {
+        "chat", "direct", "agent", "agentic", "explore", "plan",
+        "write_no_test", "write_test",
+    }
+    assert values("/mode dir") == ["direct"]
+    assert set(values("/mode agent")) == {"agent", "agentic"}
+    assert "/agent" in values("/a")
+    assert "/exit" in values("/e")
+
+
+def test_all_slash_commands_offer_argument_guidance(cli, monkeypatch, tmp_path):
+    from model_harness import references
+    from model_harness.tools.ported import common
+
+    (tmp_path / ".kucatoo" / "sessions").mkdir(parents=True)
+    (tmp_path / ".kucatoo" / "sessions" / "alpha.json").write_text("{}")
+    (tmp_path / "guide.txt").write_text("guide")
+    (tmp_path / "bundle.zip").write_bytes(b"zip")
+    (tmp_path / "nested").mkdir()
+    (tmp_path / ".env").write_text("do-not-offer")
+    (tmp_path / ".gitignore").write_text("dist/\n*.log\n", encoding="utf-8")
+    monkeypatch.setattr(references, "list_records", lambda **kwargs: [{
+        "id": "ref123", "name": "Docs", "type": "local",
+    }])
+    common.set_workspace_root(tmp_path)
+    harness = _FakeHarness()
+    completer = cli._make_slash_completer(harness, str(tmp_path))
+
+    def values(text):
+        return [item.text for item in completer.get_completions(
+            Document(text), None)]
+
+    from prompt_toolkit.document import Document
+    try:
+        assert set(values("/model ")) == {"m1", "m2"}
+        assert {"all", "workspace", "session", "model"} <= set(values("/usage "))
+        assert {"15", "20", "40", "60"} <= set(values("/max-steps "))
+        assert "--mode" in values("/agent ")
+        assert "alpha" in values("/load ")
+        assert "alpha" in values("/save ")
+        assert {"list", "add", "enable", "disable", "remove"} <= set(values("/ref "))
+        assert "ref123" in values("/ref enable ")
+        assert "ref123" in values("/ref disable ")
+        assert "ref123" in values("/ref remove ")
+        assert "guide.txt" in values("/dir ")
+        assert "bundle.zip" in values("/dir ")
+        assert "nested/" in values("/dir ")
+        assert ".env" not in values("/dir ")
+        assert "guide.txt" not in values("/unzip ")
+        assert "bundle.zip" in values("/unzip ")
+        assert "bundle.zip" in values("/upload ")
+        assert "--plain" in values("/export ")
+        assert "--force" in values("/export ")
+        assert "--mode" in values("/import ")
+        assert "--input" in values("/import ")
+        assert "--plain" in values("/import ")
+        assert "localhost" in values("/certificate ")
+        assert "--days" in values("/cert ")
+        assert "new" in values("/workspace ")
+        assert "nested/" in values("/workspace ")
+        assert "dist/" in values("/-gitignore ")
+        assert "*.log" in values("/-gitignore ")
+    finally:
+        common.set_workspace_root(None)
+
+
+async def test_mode_completer_supports_prompt_toolkit_async_driver(cli):
+    from prompt_toolkit.document import Document
+
+    completer = cli._make_slash_completer()
+    if completer is None:
+        pytest.skip("prompt_toolkit not installed")
+
+    values = [item.text async for item in completer.get_completions_async(
+        Document("/mode "), None)]
+    assert set(values) == {
+        "chat", "direct", "agent", "agentic", "explore", "plan",
+        "write_no_test", "write_test",
+    }
+
+
 def test_unknown_slash_is_literal_text(cli, fake_harness):
     """An unknown slash-line is an ordinary agent prompt, not a CLI error."""
     result = CliRunner().invoke(cli.app, [], input="/totally-not-a-cmd hi\n/exit\n")
@@ -1000,6 +1122,7 @@ def test_chat_settings_persist_between_sessions(cli, fake_harness, tmp_path):
         "workspace": str(workspace.resolve()),
         "auto_approve": True,
         "max_steps": 25,
+        "interaction_mode": "agent",
     }
 
     # A fresh CLI invocation restores all settings without a named /load.
@@ -1009,6 +1132,78 @@ def test_chat_settings_persist_between_sessions(cli, fake_harness, tmp_path):
     assert f"mode: write_test · ws: {workspace.resolve()}" in second.output
     assert "steps: 25" in second.output
     assert "auto-approve: on" in second.output
+
+
+def test_direct_chat_mode_uses_mesh_history_without_agent_and_persists(
+        cli, monkeypatch, tmp_path):
+    from model_harness.usage import UsageLog
+
+    class _DirectMesh:
+        def __init__(self):
+            self.calls = []
+
+        async def query_complete(self, prompt, model_id=None, **kwargs):
+            self.calls.append(kwargs.get("messages"))
+            count = len(self.calls)
+            return SimpleNamespace(
+                message=f"direct answer {count}", model_used="m1",
+                cost_usd=0.001, tokens={"prompt": 3, "completion": 4},
+                elapsed_sec=0.25)
+
+    class _ForbiddenFramework:
+        calls = 0
+
+        def create_agent(self, *args, **kwargs):
+            self.calls += 1
+            raise AssertionError("direct chat must not construct an agent")
+
+    mesh = _DirectMesh()
+    framework = _ForbiddenFramework()
+
+    async def _fake_build(workspace=None):
+        h = _FakeHarness()
+        h.provider_mesh = mesh
+        h.agent_framework = framework
+        return h
+    monkeypatch.setattr(cli, "_build_harness", _fake_build)
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(cli.app, [], input="\n".join([
+        "/mode direct",
+        "first",
+        "second",
+        "/save demo",
+        "/load demo",
+        "/exit",
+    ]) + "\n")
+
+    assert result.exit_code == 0
+    assert "direct answer 1" in result.output
+    assert "direct answer 2" in result.output
+    assert "interaction -> chat" in result.output
+    assert framework.calls == 0
+    assert mesh.calls[0] == [{"role": "user", "content": "first"}]
+    assert mesh.calls[1] == [
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "direct answer 1"},
+        {"role": "user", "content": "second"},
+    ]
+    settings = json.loads((tmp_path / ".kucatoo" / "settings.json").read_text(
+        encoding="utf-8"))
+    assert settings["interaction_mode"] == "chat"
+    event = UsageLog(tmp_path / "data" / "usage.jsonl").read()[0]
+    assert event["prompt_tokens"] == 3
+    assert event["completion_tokens"] == 4
+    assert event["duration_ms"] == 250
+
+    restored = CliRunner().invoke(cli.app, [], input="/exit\n")
+    assert "interaction: chat" in restored.output
+
+    agentic = CliRunner().invoke(cli.app, [], input="/mode agentic\n/exit\n")
+    assert "interaction -> agent" in agentic.output
+    settings = json.loads((tmp_path / ".kucatoo" / "settings.json").read_text(
+        encoding="utf-8"))
+    assert settings["interaction_mode"] == "agent"
 
 
 def test_workspace_https_adds_read_only_ref_without_moving_local_root(
@@ -1270,6 +1465,8 @@ def test_help_with_topic_chat_command(cli, fake_harness):
     assert result.exit_code == 0
     assert "Usage: /mode" in result.output
     assert "write_test" in result.output
+    assert "chat/direct" in result.output
+    assert "agent/agentic" in result.output
     assert "Usage: /ref" in result.output
     assert "read-only reference" in result.output
 
